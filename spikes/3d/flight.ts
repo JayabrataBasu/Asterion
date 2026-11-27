@@ -3,6 +3,7 @@ import { clamp } from '../../src/core/util';
 import { FLIGHT, WREN } from '../../src/sim/ships';
 import { DT } from '../../src/sim/sim';
 import { CRUSH_TICK, crushRadius, cloudAltitude, cruiseDatum } from './gas';
+import type { Burn } from './flare';
 import {
   type Quat, type Vec3, addScaled, copy, dot, len, norm, qAxisAngle, qIdentity, qMul, qNorm, qRotate, scale, sub, v3,
 } from './math';
@@ -46,13 +47,15 @@ export interface ShipState {
   chips: number;
   /** Height above the surface after the last step. */
   alt: number;
+  /** How hard the engines burned in the last step: what the flare shows. */
+  burn: Burn;
 }
 
 /** A ship at rest at the origin: the caller places it before the first step. */
 export function newShip(): ShipState {
   return {
     pos: v3(), prevPos: v3(), q: qIdentity(), prevQ: qIdentity(), vel: v3(),
-    boostE: WREN.boostCap, cruising: false, level: true, hits: 0, crushTime: 0, crushDamage: 0, chips: 0, alt: 0,
+    boostE: WREN.boostCap, cruising: false, level: true, hits: 0, crushTime: 0, crushDamage: 0, chips: 0, alt: 0, burn: 0,
   };
 }
 
@@ -202,6 +205,7 @@ export function stepShip(s: ShipState, input: Input, planet: Planet, dt = DT, ne
   const boosting = input.thrust && input.boost && !s.cruising && s.boostE > 1;
   if (boosting) s.boostE -= WREN.boostDrain * dt;
   else s.boostE = Math.min(WREN.boostCap, s.boostE + WREN.boostRegen * dt);
+  s.burn = s.cruising || boosting ? 2 : input.thrust ? 1 : 0;
 
   if (s.cruising) {
     // the nearer body sets the pace

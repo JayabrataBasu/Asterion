@@ -3,6 +3,7 @@
 import { ChaseCamera } from './camera';
 import { sceneLine } from './combat';
 import { type Action, Controls, isGameKey, modeLabel } from './controls';
+import { easeFlare, newFlare } from './flare';
 import { len } from './math';
 import { type Page, element, stabParam } from './page';
 import type { Frame3 } from './render';
@@ -27,8 +28,9 @@ export function fly(page: Page): void {
   // let it follow the nose)
   const holdSwarm = (): void => field?.fixHeading(session.pos, session.q, planet);
   holdSwarm();
+  const flare = newFlare();
   const frame: Frame3 = {
-    camPos: camera.pos, camQ: camera.q, ship: { pos: session.pos, q: session.q }, planet, time: session.time, stab: stabParam(),
+    camPos: camera.pos, camQ: camera.q, ship: { pos: session.pos, q: session.q, flare }, planet, time: session.time, stab: stabParam(),
     swarm: field?.swarm,
   };
 
@@ -111,6 +113,7 @@ export function fly(page: Page): void {
     page.fit();
     session.advance(seconds, controls);
     camera.update(session.pos, session.q, planet, session.time - drawnTime, moon, ring);
+    easeFlare(flare, session.ship.burn, session.time - drawnTime);
     drawnTime = frame.time = session.time;
     field?.update(session.time, session.pos, session.q, planet);
     renderer.render(frame);

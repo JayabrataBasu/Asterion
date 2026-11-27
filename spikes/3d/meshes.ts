@@ -45,6 +45,21 @@ class Builder {
 const HULL: C = [0.78, 0.78, 0.80], DARK: C = [0.36, 0.37, 0.40], RED: C = [0.85, 0.18, 0.12];
 const GLASS: C = [0.12, 0.22, 0.42], GLOW: C = [2.4, 0.9, 0.35];
 
+const ENGINE_X = 2.6, ENGINE_Y = 1.3;
+/** Where the Wren's four engines are, across and up. */
+export const ENGINES: readonly (readonly [number, number])[] =
+  [-1, 1].flatMap(sx => [-1, 1].map(sy => [sx * ENGINE_X, sy * ENGINE_Y] as const));
+/** Where their glowing backs end, toward the tail. */
+export const ENGINE_BACK = 8.1;
+const FLAME: C = [2.6, 1.1, 0.3], BOOST_FLAME: C = [0.5, 1.5, 2.8];
+
+/** The four engine flames, from z = 0 (the exits) back to z = 1: the renderer stretches z to the flare's length. */
+export function flameMesh(boost: boolean): Mesh {
+  const b = new Builder(), w = boost ? 0.85 : 0.7;
+  for (const [x, y] of ENGINES) b.box(x, y, 0, 1, w, w, boost ? BOOST_FLAME : FLAME, 0.2);
+  return b.done();
+}
+
 /** The Wren, the 2D game's X-wing style fighter: about 23 long and 26 across the wing tips. */
 export function wrenMesh(): Mesh {
   const b = new Builder();
@@ -71,9 +86,9 @@ export function wrenMesh(): Mesh {
         [mx, my + t + 0.05, 6.2], [mx, my + t + 0.05, 1.6], [mx + sx * 1.6, my + 1.6 / 13 * 11.5 * dihedral + t + 0.05, 1.8], [mx + sx * 1.6, my + 1.6 / 13 * 11.5 * dihedral + t + 0.05, 6.0],
       ], RED);
       // engine at the wing root, glowing at the back
-      const ex = sx * 2.6, ey = sy * 1.3;
+      const ex = sx * ENGINE_X, ey = sy * ENGINE_Y;
       b.box(ex, ey, 0, 7.6, 0.85, 0.85, DARK, 1.1);
-      b.box(ex, ey, 7.6, 8.1, 0.7, 0.7, GLOW);
+      b.box(ex, ey, 7.6, ENGINE_BACK, 0.7, 0.7, GLOW);
       // wing-tip cannon with a red muzzle
       b.box(tipX, tipY, 5, -8, 0.3, 0.3, DARK, 0.8);
       b.box(tipX, tipY, -8, -9.5, 0.22, 0.22, RED);

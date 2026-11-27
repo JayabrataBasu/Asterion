@@ -11,8 +11,9 @@ import type { Capacity, Swarm } from './combat';
 import type { SwarmCounts, SwarmView } from './combatDraw';
 import { type LayerFrame, SwarmLayer } from './combatLayer';
 import { beyondHorizon, inView } from './cull';
+import { FLARE_LENGTH, type Flare } from './flare';
 import { type Quat, type Vec3, add, len, qRotate, scale, sub, v3, viewProj } from './math';
-import { type Mesh, rockMesh, wrenMesh } from './meshes';
+import { ENGINE_BACK, type Mesh, flameMesh, rockMesh, wrenMesh } from './meshes';
 import { type Planet, atmoDensity } from './planet';
 import { SCALE } from './scale';
 import { type Loc, RESOLVE_UNIFORMS, type SceneFrame, type SceneLayer, makeSceneLayer } from './sceneLayer';
@@ -26,7 +27,8 @@ import type { World } from './world';
 
 export interface Frame3 {
   camPos: Vec3; camQ: Quat;
-  ship: { pos: Vec3; q: Quat } | null;
+  /** The player's ship; without a flare its engines show only their glowing backs. */
+  ship: { pos: Vec3; q: Quat; flare?: Flare } | null;
   planet: Planet; time: number;
   /** Other ships, bolts and particles; only for a renderer made with room for them. */
   swarm?: Swarm;
@@ -165,6 +167,7 @@ export class Renderer3 {
   private rockInst: WebGLBuffer; private readonly rockData = new Float32Array(ROCK_KINDS * ROCKS * 8);
   private readonly rockCount = new Int32Array(ROCK_KINDS);
   private shipVao: WebGLVertexArrayObject; private readonly shipVerts: number;
+  private flameVao: WebGLVertexArrayObject[]; private readonly flameVerts: number; // thrust, boost
   private atlasTex: WebGLTexture; private rampTex: WebGLTexture; private sigTex: WebGLTexture;
   private atlas!: AtlasInfo; private readonly atlasCache = new Map<string, AtlasInfo>();
   private readonly rampLut = new Uint8Array(256);
@@ -281,6 +284,8 @@ export class Renderer3 {
     }
     const wren = wrenMesh();
     this.shipVao = this.meshVao(wren); this.shipVerts = wren.pos.length / 3;
+    const flames = [flameMesh(false), flameMesh(true)];
+    this.flameVao = flames.map(m => this.meshVao(m)); this.flameVerts = flames[0].pos.length / 3;
 
     this.atlasTex = this.tex2d(); this.rampTex = this.tex2d(); this.sigTex = this.tex2d();
     this.G.set(GLYPHS3.map(c => gi(c) / 255));
@@ -757,6 +762,17 @@ export class Renderer3 {
         gl.bindVertexArray(this.shipVao);
         gl.drawArrays(gl.TRIANGLES, 0, this.shipVerts);
         tris += this.shipVerts / 3;
+        const flare = f.ship.flare;
+        if (flare) { // the same frame, moved back to the engine exits and stretched to the flare's length
+          const long = flare.level * FLARE_LENGTH;
+          m[6] *= long; m[7] *= long; m[8] *= long;
+          gl.uniformMatrix3fv(u.uRot, false, m);
+          gl.uniform3f(u.uOff, this.rel.x + this.axZ.x * ENGINE_BACK, this.rel.y + this.axZ.y * ENGINE_BACK,
+            this.rel.z + this.axZ.z * ENGINE_BACK);
+          gl.bindVertexArray(this.flameVao[flare.boost ? 1 : 0]);
+          gl.drawArrays(gl.TRIANGLES, 0, this.flameVerts);
+          tris += this.flameVerts / 3;
+        }
       }
       gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
 

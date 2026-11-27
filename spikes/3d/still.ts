@@ -1,9 +1,11 @@
 /** A still picture: ?pose=<seconds> shows that moment of the scripted path (0..60, default 0). &ship=0 hides the ship,
  *  &dump=1 logs the characters as text, &measure=1 times 300 frames once the tiles have settled. The title becomes
- *  'ready' once every wanted tile is drawn. In a world scene, &look=<name> shows one of its viewpoints instead. */
+ *  'ready' once every wanted tile is drawn. In a world scene, &look=<name> shows one of its viewpoints instead.
+ *  &flare=idle|thrust|boost shows the engine flare of free flight. */
 import { CHARSET } from '../../src/gfx/atlas';
 import { sceneLine } from './combat';
 import { modeLabel } from './controls';
+import { FLARE_LEVEL } from './flare';
 import { type Page, params, stabParam } from './page';
 import { PATH_SECONDS } from './path';
 import { altitude } from './planet';
@@ -21,8 +23,10 @@ export function showStill(page: Page): void {
   const view = scene.view(params.get('look') ?? '', seconds) ?? scene.pose(seconds);
   renderer.rockDir = scene.focus;
 
+  const burn = ['idle', 'thrust', 'boost'].indexOf(params.get('flare') ?? '');
+  const flare = burn < 0 ? undefined : { level: FLARE_LEVEL[burn], boost: burn === 2 };
   const frame: Frame3 = {
-    camPos: view.camPos, camQ: view.camQ, ship: showShip ? { pos: view.shipPos, q: view.shipQ } : null, planet,
+    camPos: view.camPos, camQ: view.camQ, ship: showShip ? { pos: view.shipPos, q: view.shipQ, flare } : null, planet,
     time: seconds, stab, swarm: field?.swarm,
   };
   field?.update(seconds, view.shipPos, view.shipQ, planet); // one moment: it stays
