@@ -5,7 +5,7 @@ import { CellCanvas, Projector, Role } from './dogCells';
 import { DOG } from './dogConfig';
 import { DUST, motePos, paintDust } from './dogDust';
 import { BLAST_BLOCKS, BLAST_RAMP, FX, DogFx } from './dogFx';
-import { crossCell, newHudState, paintHud } from './dogHud';
+import { QUIET, crossCell, newHudState, paintHud } from './dogHud';
 import { fillSwarm, newMarkState, paintMarks, raiderCols } from './dogMarks';
 import { newSwarm } from './combat';
 import { DogSim } from './dogSim';
@@ -287,6 +287,30 @@ describe('engine trails', () => {
     proj.project(v3(e.pos.x + o.x, o.y, e.pos.z + o.z), p);
     expect(c.at(p.x, p.y)?.glyph).toBe('▪');
     expect(c.count(Role.Trail)).toBeGreaterThan(3);
+  });
+
+  it("in the quiet block round the cross only a far current target's newest trail shows (fix 2)", () => {
+    // a raider crossing the cross at 200 a second (scaled with distance), `ahead` away
+    const run = (target: number, ahead = 1500): { inBlock: number; outside: number } => {
+      const v = handView(), fx = new DogFx(3), proj = chase(new Projector(), v.shipPos, v.shipQ), cross = P(), k = ahead / 1500;
+      v.aim.converge = ahead; v.aim.target = target;
+      let c = new CellCanvas();
+      for (let n = 0; n <= 60; n++) { placeEnemy(v, 0, v3((-60 + n * 200 * DT) * k, -9 * k, -ahead), -Math.PI / 2); v.time = 10 + n * DT; c = paintFx(fx, v, proj); }
+      expect(raiderCols(proj, ahead) <= DOG.markerOut).toBe(ahead >= 1500);
+      expect(crossCell(proj, v, cross)).toBe(true);
+      let inBlock = 0, outside = 0;
+      for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
+        if (c.at(x, y)?.role !== Role.Trail) continue;
+        if (Math.abs(x - cross.x) <= QUIET.cols && Math.abs(y - cross.y) <= QUIET.rows) inBlock++; else outside++;
+      }
+      return { inBlock, outside };
+    };
+    const other = run(-1), mine = run(0), near = run(0, 200);
+    expect(other.inBlock).toBe(0);
+    expect(near.inBlock).toBe(0); // a near target's hull shows its heading
+    expect(mine.inBlock).toBeGreaterThanOrEqual(2);
+    expect(mine.outside).toBe(other.outside);
+    expect(FX.trailQuietKeep).toBe(0.2);
   });
 
   it('time going back and lapped events are safe; deterministic by seed', () => {

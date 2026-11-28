@@ -5,7 +5,7 @@ import { newSwarm } from './combat';
 import { scriptedTarget } from './dogBots';
 import { CellCanvas, COLOUR, Pri, Projector, Role } from './dogCells';
 import { DOG } from './dogConfig';
-import { QUIET, crossCell } from './dogHud';
+import { QUIET, crossCell, inQuiet, newQuiet, setQuiet } from './dogHud';
 import { MARK, fillSwarm, newMarkState, paintMarks, tracerEnds } from './dogMarks';
 import { DEG, noseOf, rightOf, upOf } from './dogMath';
 import { DogSim } from './dogSim';
@@ -142,7 +142,8 @@ describe('your shots', () => {
       cam.snap(r.ship.pos, r.ship.q, planet);
       const past: Vec3[] = [];
       const head = P(), tail = P(), truth = P(), back = v3();
-      let checked = 0, worst = 0;
+      let checked = 0, worst = 0, shortened = 0;
+      const quiet = newQuiet();
       for (let n = 0; n < 80; n++) {
         step(r, input(mx, strafe), n === 0);
         past.push(v3(r.ship.pos.x, r.ship.pos.y, r.ship.pos.z));
@@ -171,16 +172,26 @@ describe('your shots', () => {
             boltCount: 1, boltHead: Float64Array.from(v.boltHead.subarray(i * 3, i * 3 + 3)),
             boltVel: Float64Array.from(v.boltVel.subarray(i * 3, i * 3 + 3)), boltAge: Float32Array.of(v.boltAge[i]),
             boltMine: Uint8Array.of(1), boltOwner: Int8Array.of(v.boltOwner[i]),
-          }), newMarkState(false)); // whole streaks: the quiet block round the cross has its own test
+          }), newMarkState()); // as the game paints: shortened in the quiet block round the cross
           const end = { x: head.x + tail.x, y: head.y + tail.y };
           if (end.x >= 0 && end.x < COLS && end.y >= 0 && end.y < ROWS) {
-            expect(c.count(Role.Mine)).toBe(cells);
+            // every cell of the streak, less those past MARK.quietKeep inside the quiet block
+            setQuiet(quiet, proj, v);
+            let want = 0;
+            for (let j = 0; j < cells; j++) {
+              const s = j / Math.max(1, cells - 1);
+              if (j < MARK.quietKeep || !inQuiet(quiet, head.x + tail.x * s, head.y + tail.y * s)) want++;
+            }
+            if (want < cells) shortened++;
+            expect(want).toBeGreaterThanOrEqual(DOG.tracerMinCells);
+            expect(c.count(Role.Mine)).toBe(want);
             expect(c.at(head.x, head.y)?.glyph).toBe('●');
           }
         }
       }
       expect(checked).toBeGreaterThan(20);
       expect(worst).toBeLessThan(25 * DEG);
+      if (mx > 0) expect(shortened).toBeGreaterThan(0); // in a turn the stream crosses the cross's block
     });
   }
 });
@@ -203,7 +214,7 @@ describe('priorities and enemy shots', () => {
     addBolt(v, v3(0, 0, -200), v3(500, 0, 0), true);
     addBolt(v, v3(-6, 0, -200), v3(500, 0, 0), true);
     addBolt(v, v3(-12, 0, -200), v3(0, 400, 0), false, 0.3, 1);
-    c.begin(COLS, ROWS); paintMarks(c, proj, v, newMarkState(false)); // the cross's quiet block aside
+    c.begin(COLS, ROWS); paintMarks(c, proj, v, newMarkState()); // as the game paints
     proj.project(v3(-6, 0, -200), p);
     expect(c.at(p.x, p.y)).toMatchObject({ glyph: '●', pri: Pri.MineHead });
     proj.project(v3(-12, 0, -200), p);
@@ -328,8 +339,8 @@ describe('enemies', () => {
   });
 });
 
-describe('the quiet block round the cross (T13)', () => {
-  it('your tracer bodies skip the 15x7 block round the cross; heads stay; outside it nothing changes', () => {
+describe('the quiet block round the cross (T13, fix 2)', () => {
+  it('your tracers shorten in the 15x7 block round the cross to the head and its first body cells (3 in all); outside it nothing changes', () => {
     const v = handView(), proj = chase(new Projector(), v.shipPos, v.shipQ), cross = P(), p = P();
     v.aim.converge = 200;
     expect(crossCell(proj, v, cross)).toBe(true);
@@ -348,11 +359,42 @@ describe('the quiet block round the cross (T13)', () => {
       else if (JSON.stringify(a) !== JSON.stringify(b)) outsideSame = false;
       if (JSON.stringify(d) !== JSON.stringify(b)) outsideSame = false; // no cross when destroyed: whole streaks
     }
-    expect(inside).toBe(0);
+    expect(MARK.quietKeep).toBe(DOG.tracerMinCells);
+    expect(inside).toBe(MARK.quietKeep - 1); // the bolt on the cross keeps its first body cells; the other none inside
     expect(hidden).toBeGreaterThan(3);
     expect(outsideSame).toBe(true);
     proj.project(v3(0, 0, -200), p);
     expect(q.at(p.x, p.y)?.glyph).toBe('●');
+    // the body cells kept are the ones next to the head, so the stream's direction reads at the cross
+    for (let j = 1; j < MARK.quietKeep; j++) expect(q.at(p.x - j, p.y)).toMatchObject({ role: Role.Mine, glyph: '─' });
+  });
+
+  it('a far target on the cross: every bolt of your stream there shows at least 3 cells', () => {
+    const r = rig(1, ai => { ai.at.set([0, 0, -1500]); });
+    const v = newView(), c = new CellCanvas(), proj = new Projector(), cam = new ChaseCamera(), head = P(), tail = P();
+    const quiet = newQuiet();
+    cam.snap(r.ship.pos, r.ship.q, planet);
+    let checked = 0;
+    for (let n = 0; n < 150; n++) {
+      step(r, input(), true);
+      r.sim.view(v, r.ship, 1, r.sim.drawTime(1));
+      v.aim.converge = 1500;
+      cam.update(v.shipPos, v.shipQ, planet, DT);
+      proj.set(cam.pos, cam.q, COLS, ROWS, TAN);
+      setQuiet(quiet, proj, v);
+      for (let i = 0; i < v.boltCount; i++) {
+        if (!v.boltMine[i] || v.boltAge[i] < MARK.joinAge || tracerEnds(proj, v, i, head, tail) === 0) continue;
+        if (!inQuiet(quiet, head.x, head.y)) continue;
+        c.begin(COLS, ROWS);
+        paintMarks(c, proj, Object.assign(newView(), v, {
+          boltCount: 1, boltHead: Float64Array.from(v.boltHead.subarray(i * 3, i * 3 + 3)),
+          boltVel: Float64Array.from(v.boltVel.subarray(i * 3, i * 3 + 3)), boltAge: Float32Array.of(v.boltAge[i]),
+          boltMine: Uint8Array.of(1), boltOwner: Int8Array.of(v.boltOwner[i]),
+        }), newMarkState());
+        expect(c.count(Role.Mine)).toBeGreaterThanOrEqual(DOG.tracerMinCells);
+        checked++;
+      }
+    }
+    expect(checked).toBeGreaterThan(30);
   });
 });
-

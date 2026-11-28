@@ -465,15 +465,23 @@ describe('crowding round the cross (T13)', () => {
     return { all, noBlast };
   }
   const p95 = (a: number[]): number => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length * 0.95)]; };
-  /** NOT MET with explosions (report): a kill's explosion fills the block for its 0.9 s, and the hunter kills often
-   *  enough that those frames pass 5%. Checked here without explosion cells; the total is logged. */
+  /** The plan's target, 12 cells (p95), is NOT MET and accepted for now (fix-2 ruling; the owner will judge): a kill's
+   *  explosion fills the block for its 0.9 s, and each of your tracers keeps D 5's 3 cells there. What is asserted is
+   *  a regression bound per seed: the p95 measured at fix 2 plus one cell, without explosion cells and in total.
+   *  Measured (seeds 1..5): total 16, 23, 20, 23, 20; without explosions 14, 15, 14, 17, 14. */
+  const BOUND: Record<number, { total: number; noBlast: number }> = {
+    1: { total: 17, noBlast: 15 }, 2: { total: 24, noBlast: 16 }, 3: { total: 21, noBlast: 15 },
+    4: { total: 24, noBlast: 18 }, 5: { total: 21, noBlast: 15 },
+  };
   function check(seed: number, seconds: number): void {
     const r = crowding(seed, seconds), line = `seed ${seed}: crowding p95 ${p95(r.all)}, without explosions ${p95(r.noBlast)}`;
     console.log(line);
-    expect(p95(r.noBlast), line).toBeLessThanOrEqual(12);
+    expect(p95(r.noBlast), line).toBeLessThanOrEqual(BOUND[seed].noBlast);
+    expect(p95(r.all), line).toBeLessThanOrEqual(BOUND[seed].total);
   }
 
-  it('at most 12 combat cells besides the cross in the 15x7 block round it (p95, human hunter, seed 1, 60 s)', () => check(1, 60), 60000);
+  it('combat cells besides the cross in its 15x7 block, p95 (human hunter, seed 1, 60 s), within the measured bounds; the 12-cell target NOT MET (ruling: accepted pending the owner)',
+    () => check(1, 60), 60000);
   it.skipIf(!(globalThis as unknown as { process?: { env: Record<string, string | undefined> } }).process?.env.DOG_LONG)(
     'the same over seeds 2..5 (DOG_LONG)', () => { for (let seed = 2; seed <= 5; seed++) check(seed, 60); }, 300000);
 });

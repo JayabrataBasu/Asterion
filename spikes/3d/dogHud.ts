@@ -81,7 +81,8 @@ export function crossCell(proj: Projector, view: DogView, out: { x: number; y: n
   return true;
 }
 
-/** The block round the cross kept clear of tracer bodies and engine trails (T13 crowding): half sizes in cells. */
+/** The block round the cross where your tracers are cut to their first 3 cells and engine trails are not drawn (but a
+ *  far target's newest 0.2 s): T13 crowding, fix 2. Half sizes in cells. */
 export const QUIET = Object.freeze({ cols: 7, rows: 3 });
 /** The cross's cell for the quiet block, or on = false when there is no cross (destroyed, or behind the camera). */
 export interface Quiet { x: number; y: number; depth: number; on: boolean }

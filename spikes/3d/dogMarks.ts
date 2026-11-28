@@ -15,7 +15,7 @@ import { CANNONS, RAIDER } from './meshes';
 /** Per enemy: drawn as the [◆] marker (1), as its hull (0), or not yet decided (2: first sight decides at 7). */
 export interface MarkState {
   readonly marker: Uint8Array; lastTime: number;
-  /** Your tracer bodies skip the quiet block round the cross (dogHud QUIET); false draws them whole (geometry tests). */
+  /** Your tracers shorten in the quiet block round the cross (dogHud QUIET, MARK.quietKeep); false draws them whole. */
   quiet: boolean;
 }
 export function newMarkState(quiet = true): MarkState {
@@ -35,6 +35,8 @@ export const MARK = Object.freeze({
   tailK: 0.35,
   /** Marker centre shows a light when the nose and the engine differ this much in depth (else ◆). */
   facingDepth: 8,
+  /** In the quiet block round the cross your tracer keeps its first this many cells, head included (D 5's least). */
+  quietKeep: DOG.tracerMinCells,
 });
 
 /** The span of a raider at this view depth, in columns. */
@@ -46,7 +48,7 @@ const pc = { x: 0, y: 0, depth: 0 }, pn = { x: 0, y: 0, depth: 0 }, pe = { x: 0,
 const ph = { x: 0, y: 0, depth: 0 }, pt = { x: 0, y: 0, depth: 0 };
 const wa = v3(), wb = v3();
 const mix: [number, number, number] = [0, 0, 0];
-/** The block round the cross where your tracer bodies are not drawn (their heads are): see dogHud QUIET. */
+/** The block round the cross where your tracers are cut to MARK.quietKeep cells: see dogHud QUIET. */
 const quiet = newQuiet();
 
 /** Applies the marker rule (in below DOG.markerIn columns, out above DOG.markerOut) for every enemy. Idempotent for
@@ -82,15 +84,15 @@ const BODY: Record<string, string> = { '-': '─', '/': '╱', '|': '│', '\\':
 
 /** Cells from (x0, y0) toward (x0 + vx, y0 + vy), `cells` of them counting the first, each one column or row on along
  *  the longer axis; the first is skipped when `from` is 1. Depth and brightness run from d0, k0 to d1, k1. `glyph`
- *  null: line characters along the direction. `every` 2: dotted. Your tracers (Role.Mine) skip the quiet block round
- *  the cross. */
+ *  null: line characters along the direction. `every` 2: dotted. Your tracers (Role.Mine) are cut short in the quiet
+ *  block round the cross: there only their first MARK.quietKeep cells show. */
 function streak(c: CellCanvas, x0: number, y0: number, vx: number, vy: number, cells: number, from: number,
   d0: number, d1: number, k0: number, k1: number, glyph: string | null, every: number, pri: Pri, role: Role, rgb: Rgb, flags: number): void {
   const g = glyph ?? BODY[boltGlyph(vx, vy * 2)];
   const last = Math.max(1, cells - 1), hush = role === Role.Mine;
   for (let j = from; j < cells; j += every) {
     const s = j / last;
-    if (hush && inQuiet(quiet, x0 + vx * s, y0 + vy * s)) continue;
+    if (hush && j >= MARK.quietKeep && inQuiet(quiet, x0 + vx * s, y0 + vy * s)) continue;
     c.put(x0 + vx * s, y0 + vy * s, g, pri, role, rgb, k0 + (k1 - k0) * s, d0 + (d1 - d0) * s, flags);
   }
 }

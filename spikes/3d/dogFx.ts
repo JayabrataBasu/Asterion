@@ -2,12 +2,13 @@
  *  explosion with debris when an enemy or the player dies (three white frames, then yellow, orange and dark red;
  *  drawn with the density ramp `@%#*+=-:.` or, with ?blast=block, with `█▓▒░`), a mint ring closing on a raider
  *  that has just come in, smoke `░` behind a raider under half hull, and each enemy's fading engine trail (the last
- *  0.8 s, a ring of 48 samples; not drawn in the quiet block round the cross, dogHud QUIET). Read from the view's events by cursor under the contract's rules. Deterministic:
+ *  0.8 s, a ring of 48 samples; in the quiet block round the cross, dogHud QUIET, only a far target's newest 0.2 s). Read from the view's events by cursor under the contract's rules. Deterministic:
  *  everything random is a hash of the seed and the event's number. Nothing allocates per frame. */
 import { DT } from '../../src/sim/sim';
 import { COLOUR, CRISP, type CellCanvas, Pri, type Projector, type Rgb, Role } from './dogCells';
 import { DOG } from './dogConfig';
 import { inQuiet, newQuiet, setQuiet } from './dogHud';
+import { raiderCols } from './dogMarks';
 import { DogEv, type DogView, EState, ROOM, evSlot } from './dogTypes';
 import { type Vec3, v3 } from './math';
 import { RAIDER } from './meshes';
@@ -27,6 +28,9 @@ export const FX = Object.freeze({
   /** Trail: samples per enemy over DOG.enemyTrail seconds; most cells one segment may take; a jump this long
    *  between samples starts a new trail. */
   trailSamples: 48, trailSegCells: 30, trailJump: 300,
+  /** In the quiet block round the cross only the current target's trail shows, when it is far (no wider than
+   *  DOG.markerOut columns: a near one's hull shows its heading), and only its newest this many seconds. */
+  trailQuietKeep: 0.2,
   /** Explosion stages (R-R B6): white until blastWhite, yellow until blastYellow, orange until blastOrange, then dark
    *  red to the end. */
   blastYellow: 9 * DT, blastOrange: 21 * DT,
@@ -54,7 +58,7 @@ function hash(n: number): number {
 
 const pa = { x: 0, y: 0, depth: 0 }, pb = { x: 0, y: 0, depth: 0 };
 const wa = v3();
-/** The block round the cross where engine trails are not drawn (dogHud QUIET). */
+/** The block round the cross where engine trails are not drawn, but for a far target's newest (dogHud QUIET). */
 const quiet = newQuiet();
 
 export class DogFx {
@@ -185,6 +189,8 @@ export class DogFx {
       const c = this.tCount[i];
       if (c === 0) continue;
       const e = view.enemies[i];
+      const far = i === view.aim.target && proj.project(e.pos, pa) && raiderCols(proj, pa.depth) <= DOG.markerOut;
+      const keep = far ? FX.trailQuietKeep : 0;
       engine(wa, e.pos, e.q);
       let haveA = proj.project(wa, pa), ageA = 0;
       for (let k = 0; k < c; k++) {
@@ -193,7 +199,7 @@ export class DogFx {
         if (age > DOG.enemyTrail) break;
         wa.x = this.tPos[b]; wa.y = this.tPos[b + 1]; wa.z = this.tPos[b + 2];
         const haveB = proj.project(wa, pb);
-        if (haveA && haveB) segment(canvas, pa, pb, ageA, age);
+        if (haveA && haveB) segment(canvas, pa, pb, ageA, age, keep);
         pa.x = pb.x; pa.y = pb.y; pa.depth = pb.depth; haveA = haveB; ageA = age;
       }
     }
@@ -297,15 +303,15 @@ function engine(o: Vec3, pos: Vec3, q: { x: number; y: number; z: number; w: num
   return o;
 }
 
-/** Trail cells from a to b (screen), fading with age. */
+/** Trail cells from a to b (screen), fading with age; in the quiet block only those younger than `keep`. */
 function segment(canvas: CellCanvas, a: { x: number; y: number; depth: number }, b: { x: number; y: number; depth: number },
-  ageA: number, ageB: number): void {
+  ageA: number, ageB: number, keep: number): void {
   const dx = b.x - a.x, dy = b.y - a.y, n = Math.min(FX.trailSegCells, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy))));
   for (let j = 0; j < n || j === 0; j++) {
     const s = n > 0 ? j / n : 0, age = ageA + (ageB - ageA) * s;
     const k = 1 - age / DOG.enemyTrail;
     if (k <= 0) return;
-    if (inQuiet(quiet, a.x + dx * s, a.y + dy * s)) continue;
+    if (age >= keep && inQuiet(quiet, a.x + dx * s, a.y + dy * s)) continue;
     canvas.put(a.x + dx * s, a.y + dy * s, age < 0.15 ? '•' : '·', Pri.Trail, Role.Trail, COLOUR.enemyTrail, k, a.depth + (b.depth - a.depth) * s, 0);
   }
 }
