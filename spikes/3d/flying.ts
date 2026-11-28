@@ -51,12 +51,14 @@ export function fly(page: Page): void {
   // ---- the mouse, the keys, and everything that pauses
   const leave = (): void => {
     controls.pause();
+    dog?.sound(0); // silent now: a hidden tab draws no more frames that would do it
     if (document.pointerLockElement) document.exitPointerLock();
   };
   const refused = (): void => { note.textContent = REFUSED; };
   canvas.addEventListener('click', () => {
     if (document.pointerLockElement === canvas || page.lost()) return;
     note.textContent = '';
+    dog?.audio?.unlock(); // the first fly click: browsers allow sound from here on
     // a promise in current browsers, nothing in some older ones
     (canvas.requestPointerLock() as Promise<void> | undefined)?.catch(refused);
   });
@@ -102,7 +104,7 @@ export function fly(page: Page): void {
       case 'mode1': frame.stab = 1; break;
       case 'mode2': frame.stab = 2; break;
       case 'target': dog?.act(a, session.ship, performance.now() / 1000); break;
-      case 'mute': break; // no sound yet
+      case 'mute': dog?.audio?.mute(); break;
       default: a satisfies never;
     }
     nextReadout = 0;
@@ -160,6 +162,7 @@ export function fly(page: Page): void {
       // after the fit and the camera: the cells are painted for this frame's grid and view
       dog.frame(frame, session.ship, session.alpha, camera.pos, camera.q, renderer.cols, renderer.rows);
       frame.ship = dog.alive ? ship : null;
+      dog.sound(seconds);
     }
     renderer.render(frame);
     if (!ready && renderer.settled) { ready = true; document.title = 'ready'; }

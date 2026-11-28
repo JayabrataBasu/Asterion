@@ -3,6 +3,7 @@
  *  in the scene, so every other page runs as before. */
 import { DT } from '../../src/sim/sim';
 import { newSwarm } from './combat';
+import { DogAudio } from './dogAudio';
 import type { Action, Controls } from './controls';
 import { COLOUR, CRISP, CellCanvas, NEVER_HIDDEN, Pri, Projector, Role } from './dogCells';
 import { DOG, type DogParams, parseDog } from './dogConfig';
@@ -51,6 +52,7 @@ H       level horizon on / off
 1 2 3   stability mode
 B       restart, while flying: press twice within a
         second (once when destroyed)
+M       sound off / on
 P       show / hide the figures (fps, graphics)`;
 
 export const DOG_LEGEND = `What you see
@@ -80,6 +82,8 @@ export class DogFlight {
   readonly proj = new Projector();
   readonly dog: DogFrame;
   readonly steer: AimSteer | null;
+  /** The fight's sound; null with ?sound=0. Its context is made by unlock() on the first fly click. */
+  readonly audio: DogAudio | null;
   /** Up and back of the chase camera, and its lag limit (null: today's). */
   readonly camOffset: Vec3; readonly camLag: number | null;
   private readonly marks = newMarkState();
@@ -97,6 +101,7 @@ export class DogFlight {
     this.steer = params.steer === 'aim' ? newAimSteer() : null;
     this.camOffset = params.cam === 'far' ? v3(0, DOG.camFarUp, DOG.camFarBack) : v3(0, DOG.camUp, DOG.camBack);
     this.camLag = params.lag;
+    this.audio = params.sound ? new DogAudio(this.proj) : null;
     const swarm = newSwarm({ ships: ROOM.enemies, bolts: 0, particles: 0 });
     this.dog = { swarm, meshes: 0, flash: new Float32Array(ROOM.enemies), hit: { amount: 0, x: 0, y: 0, shield: false }, gunLight: new Float32Array(4), rocks: this.view.rocks };
     controls.dogKeys = true;
@@ -159,6 +164,11 @@ export class DogFlight {
     this.edge(time);
     this.gunLight();
     frame.dog = dog; frame.overlay = canvas;
+  }
+
+  /** After frame(): the sound of the drawn moment; `seconds` since the last frame. Silent while paused. */
+  sound(seconds: number): void {
+    this.audio?.update(this.view, this.view.burn, !this.controls.paused, seconds);
   }
 
   /** The figures line(s) for the readout. */
