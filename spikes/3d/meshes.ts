@@ -115,6 +115,26 @@ export function wrenMesh(): Mesh {
   return b.done();
 }
 
+const RAID_HULL: C = [0.85, 0.2, 0.15], RAID_DARK: C = [0.34, 0.1, 0.09], RAID_GLOW: C = [2.4, 0.75, 0.25];
+
+/** The enemy raider: a red arrowhead with one big engine, unlike the Wren's X. Its size is RAIDER (nose at
+ *  z = -12, tail at z = 10, wing tips 13 across, 3 up and down), everything inside RAIDER.radius. */
+export function raiderMesh(): Mesh {
+  const b = new Builder(), h = RAIDER.height / 2, nz = RAIDER.nose[2], tz = RAIDER.engine[2], sx = RAIDER.span / 2;
+  const nose: P = [0, 0, nz], top: P = [0, h, -1], bot: P = [0, -h, -1], notch: P = [0, 0, 6];
+  const centre: P = [0, 0, -1];
+  for (const s of [-1, 1]) {
+    const tip: P = [s * sx, 0, 7], back: P = [s * 3, 0, 8];
+    b.tri(nose, tip, top, RAID_HULL, centre); b.tri(nose, tip, bot, RAID_DARK, centre);
+    b.tri(tip, back, top, RAID_HULL, centre); b.tri(tip, back, bot, RAID_DARK, centre);
+    b.tri(back, notch, top, RAID_HULL, centre); b.tri(back, notch, bot, RAID_DARK, centre);
+  }
+  b.box(0, 0.4, 2, tz - 0.6, 1.8, 1.4, RAID_DARK, 0.9);   // engine housing
+  b.box(0, 0.4, tz - 0.6, tz, 1.4, 1.1, RAID_GLOW);       // its glowing back
+  b.box(0, 1.2, -6, -1, 0.7, 0.6, [0.14, 0.12, 0.2], 1.3, 0.4); // canopy slit
+  return b.done();
+}
+
 /** Integer hash -> [0,1). */
 function hash(n: number): number {
   let h = Math.imul(n ^ 0x5bd1e995, 0x27d4eb2d);
