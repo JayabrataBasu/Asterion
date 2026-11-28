@@ -120,9 +120,23 @@ export class CellCanvas {
   /** Per cell keeps the winner (highest Pri, nearest within it) and, if the winner can be hidden, the nearest entry
    *  of lower Pri that is nearer than it (the fallback). k multiplies rgb. Off-screen and NaN ignored. Never throws. */
   put(col: number, row: number, glyph: string, pri: Pri, role: Role, rgb: Rgb, k: number, depth: number, flags: number): void {
-    if (!(col >= 0 && col < this.cols && row >= 0 && row < this.rows && depth === depth && k === k)) return;
     const g = glyph.length > 0 ? gi(glyph) : 0;
     if (g === undefined || g === 0) return; // not in the atlas, or a space
+    this.place(col, row, g, pri, role, rgb, k, depth, flags);
+  }
+
+  /** An empty cell over the world (only its backdrop shows, near-black with DARK) where nothing of this Pri or higher
+   *  is: put after text, it fills the gaps between words so the world's characters do not show through. */
+  gap(col: number, row: number, pri: Pri, role: Role, flags: number): void {
+    if (col >= 0 && col < this.cols && row >= 0 && row < this.rows && this.stamp[Math.floor(row) * this.cols + Math.floor(col)] === this.frame) {
+      const w = 2 * this.slot[Math.floor(row) * this.cols + Math.floor(col)];
+      if (this.pri[w] >= pri) return;
+    }
+    this.place(col, row, 0, pri, role, NO_RGB, 1, 0, flags);
+  }
+
+  private place(col: number, row: number, g: number, pri: Pri, role: Role, rgb: Rgb, k: number, depth: number, flags: number): void {
+    if (!(col >= 0 && col < this.cols && row >= 0 && row < this.rows && depth === depth && k === k)) return;
     col = Math.floor(col); row = Math.floor(row);
     const c = row * this.cols + col;
     let s: number;
@@ -230,3 +244,4 @@ export class CellCanvas {
 }
 
 const DIGITS = '0123456789';
+const NO_RGB: Rgb = [0, 0, 0];

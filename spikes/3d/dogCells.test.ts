@@ -85,6 +85,18 @@ describe('CellCanvas: priority, depth and fallback', () => {
     expect([c.count(Role.Hud), c.count(Role.Mine), c.count(Role.Dust)]).toEqual([3, 1, 0]);
     expect(c.at(2, 0)).toBeNull(); // the space left alone
   });
+  it('gap: an empty cell where nothing of its Pri or higher is, so text gaps hide the world', () => {
+    const c = canvas();
+    c.text(0, 0, 'AB C', Pri.Hud, Role.Hud, W, 1, DARK);
+    c.put(5, 0, '●', Pri.MineHead, Role.Mine, W, 1, 3, 0);
+    for (let x = 0; x < 6; x++) c.gap(x, 0, Pri.Hud, Role.Hud, DARK);
+    expect([0, 1, 2, 3, 4, 5].map(x => c.at(x, 0)!.glyph).join('')).toBe('AB C  ');
+    expect(c.at(1, 0)!.glyph).toBe('B'); // text kept
+    const f = c.finish();
+    const o = [...Array(f.hideable).keys()].map(i => i * GLYPH_FLOATS).find(o => f.data[o] === 2 && f.data[o + 1] === 0)!;
+    expect(f.data[o + 3]).toBe(0); // the gap is glyph 0 (a space)
+    expect(f.data[o + 7]).toBe(DARK);
+  });
 });
 
 describe('CellCanvas: what it ignores', () => {

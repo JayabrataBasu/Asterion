@@ -235,6 +235,12 @@ describe('status', () => {
     c = paint(v, proj, st);
     expect(rowText(c, Math.floor(ROWS / 2) + 3, 0, COLS - 1).trim()).toBe(HUD.death);
     expect(rowText(c, ROWS - 2, 1, 16)).toBe('KILLS 3  TIME 42'); // frozen at death
+    // the gaps between words are cells of their own (dark), so the world does not show through them
+    for (let x = 1; x <= 16; x++) expect(c.at(x, ROWS - 2)?.role).toBe(Role.Hud);
+    for (let x = 1; x <= 13; x++) expect(c.at(x, 1)?.role).toBe(Role.Hud);
+    const d = Math.floor((COLS - HUD.death.length) / 2);
+    for (let x = d; x < d + HUD.death.length; x++) expect(c.at(x, Math.floor(ROWS / 2) + 3)).not.toBeNull();
+    expect(c.at(17, ROWS - 2)).toBeNull(); // and nothing beyond the text
     expect(rowText(c, 1, 1, 13)).toBe('HL ░░░░░░░░░░');
     const p = P(); crossCell(proj, v, p);
     expect(c.at(p.x - 2, p.y)).toBeNull(); // no cross while dead

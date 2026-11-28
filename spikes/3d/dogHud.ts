@@ -175,6 +175,11 @@ function arrow(canvas: CellCanvas, proj: Projector, p: { x: number; y: number; z
   else canvas.digits(pb.x - Math.floor(w / 2), tw.y > 0 ? pb.y - 1 : pb.y + 1, dist, Pri.Hud, Role.Hud, rgb, 1, FLAGS);
 }
 
+/** Empty dark cells in [c0, c1) of a row where no instrument is. */
+function gaps(canvas: CellCanvas, c0: number, c1: number, row: number): void {
+  for (let c = c0; c < c1; c++) canvas.gap(c, row, Pri.Hud, Role.Hud, FLAGS);
+}
+
 function bars(canvas: CellCanvas, view: DogView, state: HudState): void {
   const pl = view.player, n = HUD.barCells;
   const sh = Math.round(n * Math.max(0, Math.min(1, pl.shield / DOG.shield)));
@@ -190,9 +195,12 @@ function bars(canvas: CellCanvas, view: DogView, state: HudState): void {
   const w = canvas.digits(7, top, pl.kills, Pri.Hud, Role.Hud, COLOUR.hud, 1, FLAGS);
   canvas.text(9 + w, top, 'TIME', Pri.Hud, Role.Hud, COLOUR.hud, 1, FLAGS);
   if (pl.alive) state.aliveFor = Math.max(0, view.time - pl.aliveSince);
-  canvas.digits(14 + w, top, Math.floor(state.aliveFor), Pri.Hud, Role.Hud, COLOUR.hud, 1, FLAGS);
+  const tw = canvas.digits(14 + w, top, Math.floor(state.aliveFor), Pri.Hud, Role.Hud, COLOUR.hud, 1, FLAGS);
+  // the gaps between words: dark, so the world does not show through them
+  gaps(canvas, 1, 4 + n, 2); gaps(canvas, 1, 4 + n, 1); gaps(canvas, 1, 14 + w + tw, top);
   if (!pl.alive) {
-    const s = HUD.death;
-    canvas.text(Math.floor((canvas.cols - s.length) / 2), Math.floor(canvas.rows / 2) + 3, s, Pri.Hud, Role.Hit, COLOUR.hit, 1, FLAGS);
+    const s = HUD.death, c = Math.floor((canvas.cols - s.length) / 2), r = Math.floor(canvas.rows / 2) + 3;
+    canvas.text(c, r, s, Pri.Hud, Role.Hit, COLOUR.hit, 1, FLAGS);
+    gaps(canvas, c, c + s.length, r);
   }
 }
