@@ -1,5 +1,5 @@
-/** The flight input without a browser: key map, mouse reticle, pause. The page feeds it events; the simulation reads
- *  one Input per step. */
+/** The flight input without a browser: key map, mouse reticle, trigger, pause. The page feeds it events; the
+ *  simulation reads one Input per step. */
 import type { Input } from './flight';
 
 /** Mouse travel (movementX/Y units) from the centre of the reticle circle to its rim. */
@@ -14,23 +14,37 @@ export const MODE_NAMES = ['dithered', 'plain', 'held'] as const;
 export function modeLabel(stab: number): string { return `${MODE_NAMES[stab]} (key ${stab + 1}, stab=${stab})`; }
 
 /** Prototype keys, which act when pressed; they also work while paused. */
-export type Action = 'level' | 'mode0' | 'mode1' | 'mode2' | 'restart' | 'readout';
+export type Action = 'level' | 'mode0' | 'mode1' | 'mode2' | 'restart' | 'readout' | 'target' | 'mute';
 
 const ACTIONS = new Map<string, Action>([
   ['KeyH', 'level'], ['Digit1', 'mode0'], ['Digit2', 'mode1'], ['Digit3', 'mode2'], ['KeyB', 'restart'], ['KeyP', 'readout'],
 ]);
+/** The dogfight's own: these, the fire key and the mouse buttons count only while `Controls.dogKeys` is set. */
+const DOG_ACTIONS = new Map<string, Action>([['KeyT', 'target'], ['KeyM', 'mute']]);
+/** The trigger, held: the left mouse button or this key. */
+const FIRE_KEY = 'Space', FIRE_BUTTON = 0, TARGET_BUTTON = 1;
+/** The left mouse button's name in the held set (no KeyboardEvent.code is like it). */
+const MOUSE_FIRE = 'Mouse0';
 /** Keys the ship reads (by position on the keyboard, KeyboardEvent.code). Nothing is bound to Ctrl. */
 const FLIGHT_KEYS = new Set(['KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyZ', 'KeyC', 'KeyR', 'KeyG', 'ShiftLeft', 'ShiftRight', 'KeyY']);
 
-export function isGameKey(code: string): boolean { return FLIGHT_KEYS.has(code) || ACTIONS.has(code); }
+/** Whether the page keeps this key from the browser. `dogKeys`: as `Controls.dogKeys`. */
+export function isGameKey(code: string, dogKeys = false): boolean {
+  return FLIGHT_KEYS.has(code) || ACTIONS.has(code) || (dogKeys && (code === FIRE_KEY || DOG_ACTIONS.has(code)));
+}
 
 export class Controls {
   paused = true;
+  /** Set by the dogfight scene. Off, its keys and the mouse buttons do nothing. */
+  dogKeys = false;
   /** The reticle, inside the unit circle: right and nose up are positive. */
   mx = 0; my = 0;
   private readonly held = new Set<string>();
   /** Cruise presses no step has taken yet. */
   private presses = 0;
+  /** Mouse travel no one has taken yet, and the object it is handed out in. */
+  private travelX = 0; private travelY = 0;
+  private readonly taken = { x: 0, y: 0 };
 
   resume(): void { this.paused = false; }
 
@@ -41,16 +55,16 @@ export class Controls {
     this.neutral();
   }
 
-  /** Centres the reticle and forgets presses not yet taken. */
-  neutral(): void { this.mx = 0; this.my = 0; this.presses = 0; }
+  /** Centres the reticle and forgets presses and mouse travel not yet taken. */
+  neutral(): void { this.mx = 0; this.my = 0; this.presses = 0; this.travelX = 0; this.travelY = 0; }
 
   /** `modified`: Ctrl, Alt or Meta is down, so the key belongs to the browser. Auto-repeat is ignored: a key counts
    *  from a press made while flying, so one held across a pause does nothing until pressed again. */
   keyDown(code: string, repeat = false, modified = false): Action | null {
     if (repeat || modified) return null;
-    const action = ACTIONS.get(code);
+    const action = ACTIONS.get(code) ?? (this.dogKeys ? DOG_ACTIONS.get(code) : undefined);
     if (action) return action;
-    if (this.paused || !FLIGHT_KEYS.has(code)) return null;
+    if (this.paused || !(FLIGHT_KEYS.has(code) || (this.dogKeys && code === FIRE_KEY))) return null;
     if (code === 'KeyY') this.presses++;
     else this.held.add(code);
     return null;
@@ -58,13 +72,35 @@ export class Controls {
 
   keyUp(code: string): void { this.held.delete(code); }
 
+  /** A mouse button pressed (MouseEvent.button). As with keys, only a press made while flying counts, so the click
+   *  that captures the mouse does not fire; `modified` as for keys. */
+  mouseDown(button: number, modified = false): Action | null {
+    if (!this.dogKeys || this.paused || modified) return null;
+    if (button === FIRE_BUTTON) this.held.add(MOUSE_FIRE);
+    return button === TARGET_BUTTON ? 'target' : null;
+  }
+
+  mouseUp(button: number): void { if (button === FIRE_BUTTON) this.held.delete(MOUSE_FIRE); }
+
+  /** The trigger: held now. pause() releases it. */
+  get fire(): boolean { return !this.paused && (this.held.has(MOUSE_FIRE) || this.held.has(FIRE_KEY)); }
+
   /** Mouse movement, screen axes (down is positive y). */
   mouseMove(dx: number, dy: number): void {
     if (this.paused || !Number.isFinite(dx) || !Number.isFinite(dy)) return;
     if (Math.abs(dx) > SPIKE_PX || Math.abs(dy) > SPIKE_PX) return;
+    this.travelX += dx; this.travelY -= dy;
     const x = this.mx + dx / RETICLE_PX, y = this.my - dy / RETICLE_PX;
     const over = Math.max(1, Math.hypot(x, y));
     this.mx = x / over; this.my = y / over;
+  }
+
+  /** The mouse travel since the last take, in movementX/Y units, right and up positive, not held to the reticle's
+   *  circle. The returned object is reused by the next take. */
+  takeMotion(): { x: number; y: number } {
+    this.taken.x = this.travelX; this.taken.y = this.travelY;
+    this.travelX = 0; this.travelY = 0;
+    return this.taken;
   }
 
   /** Writes the input of one simulation step into `out`, using up one cruise press if there is one. */

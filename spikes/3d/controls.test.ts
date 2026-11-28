@@ -154,3 +154,138 @@ describe('stability mode names', () => {
     expect(['Digit1', 'Digit2', 'Digit3'].map(k => c.keyDown(k))).toEqual(['mode0', 'mode1', 'mode2']);
   });
 });
+
+const dog = (): Controls => { const c = flying(); c.dogKeys = true; return c; };
+
+describe('dogfight keys switched off', () => {
+  it('is the default', () => { expect(new Controls().dogKeys).toBe(false); });
+  it('leaves T, M, Space and the mouse buttons doing nothing', () => {
+    const c = flying();
+    expect([c.keyDown('KeyT'), c.keyDown('KeyM'), c.keyDown('Space')]).toEqual([null, null, null]);
+    expect(c.fire).toBe(false);
+    expect([c.mouseDown(0), c.mouseDown(1), c.mouseDown(2)]).toEqual([null, null, null]);
+    expect(c.fire).toBe(false);
+    expect(read(c)).toEqual(IDLE);
+  });
+  it('does not claim them as game keys', () => {
+    for (const k of ['KeyT', 'KeyM', 'Space']) {
+      expect(isGameKey(k)).toBe(false);
+      expect(isGameKey(k, false)).toBe(false);
+    }
+  });
+});
+
+describe('dogfight keys', () => {
+  it('are game keys with the switch on, beside all the others; nothing on Ctrl', () => {
+    for (const k of ['KeyT', 'KeyM', 'Space', 'KeyW', 'KeyB']) expect(isGameKey(k, true)).toBe(true);
+    for (const k of ['ControlLeft', 'ControlRight', 'Escape', 'Tab']) expect(isGameKey(k, true)).toBe(false);
+  });
+  it('gives T and M as actions, also while paused, but not on auto-repeat or with a modifier', () => {
+    const c = dog();
+    expect([c.keyDown('KeyT'), c.keyDown('KeyM')]).toEqual(['target', 'mute']);
+    expect([c.keyDown('KeyT', true), c.keyDown('KeyM', false, true)]).toEqual([null, null]);
+    c.pause();
+    expect(c.keyDown('KeyM')).toBe('mute');
+  });
+  it('takes the next target on a middle click', () => {
+    const c = dog();
+    expect(c.mouseDown(1)).toBe('target');
+    expect(c.fire).toBe(false);
+    expect(c.mouseDown(1, true)).toBeNull();
+    c.pause();
+    expect(c.mouseDown(1)).toBeNull();
+  });
+});
+
+describe('trigger', () => {
+  it('fires while the left button is held', () => {
+    const c = dog();
+    expect(c.fire).toBe(false);
+    expect(c.mouseDown(0)).toBeNull();
+    expect([c.fire, c.fire]).toEqual([true, true]); // reading does not use it up
+    c.mouseUp(0);
+    expect(c.fire).toBe(false);
+  });
+  it('fires while Space is held, and while either of the two still is', () => {
+    const c = dog();
+    c.keyDown('Space');
+    expect(c.fire).toBe(true);
+    c.mouseDown(0); c.keyUp('Space');
+    expect(c.fire).toBe(true);
+    c.keyDown('Space'); c.mouseUp(0);
+    expect(c.fire).toBe(true);
+    c.keyUp('Space');
+    expect(c.fire).toBe(false);
+  });
+  it('ignores a press made while paused, such as the capture click', () => {
+    const c = new Controls();
+    c.dogKeys = true;
+    c.mouseDown(0); c.keyDown('Space');
+    expect(c.fire).toBe(false);
+    c.resume();
+    expect(c.fire).toBe(false);
+    c.keyDown('Space', true); // auto-repeat of the key held through the capture
+    expect(c.fire).toBe(false);
+  });
+  it('is released by pause and stays released on return', () => {
+    const c = dog();
+    c.mouseDown(0); c.keyDown('Space');
+    c.pause();
+    expect(c.fire).toBe(false);
+    c.resume();
+    expect(c.fire).toBe(false);
+    c.mouseDown(0);
+    expect(c.fire).toBe(true);
+  });
+  it('survives neutral(), as held keys do', () => {
+    const c = dog();
+    c.mouseDown(0);
+    c.neutral();
+    expect(c.fire).toBe(true);
+  });
+  it('ignores Ctrl, Alt or Meta presses and the other buttons', () => {
+    const c = dog();
+    c.mouseDown(0, true); c.keyDown('Space', false, true);
+    for (const b of [2, 3, 4]) expect(c.mouseDown(b)).toBeNull();
+    expect(c.fire).toBe(false);
+    c.mouseDown(0); c.mouseUp(2);
+    expect(c.fire).toBe(true);
+  });
+  it('is no part of the flight input', () => {
+    const c = dog();
+    c.mouseDown(0); c.keyDown('Space');
+    expect(read(c)).toEqual(IDLE);
+  });
+});
+
+describe('mouse travel', () => {
+  it('adds up between takes, right and up positive, and each take empties it', () => {
+    const c = flying();
+    c.mouseMove(30, -10); c.mouseMove(5, 40);
+    expect({ ...c.takeMotion() }).toEqual({ x: 35, y: -30 });
+    expect({ ...c.takeMotion() }).toEqual({ x: 0, y: 0 });
+  });
+  it('is not limited by the reticle circle', () => {
+    const c = flying();
+    for (let i = 0; i < 4; i++) c.mouseMove(150, 0);
+    expect(c.takeMotion().x).toBe(600);
+  });
+  it('leaves out spikes, bad values and movement while paused', () => {
+    const c = new Controls();
+    c.mouseMove(10, 10);
+    c.resume();
+    c.mouseMove(SPIKE_PX + 1, 0); c.mouseMove(NaN, 1); c.mouseMove(1, Infinity);
+    expect({ ...c.takeMotion() }).toEqual({ x: 0, y: 0 });
+  });
+  it('is forgotten by neutral() and pause()', () => {
+    for (const forget of [(c: Controls) => c.neutral(), (c: Controls) => c.pause()]) {
+      const c = flying();
+      c.mouseMove(20, 20); forget(c); c.resume();
+      expect({ ...c.takeMotion() }).toEqual({ x: 0, y: 0 });
+    }
+  });
+  it('is handed out in one reused object', () => {
+    const c = flying();
+    expect(c.takeMotion()).toBe(c.takeMotion());
+  });
+});

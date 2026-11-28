@@ -59,15 +59,22 @@ export function fly(page: Page): void {
   canvas.addEventListener('contextmenu', e => e.preventDefault());
 
   const act = (a: Action): void => {
-    if (a === 'level') session.ship.level = !session.ship.level;
-    else if (a === 'readout') info.hidden = !info.hidden;
-    else if (a === 'restart') {
-      session.restart(controls);
-      camera.snap(session.pos, session.q, planet, moon, ring);
-      holdSwarm();
-      resetSwish(swish);
-      renderer.resetHistory();
-    } else frame.stab = a === 'mode0' ? 0 : a === 'mode1' ? 1 : 2;
+    switch (a) {
+      case 'level': session.ship.level = !session.ship.level; break;
+      case 'readout': info.hidden = !info.hidden; break;
+      case 'restart':
+        session.restart(controls);
+        camera.snap(session.pos, session.q, planet, moon, ring);
+        holdSwarm();
+        resetSwish(swish);
+        renderer.resetHistory();
+        break;
+      case 'mode0': frame.stab = 0; break;
+      case 'mode1': frame.stab = 1; break;
+      case 'mode2': frame.stab = 2; break;
+      case 'target': case 'mute': break; // dogfight keys: nothing to do here
+      default: a satisfies never;
+    }
     nextReadout = 0;
   };
   addEventListener('keydown', e => {
