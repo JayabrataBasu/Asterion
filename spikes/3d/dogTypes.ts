@@ -56,10 +56,15 @@ export interface Aim {
 export interface AiWorld {
   readonly enemies: readonly Enemy[]; readonly count: number;
   /** The player as of this step; never stored by the callee. */ ship: Readonly<ShipState>;
-  playerAlive: boolean; t: number; readonly rng: Rng; readonly rocks: Rocks;
+  playerAlive: boolean;
+  /** The time at the end of the step being made (sim.t after it); bolts shot in it are born at t - dt. */
+  t: number;
+  readonly rng: Rng; readonly rocks: Rocks;
   /** True when that point is inside the player's view cone (for the off-screen rule). */
   onScreen(p: Vec3): boolean;
-  /** The only way the AI shoots: one bolt from enemy i along unit `dir`, its velocity added. */
+  /** The only way the AI shoots: one bolt from enemy i along unit `dir`, its velocity added. It leaves RAIDER.nose on
+   *  the enemy's pose at the start of the step (prevPos, prevQ). Refused while the player is dead, for a dead enemy
+   *  and while charge < 1. */
   shoot(i: number, dir: Vec3): void;
 }
 /** Order each step: the simulation copies pos->prevPos and q->prevQ for every enemy, then calls step. The AI writes
