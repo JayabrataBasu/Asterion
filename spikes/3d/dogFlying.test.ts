@@ -3,10 +3,11 @@ import { DT } from '../../src/sim/sim';
 import { ChaseCamera } from './camera';
 import { Controls } from './controls';
 import { DOG } from './dogConfig';
-import { DogFlight, makeDogFlight } from './dogFlying';
+import { DOG_INFO, DogFlight, GUN, makeDogFlight } from './dogFlying';
 import { DogEv, evSlot } from './dogTypes';
+import { WREN } from '../../src/sim/ships';
 import type { Input } from './flight';
-import { v3 } from './math';
+import { type Vec3, qRotate, v3 } from './math';
 import { makePlanet } from './planet';
 import type { Frame3 } from './render';
 import { FlightSession, MAX_STEPS } from './session';
@@ -125,6 +126,44 @@ describe('the dogfight in the live loop', () => {
     expect(start.hull).toBe(DOG.hull);
   });
 
+  it('B while paused does nothing (no half restart until the next step)', () => {
+    const { controls, dog, session } = setup();
+    controls.resume(); controls.keyDown('KeyW');
+    run(session, controls, 1);
+    controls.pause();
+    const pos = { ...session.ship.pos };
+    dog.sim.player.alive = false; dog.sim.player.hull = 0;
+    expect(dog.act('restart', session.ship, 30)).toBe(false);
+    dog.sim.player.alive = true; dog.sim.player.hull = 50;
+    expect(dog.act('restart', session.ship, 31)).toBe(false);
+    expect(dog.act('restart', session.ship, 31.2)).toBe(false);
+    expect(session.ship.pos).toEqual(pos);
+    controls.resume(); // and flying again, B B works
+    expect(dog.act('restart', session.ship, 32)).toBe(false);
+    expect(dog.act('restart', session.ship, 32.2)).toBe(true);
+  });
+
+  it('restart refills the boost', () => {
+    const { controls, dog, session } = setup();
+    controls.resume();
+    run(session, controls, 0.2);
+    session.ship.boostE = 0;
+    dog.sim.player.alive = false; dog.sim.player.hull = 0;
+    expect(dog.act('restart', session.ship, 5)).toBe(true);
+    expect(session.ship.boostE).toBe(WREN.boostCap);
+  });
+
+  it('the readout starts hidden and keeps to the fps line and the fight lines', () => {
+    const { dog } = setup();
+    expect(DOG_INFO.startHidden).toBe(true);
+    const text = dog.infoText('fps 60   processor 1.00 ms (worst 2.00)', 'graphics 1.20 ms', false);
+    expect(text.split('\n')).toHaveLength(3);
+    expect(text.startsWith('fps 60')).toBe(true);
+    expect(text).toContain('graphics 1.20 ms');
+    expect(text).toContain(dog.readout());
+    expect(dog.infoText('fps 60', 'graphics --', true).split('\n')[0]).toContain('PAUSED');
+  });
+
   it('T and middle click take the next target; other actions are not the fight\'s', () => {
     const { controls, dog, session } = setup();
     controls.resume();
@@ -147,8 +186,37 @@ describe('the dogfight in the live loop', () => {
     dog.frame(frame, session.ship, session.alpha, cam.pos, cam.q, 240, 67);
     expect(dog.dog.gunLight[3]).toBeGreaterThan(0.5);
     const off = Math.hypot(dog.dog.gunLight[0], dog.dog.gunLight[1], dog.dog.gunLight[2]);
-    expect(off).toBeCloseTo(Math.hypot(13, 4.74, 9.5), 6); // a cannon's distance from the ship's centre
+    expect(off).toBeCloseTo(9.5, 6); // the middle of the four cannons, its distance from the ship's centre
     expect(dog.canvas.used).toBeGreaterThan(10); // instruments at least
+  });
+
+  it('held fire: the gun light stays on and still (no strobe); after release it is gone within the fade', () => {
+    const { controls, dog, session } = setup();
+    const cam = new ChaseCamera(dog.camOffset, dog.camLag);
+    cam.snap(session.pos, session.q, planet);
+    const frame: Frame3 = { camPos: cam.pos, camQ: cam.q, ship: null, planet, time: 0, stab: 2 };
+    const g = dog.dog.gunLight, local = v3(), inv = { x: 0, y: 0, z: 0, w: 1 };
+    const draw = (): void => {
+      session.advance(1 / 60, controls);
+      cam.update(session.pos, session.q, planet, 1 / 60);
+      dog.frame(frame, session.ship, session.alpha, cam.pos, cam.q, 240, 67);
+    };
+    controls.resume(); controls.mouseDown(0);
+    let first: Vec3 | null = null;
+    for (let i = 0; i < 60; i++) {
+      draw();
+      expect(g[3]).toBeGreaterThanOrEqual(0.8);
+      // the light's place in the ship's own frame
+      const q = dog.view.shipQ; inv.x = -q.x; inv.y = -q.y; inv.z = -q.z; inv.w = q.w;
+      qRotate(local, inv, v3(g[0], g[1], g[2]));
+      if (!first) first = { ...local };
+      else { expect(local.x).toBeCloseTo(first.x, 6); expect(local.y).toBeCloseTo(first.y, 6); expect(local.z).toBeCloseTo(first.z, 6); }
+    }
+    controls.mouseUp(0);
+    let off = -1;
+    for (let i = 0; i < 60 && off < 0; i++) { draw(); if (g[3] === 0) off = i; }
+    expect(off).toBeGreaterThanOrEqual(0);
+    expect((off + 1) / 60).toBeLessThanOrEqual(GUN.hold + GUN.fade + 1 / 60);
   });
 
   it('the edge flash starts at most 3 times a second, toward the shooter', () => {

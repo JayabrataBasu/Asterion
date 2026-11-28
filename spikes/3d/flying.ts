@@ -5,7 +5,7 @@
 import { ChaseCamera } from './camera';
 import { sceneLine } from './combat';
 import { type Action, Controls, isGameKey, modeLabel } from './controls';
-import { DOG_HELP, DOG_LEGEND, makeDogFlight } from './dogFlying';
+import { DOG_HELP, DOG_INFO, DOG_LEGEND, makeDogFlight } from './dogFlying';
 import { easeFlare, newFlare, newSwish, resetSwish, stepSwish } from './flare';
 import { len } from './math';
 import { type Page, element, params, stabParam } from './page';
@@ -45,6 +45,7 @@ export function fly(page: Page): void {
   if (dog) {
     help.querySelector('pre')!.textContent = `${DOG_HELP}\n\n${DOG_LEGEND}`;
     info.style.left = 'auto'; info.style.right = '6px'; // the shield and hull bars are bottom left
+    info.hidden = DOG_INFO.startHidden; // it would cover the lower-right off-screen arrows
   }
 
   // ---- the mouse, the keys, and everything that pauses
@@ -130,6 +131,7 @@ export function fly(page: Page): void {
     const status = sceneStatus(world, s, session.time);
     if (warn.textContent !== status.warning) warn.textContent = status.warning;
     const gpu = !renderer.hasTimer ? 'n/a' : st.gpuMs > 0 ? `${st.gpuMs.toFixed(2)} ms` : '--';
+    if (dog) { info.textContent = dog.infoText(figures, `graphics ${gpu}`, controls.paused); return; }
     info.textContent =
       `${figures}   graphics ${gpu}\n` +
       `tiles ${st.tiles}   triangles ${st.tris}   pending builds ${st.pending}\n` +
@@ -137,7 +139,6 @@ export function fly(page: Page): void {
       `mode ${modeLabel(frame.stab)}   level ${s.level ? 'on' : 'off'}\n` +
       `cruise ${s.cruising ? 'ON' : 'off'}${controls.paused ? '   PAUSED' : ''}   P hides this` +
       (combat ? '\n' + sceneLine(combat) : '') +
-      (dog ? '\n' + dog.readout() : '') +
       (status.line ? '\n' + status.line : '') +
       (renderer.profile ? '\npasses ms: ' + renderer.passNames.map((n, i) => `${n} ${renderer.passMs[i].toFixed(2)}`).join('  ') : '');
   }

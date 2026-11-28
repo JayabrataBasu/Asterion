@@ -17,6 +17,7 @@ import { DogSim } from './dogSim';
 import { placeDogStart } from './dogStart';
 import { type AimSteer, aimDirection, aimSteer, newAimSteer, resetAimSteer } from './dogSteer';
 import { ROOM, newView } from './dogTypes';
+import { WREN } from '../../src/sim/ships';
 import type { Input, ShipState } from './flight';
 import { type Quat, type Vec3, qRotate, v3 } from './math';
 import { CANNONS } from './meshes';
@@ -25,8 +26,12 @@ import { FOV_Y, type Frame3 } from './render';
 
 /** The edge flash: per second, as the player's hit flash fades (DOG.hitFlashDecay); below `off` it is gone. */
 export const EDGE = Object.freeze({ decay: DOG.hitFlashDecay, off: 0.02 });
-/** The gun light: full on the frame a bolt leaves, gone after `fade` seconds. */
-export const GUN = Object.freeze({ fade: 0.1 });
+/** The gun light, at the middle of the four cannons: full while the newest bolt is younger than `hold` seconds (so
+ *  held fire, a pair every DOG.pairEvery, keeps it steady: no pulse), then gone over `fade`. */
+export const GUN = Object.freeze({ hold: 0.25, fade: 0.1 });
+/** The readout in the fight: hidden at the start (P shows it), and then only the fps line and the fight's lines, so
+ *  it covers little of the lower-right off-screen arrows. */
+export const DOG_INFO = Object.freeze({ startHidden: true });
 /** The aim-steer mark ○ is not drawn while the aim is this close to the nose (the steering mark hidden when centred). */
 export const AIM_MARK = Object.freeze({ hideWithin: 1 * Math.PI / 180, glyph: '○' });
 
@@ -44,8 +49,8 @@ Z / C   strafe left / right    R / G   strafe up / down
 Shift   boost (while thrusting)
 H       level horizon on / off
 1 2 3   stability mode
-B       restart: press twice within a second
-        (once when destroyed)
+B       restart, while flying: press twice within a
+        second (once when destroyed)
 P       show / hide the figures (fps, graphics)`;
 
 export const DOG_LEGEND = `What you see
@@ -65,6 +70,8 @@ export const DOG_LEGEND = `What you see
 
 const tP = { x: 0, y: 0, depth: 0 }, tT = { x: 0, y: 0, behind: false };
 const tV = v3(), tN = v3();
+/** The middle of the four cannons (ship frame). */
+const GUN_AT = [0, 1, 2].map(k => CANNONS.reduce((sum, c) => sum + c[k], 0) / CANNONS.length);
 
 export class DogFlight {
   readonly sim: DogSim;
@@ -125,10 +132,11 @@ export class DogFlight {
    *  DOG.restartWindow; once destroyed, one. */
   act(a: Action, ship: ShipState, now: number): boolean {
     if (a === 'target') { this.sim.cycleTarget(); return false; }
-    if (a !== 'restart') return false;
+    if (a !== 'restart' || this.controls.paused) return false; // paused: the sim would only half restart
     if (this.sim.player.alive && !(now - this.bAt <= DOG.restartWindow)) { this.bAt = now; return false; }
     this.bAt = -Infinity;
     this.sim.restart(ship);
+    ship.boostE = WREN.boostCap;
     if (this.steer) resetAimSteer(this.steer);
     this.controls.neutral();
     return true;
@@ -162,6 +170,11 @@ export class DogFlight {
       (p.alive ? '' : '  DESTROYED');
   }
 
+  /** The whole readout in the fight: the fps line (`figures`, `gpu`) and the fight's lines. */
+  infoText(figures: string, gpu: string, paused: boolean): string {
+    return `${figures}   ${gpu}${paused ? '   PAUSED' : ''}   P hides this\n${this.readout()}`;
+  }
+
   /** ○ where the aim points, at the convergence distance like the cross; hidden while on the nose. */
   private aimMark(ship: Readonly<ShipState>): void {
     const aim = aimDirection(this.steer!), v = this.view;
@@ -191,18 +204,18 @@ export class DogFlight {
     hit.x = tT.x; hit.y = tT.y;
   }
 
-  /** Warm light at the cannon of the player's newest bolt, fading over GUN.fade. */
+  /** Warm light at the middle of the cannons while firing (GUN.hold after the newest bolt), then fading over
+   *  GUN.fade. */
   private gunLight(): void {
     const v = this.view, g = this.dog.gunLight;
     let best = -1, age = Infinity;
     for (let i = 0; i < v.boltCount; i++) if (v.boltMine[i] && v.boltAge[i] < age) { age = v.boltAge[i]; best = i; }
     g[3] = 0;
-    if (best < 0 || !(age < GUN.fade) || !v.player.alive) return;
-    const c = CANNONS[v.boltOwner[best]] ?? CANNONS[0], q = v.shipQ;
-    tN.x = c[0]; tN.y = c[1]; tN.z = c[2];
-    qRotate(tV, q, tN); // the cannon's place, turned with the drawn ship
+    if (best < 0 || !(age < GUN.hold + GUN.fade) || !v.player.alive) return;
+    tN.x = GUN_AT[0]; tN.y = GUN_AT[1]; tN.z = GUN_AT[2];
+    qRotate(tV, v.shipQ, tN); // turned with the drawn ship
     g[0] = tV.x; g[1] = tV.y; g[2] = tV.z;
-    g[3] = 1 - age / GUN.fade;
+    g[3] = age < GUN.hold ? 1 : 1 - (age - GUN.hold) / GUN.fade;
   }
 }
 
