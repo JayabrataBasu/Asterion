@@ -7,13 +7,20 @@ import type { Swarm } from './combat';
 import { boltGlyph } from './combatDraw';
 import { DOG } from './dogConfig';
 import { COLOUR, CRISP, type CellCanvas, DARK, NOT_BY_SHIP, Pri, type Projector, type Rgb, Role } from './dogCells';
+import { inQuiet, newQuiet, setQuiet } from './dogHud';
 import { EState, type DogView, ROOM } from './dogTypes';
 import { type Quat, type Vec3, v3 } from './math';
 import { CANNONS, RAIDER } from './meshes';
 
 /** Per enemy: drawn as the [◆] marker (1), as its hull (0), or not yet decided (2: first sight decides at 7). */
-export interface MarkState { readonly marker: Uint8Array; lastTime: number }
-export function newMarkState(): MarkState { return { marker: new Uint8Array(ROOM.enemies).fill(UNKNOWN), lastTime: -Infinity }; }
+export interface MarkState {
+  readonly marker: Uint8Array; lastTime: number;
+  /** Your tracer bodies skip the quiet block round the cross (dogHud QUIET); false draws them whole (geometry tests). */
+  quiet: boolean;
+}
+export function newMarkState(quiet = true): MarkState {
+  return { marker: new Uint8Array(ROOM.enemies).fill(UNKNOWN), lastTime: -Infinity, quiet };
+}
 
 const HULL = 0, MARKER = 1, UNKNOWN = 2;
 /** Frames (60 Hz) in which a new bolt's streak runs from its muzzle; the player's muzzle flash lasts one, an enemy's
@@ -39,6 +46,8 @@ const pc = { x: 0, y: 0, depth: 0 }, pn = { x: 0, y: 0, depth: 0 }, pe = { x: 0,
 const ph = { x: 0, y: 0, depth: 0 }, pt = { x: 0, y: 0, depth: 0 };
 const wa = v3(), wb = v3();
 const mix: [number, number, number] = [0, 0, 0];
+/** The block round the cross where your tracer bodies are not drawn (their heads are): see dogHud QUIET. */
+const quiet = newQuiet();
 
 /** Applies the marker rule (in below DOG.markerIn columns, out above DOG.markerOut) for every enemy. Idempotent for
  *  one view, so paintMarks and fillSwarm may both call it. */
@@ -73,13 +82,15 @@ const BODY: Record<string, string> = { '-': '─', '/': '╱', '|': '│', '\\':
 
 /** Cells from (x0, y0) toward (x0 + vx, y0 + vy), `cells` of them counting the first, each one column or row on along
  *  the longer axis; the first is skipped when `from` is 1. Depth and brightness run from d0, k0 to d1, k1. `glyph`
- *  null: line characters along the direction. `every` 2: dotted. */
+ *  null: line characters along the direction. `every` 2: dotted. Your tracers (Role.Mine) skip the quiet block round
+ *  the cross. */
 function streak(c: CellCanvas, x0: number, y0: number, vx: number, vy: number, cells: number, from: number,
   d0: number, d1: number, k0: number, k1: number, glyph: string | null, every: number, pri: Pri, role: Role, rgb: Rgb, flags: number): void {
   const g = glyph ?? BODY[boltGlyph(vx, vy * 2)];
-  const last = Math.max(1, cells - 1);
+  const last = Math.max(1, cells - 1), hush = role === Role.Mine;
   for (let j = from; j < cells; j += every) {
     const s = j / last;
+    if (hush && inQuiet(quiet, x0 + vx * s, y0 + vy * s)) continue;
     c.put(x0 + vx * s, y0 + vy * s, g, pri, role, rgb, k0 + (k1 - k0) * s, d0 + (d1 - d0) * s, flags);
   }
 }
@@ -134,6 +145,8 @@ function tailVector(proj: Projector, head: { x: number; y: number; depth: number
 /** Paints every bolt and every enemy's lights or marker into `canvas`. */
 export function paintMarks(canvas: CellCanvas, proj: Projector, view: DogView, state: MarkState): void {
   updateMarkers(state, view, proj);
+  setQuiet(quiet, proj, view);
+  quiet.on &&= state.quiet;
   paintBolts(canvas, proj, view);
   paintEnemies(canvas, proj, view, state);
 }

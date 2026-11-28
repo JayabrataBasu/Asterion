@@ -67,8 +67,27 @@ export const DOG_LEGEND = `What you see
                 nose and brackets: charging to fire
   ▲ ▼ ◀ ▶       enemies off screen
   ×             your hit
+  •▲•  •◀•      magenta, round the cross: someone is shooting at
+                you from that side (their brackets turn magenta)
+  @%#*+ █▓▒░    explosion (characters or blocks: start menu)
+  · · ·  mint   ring closing on an enemy that just arrived
+  ░ grey        smoke: that enemy is badly damaged
+  ███░░░        detailed instruments: the target's hull
   SH  HL        shield and hull; red / blue edge flash: hit
                 (hull / shield) from that side`;
+
+/** Puts the help and the legend into `pre`, the legend's symbol column in fixed-width boxes: its glyphs come from a
+ *  fallback font of another width, which would push the descriptions out of line. */
+export function writeDogHelp(pre: HTMLElement): void {
+  pre.textContent = `${DOG_HELP}\n\n`;
+  for (const line of DOG_LEGEND.split('\n')) {
+    if (!line.startsWith('  ')) { pre.append(`${line}\n`); continue; }
+    const sym = document.createElement('span');
+    sym.style.cssText = 'display:inline-block;width:14ch;white-space:pre';
+    sym.textContent = line.slice(2, 16);
+    pre.append('  ', sym, `${line.slice(16)}\n`);
+  }
+}
 
 const tP = { x: 0, y: 0, depth: 0 }, tT = { x: 0, y: 0, behind: false };
 const tV = v3(), tN = v3();

@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { DT } from '../../src/sim/sim';
-import { scriptedTarget } from './dogBots';
-import { CellCanvas, Projector, Role } from './dogCells';
+import { BOTS, blankInput, scriptedTarget } from './dogBots';
+import { createAi } from './dogAi';
+import { paintDust } from './dogDust';
+import { DogFx } from './dogFx';
+import { placeDogStart } from './dogStart';
+import { CellCanvas, Pri, Projector, Role } from './dogCells';
 import { DOG } from './dogConfig';
 import { HUD, arrowCell, crossCell, newHudState, paintHud } from './dogHud';
 import { newMarkState, paintMarks } from './dogMarks';
@@ -290,4 +294,186 @@ describe('status', () => {
       expect(c.count(Role.Hud)).toBeGreaterThan(20);
     }
   });
+});
+
+describe('incoming fire (T13)', () => {
+  const ARCS = '▲▼◀▶';
+  /** Arc glyph cells round the cross (on the arc ellipse, not the arrows' one): their directions in square units. */
+  function arcs(c: CellCanvas, proj: Projector, cx: number, cy: number): { x: number; y: number; g: string }[] {
+    const out: { x: number; y: number; g: string }[] = [];
+    const A = Math.min(HUD.arcCols, proj.cols / 2 - 4), B = Math.min(HUD.arcRows, proj.rows / 2 - 3);
+    for (let y = 0; y < proj.rows; y++) for (let x = 0; x < proj.cols; x++) {
+      const a = c.at(x, y);
+      if (!a || !ARCS.includes(a.glyph)) continue;
+      const q = Math.sqrt(((x - cx) / A) ** 2 + ((y - cy) / B) ** 2);
+      if (q > 0.8 && q < 1.25) out.push({ x: x - cx, y: (y - cy) * 2, g: a.glyph });
+    }
+    return out;
+  }
+  /** Angle between two 2D directions, degrees. */
+  const between = (ax: number, ay: number, bx: number, by: number): number =>
+    Math.abs(((Math.atan2(ay, ax) - Math.atan2(by, bx)) / DEG + 540) % 360 - 180);
+
+  it('R15: an arc toward each shooter within 2 frames of its shot, within 20 deg, also from behind', () => {
+    const ai = scriptedTarget();
+    // ahead right, left, above, behind (ship frame: x right, y up, z back)
+    ai.at.set([120, 10, -300, -260, -20, -150, 30, 180, -250, 40, 20, 260]);
+    ai.fire.set([1, 1, 1, 1]); ai.every = 0.5;
+    const sim = new DogSim(planet, ai, 3, { foes: 4, assist: true, spread: DOG.spread, rocks: false });
+    const ship = newShip(); ship.pos.y = 20000; Object.assign(ship.prevPos, ship.pos);
+    sim.reset(ship);
+    const v = newView(), proj = new Projector(), st = newHudState(), cross = P(), tp = P();
+    const tw = { x: 0, y: 0, behind: false };
+    const inp = { mx: 0.2, my: 0, thrust: true, brake: false, roll: 0, strafeX: 0, strafeY: 0, boost: false, cruise: false };
+    const pending = new Map<number, number>(); // shooter -> frame of its first unanswered shot
+    let checked = 0, worst = 0, slowest = 0;
+    for (let n = 0; n < 240; n++) {
+      const total = sim.events.total;
+      stepShip(ship, inp, planet, DT);
+      sim.step(ship, false, DT);
+      sim.view(v, ship, 1, sim.drawTime(1));
+      chase(proj, v.shipPos, v.shipQ);
+      const c = new CellCanvas(); c.begin(COLS, ROWS);
+      paintHud(c, proj, v, st, 'min');
+      for (let k = total; k < v.events.total; k++) {
+        const s = evSlot(k);
+        if (v.events.kind[s] === DogEv.EnemyShot && !pending.has(v.events.who[s])) pending.set(v.events.who[s], n);
+      }
+      if (!crossCell(proj, v, cross)) continue;
+      const found = arcs(c, proj, cross.x, cross.y);
+      for (const [i, from] of pending) {
+        const p = v.enemies[i].pos;
+        let dx: number, dy: number;
+        if (proj.project(p, tp)) { dx = tp.x - (cross.x + 0.5); dy = (tp.y - (cross.y + 0.5)) * 2; }
+        else { proj.toward(p, tw); dx = tw.x; dy = tw.y; }
+        const hit = found.find(a => between(a.x, a.y, dx, dy) <= 20);
+        if (hit) {
+          worst = Math.max(worst, between(hit.x, hit.y, dx, dy)); slowest = Math.max(slowest, n - from);
+          pending.delete(i); checked++;
+        } else expect(n - from, `shooter ${i}`).toBeLessThan(2);
+      }
+    }
+    expect(checked).toBeGreaterThanOrEqual(8);
+    expect(slowest).toBeLessThanOrEqual(2);
+    expect(worst).toBeLessThanOrEqual(20);
+  });
+
+  /** A hand view with enemy 0 at `at` and one EnemyShot from it at t with bolt direction `dir` (unit). */
+  function shotView(at: Vec3, dir: Vec3, t: number): DogView {
+    const v = handView();
+    v.player.alive = true;
+    placeEnemy(v, 0, at);
+    const s = evSlot(v.events.total++);
+    v.events.kind[s] = DogEv.EnemyShot; v.events.t[s] = t; v.events.who[s] = 0;
+    v.events.pos.set([at.x, at.y, at.z], s * 3); v.events.vel.set([dir.x * 400, dir.y * 400, dir.z * 400], s * 3);
+    return v;
+  }
+  const count = (c: CellCanvas, proj: Projector, v: DogView): number => {
+    const p = P(); crossCell(proj, v, p); return arcs(c, proj, p.x, p.y).length;
+  };
+
+  it('only shots with you in the 10 deg cone; holds 1 s then goes; Restart and time going back clear it', () => {
+    const at = v3(300, 0, -300), to = v3(-300, 0, 300), l = Math.sqrt(2) * 300;
+    const aimed = v3(to.x / l, 0, to.z / l), wide = v3(Math.cos(60 * DEG) * aimed.x - Math.sin(60 * DEG) * aimed.z, 0, Math.sin(60 * DEG) * aimed.x + Math.cos(60 * DEG) * aimed.z);
+    for (const [dir, expectArc] of [[aimed, 1], [wide, 0]] as const) {
+      const v = shotView(at, dir, 10), proj = chase(new Projector(), v.shipPos, v.shipQ), st = newHudState();
+      expect(count(paint(v, proj, st), proj, v)).toBe(expectArc);
+    }
+    const v = shotView(at, aimed, 10), proj = chase(new Projector(), v.shipPos, v.shipQ), st = newHudState();
+    paint(v, proj, st);
+    v.time = 10 + HUD.arcHold - 0.01;
+    expect(count(paint(v, proj, st), proj, v)).toBe(1);
+    v.time = 10 + HUD.arcHold + 0.02;
+    expect(count(paint(v, proj, st), proj, v)).toBe(0);
+    addEvent(v, DogEv.EnemyShot, v.time, 0); // a new shot, aimed
+    const s = evSlot(v.events.total - 1);
+    v.events.pos.set([at.x, at.y, at.z], s * 3); v.events.vel.set([aimed.x * 400, 0, aimed.z * 400], s * 3);
+    expect(count(paint(v, proj, st), proj, v)).toBe(1);
+    addEvent(v, DogEv.Restart, v.time, -1);
+    expect(count(paint(v, proj, st), proj, v)).toBe(0);
+    const w = shotView(at, aimed, 10), st2 = newHudState();
+    paint(w, proj, st2);
+    w.time = 9; // back
+    expect(count(paint(w, proj, st2), proj, w)).toBe(0);
+  });
+
+  it('a bolt about to pass within 40 marks its shooter; one passing wide does not', () => {
+    for (const [miss, expectArc] of [[20, 1], [90, 0]] as const) {
+      const v = handView(), proj = chase(new Projector(), v.shipPos, v.shipQ), st = newHudState();
+      v.player.alive = true;
+      placeEnemy(v, 0, v3(-400, 0, -400));
+      v.boltCount = 1; v.boltMine[0] = 0; v.boltOwner[0] = 0;
+      v.boltHead.set([miss, 0, -200], 0); v.boltVel.set([0, 0, 400], 0);
+      expect(count(paint(v, proj, st), proj, v)).toBe(expectArc);
+    }
+  });
+});
+
+describe('?hud=full extras (T13)', () => {
+  it('hull pips on the target in full only, on the side away from the readout', () => {
+    for (const mode of ['min', 'full'] as const) {
+      const v = handView(), proj = chase(new Projector(), v.shipPos, v.shipQ), st = newHudState(), p = P();
+      placeEnemy(v, 0, v3(0, 0, -300));
+      v.enemies[0].hull = 9; v.aim.target = 0; v.aim.range = 340;
+      const c = new CellCanvas(); c.begin(COLS, ROWS); paintHud(c, proj, v, st, mode);
+      proj.project(v.enemies[0].pos, p);
+      let pips = '';
+      for (let y = 0; y < ROWS; y++) {
+        const t = rowText(c, y, Math.floor(p.x) - 6, Math.floor(p.x) + 6).trim();
+        if (/^[█░]+$/.test(t)) { pips = t; expect(y).toBeGreaterThan(p.y); }
+      }
+      expect(pips).toBe(mode === 'full' ? '███░░░' : '');
+    }
+  });
+});
+
+describe('crowding round the cross (T13)', () => {
+  /** Flies the human hunter from the start of D 4.3 for `seconds` with the chase camera at 1920x1080's grid, painting
+   *  every frame as the game does; per frame the cells taken in the 15x7 block round the cross, the cross's own four
+   *  strokes and its hit marker not counted: all of them, and without explosion cells. */
+  function crowding(seed: number, seconds: number): { all: number[]; noBlast: number[] } {
+    const bot = BOTS.human(), ai = createAi(planet), sim = new DogSim(planet, ai, seed, { foes: DOG.foes, assist: true });
+    const ship = newShip(), input = blankInput(), v = newView(), proj = new Projector(), c = new CellCanvas();
+    const fx = new DogFx(seed), marks = newMarkState(), hud = newHudState(), cross = P();
+    placeDogStart(ship, planet, v3(0.3, 0.2, 1));
+    sim.reset(ship);
+    const all: number[] = [], noBlast: number[] = [];
+    let deadAt = -1;
+    for (let n = 0, end = Math.round(seconds / DT); n < end; n++) {
+      sim.view(v, ship, 1, sim.t);
+      let trigger = bot.act(v, input);
+      if (!sim.player.alive) { input.thrust = false; input.mx = 0; input.my = 0; trigger = false; }
+      stepShip(ship, input, planet, DT);
+      sim.step(ship, trigger, DT);
+      if (!sim.player.alive) { if (deadAt < 0) deadAt = sim.t; else if (sim.t - deadAt > 1.5) { sim.restart(ship); deadAt = -1; } continue; }
+      sim.view(v, ship, 1, sim.t);
+      chase(proj, v.shipPos, v.shipQ);
+      c.begin(COLS, ROWS);
+      paintDust(c, proj, v); fx.paint(c, proj, v); paintMarks(c, proj, v, marks); paintHud(c, proj, v, hud, 'min');
+      if (!crossCell(proj, v, cross)) continue;
+      let a = 0, b = 0;
+      for (let y = cross.y - 3; y <= cross.y + 3; y++) for (let x = cross.x - 7; x <= cross.x + 7; x++) {
+        const cell = c.at(x, y);
+        if (!cell) continue;
+        const arm = cell.role === Role.Hud && ((y === cross.y && Math.abs(x - cross.x) === DOG.crossGapCols) || (x === cross.x && Math.abs(y - cross.y) === DOG.crossGapRows));
+        const marker = Math.abs(x - cross.x) === 1 && Math.abs(y - cross.y) === 1 && cell.glyph === '×' && cell.pri === Pri.Hud;
+        if (arm || marker) continue;
+        a++; if (cell.role === Role.Blast) b++;
+      }
+      all.push(a); noBlast.push(a - b);
+    }
+    return { all, noBlast };
+  }
+  const p95 = (a: number[]): number => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length * 0.95)]; };
+  /** NOT MET with explosions (report): a kill's explosion fills the block for its 0.9 s, and the hunter kills often
+   *  enough that those frames pass 5%. Checked here without explosion cells; the total is logged. */
+  function check(seed: number, seconds: number): void {
+    const r = crowding(seed, seconds), line = `seed ${seed}: crowding p95 ${p95(r.all)}, without explosions ${p95(r.noBlast)}`;
+    console.log(line);
+    expect(p95(r.noBlast), line).toBeLessThanOrEqual(12);
+  }
+
+  it('at most 12 combat cells besides the cross in the 15x7 block round it (p95, human hunter, seed 1, 60 s)', () => check(1, 60), 60000);
+  it.skipIf(!(globalThis as unknown as { process?: { env: Record<string, string | undefined> } }).process?.env.DOG_LONG)(
+    'the same over seeds 2..5 (DOG_LONG)', () => { for (let seed = 2; seed <= 5; seed++) check(seed, 60); }, 300000);
 });

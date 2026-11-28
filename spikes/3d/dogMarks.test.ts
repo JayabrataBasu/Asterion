@@ -5,6 +5,7 @@ import { newSwarm } from './combat';
 import { scriptedTarget } from './dogBots';
 import { CellCanvas, COLOUR, Pri, Projector, Role } from './dogCells';
 import { DOG } from './dogConfig';
+import { QUIET, crossCell } from './dogHud';
 import { MARK, fillSwarm, newMarkState, paintMarks, tracerEnds } from './dogMarks';
 import { DEG, noseOf, rightOf, upOf } from './dogMath';
 import { DogSim } from './dogSim';
@@ -170,7 +171,7 @@ describe('your shots', () => {
             boltCount: 1, boltHead: Float64Array.from(v.boltHead.subarray(i * 3, i * 3 + 3)),
             boltVel: Float64Array.from(v.boltVel.subarray(i * 3, i * 3 + 3)), boltAge: Float32Array.of(v.boltAge[i]),
             boltMine: Uint8Array.of(1), boltOwner: Int8Array.of(v.boltOwner[i]),
-          }), newMarkState());
+          }), newMarkState(false)); // whole streaks: the quiet block round the cross has its own test
           const end = { x: head.x + tail.x, y: head.y + tail.y };
           if (end.x >= 0 && end.x < COLS && end.y >= 0 && end.y < ROWS) {
             expect(c.count(Role.Mine)).toBe(cells);
@@ -202,7 +203,7 @@ describe('priorities and enemy shots', () => {
     addBolt(v, v3(0, 0, -200), v3(500, 0, 0), true);
     addBolt(v, v3(-6, 0, -200), v3(500, 0, 0), true);
     addBolt(v, v3(-12, 0, -200), v3(0, 400, 0), false, 0.3, 1);
-    c.begin(COLS, ROWS); paintMarks(c, proj, v, newMarkState());
+    c.begin(COLS, ROWS); paintMarks(c, proj, v, newMarkState(false)); // the cross's quiet block aside
     proj.project(v3(-6, 0, -200), p);
     expect(c.at(p.x, p.y)).toMatchObject({ glyph: '●', pri: Pri.MineHead });
     proj.project(v3(-12, 0, -200), p);
@@ -326,3 +327,32 @@ describe('enemies', () => {
     }
   });
 });
+
+describe('the quiet block round the cross (T13)', () => {
+  it('your tracer bodies skip the 15x7 block round the cross; heads stay; outside it nothing changes', () => {
+    const v = handView(), proj = chase(new Projector(), v.shipPos, v.shipQ), cross = P(), p = P();
+    v.aim.converge = 200;
+    expect(crossCell(proj, v, cross)).toBe(true);
+    addBolt(v, v3(0, 0, -200), v3(500, 0, 0), true);   // its tail runs left through the cross
+    addBolt(v, v3(30, 2, -200), v3(500, 0, 0), true);  // its head is outside, the tail runs in
+    const paint = (quiet: boolean, alive = true): CellCanvas => {
+      v.player.alive = alive;
+      const c = new CellCanvas(); c.begin(COLS, ROWS); paintMarks(c, proj, v, newMarkState(quiet)); return c;
+    };
+    const q = paint(true), whole = paint(false), dead = paint(true, false);
+    let inside = 0, outsideSame = true, hidden = 0;
+    for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
+      const a = q.at(x, y), b = whole.at(x, y), d = dead.at(x, y);
+      const near = Math.abs(x - cross.x) <= QUIET.cols && Math.abs(y - cross.y) <= QUIET.rows;
+      if (near) { if (a?.role === Role.Mine && a.glyph !== '●') inside++; if (b?.role === Role.Mine && !a) hidden++; }
+      else if (JSON.stringify(a) !== JSON.stringify(b)) outsideSame = false;
+      if (JSON.stringify(d) !== JSON.stringify(b)) outsideSame = false; // no cross when destroyed: whole streaks
+    }
+    expect(inside).toBe(0);
+    expect(hidden).toBeGreaterThan(3);
+    expect(outsideSame).toBe(true);
+    proj.project(v3(0, 0, -200), p);
+    expect(q.at(p.x, p.y)?.glyph).toBe('●');
+  });
+});
+

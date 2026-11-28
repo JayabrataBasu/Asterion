@@ -1,10 +1,11 @@
-/** The dogfight's instruments (D 5 "Instruments", lean set): the aim cross with an empty centre, the lead diamond,
- *  corner brackets on every enemy, the target box with range and closing speed, arrows toward off-screen enemies,
- *  the hit marker, shield and hull bars, kills and time alive, and the death text. Incoming-fire arcs and the
- *  `full` extras beyond ranges on every arrow are T13's. Pure painter over a DogView; no allocation per frame. */
+/** The dogfight's instruments (D 5 "Instruments"): the aim cross with an empty centre, the lead diamond, corner
+ *  brackets on every enemy, the target box with range and closing speed, arrows toward off-screen enemies, magenta
+ *  arcs round the cross toward whoever is shooting at you (R-R B5; steady, no flashing: D 5 allows no pulse above
+ *  3 Hz), the hit marker, shield and hull bars, kills and time alive, and the death text. `full` adds ranges on
+ *  every arrow and hull pips on the target. Pure painter over a DogView; no allocation per frame. */
 import { COLOUR, CRISP, type CellCanvas, DARK, NEVER_HIDDEN, Pri, type Projector, type Rgb, Role } from './dogCells';
 import { DOG } from './dogConfig';
-import { noseOf } from './dogMath';
+import { DEG, noseOf } from './dogMath';
 import { DogEv, type DogView, EState, ROOM, evSlot } from './dogTypes';
 import { v3 } from './math';
 import { RAIDER } from './meshes';
@@ -27,6 +28,13 @@ export const HUD = Object.freeze({
   /** Brightness of the brackets of enemies other than the target. */
   otherK: 0.6,
   death: 'DESTROYED - press B',
+  /** Incoming-fire arc (R-R B5): when an enemy fires with you inside arcCone of its bolt's path, or one of its bolts
+   *  will pass within arcPass in the next arcAhead seconds; shown while that lasts and arcHold after, dimmed to
+   *  arcHoldK once arcFresh has passed. On an ellipse round the cross, arcCols x arcRows (half sizes), smaller on a
+   *  small screen. */
+  arcCone: 10 * DEG, arcPass: 40, arcAhead: 1, arcHold: 1, arcFresh: 0.1, arcHoldK: 0.6, arcCols: 34, arcRows: 14,
+  /** ?hud=full: hull pips on the target, each this much hull. */
+  pipHull: 3,
 });
 
 export interface HudState {
@@ -34,13 +42,24 @@ export interface HudState {
   shownTarget: number; range: number; closing: number; shownAt: number;
   /** Events read so far, the time of the last frame, when the hit marker goes, time alive at death. */
   cursor: number; lastTime: number; hitUntil: number; aliveFor: number;
+  /** Per enemy: when it was last seen shooting at you (-Infinity: never since the last Restart). */
+  readonly firedAt: Float64Array;
 }
 export function newHudState(): HudState {
-  return { shownTarget: -1, range: 0, closing: 0, shownAt: -Infinity, cursor: 0, lastTime: -Infinity, hitUntil: -Infinity, aliveFor: 0 };
+  return {
+    shownTarget: -1, range: 0, closing: 0, shownAt: -Infinity, cursor: 0, lastTime: -Infinity, hitUntil: -Infinity, aliveFor: 0,
+    firedAt: new Float64Array(ROOM.enemies).fill(-Infinity),
+  };
+}
+
+/** Whether enemy i is shown as shooting at you (its arc, magenta brackets or arrow). */
+export function underFire(view: DogView, state: HudState, i: number): boolean {
+  return view.time - state.firedAt[i] <= HUD.arcHold && alive(view, i);
 }
 
 const FLAGS = NEVER_HIDDEN | CRISP | DARK;
-const pa = { x: 0, y: 0, depth: 0 }, pb = { x: 0, y: 0, depth: 0 };
+const pa = { x: 0, y: 0, depth: 0 }, pb = { x: 0, y: 0, depth: 0 }, pc = { x: 0, y: 0, depth: 0 };
+const ac = { x: 0, y: 0 };
 const tw = { x: 0, y: 0, behind: false };
 const wa = v3();
 
@@ -62,11 +81,26 @@ export function crossCell(proj: Projector, view: DogView, out: { x: number; y: n
   return true;
 }
 
+/** The block round the cross kept clear of tracer bodies and engine trails (T13 crowding): half sizes in cells. */
+export const QUIET = Object.freeze({ cols: 7, rows: 3 });
+/** The cross's cell for the quiet block, or on = false when there is no cross (destroyed, or behind the camera). */
+export interface Quiet { x: number; y: number; depth: number; on: boolean }
+export function newQuiet(): Quiet { return { x: 0, y: 0, depth: 0, on: false }; }
+export function setQuiet(q: Quiet, proj: Projector, view: DogView): Quiet {
+  q.on = view.player.alive && crossCell(proj, view, q);
+  return q;
+}
+/** Whether cell (col, row) lies in the quiet block. */
+export function inQuiet(q: Quiet, col: number, row: number): boolean {
+  return q.on && Math.abs(Math.floor(col) - q.x) <= QUIET.cols && Math.abs(Math.floor(row) - q.y) <= QUIET.rows;
+}
+
 /** Whether enemy i is alive and in play. */
 const alive = (view: DogView, i: number): boolean => i >= 0 && i < view.foes && i < ROOM.enemies && view.enemies[i].state !== EState.Dead;
 
 export function paintHud(canvas: CellCanvas, proj: Projector, view: DogView, state: HudState, mode: HudMode): void {
   readEvents(view, state);
+  watchBolts(view, state);
   const aim = view.aim, target = alive(view, aim.target) ? aim.target : -1;
   const hasCross = crossCell(proj, view, pb);
   const cx = pb.x, cy = pb.y;
@@ -86,6 +120,7 @@ export function paintHud(canvas: CellCanvas, proj: Projector, view: DogView, sta
     if (view.time < state.hitUntil) {
       for (let k = 0; k < 4; k++) canvas.put(cx + (k & 1 ? 1 : -1), cy + (k & 2 ? 1 : -1), '×', Pri.Hud, Role.Hit, COLOUR.hit, 1, 0, FLAGS);
     }
+    for (let i = 0; i < view.foes && i < ROOM.enemies; i++) if (underFire(view, state, i)) arc(canvas, proj, view, state, i, cx, cy);
   }
 
   // brackets on every enemy on screen, the target's box with its readout; arrows for the rest
@@ -95,8 +130,8 @@ export function paintHud(canvas: CellCanvas, proj: Projector, view: DogView, sta
     if (e.state === EState.Dead) continue;
     const front = proj.project(e.pos, pa);
     const on = front && pa.x >= 0 && pa.x < proj.cols && pa.y >= 0 && pa.y < proj.rows;
-    const isTarget = i === target, warm = e.charge > 0;
-    if (on) brackets(canvas, proj, pa.x, pa.y, pa.depth, isTarget, warm, state);
+    const isTarget = i === target, warm = e.charge > 0 || underFire(view, state, i);
+    if (on) brackets(canvas, proj, pa.x, pa.y, pa.depth, isTarget, warm, state, mode === 'full' ? e.hull : -1);
     else arrow(canvas, proj, e.pos, isTarget || mode === 'full', isTarget, warm, aimRange(view, i));
   }
 
@@ -111,15 +146,73 @@ function aimRange(view: DogView, i: number): number {
 
 function readEvents(view: DogView, state: HudState): void {
   const ev = view.events;
-  if (view.time < state.lastTime) { state.cursor = ev.total; state.hitUntil = -Infinity; state.shownAt = -Infinity; }
+  if (view.time < state.lastTime) { state.cursor = ev.total; state.hitUntil = -Infinity; state.shownAt = -Infinity; state.firedAt.fill(-Infinity); }
   state.lastTime = view.time;
   if (ev.total < state.cursor) state.cursor = ev.total;
   if (ev.total - state.cursor > ROOM.events) state.cursor = ev.total - ROOM.events;
   for (; state.cursor < ev.total; state.cursor++) {
     const s = evSlot(state.cursor), k = ev.kind[s];
-    if (k === DogEv.Restart) { state.hitUntil = -Infinity; state.shownAt = -Infinity; state.shownTarget = -1; }
+    if (k === DogEv.Restart) { state.hitUntil = -Infinity; state.shownAt = -Infinity; state.shownTarget = -1; state.firedAt.fill(-Infinity); }
+    else if (k === DogEv.EnemyShot) shotAtYou(view, state, s);
     else if ((k === DogEv.EnemyHit || k === DogEv.EnemyKill) && ev.who[s] >= 0) state.hitUntil = Math.max(state.hitUntil, ev.t[s] + HUD.hitFor);
   }
+}
+
+/** An enemy shot (event slot s): its shooter is shooting at you when you are inside HUD.arcCone of the bolt's own
+ *  path (its velocity less the shooter's). */
+function shotAtYou(view: DogView, state: HudState, s: number): void {
+  const ev = view.events, i = ev.who[s];
+  if (i < 0 || i >= ROOM.enemies || !view.player.alive) return;
+  const e = view.enemies[i];
+  const dx = ev.vel[s * 3] - e.vel.x, dy = ev.vel[s * 3 + 1] - e.vel.y, dz = ev.vel[s * 3 + 2] - e.vel.z;
+  const px = view.shipPos.x - ev.pos[s * 3], py = view.shipPos.y - ev.pos[s * 3 + 1], pz = view.shipPos.z - ev.pos[s * 3 + 2];
+  const dl = Math.sqrt(dx * dx + dy * dy + dz * dz), pl = Math.sqrt(px * px + py * py + pz * pz);
+  if (dl > 0 && pl > 0 && (dx * px + dy * py + dz * pz) / (dl * pl) >= Math.cos(HUD.arcCone)) state.firedAt[i] = Math.max(state.firedAt[i], ev.t[s]);
+}
+
+/** Enemy bolts that will pass within HUD.arcPass of you in the next HUD.arcAhead seconds mark their shooter. */
+function watchBolts(view: DogView, state: HudState): void {
+  if (!view.player.alive) return;
+  const sp = view.shipPos, sv = view.shipVel, r2 = HUD.arcPass * HUD.arcPass;
+  for (let b = 0; b < view.boltCount; b++) {
+    const i = view.boltOwner[b];
+    if (view.boltMine[b] || i < 0 || i >= ROOM.enemies) continue;
+    const rx = view.boltHead[b * 3] - sp.x, ry = view.boltHead[b * 3 + 1] - sp.y, rz = view.boltHead[b * 3 + 2] - sp.z;
+    const wx = view.boltVel[b * 3] - sv.x, wy = view.boltVel[b * 3 + 1] - sv.y, wz = view.boltVel[b * 3 + 2] - sv.z;
+    const ww = wx * wx + wy * wy + wz * wz;
+    const t = ww > 0 ? Math.min(HUD.arcAhead, Math.max(0, -(rx * wx + ry * wy + rz * wz) / ww)) : 0;
+    const x = rx + wx * t, y = ry + wy * t, z = rz + wz * t;
+    if (x * x + y * y + z * z < r2) state.firedAt[i] = view.time;
+  }
+}
+
+/** The arc cell round the cross (cx, cy) for a direction (dx, dy in square units: a row is two columns), into out. */
+export function arcCell(proj: Projector, cx: number, cy: number, dx: number, dy: number, out: { x: number; y: number }): void {
+  const A = Math.min(HUD.arcCols, proj.cols / 2 - 4), B = Math.min(HUD.arcRows, proj.rows / 2 - 3) * 2;
+  const r = 1 / Math.sqrt((dx / A) ** 2 + (dy / B) ** 2);
+  out.x = Math.floor(cx + 0.5 + r * dx); out.y = Math.floor(cy + 0.5 + r * dy / 2);
+}
+
+/** The direction from the cross (cx, cy) toward enemy i, in square units, into ac: through its projected cell when it
+ *  is in front, else the camera-space direction (works behind you). */
+function shooterDir(proj: Projector, view: DogView, i: number, cx: number, cy: number): void {
+  const p = view.enemies[i].pos;
+  if (proj.project(p, pc)) { ac.x = pc.x - (cx + 0.5); ac.y = (pc.y - (cy + 0.5)) * 2; }
+  else { proj.toward(p, tw); ac.x = tw.x; ac.y = tw.y; }
+  if (!(ac.x * ac.x + ac.y * ac.y > 1e-9)) { ac.x = 0; ac.y = -1; }
+}
+
+/** The incoming-fire arc toward enemy i: ▲ ▼ ◀ ▶ with a • either side, magenta; dimmed once the fire has stopped. */
+function arc(canvas: CellCanvas, proj: Projector, view: DogView, state: HudState, i: number, cx: number, cy: number): void {
+  shooterDir(proj, view, i, cx, cy);
+  const dx = ac.x, dy = ac.y;
+  arcCell(proj, cx, cy, dx, dy, ac);
+  const side = Math.abs(dx) >= Math.abs(dy), k = view.time - state.firedAt[i] <= HUD.arcFresh ? 1 : HUD.arcHoldK;
+  const g = side ? (dx > 0 ? '▶' : '◀') : (dy > 0 ? '▲' : '▼');
+  canvas.put(ac.x, ac.y, g, Pri.Hud, Role.Hud, COLOUR.enemyFire, k, 0, FLAGS);
+  const sx = side ? 0 : 1, sy = side ? 1 : 0;
+  canvas.put(ac.x - sx, ac.y - sy, '•', Pri.Hud, Role.Hud, COLOUR.enemyFire, k, 0, FLAGS);
+  canvas.put(ac.x + sx, ac.y + sy, '•', Pri.Hud, Role.Hud, COLOUR.enemyFire, k, 0, FLAGS);
 }
 
 function refreshReadout(view: DogView, state: HudState, target: number): void {
@@ -129,7 +222,9 @@ function refreshReadout(view: DogView, state: HudState, target: number): void {
   }
 }
 
-function brackets(canvas: CellCanvas, proj: Projector, x: number, y: number, depth: number, isTarget: boolean, warm: boolean, state: HudState): void {
+/** Brackets on an enemy; on the target its readout, and with `hull` >= 0 (?hud=full) its hull pips on the other side. */
+function brackets(canvas: CellCanvas, proj: Projector, x: number, y: number, depth: number, isTarget: boolean, warm: boolean,
+  state: HudState, hull: number): void {
   const cells = RAIDER.radius * proj.rows / (proj.tanY * depth);       // columns of the radius
   const m = isTarget ? 1 : 0;
   const hw = Math.max((DOG.bracketCols - 1) / 2, Math.ceil(cells)) + m;
@@ -152,6 +247,10 @@ function brackets(canvas: CellCanvas, proj: Projector, x: number, y: number, dep
   const crgb = c >= -HUD.closingDead ? COLOUR.hudSel : COLOUR.hud, ck = c >= -HUD.closingDead ? 1 : HUD.otherK;
   if (arrowCh) canvas.put(col++, row, arrowCh, Pri.Hud, Role.Hud, crgb, ck, 0, FLAGS);
   canvas.digits(col, row, Math.abs(c), Pri.Hud, Role.Hud, crgb, ck, FLAGS);
+  if (hull < 0) return;
+  const n = Math.ceil(DOG.enemyHull / HUD.pipHull), on = Math.ceil(Math.max(0, hull) / HUD.pipHull);
+  const prow = row < cy ? cy + hh + 1 : cy - hh - 1, p0 = cx - Math.floor(n / 2);
+  for (let j = 0; j < n; j++) canvas.put(p0 + j, prow, j < on ? '█' : '░', Pri.Hud, Role.Hud, COLOUR.hud, j < on ? 0.8 : 0.5, 0, FLAGS);
 }
 
 /** The arrow cell for a direction (tw: camera-space unit x, y), on the ellipse inside the edges, into pb. */

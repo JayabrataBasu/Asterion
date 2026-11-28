@@ -5,7 +5,7 @@
 import { ChaseCamera } from './camera';
 import { sceneLine } from './combat';
 import { type Action, Controls, isGameKey, modeLabel } from './controls';
-import { DOG_HELP, DOG_INFO, DOG_LEGEND, makeDogFlight } from './dogFlying';
+import { DOG_INFO, makeDogFlight, writeDogHelp } from './dogFlying';
 import { easeFlare, newFlare, newSwish, resetSwish, stepSwish } from './flare';
 import { len } from './math';
 import { type Page, element, params, stabParam } from './page';
@@ -43,7 +43,7 @@ export function fly(page: Page): void {
     swarm: field?.swarm,
   };
   if (dog) {
-    help.querySelector('pre')!.textContent = `${DOG_HELP}\n\n${DOG_LEGEND}`;
+    writeDogHelp(help.querySelector('pre')!);
     info.style.left = 'auto'; info.style.right = '6px'; // the shield and hull bars are bottom left
     info.hidden = DOG_INFO.startHidden; // it would cover the lower-right off-screen arrows
   }

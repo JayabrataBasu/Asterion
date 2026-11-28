@@ -2,11 +2,12 @@
  *  explosion with debris when an enemy or the player dies (three white frames, then yellow, orange and dark red;
  *  drawn with the density ramp `@%#*+=-:.` or, with ?blast=block, with `█▓▒░`), a mint ring closing on a raider
  *  that has just come in, smoke `░` behind a raider under half hull, and each enemy's fading engine trail (the last
- *  0.8 s, a ring of 48 samples). Read from the view's events by cursor under the contract's rules. Deterministic:
+ *  0.8 s, a ring of 48 samples; not drawn in the quiet block round the cross, dogHud QUIET). Read from the view's events by cursor under the contract's rules. Deterministic:
  *  everything random is a hash of the seed and the event's number. Nothing allocates per frame. */
 import { DT } from '../../src/sim/sim';
 import { COLOUR, CRISP, type CellCanvas, Pri, type Projector, type Rgb, Role } from './dogCells';
 import { DOG } from './dogConfig';
+import { inQuiet, newQuiet, setQuiet } from './dogHud';
 import { DogEv, type DogView, EState, ROOM, evSlot } from './dogTypes';
 import { type Vec3, v3 } from './math';
 import { RAIDER } from './meshes';
@@ -53,6 +54,8 @@ function hash(n: number): number {
 
 const pa = { x: 0, y: 0, depth: 0 }, pb = { x: 0, y: 0, depth: 0 };
 const wa = v3();
+/** The block round the cross where engine trails are not drawn (dogHud QUIET). */
+const quiet = newQuiet();
 
 export class DogFx {
   private cursor = 0; private lastTime = -Infinity;
@@ -90,6 +93,7 @@ export class DogFx {
   paint(canvas: CellCanvas, proj: Projector, view: DogView): void {
     this.read(view);
     this.sample(view);
+    setQuiet(quiet, proj, view);
     this.paintTrails(canvas, proj, view);
     this.paintSmoke(canvas, proj, view);
     this.paintEffects(canvas, proj, view);
@@ -226,7 +230,7 @@ export class DogFx {
     if (proj.project(wa, pa)) {
       const d = pa.depth - (this.who[o] >= 0 ? RAIDER.radius : 0);
       if (age < FX.sparkCore) canvas.put(pa.x, pa.y, '✦', Pri.Blast, Role.Hit, COLOUR.hit, 1, d, CRISP);
-      if (age < FX.burstLife && this.who[o] >= 0) {
+      if (age < FX.burstLife && this.who[o] >= 0 && !inQuiet(quiet, pa.x, pa.y)) { // the burst stays off the cross
         const k = 1 - age / FX.burstLife;
         canvas.put(pa.x - 1, pa.y, '×', Pri.Blast, Role.Hit, COLOUR.hit, k, d, 0);
         canvas.put(pa.x + 1, pa.y, '×', Pri.Blast, Role.Hit, COLOUR.hit, k, d, 0);
@@ -301,6 +305,7 @@ function segment(canvas: CellCanvas, a: { x: number; y: number; depth: number },
     const s = n > 0 ? j / n : 0, age = ageA + (ageB - ageA) * s;
     const k = 1 - age / DOG.enemyTrail;
     if (k <= 0) return;
+    if (inQuiet(quiet, a.x + dx * s, a.y + dy * s)) continue;
     canvas.put(a.x + dx * s, a.y + dy * s, age < 0.15 ? '•' : '·', Pri.Trail, Role.Trail, COLOUR.enemyTrail, k, a.depth + (b.depth - a.depth) * s, 0);
   }
 }
