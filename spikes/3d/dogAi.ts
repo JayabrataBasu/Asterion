@@ -55,8 +55,8 @@ export const AI = Object.freeze({
   /** Closer than floor to the planet's surface: climb. */
   floor: 2000, floorPush: 2, floorRate: 1.5,
   /** Bank atan(speed * rate / 60) up to bankMax at rollRate; the turn rate scales by min(1, bank / wanted * bankLead).
-   *  holdRate: turning while no state steers (avoidance only). */
-  bankMax: 70 * DEG, rollRate: 4, bankLead: 1.6, holdRate: 1.5,
+   */
+  bankMax: 70 * DEG, rollRate: 4, bankLead: 1.6,
   /** Respawns respawnOffMin..respawnOffMax off the player's nose, with respawnCool before attacking. */
   respawnOffMin: 60 * DEG, respawnOffMax: 110 * DEG, respawnCoolMin: 1, respawnCoolMax: 3,
   /** Sideways push (u/s^2) of the player's velocity beyond what flight.ts explains without strafe: he is strafing
