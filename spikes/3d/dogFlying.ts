@@ -190,6 +190,13 @@ export class DogFlight {
     this.audio?.update(this.view, this.view.burn, !this.controls.paused, seconds);
   }
 
+  /** Pause and silence now, for when no more frames will come to do it: a hidden tab, blur, Esc, or a lost graphics
+   *  context (the loop stops for good; without this the engine hum would hold its last level). */
+  halt(): void {
+    this.controls.pause();
+    this.sound(0);
+  }
+
   /** The figures line(s) for the readout. */
   readout(): string {
     const p = this.sim.player, a = this.sim.aim, q = this.params;

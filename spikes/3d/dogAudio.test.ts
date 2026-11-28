@@ -176,6 +176,28 @@ describe('dogfight sound', () => {
     expect(ctxs).toHaveLength(1);
   });
 
+  it('a lost graphics context stops the engine hum: halt() pauses and silences at once (fix 2)', () => {
+    const w = globalThis as unknown as { AudioContext?: unknown }, had = w.AudioContext, ctxs: FakeCtx[] = [];
+    w.AudioContext = class { constructor() { const c = new FakeCtx(); ctxs.push(c); return c; } };
+    try {
+      const controls = new Controls();
+      const dog = makeDogFlight(new URLSearchParams('scene=dogfight'), makePlanet(1), controls, v3(0, 0, 1))!;
+      controls.resume();
+      dog.audio!.unlock();
+      dog.sound(1 / 60);
+      const hum = dog.audio!.engineLevel;
+      expect(hum).toBeGreaterThan(0);
+      const ctx = ctxs[0], gains = ctx.nodes.map(n => n.gain.target);
+      expect(gains.filter(g => g === hum).length).toBeGreaterThan(0);
+      dog.halt(); // what the loop calls when it finds the context lost, and stops drawing
+      expect(controls.paused).toBe(true);
+      expect(dog.audio!.engineLevel).toBe(0);
+      expect(ctx.state).toBe('suspended');
+      // the engine's gain node was set toward 0: no hum is left running
+      expect(ctx.nodes.filter((n, i) => gains[i] === hum && n.gain.target !== 0)).toHaveLength(0);
+    } finally { w.AudioContext = had; }
+  });
+
   it('M mutes and unmutes, also before the unlock', () => {
     const { audio, ctxs } = rig();
     expect(audio.mute()).toBe(true);

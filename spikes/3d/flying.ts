@@ -50,8 +50,7 @@ export function fly(page: Page): void {
 
   // ---- the mouse, the keys, and everything that pauses
   const leave = (): void => {
-    controls.pause();
-    dog?.sound(0); // silent now: a hidden tab draws no more frames that would do it
+    if (dog) dog.halt(); else controls.pause(); // silent now: a hidden tab draws no more frames that would do it
     if (document.pointerLockElement) document.exitPointerLock();
   };
   const refused = (): void => { note.textContent = REFUSED; };
@@ -146,7 +145,7 @@ export function fly(page: Page): void {
   }
 
   function tick(now: number): void {
-    if (page.lost()) return;
+    if (page.lost()) { dog?.halt(); return; } // the loop stops here for good: no hum may be left running
     const t0 = performance.now();
     const seconds = prevNow ? (now - prevNow) / 1000 : 0;
     prevNow = now;
