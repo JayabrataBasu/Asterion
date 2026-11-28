@@ -5,7 +5,8 @@
  *  and its marks behind the planet and behind a rock (as a far marker and as a near mesh); your tracer and an
  *  instrument over your own ship while an enemy mark there is hidden. Then the patched shaders: hit edge flash,
  *  gun light, raider hit flash, no star shapes. It ends on a busy view for screenshots (&show=1 leaves the picture
- *  uncovered). The result is logged and put in the report text; the title becomes 'done'. */
+ *  uncovered; &boom=<frames> adds an explosion that many frames old, &blast=block in block characters). The result
+ *  is logged and put in the report text; the title becomes 'done'. */
 import { CHARSET, gi } from '../../src/gfx/atlas';
 import { newSwarm } from './combat';
 import { CellCanvas, COLOUR, CRISP, DARK, NEVER_HIDDEN, NOT_BY_SHIP, Pri, Projector, Role } from './dogCells';
@@ -302,6 +303,16 @@ export function runDogProbe(page: Page): void {
     ev.kind[n] = DogEv.EnemyHit; ev.t[n] = 4.98; ev.who[n] = 0;
     ev.pos[n * 3] = v.enemies[0].pos.x; ev.pos[n * 3 + 1] = v.enemies[0].pos.y; ev.pos[n * 3 + 2] = v.enemies[0].pos.z;
     ev.total++;
+    // &boom=<frames>: enemy 2 blew up that many frames ago, nearer (&blast=block for the block style)
+    const boom = Number(params.get('boom') ?? NaN);
+    if (boom >= 0) {
+      const e2 = v.enemies[2], p = at(xs + 30, yp - 8, 300), m = ev.total % ROOM.events;
+      e2.state = EState.Dead;
+      ev.kind[m] = DogEv.EnemyKill; ev.t[m] = 5 - boom / 60; ev.who[m] = 2;
+      ev.pos[m * 3] = p.x; ev.pos[m * 3 + 1] = p.y; ev.pos[m * 3 + 2] = p.z;
+      ev.vel[m * 3] = e2.vel.x; ev.vel[m * 3 + 1] = e2.vel.y; ev.vel[m * 3 + 2] = e2.vel.z;
+      ev.total++;
+    }
     dog.hit.amount = 0.35; dog.hit.x = -1; dog.hit.y = 0.3; dog.hit.shield = true;
     dog.gunLight[3] = 0.8;
     const cn = CANNONS[0], g = qRotate(v3(), camQ, v3(cn[0], cn[1], cn[2]));
@@ -309,7 +320,7 @@ export function runDogProbe(page: Page): void {
     canvas.begin(cols, rows);
     dog.meshes = fillSwarm(swarm, flash, v, proj, marks);
     paintDust(canvas, proj, v);
-    new DogFx(1).paint(canvas, proj, v);
+    new DogFx(1, params.get('blast') === 'block' ? 'block' : 'ramp').paint(canvas, proj, v);
     paintMarks(canvas, proj, v, marks);
     paintHud(canvas, proj, v, newHudState(), params.get('hud') === 'full' ? 'full' : 'min');
     frame.time = 5;

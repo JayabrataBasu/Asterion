@@ -97,7 +97,7 @@ export class DogFlight {
 
   constructor(readonly planet: Planet, readonly params: DogParams, private readonly controls: Controls, private readonly dir: Vec3) {
     this.sim = new DogSim(planet, createAi(planet), params.seed, { foes: params.foes, assist: params.assist });
-    this.fx = new DogFx(params.seed);
+    this.fx = new DogFx(params.seed, params.blast);
     this.steer = params.steer === 'aim' ? newAimSteer() : null;
     this.camOffset = params.cam === 'far' ? v3(0, DOG.camFarUp, DOG.camFarBack) : v3(0, DOG.camUp, DOG.camBack);
     this.camLag = params.lag;

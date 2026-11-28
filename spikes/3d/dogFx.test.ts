@@ -4,8 +4,10 @@ import { scriptedTarget } from './dogBots';
 import { CellCanvas, Projector, Role } from './dogCells';
 import { DOG } from './dogConfig';
 import { DUST, motePos, paintDust } from './dogDust';
-import { FX, DogFx } from './dogFx';
-import { newMarkState, paintMarks } from './dogMarks';
+import { BLAST_BLOCKS, BLAST_RAMP, FX, DogFx } from './dogFx';
+import { crossCell, newHudState, paintHud } from './dogHud';
+import { fillSwarm, newMarkState, paintMarks, raiderCols } from './dogMarks';
+import { newSwarm } from './combat';
 import { DogSim } from './dogSim';
 import { DogEv, type DogView, EState, ROOM, evSlot, newView } from './dogTypes';
 import { newShip } from './flight';
@@ -94,6 +96,136 @@ describe('sparks and explosions', () => {
     v.time = 10 + FX.blastLife + 0.001;
     expect(paintFx(f, v, proj).count(Role.Blast)).toBe(0);
     expect(f.effects).toBe(0);
+  });
+});
+
+describe('fight visuals (T12)', () => {
+  /** Cells of a role and the glyphs they show. */
+  function cells(c: CellCanvas, role: Role): { n: number; glyphs: Set<string>; x0: number; x1: number; y0: number; y1: number } {
+    const out = { n: 0, glyphs: new Set<string>(), x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity };
+    for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
+      const a = c.at(x, y);
+      if (a?.role !== role) continue;
+      out.n++; out.glyphs.add(a.glyph);
+      out.x0 = Math.min(out.x0, x); out.x1 = Math.max(out.x1, x); out.y0 = Math.min(out.y0, y); out.y1 = Math.max(out.y1, y);
+    }
+    return out;
+  }
+
+  for (const style of ['ramp', 'block'] as const) {
+    it(`R17 (${style}): 20 cells in K+1..K+6, 1.5x the raider's footprint, visible at K+40; staged colours`, () => {
+      const v = handView(), proj = chase(new Projector(), v.shipPos, v.shipQ), p = P();
+      for (const z of [-150, -500, -1000]) {
+        const f = new DogFx(2, style), w = handView(), at = v3(20, 0, z);
+        addEvent(w, DogEv.EnemyKill, 10, 0, at, v3(100, 0, 0));
+        proj.project(at, p);
+        // the raider's footprint seen from above: a triangle span wide and length long (rows are two columns tall)
+        const span = raiderCols(proj, p.depth), foot = 0.5 * span * span * (RAIDER.length / RAIDER.span) / 2;
+        let peak = 0;
+        for (let k = 1; k <= 6; k++) {
+          w.time = 10 + k * DT;
+          const b = cells(paintFx(f, w, proj), Role.Blast);
+          expect(b.n).toBeGreaterThanOrEqual(20);
+          peak = Math.max(peak, b.n);
+          if (k <= 2) {
+            if (style === 'block') expect([...b.glyphs].filter(g => g !== '×' && g !== '·')).toEqual(['█']);
+            else expect([...b.glyphs].every(g => BLAST_RAMP.includes(g) || g === '×' || g === '·')).toBe(true);
+          }
+        }
+        expect(peak).toBeGreaterThanOrEqual(1.5 * foot);
+        w.time = 10 + 40 * DT;
+        const late = cells(paintFx(f, w, proj), Role.Blast);
+        expect(late.n).toBeGreaterThan(0);
+        if (style === 'block') expect(late.glyphs.has('█')).toBe(false);
+        expect([...late.glyphs].every(g => (style === 'block' ? BLAST_BLOCKS : BLAST_RAMP).includes(g) || g === '×' || g === '·')).toBe(true);
+      }
+    });
+  }
+
+  it('R16: white hull, spark and hit marker in the frame after the hit; the marker holds 8 frames', () => {
+    const ai = scriptedTarget();
+    for (let i = 0; i < ROOM.enemies; i++) ai.at[i * 3 + 2] = 5000;
+    ai.at.set([0, 0, -150]);
+    const sim = new DogSim(planet, ai, 3, { foes: 1, assist: false, spread: 0, rocks: false });
+    const ship = newShip(); ship.pos.y = 20000; Object.assign(ship.prevPos, ship.pos);
+    sim.reset(ship);
+    const v = newView(), fx = new DogFx(1), proj = new Projector(), hud = newHudState(), marks = newMarkState();
+    const swarm = newSwarm({ ships: ROOM.enemies, bolts: 0, particles: 0 }), flash = new Float32Array(ROOM.enemies);
+    const cross = P(), p = P();
+    let hitAt = -1, held = 0;
+    for (let n = 0; n < 200 && (hitAt < 0 || n < hitAt + 12); n++) {
+      const total = sim.events.total;
+      sim.step(ship, hitAt < 0, DT);
+      sim.view(v, ship, 1, sim.drawTime(1));
+      chase(proj, v.shipPos, v.shipQ);
+      const c = new CellCanvas(); c.begin(COLS, ROWS);
+      fillSwarm(swarm, flash, v, proj, marks);
+      fx.paint(c, proj, v); paintMarks(c, proj, v, marks); paintHud(c, proj, v, hud, 'min');
+      crossCell(proj, v, cross);
+      const marker = c.at(cross.x + 1, cross.y + 1)?.glyph === '×';
+      if (hitAt < 0) {
+        for (let k = total; k < v.events.total; k++) {
+          const s = evSlot(k);
+          if (v.events.kind[s] !== DogEv.EnemyHit) continue;
+          hitAt = n;
+          proj.project(v3(v.events.pos[s * 3], v.events.pos[s * 3 + 1], v.events.pos[s * 3 + 2]), p);
+          expect(flash[0]).toBeGreaterThan(0);                  // the hull draws white
+          expect(c.at(p.x, p.y)?.glyph).toBe('✦');               // the spark on the impact
+          expect(marker).toBe(true);                             // the hit marker
+        }
+      } else if (marker && held === n - hitAt - 1) held++;
+    }
+    expect(hitAt).toBeGreaterThanOrEqual(0);
+    expect(held + 1).toBeGreaterThanOrEqual(8);
+  });
+
+  it('a respawned raider gets a closing mint ring, gone by its lifetime; Restart clears it', () => {
+    const v = handView(), proj = chase(new Projector(), v.shipPos, v.shipQ), f = new DogFx(1), p = P();
+    placeEnemy(v, 0, v3(0, 0, -400));
+    addEvent(v, DogEv.EnemySpawn, 10, 0, v3(0, 0, -400));
+    proj.project(v.enemies[0].pos, p);
+    let last = Infinity;
+    for (const t of [10.02, 10.2, 10.45]) {
+      v.time = t;
+      const c = paintFx(f, v, proj), r = cells(c, Role.Hud);
+      expect(r.n).toBeGreaterThanOrEqual(t < 10.4 ? 8 : 1);
+      const reach = Math.max(r.x1 + 1 - p.x, p.x - r.x0);
+      expect(reach).toBeLessThan(last);
+      last = reach;
+    }
+    v.time = 10 + FX.ringLife + 0.001;
+    expect(paintFx(f, v, proj).count(Role.Hud)).toBe(0);
+    v.time = 11;
+    addEvent(v, DogEv.EnemySpawn, 11, 0, v3(0, 0, -400)); addEvent(v, DogEv.Restart, 11, -1);
+    expect(paintFx(f, v, proj).count(Role.Hud)).toBe(0);
+  });
+
+  it('smoke trails a raider under half hull only; cleared by its death and Restart', () => {
+    const v = handView(), proj = chase(new Projector(), v.shipPos, v.shipQ), f = new DogFx(1);
+    const fly = (frames: number, hull: number): CellCanvas => {
+      let c = new CellCanvas();
+      for (let n = 0; n < frames; n++) {
+        v.time += DT; placeEnemy(v, 0, v3(-200 + (v.time - 10) * 150, 0, -300), Math.PI / 2);
+        v.enemies[0].hull = hull; c = paintFx(f, v, proj);
+      }
+      return c;
+    };
+    expect(fly(60, 18).count(Role.Smoke)).toBe(0);
+    expect(fly(60, 10).count(Role.Smoke)).toBe(0);
+    const c = fly(60, 8);
+    expect(f.smokeLength(0)).toBe(FX.smokeSamples);
+    expect(c.count(Role.Smoke)).toBeGreaterThanOrEqual(5);
+    expect(cells(c, Role.Smoke).glyphs).toEqual(new Set(['░']));
+    // stops making smoke at full hull again; old puffs fade by smokeLife
+    expect(fly(Math.ceil(FX.smokeLife / DT) + 1, 18).count(Role.Smoke)).toBe(0);
+    fly(30, 5);
+    addEvent(v, DogEv.EnemyKill, v.time, 0, v.enemies[0].pos);
+    v.enemies[0].state = EState.Dead; v.time += DT;
+    expect(paintFx(f, v, proj).count(Role.Smoke)).toBe(0);
+    fly(30, 5);
+    addEvent(v, DogEv.Restart, v.time, -1);
+    v.time += DT; v.enemies[0].hull = 18;
+    expect(paintFx(f, v, proj).count(Role.Smoke)).toBe(0);
   });
 });
 

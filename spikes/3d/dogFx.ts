@@ -1,8 +1,9 @@
-/** The dogfight's effects, first form (D 5 "Feedback"): sparks where a bolt strikes, a short burst on a struck hull,
- *  a simple explosion with debris when an enemy or the player dies, and each enemy's fading engine trail (the last
- *  0.8 s, a ring of 48 samples). Read from the view's events by cursor under the contract's rules; the staged
- *  explosion, the respawn ring and damage smoke are T12's. Deterministic: everything random is a hash of the seed
- *  and the event's number. Nothing allocates per frame. */
+/** The dogfight's effects (D 5 "Feedback"): sparks where a bolt strikes, a short burst on a struck hull, a staged
+ *  explosion with debris when an enemy or the player dies (three white frames, then yellow, orange and dark red;
+ *  drawn with the density ramp `@%#*+=-:.` or, with ?blast=block, with `█▓▒░`), a mint ring closing on a raider
+ *  that has just come in, smoke `░` behind a raider under half hull, and each enemy's fading engine trail (the last
+ *  0.8 s, a ring of 48 samples). Read from the view's events by cursor under the contract's rules. Deterministic:
+ *  everything random is a hash of the seed and the event's number. Nothing allocates per frame. */
 import { DT } from '../../src/sim/sim';
 import { COLOUR, CRISP, type CellCanvas, Pri, type Projector, type Rgb, Role } from './dogCells';
 import { DOG } from './dogConfig';
@@ -25,10 +26,22 @@ export const FX = Object.freeze({
   /** Trail: samples per enemy over DOG.enemyTrail seconds; most cells one segment may take; a jump this long
    *  between samples starts a new trail. */
   trailSamples: 48, trailSegCells: 30, trailJump: 300,
+  /** Explosion stages (R-R B6): white until blastWhite, yellow until blastYellow, orange until blastOrange, then dark
+   *  red to the end. */
+  blastYellow: 9 * DT, blastOrange: 21 * DT,
+  /** Respawn ring: ringPoints dots closing from ringCols0 to ringCols1 columns over ringLife. */
+  ringLife: 0.5, ringCols0: 6, ringCols1: 1, ringPoints: 12,
+  /** Damage smoke under smokeBelow of full hull: one puff every smokeEvery at the engine, each lasting smokeLife; drawn
+   *  at Pri.Hull so it shows over the engine trail it follows. */
+  smokeBelow: 0.5, smokeEvery: 0.1, smokeLife: 0.8, smokeSamples: 8,
 });
 export const BLAST_RAMP = '@%#*+=-:.';
+/** ?blast=block: the same stages in block characters, densest first. */
+export const BLAST_BLOCKS = '█▓▒░';
+export type BlastStyle = 'ramp' | 'block';
 
-const enum Kind { Spark, Blast }
+const enum Kind { Spark, Blast, Ring }
+const LIFE = [FX.sparkLife, FX.blastLife, FX.ringLife];
 
 /** Integer hash -> [0, 1). */
 function hash(n: number): number {
@@ -56,23 +69,34 @@ export class DogFx {
   private readonly tTime = new Float64Array(ROOM.enemies * FX.trailSamples);
   private readonly tHead = new Int32Array(ROOM.enemies);
   private readonly tCount = new Int32Array(ROOM.enemies);
+  // smoke: per enemy a ring of puffs
+  private readonly sPos = new Float64Array(ROOM.enemies * FX.smokeSamples * 3);
+  private readonly sTime = new Float64Array(ROOM.enemies * FX.smokeSamples);
+  private readonly sHead = new Int32Array(ROOM.enemies);
+  private readonly sCount = new Int32Array(ROOM.enemies);
 
-  constructor(readonly seed: number) {}
+  constructor(readonly seed: number, readonly style: BlastStyle = 'ramp') {}
 
   /** Effects alive now (for tests). */
   get effects(): number { return this.live; }
   /** Samples in enemy i's trail (for tests). */
   trailLength(i: number): number { return this.tCount[i]; }
+  /** Smoke puffs behind enemy i (for tests). */
+  smokeLength(i: number): number { return this.sCount[i]; }
 
-  /** Drops every effect and trail. */
-  clear(): void { this.live = 0; this.tCount.fill(0); }
+  /** Drops every effect, trail and smoke puff. */
+  clear(): void { this.live = 0; this.tCount.fill(0); this.sCount.fill(0); }
 
   paint(canvas: CellCanvas, proj: Projector, view: DogView): void {
     this.read(view);
     this.sample(view);
     this.paintTrails(canvas, proj, view);
+    this.paintSmoke(canvas, proj, view);
     this.paintEffects(canvas, proj, view);
   }
+
+  /** Drops enemy i's trail and smoke. */
+  private forget(i: number): void { if (i >= 0 && i < ROOM.enemies) { this.tCount[i] = 0; this.sCount[i] = 0; } }
 
   // ---------------------------------------------------------------- events
 
@@ -86,13 +110,13 @@ export class DogFx {
       if (k === DogEv.Restart) { this.clear(); continue; }
       if (k === DogEv.EnemyHit || k === DogEv.RockHit) this.add(Kind.Spark, ev, s, this.cursor, who);
       else if (k === DogEv.PlayerDown) this.add(Kind.Blast, ev, s, this.cursor, -1); // D 4.1: at 0 hull, an explosion
-      else if (k === DogEv.EnemyKill) { this.add(Kind.Blast, ev, s, this.cursor, who); if (who >= 0 && who < ROOM.enemies) this.tCount[who] = 0; }
-      else if (k === DogEv.EnemySpawn && who >= 0 && who < ROOM.enemies) this.tCount[who] = 0;
+      else if (k === DogEv.EnemyKill) { this.add(Kind.Blast, ev, s, this.cursor, who); this.forget(who); }
+      else if (k === DogEv.EnemySpawn && who >= 0 && who < ROOM.enemies) { this.forget(who); this.add(Kind.Ring, ev, s, this.cursor, who); }
     }
     // forget what has run its course (oldest first)
     while (this.live > 0) {
       const o = (this.head - this.live + FX.slots) % FX.slots;
-      if (view.time - this.t[o] < (this.kind[o] === Kind.Blast ? FX.blastLife : FX.sparkLife)) break;
+      if (view.time - this.t[o] < LIFE[this.kind[o]]) break;
       this.live--;
     }
   }
@@ -111,8 +135,9 @@ export class DogFx {
     const every = DOG.enemyTrail / FX.trailSamples, n = FX.trailSamples;
     for (let i = 0; i < ROOM.enemies; i++) {
       const e = view.enemies[i];
-      if (i >= view.foes || e.state === EState.Dead) { this.tCount[i] = 0; continue; }
+      if (i >= view.foes || e.state === EState.Dead) { this.forget(i); continue; }
       engine(wa, e.pos, e.q);
+      if (e.hull < FX.smokeBelow * DOG.enemyHull) this.puff(i, view.time);
       const c = this.tCount[i], h = this.tHead[i];
       if (c > 0) {
         const last = (h - 1 + n) % n, b = (i * n + last) * 3;
@@ -124,6 +149,29 @@ export class DogFx {
       this.tPos[b] = wa.x; this.tPos[b + 1] = wa.y; this.tPos[b + 2] = wa.z; this.tTime[i * n + slot] = view.time;
       this.tHead[i] = (slot + 1) % n;
       this.tCount[i] = Math.min(n, this.tCount[i] + 1);
+    }
+  }
+
+  /** A smoke puff at wa for enemy i, at most one every FX.smokeEvery. */
+  private puff(i: number, time: number): void {
+    const n = FX.smokeSamples, c = this.sCount[i], h = this.sHead[i];
+    if (c > 0 && time - this.sTime[i * n + (h - 1 + n) % n] < FX.smokeEvery - 1e-9) return;
+    const slot = c === 0 ? 0 : h, b = (i * n + slot) * 3;
+    this.sPos[b] = wa.x; this.sPos[b + 1] = wa.y; this.sPos[b + 2] = wa.z; this.sTime[i * n + slot] = time;
+    this.sHead[i] = (slot + 1) % n;
+    this.sCount[i] = Math.min(n, c + 1);
+  }
+
+  private paintSmoke(canvas: CellCanvas, proj: Projector, view: DogView): void {
+    const n = FX.smokeSamples;
+    for (let i = 0; i < ROOM.enemies; i++) {
+      for (let k = 0; k < this.sCount[i]; k++) {
+        const s = (this.sHead[i] - 1 - k + 2 * n) % n, b = (i * n + s) * 3;
+        const age = view.time - this.sTime[i * n + s];
+        if (age >= FX.smokeLife) break;
+        wa.x = this.sPos[b]; wa.y = this.sPos[b + 1]; wa.z = this.sPos[b + 2];
+        if (proj.project(wa, pb)) canvas.put(pb.x, pb.y, '░', Pri.Hull, Role.Smoke, COLOUR.smoke, 1 - Math.max(0, age) / FX.smokeLife, pb.depth, 0);
+      }
     }
   }
 
@@ -154,7 +202,20 @@ export class DogFx {
       const o = (this.head - this.live + j + FX.slots) % FX.slots;
       const age = Math.max(0, view.time - this.t[o]);
       if (this.kind[o] === Kind.Spark) this.spark(canvas, proj, o, age);
-      else this.blast(canvas, proj, o, age);
+      else if (this.kind[o] === Kind.Blast) this.blast(canvas, proj, o, age);
+      else this.ring(canvas, proj, view, o, age);
+    }
+  }
+
+  /** The respawn ring: dots closing on the raider (where it is now, if it is still in play). */
+  private ring(canvas: CellCanvas, proj: Projector, view: DogView, o: number, age: number): void {
+    if (age >= FX.ringLife) return;
+    const i = this.who[o], e = view.enemies[i];
+    if (i >= view.foes || e.state === EState.Dead || !proj.project(e.pos, pa)) return;
+    const u = age / FX.ringLife, r = FX.ringCols0 + (FX.ringCols1 - FX.ringCols0) * u, d = pa.depth - RAIDER.radius;
+    for (let j = 0; j < FX.ringPoints; j++) {
+      const a = 2 * Math.PI * j / FX.ringPoints;
+      canvas.put(pa.x + r * Math.cos(a), pa.y + r * Math.sin(a) / 2, '·', Pri.Hull, Role.Hud, COLOUR.hud, 0.6 + 0.4 * u, d, CRISP);
     }
   }
 
@@ -195,16 +256,19 @@ export class DogFx {
     if (proj.project(wa, pa)) {
       const rc = Math.min(FX.blastMaxCols, Math.max(FX.blastMinCols, R * proj.rows / (proj.tanY * pa.depth)));
       const rr = Math.max(FX.blastMinRows, rc / 2), d = pa.depth - R;
-      const rgb: Rgb = age < FX.blastWhite ? COLOUR.blastCore : u < 0.25 ? COLOUR.blast1 : u < 0.55 ? COLOUR.blast2 : COLOUR.blast3;
-      const k = age < FX.blastWhite ? 1 : 1 - 0.6 * u;
+      const stage = age < FX.blastWhite ? 0 : age < FX.blastYellow ? 1 : age < FX.blastOrange ? 2 : 3;
+      const rgb: Rgb = stage === 0 ? COLOUR.blastCore : stage === 1 ? COLOUR.blast1 : stage === 2 ? COLOUR.blast2 : COLOUR.blast3;
+      const k = stage === 0 ? 1 : 1 - 0.6 * u, block = this.style === 'block';
       const x0 = Math.floor(pa.x), y0 = Math.floor(pa.y), hw = Math.ceil(rc), hh = Math.ceil(rr);
       for (let y = -hh; y <= hh; y++) for (let x = -hw; x <= hw; x++) {
         const q = (x / rc) ** 2 + (y / rr) ** 2;
         if (q > 1) continue;
         // denser in the middle and early; ragged by a hash so the edge is not a clean ellipse
         const g = Math.sqrt(q) * 0.55 + u * 0.55 + (hash(this.num[o] * 131 + (x + 64) * 977 + y) - 0.5) * 0.2;
-        const gi = Math.min(BLAST_RAMP.length - 1, Math.max(0, Math.floor(g * BLAST_RAMP.length)));
-        canvas.put(x0 + x + 0.5, y0 + y + 0.5, BLAST_RAMP[gi], Pri.Blast, Role.Blast, rgb, k, d, age < FX.blastWhite ? CRISP : 0);
+        const glyph = block
+          ? stage === 0 ? '█' : BLAST_BLOCKS[Math.min(3, Math.max(stage, Math.floor(g * 4)))] // solid white, then thinning by stage
+          : BLAST_RAMP[Math.min(BLAST_RAMP.length - 1, Math.max(0, Math.floor(g * BLAST_RAMP.length)))];
+        canvas.put(x0 + x + 0.5, y0 + y + 0.5, glyph, Pri.Blast, Role.Blast, rgb, k, d, stage === 0 ? CRISP : 0);
       }
     }
     // debris
