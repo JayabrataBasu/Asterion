@@ -1,5 +1,7 @@
 /** Ship and rock models built in code: flat-shaded triangle lists, counter-clockwise seen from outside.
  *  Ship axes: nose -Z, up +Y, right +X. A colour channel above 1 marks a part that glows (unlit). */
+import { FLARE_RINGS } from './flare';
+
 export interface Mesh { pos: Float32Array; nrm: Float32Array; col: Float32Array }
 
 type P = [number, number, number];
@@ -52,11 +54,19 @@ export const ENGINES: readonly (readonly [number, number])[] =
 /** Where their glowing backs end, toward the tail. */
 export const ENGINE_BACK = 8.1;
 const FLAME: C = [2.6, 1.1, 0.3], BOOST_FLAME: C = [0.5, 1.5, 2.8];
+const FLAME_TAIL: C = [1.15, 0.22, 0.08], BOOST_TAIL: C = [0.12, 0.35, 1.15];
 
-/** The four engine flames, from z = 0 (the exits) back to z = 1: the renderer stretches z to the flare's length. */
+/** The four engine flames, from z = 0 (the exits) back to z = 1, in sections so that they can bend (see flare.ts):
+ *  the renderer stretches z to the flare's length. The last part thins and dims into a trailing tail. */
 export function flameMesh(boost: boolean): Mesh {
   const b = new Builder(), w = boost ? 0.85 : 0.7;
-  for (const [x, y] of ENGINES) b.box(x, y, 0, 1, w, w, boost ? BOOST_FLAME : FLAME, 0.2);
+  const hot = boost ? BOOST_FLAME : FLAME, cool = boost ? BOOST_TAIL : FLAME_TAIL;
+  const last = FLARE_RINGS - 1, width = (u: number): number => w * (u < 0.55 ? 1 - 0.55 * u : 0.7 - 1.3 * (u - 0.55));
+  for (let i = 0; i < last; i++) {
+    const z0 = i / last, z1 = (i + 1) / last, m = i / (last - 1);
+    const col = hot.map((h, c) => h + (cool[c] - h) * m * m) as C;
+    for (const [x, y] of ENGINES) b.box(x, y, z0, z1, width(z0), width(z0), col, width(z1) / width(z0));
+  }
   return b.done();
 }
 
