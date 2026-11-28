@@ -29,14 +29,15 @@ export interface Page {
   lost(): boolean;
 }
 
-/** `room`: room in the renderer for a swarm other than the URL's (the occlusion check places its own). */
-export function openPage(sync: boolean, room?: Capacity): Page {
+/** `room`: room in the renderer for a swarm other than the URL's (the occlusion check places its own). `layer`: the
+ *  renderer's dogfight options (render.ts `dog`, `overlay`); with `dog` there is no combat load test. */
+export function openPage(sync: boolean, room?: Capacity, layer?: { dog?: boolean; overlay?: boolean }): Page {
   const canvas = element<HTMLCanvasElement>('c'), info = element<HTMLPreElement>('info');
-  const combat = parseCombat(params);
+  const combat = layer?.dog ? null : parseCombat(params);
   // the occlusion check places its own objects round the default planet
   const world = makeWorld(room ? null : parseWorldScene(params));
   const timers = intParam('timers', 6, 600, 6);
-  const renderer = new Renderer3(canvas, { sync, swarm: room ?? combat, world: world.scene ? world : null, timers });
+  const renderer = new Renderer3(canvas, { sync, swarm: room ?? combat, world: world.scene ? world : null, timers, ...layer });
   renderer.debug = intParam('dbg', 0, 1, 0);
   renderer.profile = params.get('profile') === '1'; // graphics time per pass
   const gl = renderer.gl, dbg = gl.getExtension('WEBGL_debug_renderer_info');

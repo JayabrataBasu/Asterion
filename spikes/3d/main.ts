@@ -5,9 +5,10 @@
  *  scale.ts. For all of them too, the combat load test (combat.ts): &scene=combat|heavy, &ships= &bolts= &particles=;
  *  and the world scenes (world.ts): &scene=gas|moon|ring, with &look=<name> for a still of one of a scene's
  *  viewpoints.
- *  ?check=occlusion: the occlusion check (check.ts). */
+ *  ?check=occlusion: the occlusion check (check.ts). ?check=dogrender: the dogfight rendering check (dogProbe.ts). */
 import { runReport } from './auto';
 import { CHECK_ROOM, runCheck } from './check';
+import { runDogProbe } from './dogProbe';
 import { fly } from './flying';
 import { openPage, params } from './page';
 import { showStill } from './still';
@@ -16,9 +17,10 @@ const auto = params.get('auto');
 const sync = auto === 'flicker' ? params.get('sync') !== '0' : params.get('sync') === '1';
 
 try {
-  const check = params.get('check') === 'occlusion';
-  const page = openPage(sync || check, check ? CHECK_ROOM : undefined);
+  const check = params.get('check') === 'occlusion', dogCheck = params.get('check') === 'dogrender';
+  const page = openPage(sync || check || dogCheck, check ? CHECK_ROOM : undefined, dogCheck ? { dog: true } : undefined);
   if (check) runCheck(page);
+  else if (dogCheck) runDogProbe(page);
   else if (auto === 'perf' || auto === 'flicker') runReport(page, auto);
   else if (params.has('pose') || params.has('look') || params.get('measure') === '1' || params.get('dump') === '1') showStill(page);
   else fly(page);

@@ -2,7 +2,9 @@
  *  Pass 1 world geometry at 2x4 samples per cell -> pass 2 per-cell resolve (character choice, sky) -> pass 3 ship
  *  at 4x8 samples per cell -> the 2D game's FS_MATCH, FS_ASCII (a copy with one change: FS_ASCII3), bloom and composite.
  *  A renderer made with room for a swarm (the combat load test, combatLayer.ts) adds other ships to pass 3 and draws
- *  markers, bolts and particles between FS_ASCII and bloom. */
+ *  markers, bolts and particles between FS_ASCII and bloom. A renderer made with `dog` (the dogfight, dogLayer.ts) draws
+ *  the raiders there instead, its own rocks, and a cell canvas between FS_ASCII and bloom, with patched copies of the
+ *  shaders (dogShaders.ts); with `overlay` only the cell canvas. Frames without `dog` or `overlay` draw as before. */
 import { settings } from '../../src/core/config';
 import { FILL_CHARS, MATCH_IDX, MATCH_N, buildAtlas, buildRampLut, gi, type AtlasInfo } from '../../src/gfx/atlas';
 import { FS_BLOOM_DOWN, FS_BLOOM_UP, FS_COMPOSITE, VS_FULLSCREEN } from '../../src/gfx/shaders';
@@ -11,6 +13,9 @@ import type { Capacity, Swarm } from './combat';
 import type { SwarmCounts, SwarmView } from './combatDraw';
 import { type LayerFrame, SwarmLayer } from './combatLayer';
 import { beyondHorizon, inView } from './cull';
+import type { CellCanvas } from './dogCells';
+import { type DogFrame, DogLayer } from './dogLayer';
+import { FS_COMPOSITE_DOG, FS_DOG_SHIP, FS_RESOLVE_DOG, HIT_HULL, HIT_SHIELD, VS_DOG_SHIP } from './dogShaders';
 import { FLARE_REACH, type Flare, type Swish, bendFlame } from './flare';
 import { type Quat, type Vec3, add, len, qRotate, scale, sub, v3, viewProj } from './math';
 import { ENGINE_BACK, type Mesh, flameMesh, rockMesh, wrenMesh } from './meshes';
@@ -33,6 +38,10 @@ export interface Frame3 {
   planet: Planet; time: number;
   /** Other ships, bolts and particles; only for a renderer made with room for them. */
   swarm?: Swarm;
+  /** The dogfight's raiders, rocks, hit flash and gun light; only for a renderer made with `dog`. */
+  dog?: DogFrame;
+  /** Character cells drawn over the picture (finished here); for a renderer made with `dog` or `overlay`. */
+  overlay?: CellCanvas;
   /** Stability mode (see MODE_NAMES): 0 dithered, a screen-pattern dither on the bands; 1 plain, characters from
    *  material and band only; 2 held, as plain, a cell changing band only once its luminance passes the edge by HOLD
    *  (see keepsHistory). */
@@ -148,6 +157,15 @@ export class Renderer3 {
   /** Prototype check views: 1 shows every world cell as a red '#'. */
   debug = 0;
   private readonly swarmLayer: SwarmLayer | null;
+  /** The dogfight's layer (`dog` or `overlay`), and the programs only `dog` compiles. */
+  private readonly dogLayer: DogLayer | null;
+  private readonly pResolveDog: WebGLProgram | null = null; private readonly pCompDog: WebGLProgram | null = null;
+  private readonly pShipDog: WebGLProgram | null = null;
+  private readonly uResolveDog: Loc = {}; private readonly uCompDog: Loc = {}; private readonly uShipDog: Loc = {};
+  /** Whether the last frame drew cells (readGlyphs adds them). */
+  private cellsShown = false;
+  /** Each rock shape's farthest corner: a dogfight rock of radius r is drawn at size r / this. */
+  private readonly rockR: number[] = [];
   /** The layer, if the last frame had a swarm. */
   private shown: SwarmLayer | null = null;
   /** The world scene's own drawing; null for the default planet. */
@@ -223,9 +241,11 @@ export class Renderer3 {
 
   /** `swarm`: the most other ships, bolts and particles a frame will bring (none: no swarm is drawn). `world`: the
    *  world scene, if the page shows one. `timers`: timer queries in flight (default 6; a run without a frame limit
-   *  needs more, or most frames go untimed). */
+   *  needs more, or most frames go untimed). `dog`: room for the dogfight (Frame3.dog and .overlay; never with a
+   *  swarm). `overlay`: room for Frame3.overlay alone. */
   constructor(readonly canvas: HTMLCanvasElement,
-    opts: { sync: boolean; swarm?: Capacity | null; world?: World | null; timers?: number }) {
+    opts: { sync: boolean; swarm?: Capacity | null; world?: World | null; timers?: number; dog?: boolean; overlay?: boolean }) {
+    if (opts.dog && opts.swarm) throw new Error('a dogfight renderer has no swarm');
     this.sync = opts.sync;
     this.timerDepth = opts.timers ?? 6;
     const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, powerPreference: 'high-performance', preserveDrawingBuffer: false });
@@ -243,16 +263,23 @@ export class Renderer3 {
     const world = ['uVP', 'uOff', 'uPlanet', 'uR', 'uFC', 'uSpacing', 'uCellK', 'uRelief'];
     this.uTile = this.locs(this.pTile, world); this.uRock = this.locs(this.pRock, world);
     this.uResolve = this.locs(this.pResolve, RESOLVE_UNIFORMS);
-    this.uShip = this.locs(this.pShip, ['uVP', 'uRot', 'uOff', 'uFC', 'uDep', 'uSky']);
+    this.uShip = this.locs(this.pShip, SHIP_UNIFORMS);
     this.uMatch = this.locs(this.pMatch, ['uSpr', 'uSig', 'uCand', 'uNC', 'uFill']);
     this.uAscii = this.locs(this.pAscii, ['uScene', 'uRamp', 'uAtlas', 'uMA', 'uMB', 'uCells', 'uOrigin', 'uCellPx', 'uExposure', 'uDither', 'uBgK', 'uFgBase', 'uFgGain', 'uTime', 'uReveal', 'uLayers', 'uQZ', 'uQN', 'uWorldCell', 'uHalo']);
     this.uDown = this.locs(this.pDown, ['uSrc', 'uTexel', 'uPre', 'uThr', 'uKnee']);
     this.uUp = this.locs(this.pUp, ['uSrc', 'uTexel', 'uGain']);
-    this.uComp = this.locs(this.pComp, ['uScene', 'uBloom', 'uCanvas', 'uTime', 'uBloomK', 'uChroma', 'uCurve', 'uScan', 'uVig', 'uFlash', 'uHit', 'uGrain', 'uWarp']);
+    this.uComp = this.locs(this.pComp, COMP_UNIFORMS);
     this.uGlyphs = this.locs(this.pGlyphs, ['uScene', 'uMA', 'uRamp', 'uExposure']);
     this.uHalo = this.locs(this.pHalo, ['uMA', 'uCells']);
     this.vaoEmpty = gl.createVertexArray()!;
     this.swarmLayer = opts.swarm ? new SwarmLayer(gl, opts.swarm, (vs, fs) => this.prog(vs, fs)) : null;
+    this.dogLayer = opts.dog || opts.overlay ? new DogLayer(gl, !!opts.dog, (vs, fs) => this.prog(vs, fs)) : null;
+    if (opts.dog) {
+      this.pResolveDog = this.prog(VS_FULLSCREEN, FS_RESOLVE_DOG); this.uResolveDog = this.locs(this.pResolveDog, RESOLVE_UNIFORMS);
+      this.pCompDog = this.prog(VS_FULLSCREEN, FS_COMPOSITE_DOG);
+      this.uCompDog = this.locs(this.pCompDog, [...COMP_UNIFORMS, 'uHitDir', 'uHitCol']);
+      this.pShipDog = this.prog(VS_DOG_SHIP, FS_DOG_SHIP); this.uShipDog = this.locs(this.pShipDog, [...SHIP_UNIFORMS, 'uGun']);
+    }
     this.scene = opts.world
       ? makeSceneLayer(opts.world, {
         gl, sync: this.sync, requestOrder, evictKeys, prog: (vs, fs) => this.prog(vs, fs), locs: (p, names) => this.locs(p, names),
@@ -283,6 +310,9 @@ export class Renderer3 {
         this.attr(4, this.rockInst, 4, gl.FLOAT, 32, k * ROCKS * 32 + 16, 1);
       }));
       this.rockVerts.push(m.pos.length / 3);
+      let r2 = 0;
+      for (let i = 0; i < m.pos.length; i += 3) r2 = Math.max(r2, m.pos[i] ** 2 + m.pos[i + 1] ** 2 + m.pos[i + 2] ** 2);
+      this.rockR.push(Math.sqrt(r2));
     }
     const wren = wrenMesh();
     this.shipVao = this.meshVao(wren); this.shipVerts = wren.pos.length / 3;
@@ -413,6 +443,7 @@ export class Renderer3 {
     gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, this.sprDepth);
     this.checkFbo('ship');
     this.swarmLayer?.resize(cols, rows, this.sprT.fbo);
+    this.dogLayer?.resize(cols, rows, this.sprT.fbo);
 
     this.matchA = this.colorTex(cols, rows); this.matchB = this.colorTex(cols, rows);
     this.matchFbo = gl.createFramebuffer()!; gl.bindFramebuffer(gl.FRAMEBUFFER, this.matchFbo);
@@ -431,7 +462,7 @@ export class Renderer3 {
   }
   private checkFbo(name: string): void {
     const gl = this.gl, s = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
-    if (s !== gl.FRAMEBUFFER_COMPLETE) throw new Error(`${name} framebuffer incomplete: 0x${s.toString(16)}`);
+    if (s !== gl.FRAMEBUFFER_COMPLETE && !gl.isContextLost()) throw new Error(`${name} framebuffer incomplete: 0x${s.toString(16)}`);
   }
 
   private refreshAtlas(force = false): void {
@@ -640,6 +671,9 @@ export class Renderer3 {
     if (f.swarm && !this.swarmLayer) throw new Error('this renderer was made without room for a swarm');
     const sw = f.swarm ? this.swarmLayer : null;
     this.shown = sw;
+    const dog = f.dog ?? null, dl = this.dogLayer;
+    if (dog && !this.pShipDog) throw new Error('this renderer was made without room for the dogfight');
+    if (f.overlay && !dl) throw new Error('this renderer was made without room for cells');
     this.frameNo++;
     this.timerBegin();
     this.refreshAtlas();
@@ -689,7 +723,8 @@ export class Renderer3 {
     if (!scene) {
       // rocks: cull on the processor, then one instanced draw per shape
       this.rockCount.fill(0);
-      for (const r of this.rocks) {
+      if (dog) this.fillDogRocks(dog, f.camPos, tanY, aspect, p);
+      else for (const r of this.rocks) {
         sub(this.rel, r.pos, f.camPos);
         const br = r.size * 1.6;
         if (beyondHorizon(this.rel, br, this.planetRel, p.radius)) continue;
@@ -720,11 +755,11 @@ export class Renderer3 {
     this.bandNow = 1 - this.bandNow;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.resolveFbo[this.bandNow]); gl.viewport(0, 0, cols, rows);
     const own = scene?.resolve;
-    gl.useProgram(own ? own.program : this.pResolve); gl.bindVertexArray(this.vaoEmpty);
+    gl.useProgram(own ? own.program : dog ? this.pResolveDog : this.pResolve); gl.bindVertexArray(this.vaoEmpty);
     gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.worldCol);
     gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.worldDep);
     gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, this.bandState[1 - this.bandNow]);
-    u = own ? own.u : this.uResolve;
+    u = own ? own.u : dog ? this.uResolveDog : this.uResolve;
     gl.uniform1i(u.uCol, 3); gl.uniform1i(u.uDep, 6); gl.uniform1i(u.uPrev, 8);
     gl.uniform1f(u.uDither, f.stab === 0 ? DITHER : 0); gl.uniform1f(u.uHold, f.stab === 2 && hold ? HOLD : 0);
     gl.uniform2i(u.uCells, cols, rows);
@@ -741,6 +776,15 @@ export class Renderer3 {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     // ---- pass 3: ships at 4x8 samples per cell, behind-world fragments dropped; then glyph matching
+    const raiders = dog ? dl!.prepareShips(dog, f.camPos) : 0;
+    if (raiders > 0) { // as the swarm's: first, into the cleared target
+      this.mark(PASS_SWARM_SHIPS);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.sprT!.fbo); gl.viewport(0, 0, cols * 4, rows * 8);
+      gl.clearBufferfv(gl.COLOR, 0, ZERO4); gl.clearBufferfv(gl.DEPTH, 0, ONE1);
+      gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
+      const dens = atmoDensity(p, f.camPos);
+      tris += dl!.drawShips(raiders, this.vp, fc, this.worldDep!, 0.05 + 0.25 * dens, 0.06 + 0.4 * dens, 0.09 + 0.7 * dens);
+    }
     if (sw) { // the others first: the player's ship and the matching then share the target
       this.mark(PASS_SWARM_SHIPS);
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.sprT!.fbo); gl.viewport(0, 0, cols * 4, rows * 8);
@@ -751,12 +795,12 @@ export class Renderer3 {
     }
     this.mark(2);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.matchFbo); gl.viewport(0, 0, cols, rows);
-    if (f.ship || sw) {
+    if (f.ship || sw || raiders > 0) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.sprT!.fbo); gl.viewport(0, 0, cols * 4, rows * 8);
-      if (!sw) { gl.clearBufferfv(gl.COLOR, 0, ZERO4); gl.clearBufferfv(gl.DEPTH, 0, ONE1); }
+      if (!sw && raiders === 0) { gl.clearBufferfv(gl.COLOR, 0, ZERO4); gl.clearBufferfv(gl.DEPTH, 0, ONE1); }
       gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
       if (f.ship) {
-        gl.useProgram(this.pShip); u = this.uShip;
+        if (dog) { gl.useProgram(this.pShipDog); u = this.uShipDog; } else { gl.useProgram(this.pShip); u = this.uShip; }
         const q = f.ship.q;
         qRotate(this.axX, q, v3x); qRotate(this.axY, q, v3y); qRotate(this.axZ, q, v3z);
         const m = this.shipRot;
@@ -767,6 +811,10 @@ export class Renderer3 {
         gl.uniform3f(u.uOff, this.rel.x, this.rel.y, this.rel.z); gl.uniform1f(u.uFC, fc); gl.uniform1i(u.uDep, 6);
         const dens = atmoDensity(p, f.camPos);
         gl.uniform3f(u.uSky, 0.05 + 0.25 * dens, 0.06 + 0.4 * dens, 0.09 + 0.7 * dens);
+        if (dog) {
+          const g = dog.gunLight, k = g[3] > 0 ? Math.min(1, g[3]) : 0;
+          gl.uniform4f(u.uGun, this.rel.x + g[0], this.rel.y + g[1], this.rel.z + g[2], k);
+        }
         gl.bindVertexArray(this.shipVao);
         gl.drawArrays(gl.TRIANGLES, 0, this.shipVerts);
         tris += this.shipVerts / 3;
@@ -824,6 +872,13 @@ export class Renderer3 {
       sw.drawPicture(this.layerFrame(), this.W, this.H, this.ox, this.oy, this.cwPx, this.chPx, this.resolveT!.tex, st.bgK);
       gl.bindVertexArray(this.vaoEmpty);
     }
+    this.cellsShown = !!f.overlay;
+    if (f.overlay) { // the cell canvas, likewise
+      this.mark(PASS_SWARM_CHARS);
+      dl!.uploadCells(f.overlay);
+      dl!.drawPicture(this.worldDep!, fc, this.W, this.H, this.ox, this.oy, this.cwPx, this.chPx, this.resolveT!.tex, st.bgK);
+      gl.bindVertexArray(this.vaoEmpty);
+    }
 
     // ---- bloom (as the 2D renderer)
     this.mark(4);
@@ -856,8 +911,8 @@ export class Renderer3 {
     // ---- composite to the screen
     this.mark(5);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, this.W, this.H);
-    gl.useProgram(this.pComp);
-    const c = this.uComp;
+    gl.useProgram(dog ? this.pCompDog : this.pComp);
+    const c = dog ? this.uCompDog : this.uComp;
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.compose!.tex);
     gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.bloom[0].tex);
     gl.uniform1i(c.uScene, 0); gl.uniform1i(c.uBloom, 3);
@@ -865,6 +920,12 @@ export class Renderer3 {
     gl.uniform1f(c.uBloomK, bloomOn ? st.bloom * 0.55 : 0); gl.uniform1f(c.uChroma, st.chroma * 3.0); gl.uniform1f(c.uCurve, st.curve);
     gl.uniform1f(c.uScan, st.scan); gl.uniform1f(c.uVig, st.vig); gl.uniform1f(c.uFlash, 0); gl.uniform1f(c.uHit, 0);
     gl.uniform1f(c.uGrain, st.grain); gl.uniform4fv(c.uWarp, WARP_NONE);
+    if (dog) {
+      const h = dog.hit, col = h.shield ? HIT_SHIELD : HIT_HULL, a = Number.isFinite(h.amount) ? Math.max(0, Math.min(1, h.amount)) : 0;
+      gl.uniform1f(c.uHit, a);
+      gl.uniform2f(c.uHitDir, Number.isFinite(h.x) ? h.x : 0, Number.isFinite(h.y) ? h.y : 0);
+      gl.uniform3f(c.uHitCol, col[0], col[1], col[2]);
+    }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindVertexArray(null);
     this.mark(SWARM_PASSES.length);
@@ -898,6 +959,7 @@ export class Renderer3 {
     gl.uniform1f(this.uGlyphs.uExposure, settings.exposure);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     this.shown?.drawIndices(this.layerFrame()); // markers, bolts and particles, over what they cover
+    if (this.cellsShown) this.dogLayer!.drawIndices(this.worldDep!, FC);
     gl.readPixels(0, 0, cols, rows, gl.RGBA, gl.UNSIGNED_BYTE, this.readBuf);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.bindVertexArray(null);
     for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) out[(rows - 1 - y) * cols + x] = this.readBuf[(y * cols + x) * 4];
@@ -928,6 +990,25 @@ export class Renderer3 {
   get swarmBuildMs(): number { return this.shown?.buildMs ?? 0; }
   /** False: world and ships hide no marker, bolt or particle (the occlusion check's control). */
   set swarmOcclude(on: boolean) { if (this.swarmLayer) this.swarmLayer.occlude = on; }
+  /** The dogfight's rocks into the rock instances, culled as the field's. */
+  private fillDogRocks(dog: DogFrame, cam: Vec3, tanY: number, aspect: number, p: Planet): void {
+    const rk = dog.rocks, n = Math.min(rk.count, rk.r.length);
+    for (let i = 0; i < n; i++) {
+      const kind = rk.kind[i] % ROCK_KINDS, size = rk.r[i] / this.rockR[kind];
+      if (!(size > 0) || this.rockCount[kind] >= ROCKS) continue;
+      this.rel.x = rk.pos[i * 3] - cam.x; this.rel.y = rk.pos[i * 3 + 1] - cam.y; this.rel.z = rk.pos[i * 3 + 2] - cam.z;
+      const br = rk.r[i] * 1.1;
+      if (beyondHorizon(this.rel, br, this.planetRel, p.radius)) continue;
+      if (!inView(qRotate(this.view, this.invQ, this.rel), br, tanY, aspect, NEAR)) continue;
+      const o = (kind * ROCKS + this.rockCount[kind]++) * 8, d = this.rockData;
+      d[o] = this.rel.x; d[o + 1] = this.rel.y; d[o + 2] = this.rel.z; d[o + 3] = size;
+      d[o + 4] = rk.q[i * 4]; d[o + 5] = rk.q[i * 4 + 1]; d[o + 6] = rk.q[i * 4 + 2]; d[o + 7] = rk.q[i * 4 + 3];
+    }
+  }
+
+  /** False: world and ships hide no cell of the overlay (the dogfight occlusion check's control). */
+  set dogOcclude(on: boolean) { if (this.dogLayer) this.dogLayer.occlude = on; }
+
   /** A rock of the field, for the occlusion check. */
   rockAt(i: number): { pos: Vec3; size: number } | null { return this.rocks[i] ?? null; }
 
@@ -948,7 +1029,7 @@ export class Renderer3 {
   /** Smoothed graphics ms per pass, in passNames order, while profiling. */
   readonly passMs = new Float64Array(SWARM_PASSES.length);
   /** The names that go with passMs: the swarm's two only if there is room for a swarm. */
-  get passNames(): readonly string[] { return this.swarmLayer ? SWARM_PASSES : PASSES; }
+  get passNames(): readonly string[] { return this.swarmLayer || this.dogLayer ? SWARM_PASSES : PASSES; }
   private frameTimer: FrameTimer<WebGLQuery> | null = null;
   private passTimers: FrameTimer<WebGLQuery>[] = [];
   private markOpen = -1; private disjointNow = false;
@@ -1003,4 +1084,6 @@ export class Renderer3 {
 const never = (): boolean => false;
 const v3x = v3(1, 0, 0), v3y = v3(0, 1, 0), v3z = v3(0, 0, 1);
 const QZ_NONE = new Float32Array(64);
+const SHIP_UNIFORMS = ['uVP', 'uRot', 'uOff', 'uFC', 'uDep', 'uSky'];
+const COMP_UNIFORMS = ['uScene', 'uBloom', 'uCanvas', 'uTime', 'uBloomK', 'uChroma', 'uCurve', 'uScan', 'uVig', 'uFlash', 'uHit', 'uGrain', 'uWarp'];
 const WARP_NONE = new Float32Array(24);

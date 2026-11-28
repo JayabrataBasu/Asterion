@@ -10,6 +10,8 @@ export interface GlStub {
   creates(): number;
   /** Makes the context answer as a lost one does (calls do nothing, isContextLost is true). */
   lose(): void;
+  /** How an object made by the stub is written in the log ('@n'). */
+  id(o: unknown): string;
 }
 
 const hashText = (s: string): string => {
@@ -79,7 +81,7 @@ export function glStub(): GlStub {
       };
     },
   }) as unknown as WebGL2RenderingContext;
-  return { gl, log, creates: () => made, lose: () => { lost = true; } };
+  return { gl, log, creates: () => made, lose: () => { lost = true; }, id: show };
 }
 
 /** A canvas whose 'webgl2' context is the stub's. */
