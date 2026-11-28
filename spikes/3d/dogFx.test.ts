@@ -82,6 +82,19 @@ describe('sparks and explosions', () => {
       expect(f.effects).toBe(0);
     }
   });
+
+  it('the player\'s death is an explosion at the ship, gone by its lifetime', () => {
+    const v = handView(), proj = chase(new Projector(), v.shipPos, v.shipQ);
+    const f = new DogFx(2);
+    addEvent(v, DogEv.PlayerDown, 10, -1, v3(0, 0, 0), v3(0, 0, -150));
+    for (const t of [10, 10.02, 10.3, 10.7, 10 + FX.blastLife - 0.02]) {
+      v.time = t;
+      expect(paintFx(f, v, proj).count(Role.Blast)).toBeGreaterThanOrEqual(20);
+    }
+    v.time = 10 + FX.blastLife + 0.001;
+    expect(paintFx(f, v, proj).count(Role.Blast)).toBe(0);
+    expect(f.effects).toBe(0);
+  });
 });
 
 describe('engine trails', () => {

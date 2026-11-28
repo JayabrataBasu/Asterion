@@ -1,6 +1,6 @@
 /** The dogfight's effects, first form (D 5 "Feedback"): sparks where a bolt strikes, a short burst on a struck hull,
- *  a simple explosion with debris when an enemy dies, and each enemy's fading engine trail (the last 0.8 s, a ring of
- *  48 samples). Read from the view's events by cursor under the contract's rules; the staged explosion, the player's
+ *  a simple explosion with debris when an enemy or the player dies, and each enemy's fading engine trail (the last
+ *  0.8 s, a ring of 48 samples). Read from the view's events by cursor under the contract's rules; the staged
  *  explosion, the respawn ring and damage smoke are T12's. Deterministic: everything random is a hash of the seed
  *  and the event's number. Nothing allocates per frame. */
 import { DT } from '../../src/sim/sim';
@@ -85,6 +85,7 @@ export class DogFx {
       const s = evSlot(this.cursor), k = ev.kind[s], who = ev.who[s];
       if (k === DogEv.Restart) { this.clear(); continue; }
       if (k === DogEv.EnemyHit || k === DogEv.RockHit) this.add(Kind.Spark, ev, s, this.cursor, who);
+      else if (k === DogEv.PlayerDown) this.add(Kind.Blast, ev, s, this.cursor, -1); // D 4.1: at 0 hull, an explosion
       else if (k === DogEv.EnemyKill) { this.add(Kind.Blast, ev, s, this.cursor, who); if (who >= 0 && who < ROOM.enemies) this.tCount[who] = 0; }
       else if (k === DogEv.EnemySpawn && who >= 0 && who < ROOM.enemies) this.tCount[who] = 0;
     }
