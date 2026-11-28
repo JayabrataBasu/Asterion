@@ -51,6 +51,14 @@ const ENGINE_X = 2.6, ENGINE_Y = 1.3;
 /** Where the Wren's four engines are, across and up. */
 export const ENGINES: readonly (readonly [number, number])[] =
   [-1, 1].flatMap(sx => [-1, 1].map(sy => [sx * ENGINE_X, sy * ENGINE_Y] as const));
+/** The Wren's four wing-tip cannon muzzles (ship frame), in firing order: pair 0 is 0 and 1 (upper right, lower
+ *  left), pair 1 is 2 and 3 (upper left, lower right). They match the cannons wrenMesh draws. */
+export const CANNONS: readonly (readonly [number, number, number])[] = [
+  [13, 4.74, -9.5], [-13, -4.74, -9.5], [-13, 4.74, -9.5], [13, -4.74, -9.5],
+];
+/** The enemy raider's size (ship frame, nose -Z): wing span, length, height; its cannon at the nose, its engine light
+ *  at the back; the radius of a sphere holding all of it. */
+export const RAIDER = { span: 26, length: 22, height: 6, nose: [0, 0, -12], engine: [0, 0, 10], radius: 15 } as const;
 /** Where their glowing backs end, toward the tail. */
 export const ENGINE_BACK = 8.1;
 const FLAME: C = [2.6, 1.1, 0.3], BOOST_FLAME: C = [0.5, 1.5, 2.8];

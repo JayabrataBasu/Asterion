@@ -62,7 +62,7 @@ export const PASSES = ['world', 'resolve', 'ship+match', 'ascii', 'bloom', 'comp
 /** With a swarm there are two more. */
 const SWARM_PASSES = [...PASSES, 'swarm ships', 'swarm characters'];
 const PASS_SWARM_SHIPS = 6, PASS_SWARM_CHARS = 7;
-const GLYPHS3 = ['-', '/', '|', '\\', '~', '=', ':', '%', '#', '.', "'", '*', ',', ';'];
+export const GLYPHS3 = ['-', '/', '|', '\\', '~', '=', ':', '%', '#', '.', "'", '*', ',', ';'];
 
 // ------------------------------------------------------------------ culling and cache rules (pure)
 
