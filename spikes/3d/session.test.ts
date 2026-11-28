@@ -132,3 +132,21 @@ describe('drawn state', () => {
     }
   });
 });
+
+describe('step hooks (the dogfight)', () => {
+  it('runs beforeStep after the controls are read and before the move, afterStep after it; alpha is the blend share', () => {
+    const c = new Controls(); c.resume(); c.keyDown('KeyW');
+    const log: string[] = [];
+    const s = new FlightSession(planet, focus, {
+      beforeStep: (ship, input) => { log.push(`before ${input.thrust} ${ship.vel.x}`); input.cruise = false; },
+      afterStep: (ship, _input, dt) => { log.push(`after ${dt === DT}`); expect(ship.prevPos).not.toEqual(ship.pos); },
+    });
+    expect(s.advance(DT * 1.5, c)).toBe(1);
+    expect(log).toEqual([`before true 0`, 'after true']);
+    expect(s.alpha).toBeCloseTo(0.5, 9);
+    const before = { ...s.pos };
+    s.ship.pos.x += 100; s.ship.prevPos.x += 100;
+    s.moved();
+    expect(s.pos.x).toBeCloseTo(before.x + 100, 6);
+  });
+});

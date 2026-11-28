@@ -68,3 +68,31 @@ describe('ChaseCamera', () => {
     expect(between(c.q, q)).toBeLessThan(1e-6); // lifting the camera does not turn it
   });
 });
+
+describe('ChaseCamera switches (dogfight ?cam=far, ?lag=)', () => {
+  it('without arguments is today\'s camera, step for step', () => {
+    const a = new ChaseCamera(), b = new ChaseCamera(CHASE, null), to = yaw(2);
+    a.snap(far, qIdentity(), planet); b.snap(far, qIdentity(), planet);
+    for (let i = 0; i < 90; i++) { a.update(far, to, planet, DT); b.update(far, to, planet, DT); }
+    expect(a.q).toEqual(b.q); expect(a.pos).toEqual(b.pos);
+  });
+  it('takes another offset', () => {
+    const c = new ChaseCamera(v3(0, 12, 55));
+    c.snap(far, qIdentity(), planet);
+    const off = sub(v3(), c.pos, far);
+    expect(off.y).toBeCloseTo(12, 6); expect(off.z).toBeCloseTo(55, 6);
+  });
+  it('never trails the ship by more than the lag limit', () => {
+    const c = new ChaseCamera(CHASE, 0.12), free = new ChaseCamera();
+    c.snap(far, qIdentity(), planet); free.snap(far, qIdentity(), planet);
+    let worstFree = 0;
+    for (let i = 1; i <= 120; i++) {
+      const q = yaw(2.6 * i * DT); // the fastest turn
+      c.update(far, q, planet, DT); free.update(far, q, planet, DT);
+      expect(between(c.q, q)).toBeLessThanOrEqual(0.12 + 1e-9);
+      worstFree = Math.max(worstFree, between(free.q, q));
+      expect(len(sub(v3(), c.pos, far))).toBeCloseTo(Math.hypot(10, 40), 6);
+    }
+    expect(worstFree).toBeGreaterThan(0.2); // the limit acted
+  });
+});

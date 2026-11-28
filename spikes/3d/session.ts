@@ -29,6 +29,11 @@ export interface Setup {
   near?: Surroundings;
   /** Places a new ship; absent: in space over the start direction. */
   start?(ship: ShipState): void;
+  /** Each step, after the controls are read and before the ship moves (the dogfight vetoes cruise, zeroes the input
+   *  while dead, and steers by the aim). */
+  beforeStep?(ship: ShipState, input: Input): void;
+  /** Each step, after the ship moved by `dt` (the dogfight steps its fight). */
+  afterStep?(ship: ShipState, input: Readonly<Input>, dt: number): void;
 }
 
 export class FlightSession {
@@ -66,7 +71,9 @@ export class FlightSession {
     let n = 0;
     while (n < MAX_STEPS && this.acc >= DT - SLACK) {
       controls.read(this.input);
+      this.setup.beforeStep?.(this.ship, this.input);
       stepShip(this.ship, this.input, this.planet, DT, this.setup.near);
+      this.setup.afterStep?.(this.ship, this.input, DT);
       this.acc = Math.max(0, this.acc - DT);
       n++;
     }
@@ -75,6 +82,12 @@ export class FlightSession {
     this.blend();
     return n;
   }
+
+  /** The share of a step the drawn state is past the last step: 0..1. */
+  get alpha(): number { return Math.min(1, this.acc / DT); }
+
+  /** The ship was moved from outside (the dogfight's restart): draw it where it is now. */
+  moved(): void { this.blend(); }
 
   private place(): void {
     if (this.setup.start) this.setup.start(this.ship);

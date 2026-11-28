@@ -1,11 +1,14 @@
 /** Free flight in the browser: mouse capture, keys, the loop, reticle, pause screen and readout. The rules are in
- *  controls.ts, session.ts and camera.ts. The title becomes 'ready' once the first tiles are all drawn. */
+ *  controls.ts, session.ts and camera.ts. The title becomes 'ready' once the first tiles are all drawn. In
+ *  ?scene=dogfight the fight (dogFlying.ts) plugs into the session's steps and each frame, and only there do the
+ *  mouse buttons, the fight's keys, help and legend exist. */
 import { ChaseCamera } from './camera';
 import { sceneLine } from './combat';
 import { type Action, Controls, isGameKey, modeLabel } from './controls';
+import { DOG_HELP, DOG_LEGEND, makeDogFlight } from './dogFlying';
 import { easeFlare, newFlare, newSwish, resetSwish, stepSwish } from './flare';
 import { len } from './math';
-import { type Page, element, stabParam } from './page';
+import { type Page, element, params, stabParam } from './page';
 import type { Frame3 } from './render';
 import { FlightSession } from './session';
 import { sceneStatus } from './status';
@@ -21,18 +24,28 @@ export function fly(page: Page): void {
   const help = element('help'), note = element('note'), reticle = element('reticle'), centre = element('centre');
   const focus = scene.focus;
   renderer.rockDir = focus;
-  const session = new FlightSession(planet, focus, { near: scene.near, start: scene.start?.bind(scene) });
-  const controls = new Controls(), camera = new ChaseCamera(), moon = scene.near?.moon?.body, ring = scene.near?.ring;
+  const controls = new Controls();
+  const dog = makeDogFlight(params, planet, controls, focus);
+  const session = new FlightSession(planet, focus, dog
+    ? { start: s => dog.start(s), beforeStep: (s, i) => dog.beforeStep(s, i), afterStep: (s, i, dt) => dog.afterStep(s, i, dt) }
+    : { near: scene.near, start: scene.start?.bind(scene) });
+  const camera = dog ? new ChaseCamera(dog.camOffset, dog.camLag) : new ChaseCamera();
+  const moon = scene.near?.moon?.body, ring = scene.near?.ring;
   camera.snap(session.pos, session.q, planet, moon, ring);
   // here the swarm keeps its bearing, so that turning moves it across the screen (the reports and the still view
   // let it follow the nose)
   const holdSwarm = (): void => field?.fixHeading(session.pos, session.q, planet);
   holdSwarm();
   const flare = newFlare(), swish = newSwish();
+  const ship = { pos: session.pos, q: session.q, flare, swish };
   const frame: Frame3 = {
-    camPos: camera.pos, camQ: camera.q, ship: { pos: session.pos, q: session.q, flare, swish }, planet, time: session.time, stab: stabParam(),
+    camPos: camera.pos, camQ: camera.q, ship, planet, time: session.time, stab: stabParam(),
     swarm: field?.swarm,
   };
+  if (dog) {
+    help.querySelector('pre')!.textContent = `${DOG_HELP}\n\n${DOG_LEGEND}`;
+    info.style.left = 'auto'; info.style.right = '6px'; // the shield and hull bars are bottom left
+  }
 
   // ---- the mouse, the keys, and everything that pauses
   const leave = (): void => {
@@ -57,13 +70,28 @@ export function fly(page: Page): void {
     if (document.pointerLockElement === canvas) controls.mouseMove(e.movementX, e.movementY);
   });
   canvas.addEventListener('contextmenu', e => e.preventDefault());
+  if (dog) {
+    // the trigger and the target button: only presses made while the mouse is captured count (controls.ts)
+    document.addEventListener('mousedown', e => {
+      if (e.button === 1) e.preventDefault(); // no autoscroll
+      if (document.pointerLockElement !== canvas) return;
+      const action = controls.mouseDown(e.button, e.ctrlKey || e.metaKey || e.altKey);
+      if (action) act(action);
+    });
+    document.addEventListener('mouseup', e => controls.mouseUp(e.button));
+    // a release the page never heard of (it happened outside, or during a stall)
+    document.addEventListener('mousemove', e => {
+      if (document.pointerLockElement === canvas && (e.buttons & 1) === 0) controls.mouseUp(0);
+    });
+  }
 
   const act = (a: Action): void => {
     switch (a) {
       case 'level': session.ship.level = !session.ship.level; break;
       case 'readout': info.hidden = !info.hidden; break;
       case 'restart':
-        session.restart(controls);
+        if (dog) { if (dog.act(a, session.ship, performance.now() / 1000)) session.moved(); else break; }
+        else session.restart(controls);
         camera.snap(session.pos, session.q, planet, moon, ring);
         holdSwarm();
         resetSwish(swish);
@@ -72,7 +100,8 @@ export function fly(page: Page): void {
       case 'mode0': frame.stab = 0; break;
       case 'mode1': frame.stab = 1; break;
       case 'mode2': frame.stab = 2; break;
-      case 'target': case 'mute': break; // dogfight keys: nothing to do here
+      case 'target': dog?.act(a, session.ship, performance.now() / 1000); break;
+      case 'mute': break; // no sound yet
       default: a satisfies never;
     }
     nextReadout = 0;
@@ -80,7 +109,7 @@ export function fly(page: Page): void {
   addEventListener('keydown', e => {
     if (e.code === 'Escape') { leave(); return; }
     const modified = e.ctrlKey || e.metaKey || e.altKey;
-    if (!modified && isGameKey(e.code)) e.preventDefault();
+    if (!modified && isGameKey(e.code, controls.dogKeys)) e.preventDefault();
     const action = controls.keyDown(e.code, e.repeat, modified);
     if (action) act(action);
   });
@@ -108,6 +137,7 @@ export function fly(page: Page): void {
       `mode ${modeLabel(frame.stab)}   level ${s.level ? 'on' : 'off'}\n` +
       `cruise ${s.cruising ? 'ON' : 'off'}${controls.paused ? '   PAUSED' : ''}   P hides this` +
       (combat ? '\n' + sceneLine(combat) : '') +
+      (dog ? '\n' + dog.readout() : '') +
       (status.line ? '\n' + status.line : '') +
       (renderer.profile ? '\npasses ms: ' + renderer.passNames.map((n, i) => `${n} ${renderer.passMs[i].toFixed(2)}`).join('  ') : '');
   }
@@ -125,17 +155,25 @@ export function fly(page: Page): void {
     stepSwish(swish, session.q, session.time - drawnTime);
     drawnTime = frame.time = session.time;
     field?.update(session.time, session.pos, session.q, planet);
+    if (dog) {
+      // after the fit and the camera: the cells are painted for this frame's grid and view
+      dog.frame(frame, session.ship, session.alpha, camera.pos, camera.q, renderer.cols, renderer.rows);
+      frame.ship = dog.alive ? ship : null;
+    }
     renderer.render(frame);
     if (!ready && renderer.settled) { ready = true; document.title = 'ready'; }
 
     if (paused !== controls.paused) {
       paused = controls.paused;
       help.hidden = !paused; reticle.hidden = centre.hidden = paused;
+      if (dog) { centre.hidden = true; retX = NaN; } // and the reticle below
       nextReadout = 0;
     }
     const r = RETICLE_SCREEN * Math.min(innerWidth, innerHeight), x = controls.mx * r, y = -controls.my * r;
     if (x !== retX || y !== retY) {
       retX = x; retY = y;
+      // in the fight the steering mark goes when centred; with ?steer=aim the ○ in the picture replaces it
+      if (dog) reticle.hidden = paused || !!dog.steer || (x === 0 && y === 0);
       reticle.style.transform = `translate(-50%, -50%) translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
     }
     if (now >= nextReadout) { nextReadout = now + READOUT_MS; readout(now); }
