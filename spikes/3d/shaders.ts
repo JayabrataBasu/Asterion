@@ -481,24 +481,26 @@ const FAM_SLOTS = (() => {
   return out;
 })();
 
-/** Tiles of the default planet: VS_TILE plus the morph toward the parent's surface (aMorph, uMorphK) and the sun
- *  visibility in the material byte's high bits (terrain/sun.ts). uSunW fades the shadows in on the coarsest shadowed
- *  depth as its tiles split. */
+/** Tiles of the default planet: VS_TILE plus the morph toward the parent's surface (aMorph) by a factor from the
+ *  vertex's own distance to the camera over its depth's range (uMorphR, tiles.ts morphRange), so neighbours draw a
+ *  shared vertex alike, and the sun visibility in the material byte's high bits (terrain/sun.ts). uSunFade (1 on the
+ *  coarsest shadowed depth) fades the shadows out with the same factor. */
 export const VS_TERRAIN = `#version 300 es
 layout(location = 0) in vec3 aPos; layout(location = 1) in vec3 aNrm; layout(location = 2) in float aMat;
 layout(location = 3) in float aMorph;
-uniform mat4 uVP; uniform vec3 uOff; uniform vec3 uPlanet; uniform float uR; uniform float uMorphK, uSunW;
+uniform mat4 uVP; uniform vec3 uOff; uniform vec3 uPlanet; uniform float uR; uniform vec2 uMorphR; uniform float uSunFade;
 out vec3 vN; out vec3 vRad; out vec3 vRel; out float vW; out float vH; out float vSun; flat out int vMat;
 void main(){
   vec3 p = aPos + uOff;
   vec3 q = p - uPlanet;
   float r = length(q);
   vRad = q / r;
-  float drop = aMorph * uMorphK;
+  float k = smoothstep(uMorphR.x, uMorphR.y, length(p));
+  float drop = aMorph * k;
   p -= vRad * drop;
   vH = r - drop - uR; vN = aNrm; vRel = p;
   int m = int(aMat + 0.5);
-  vMat = m & 7; vSun = mix(1.0, float(m >> 3) / 31.0, uSunW);
+  vMat = m & 7; vSun = mix(1.0, float(m >> 3) / 31.0, uSunFade > 0.5 ? 1.0 - k : 1.0);
   gl_Position = uVP * vec4(p, 1.0);
   vW = gl_Position.w;
 }`;

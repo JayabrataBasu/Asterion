@@ -27,7 +27,7 @@ import {
   TILE_N, type TileId, type TileMesh, buildTile, faceDir, finestDepth, morphRange, resolveDrawList, selectTiles, tileIndices,
   tileKey,
 } from './tiles';
-import { TERRAIN_FOG, morphK, reliefGain } from './terrain/look';
+import { TERRAIN_FOG, reliefGain } from './terrain/look';
 import { sunLevel } from './terrain/sun';
 import { FrameTimer, type QueryApi, shownGpuMs } from './timing';
 import type { TileReply, TileRequest } from './worker';
@@ -129,8 +129,8 @@ export function keepsHistory(prev: HistoryKey | null, now: HistoryKey): boolean 
 // ------------------------------------------------------------------ renderer
 
 interface Target { tex: WebGLTexture; fbo: WebGLFramebuffer; w: number; h: number }
-/** `morph`: morphRange (camera distance to `center`); `sunFade`: on the coarsest depth with shadows, which fade in as
- *  its tiles split (default planet only). */
+/** `morph`: morphRange of the tile's depth (each vertex's distance to the camera, VS_TERRAIN); `sunFade`: on the
+ *  coarsest depth with shadows, which fade in as its tiles split (default planet only). */
 interface Tile {
   id: TileId; key: number; slot: number; center: Vec3; radius: number; spacing: number; last: number;
   morph: [number, number]; sunFade: boolean;
@@ -285,7 +285,7 @@ export class Renderer3 {
     this.uHalo = this.locs(this.pHalo, ['uMA', 'uCells']);
     if (!opts.dog && !opts.world) {
       this.pTerrain = this.prog(S.VS_TERRAIN, S.FS_TERRAIN);
-      this.uTerrain = this.locs(this.pTerrain, [...world, 'uGain', 'uMorphK', 'uSunW']);
+      this.uTerrain = this.locs(this.pTerrain, [...world, 'uGain', 'uMorphR', 'uSunFade']);
       this.pResolveT = this.prog(VS_FULLSCREEN, S.FS_RESOLVE_T);
       this.uResolveT = this.locs(this.pResolveT, [...RESOLVE_UNIFORMS, 'uNrm', 'uFogK']);
       this.pRockT = this.prog(S.VS_ROCK, S.FS_ROCK_T); this.uRockT = this.locs(this.pRockT, world);
@@ -566,7 +566,7 @@ export class Renderer3 {
     this.cache.set(m.key, {
       id, key: m.key, slot, center: v3(m.center.x, m.center.y, m.center.z), radius: Math.sqrt(r2),
       spacing: p.radius * Math.PI / 2 / 2 ** id.depth / TILE_N, last: this.frameNo,
-      morph: terrain ? morphRange(p, id) : NO_MORPH,
+      morph: terrain ? morphRange(p, id.depth) : NO_MORPH,
       sunFade: terrain && id.depth > 0 && sunLevel(p, id.depth) >= 0 && sunLevel(p, id.depth - 1) < 0,
     });
     this.dirty = true;
@@ -743,8 +743,7 @@ export class Renderer3 {
       gl.uniform3f(u.uOff, this.rel.x, this.rel.y, this.rel.z);
       gl.uniform1f(u.uSpacing, t.spacing);
       if (terrain) {
-        const k = morphK(t.morph, len(this.rel));
-        gl.uniform1f(u.uMorphK, k); gl.uniform1f(u.uSunW, t.sunFade ? 1 - k : 1);
+        gl.uniform2f(u.uMorphR, t.morph[0], t.morph[1]); gl.uniform1f(u.uSunFade, t.sunFade ? 1 : 0);
       }
       gl.bindVertexArray(this.tileVao[t.slot]);
       gl.drawElements(gl.TRIANGLES, this.nIdx, gl.UNSIGNED_SHORT, 0);

@@ -221,35 +221,13 @@ describe('sun bytes and morph in tiles', () => {
     expect(odd).toBeGreaterThan(1000);
   });
 
-  it('morphRange: start < end; a child of a tile left whole is fully morphed (end is where it appears)', () => {
-    const r = new Rng(12), m = v3();
-    /** The tile's centre, as buildTile's. */
-    const centre = (t: TileId): Vec3 => {
-      const s = TILE_N * 2 ** t.depth;
-      faceDir(m, t.face, -1 + 2 * (t.ix * TILE_N + TILE_N / 2) / s, -1 + 2 * (t.iy * TILE_N + TILE_N / 2) / s);
-      const k = rawSurfaceRadius(p, m);
-      return v3(m.x * k, m.y * k, m.z * k);
-    };
-    let checked = 0;
-    for (let n = 0; n < 12; n++) {
-      const c = pt(l.chains[n % l.chains.length].pts, 12), alt = r.range(30, 3000);
-      const d = norm(v3(), v3(c.x + r.range(-1, 1) * 0.05, c.y + r.range(-1, 1) * 0.05, c.z + r.range(-1, 1) * 0.05));
-      const cam = v3(d.x * (rawSurfaceRadius(p, d) + alt), d.y * (rawSurfaceRadius(p, d) + alt), d.z * (rawSurfaceRadius(p, d) + alt));
-      for (const t of selectTiles(p, cam)) {
-        if (t.depth > 0) {
-          const [start, end] = morphRange(p, t);
-          expect(start).toBeLessThan(end);
-          expect(start).toBeGreaterThanOrEqual(MORPH_EXACT);
-        }
-        if (t.depth >= FINE || n % 3) continue;
-        for (let k = 0; k < 4; k++) {
-          const ch: TileId = { face: t.face, depth: t.depth + 1, ix: 2 * t.ix + (k & 1), iy: 2 * t.iy + (k >> 1) };
-          expect(len(sub(v3(), centre(ch), cam))).toBeGreaterThanOrEqual(morphRange(p, ch)[1] - 1e-6);
-          checked++;
-        }
-      }
+  it('morphRange: one range a depth, start < end, never below MORPH_EXACT; roots never morph', () => {
+    expect(morphRange(p, 0)[0]).toBeGreaterThan(1e8);
+    for (let d = 1; d <= FINE; d++) {
+      const [start, end] = morphRange(p, d);
+      expect(start).toBeLessThan(end);
+      expect(start).toBeGreaterThanOrEqual(MORPH_EXACT);
     }
-    expect(checked).toBeGreaterThan(50);
   });
 });
 

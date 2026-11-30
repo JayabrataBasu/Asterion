@@ -11,8 +11,8 @@ export function reliefGain(altitude: number): number {
   return 1.5 + (6 - 1.5) * smooth(150, 1200, altitude);
 }
 
-/** Morph factor of a tile at `dist` from the camera, for its morphRange [start, end]: 0 up to start (drawn equals
- *  hit), 1 from end on (the tile looks like its parent). */
+/** Morph factor of a vertex at `dist` from the camera, for its depth's morphRange [start, end]: 0 up to start (drawn
+ *  equals hit), 1 from end on (it lies on the parent's surface). VS_TERRAIN computes the same. */
 export function morphK(range: readonly [number, number], dist: number): number {
   return smooth(range[0], range[1], dist);
 }

@@ -63,27 +63,27 @@ function info(p: Planet, t: TileId): number {
   return c;
 }
 
+/** How near the camera must come to a tile's centre (on the surface) for it to split: `split` times its arc length
+ *  plus `spanK` times the height the tile holds (default planet only). Costs height samples on a cold tile. */
+export function splitReach(p: Planet, t: TileId, split = 2.2, spanK = SPAN_K): number {
+  const reach = split * p.radius * Math.PI / 2 / 2 ** t.depth;
+  if (p.kind) return reach;
+  const shape = `${p.seed}|${p.radius}`;
+  if (shape !== infoFor) { infoFor = shape; tileInfo.clear(); tileSpan.clear(); }
+  info(p, t);
+  return reach + spanK * tileSpan.get(tileKey(t))!;
+}
+
 /** The tiles wanted from `camPos`: they cover the sphere once, and a tile is split while the camera is nearer to its
- *  centre (on the surface) than `split` times its arc length plus `spanK` times the height the tile holds (default
- *  planet only), down to the planet's finest depth. */
+ *  centre than splitReach, down to the planet's finest depth. */
 export function selectTiles(p: Planet, camPos: Vec3, split = 2.2, spanK = SPAN_K): TileId[] {
   const out: TileId[] = [], finest = finestDepth(p);
   const terrain = !p.kind;
-  if (terrain) {
-    const shape = `${p.seed}|${p.radius}`;
-    if (shape !== infoFor) { infoFor = shape; tileInfo.clear(); tileSpan.clear(); }
-  }
   const visit = (t: TileId): void => {
     if (t.depth < finest) {
-      let reach = split * p.radius * Math.PI / 2 / 2 ** t.depth, r: number;
-      if (terrain) {
-        r = info(p, t);
-        reach += spanK * tileSpan.get(tileKey(t))!;
-      } else {
-        faceDir(mid, t.face, coord(t.depth, t.ix, TILE_N / 2), coord(t.depth, t.iy, TILE_N / 2));
-        r = surfaceRadius(p, mid);
-      }
+      const reach = splitReach(p, t, split, spanK);
       faceDir(mid, t.face, coord(t.depth, t.ix, TILE_N / 2), coord(t.depth, t.iy, TILE_N / 2));
+      const r = terrain ? info(p, t) : surfaceRadius(p, mid);
       add(toMid, p.center, scale(toMid, mid, r));
       if (len(sub(toMid, toMid, camPos)) < reach) {
         for (let k = 0; k < 4; k++) visit(child(t, k));
@@ -96,33 +96,27 @@ export function selectTiles(p: Planet, camPos: Vec3, split = 2.2, spanK = SPAN_K
   return out;
 }
 
-/** Tiles whose centre is nearer the camera than this are never morphed (drawn equals hit near the ship). */
-export const MORPH_EXACT = 600;
-const parentMid = v3(), ownMid = v3();
-/** The morph factor's range for a tile, against the camera's distance to its centre (TileMesh.center):
- *  smoothstep(start, end, distance). `end` is where the tile appears, the parent's split distance in selectTiles
- *  (same split and spanK) less the distance between the two centres, so a tile is fully morphed (looks like its
- *  parent) when it appears. start = 0.7 end, but at least MORPH_EXACT (and below end). Roots never morph.
- *  Costs one height sample (the parent's comes from selectTiles' cache): call it once per tile. */
-export function morphRange(p: Planet, id: TileId, split = 2.2, spanK = SPAN_K): [start: number, end: number] {
-  if (id.depth === 0) return [1e9, 2e9];
-  const parent: TileId = { face: id.face, depth: id.depth - 1, ix: id.ix >> 1, iy: id.iy >> 1 };
-  let end = split * p.radius * Math.PI / 2 / 2 ** parent.depth, rp: number;
-  if (!p.kind) {
-    const shape = `${p.seed}|${p.radius}`;
-    if (shape !== infoFor) { infoFor = shape; tileInfo.clear(); tileSpan.clear(); }
-    rp = info(p, parent);
-    end += spanK * tileSpan.get(tileKey(parent))!;
-  } else {
-    faceDir(parentMid, parent.face, coord(parent.depth, parent.ix, TILE_N / 2), coord(parent.depth, parent.iy, TILE_N / 2));
-    rp = surfaceRadius(p, parentMid);
-  }
-  faceDir(parentMid, parent.face, coord(parent.depth, parent.ix, TILE_N / 2), coord(parent.depth, parent.iy, TILE_N / 2));
-  scale(parentMid, parentMid, rp);
-  faceDir(ownMid, id.face, coord(id.depth, id.ix, TILE_N / 2), coord(id.depth, id.iy, TILE_N / 2));
-  scale(ownMid, ownMid, rawSurfaceRadius(p, ownMid)); // as buildTile's centre
-  end -= len(sub(ownMid, ownMid, parentMid));
-  return [Math.min(Math.max(0.7 * end, MORPH_EXACT), 0.98 * end), end];
+/** Ground nearer the camera than this is never morphed, so it is drawn exactly as it is hit around the ship (the
+ *  chase camera is about 41 behind it). */
+export const MORPH_EXACT = 650;
+/** Height a tile may hold and still be whole (morph factor 0 at its centre) when it splits, on depths above the two
+ *  finest (in units). */
+const MORPH_SPAN = 120;
+/** The morph factor's range for every tile of a depth: smoothstep(start, end, d) with d each vertex's own distance to
+ *  the camera (VS_TERRAIN). One range per depth, so neighbours of a depth draw a shared vertex at one height, and so
+ *  do the shadow fades. selectTiles splits by the centre's distance plus the height a tile holds, so no single range
+ *  makes every child fully morphed when it appears and every parent whole when it splits; these were chosen by a probe
+ *  of 1,870 flight poses along chains (fix report): no step between neighbours of a depth, 99.9% of points between
+ *  depths within 1 unit, a split moving the finest ground by at most 9 units (p99 6), depths 4-5 by p99 13, depths
+ *  2-3 (4 km and beyond) by p99 40-150 as the per-tile factor did. The finest depth starts at MORPH_EXACT at least.
+ *  Roots never morph. */
+export function morphRange(p: Planet, depth: number): [start: number, end: number] {
+  if (depth === 0) return [1e9, 2e9];
+  const arc = p.radius * Math.PI / 2 / 2 ** depth, finest = finestDepth(p);
+  if (depth >= finest) { const s = Math.max(MORPH_EXACT, 3.6 * arc); return [s, s + 0.4 * arc]; }
+  if (depth === finest - 1) return [Math.max(MORPH_EXACT, 3.6 * arc), Math.max(MORPH_EXACT, 3.6 * arc) + 0.4 * arc];
+  const s = Math.max(MORPH_EXACT, 2.9 * arc + MORPH_SPAN);
+  return [s, s + 0.4 * arc];
 }
 
 /** What to draw for the wanted tiles while only some meshes exist (`has`). A wanted tile is drawn itself, or else by
