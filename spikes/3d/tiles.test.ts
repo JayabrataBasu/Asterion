@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Rng } from '../../src/core/util';
 import { type Vec3, add, addScaled, cross, dot, len, norm, sub, v3 } from './math';
-import { type Planet, height, makePlanet, material, surfaceRadius } from './planet';
+import { type Planet, height, makePlanet, material, surfaceRadius, waterLevel } from './planet';
 import { SCALE } from './scale';
 import {
   TILE_N, type TileId, type TileMesh, buildTile, faceDir, finestDepth, resolveDrawList, selectTiles, tileIndices, tileKey,
@@ -241,7 +241,7 @@ describe('tile mesh', () => {
       for (let k = 0; k < GRID; k++) {
         const d = norm(v3(), sub(v3(), world(m, k), p.center)), h = height(p, d);
         if (Math.abs(h) < 0.01 || Math.abs(Math.abs(d.y) - 0.86) < 1e-4) continue; // on a boundary, where rounding decides
-        expect(m.mat[k]).toBe(material(p, d, h));
+        expect(m.mat[k]).toBe(material(p, d, h, waterLevel(p, d)));
         seen.add(m.mat[k]);
       }
     }

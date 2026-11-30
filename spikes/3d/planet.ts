@@ -6,7 +6,8 @@ import { floorRadius } from './gas';
 import { type Vec3, len, norm, sub, v3 } from './math';
 import { smooth } from './noise';
 import { type Layout, makeLayout } from './terrain/layout';
-import { CEIL, RS, sampleTerrain } from './terrain/sample';
+import { CEIL, type Ground, RS, sampleTerrain } from './terrain/sample';
+import { surfaceAt } from './terrain/surface';
 import { SCALE } from './scale';
 
 export enum Mat { Sky = 0, Water = 1, Land = 2, Ice = 3, Rock = 4, Hull = 5 }
@@ -74,16 +75,31 @@ export function waterLevel(p: Planet, dir: Vec3): number {
   return sampleTerrain(layoutOf(p), dir, ground).water;
 }
 
-/** Distance from the centre to what you can hit: the ground, or the sea where the ground is below it; on a gas
- *  giant, the floor. */
-export function surfaceRadius(p: Planet, dir: Vec3): number {
+/** Ground and water level together, from one sample (the default planet only; others: their height, no water). */
+export function groundWater(p: Planet, dir: Vec3, out: Ground): Ground {
+  if (p.kind) { out.ground = height(p, dir); out.water = -Infinity; return out; }
+  return sampleTerrain(layoutOf(p), dir, out);
+}
+
+/** Distance from the centre to the true surface at `dir`, not the mesh: max(ground, water) for the default planet
+ *  (the mesh vertices), the craters for the moon, the floor for a gas giant. */
+export function rawSurfaceRadius(p: Planet, dir: Vec3): number {
   if (p.kind === 'gas') return floorRadius(p);
-  return p.radius + (p.kind === 'moon' ? height(p, dir) : Math.max(0, height(p, dir)));
+  if (p.kind === 'moon') return p.radius + craterHeight(p, dir);
+  sampleTerrain(layoutOf(p), dir, ground);
+  return p.radius + Math.max(ground.ground, ground.water);
+}
+
+/** Distance from the centre to what you can hit: for the default planet the finest drawn mesh (terrain/surface.ts):
+ *  ground, or water where it is higher (sea, lakes, rivers); the moon's craters; a gas giant's floor. */
+export function surfaceRadius(p: Planet, dir: Vec3): number {
+  return p.kind ? rawSurfaceRadius(p, dir) : surfaceAt(p, dir);
 }
 
 const rel = v3();
 export function altitude(p: Planet, pos: Vec3): number {
   const d = len(sub(rel, pos, p.center));
+  if (d === 0) return -p.radius; // at the centre: no direction to look along
   return d - surfaceRadius(p, norm(rel, rel));
 }
 
@@ -94,8 +110,9 @@ export function atmoDensity(p: Planet, pos: Vec3): number {
   return h <= 0 ? 1 : 1 - smooth(clamp(h / p.atmo, 0, 1));
 }
 
-export function material(p: Planet, dir: Vec3, h: number): Mat {
+/** `water`: the water level there (sea 0); water where the ground is below it, so banks at the level are land. */
+export function material(p: Planet, dir: Vec3, h: number, water = 0): Mat {
   if (p.kind === 'moon') return Mat.Land;
-  if (h <= 0) return Mat.Water;
+  if (h <= 0 || h < water) return Mat.Water;
   return Math.abs(dir.y) > ICE_Y ? Mat.Ice : Mat.Land;
 }

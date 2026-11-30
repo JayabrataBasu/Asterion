@@ -1,0 +1,127 @@
+import { describe, expect, it } from 'vitest';
+import { Rng } from '../../../src/core/util';
+import { type Vec3, add, cross, dot, len, norm, sub, v3 } from '../math';
+import { Mat, groundWater, layoutOf, makePlanet, rawSurfaceRadius, surfaceRadius } from '../planet';
+import { TILE_N, type TileId, type TileMesh, buildTile, tileIndices } from '../tiles';
+import { faceDir, faceOf, faceUV, finestDepth } from './cube';
+import { MAX_SLOPE } from './sample';
+import { SURFACE_SLOPE, surfaceAt } from './surface';
+
+const p = makePlanet(1), FINE = finestDepth(p), SIDE = 2 ** FINE, ROW = TILE_N + 1;
+const world = (m: TileMesh, k: number): Vec3 => add(v3(), m.center, v3(m.pos[3 * k], m.pos[3 * k + 1], m.pos[3 * k + 2]));
+const SURF = (() => {
+  const ix = tileIndices(), out: number[][] = [];
+  for (let k = 0; k < ix.length; k += 3) if (ix[k] < ROW * ROW && ix[k + 1] < ROW * ROW && ix[k + 2] < ROW * ROW) out.push([ix[k], ix[k + 1], ix[k + 2]]);
+  return out;
+})();
+/** The finest tile holding a direction. */
+function tileOf(d: Vec3): TileId {
+  const face = faceOf(d), uv = faceUV({ x: 0, y: 0 }, face, d);
+  const at = (c: number): number => Math.min(SIDE - 1, Math.floor((c + 1) / 2 * SIDE));
+  return { face, depth: FINE, ix: at(uv.x), iy: at(uv.y) };
+}
+function randomTile(r: Rng): TileId {
+  const edge = r.next() < 0.3, c = (): number => edge ? (r.next() < 0.5 ? 0 : SIDE - 1) : Math.floor(r.range(0, SIDE));
+  return { face: Math.floor(r.range(0, 6)), depth: FINE, ix: c(), iy: c() };
+}
+/** Land tiles: those with a vertex above 30, from a list of random directions. */
+function landTiles(r: Rng, n: number): TileId[] {
+  const out: TileId[] = [];
+  while (out.length < n) {
+    const y = r.range(-1, 1), a = r.range(0, 2 * Math.PI), s = Math.sqrt(1 - y * y), d = v3(s * Math.cos(a), y, s * Math.sin(a));
+    if (rawSurfaceRadius(p, d) > p.radius + 30) out.push(tileOf(d));
+  }
+  return out;
+}
+
+describe('one surface for mesh and collision', () => {
+  it('collision equals the finest tile triangles (random points, all faces, cube edges; error < 0.01)', () => {
+    const r = new Rng(3), nrm = v3();
+    let worst = 0, worstN = 0, n = 0;
+    for (const id of [...Array.from({ length: 60 }, () => randomTile(r)), ...landTiles(r, 60)]) {
+      const m = buildTile(p, id);
+      for (let k = 0; k < 40; k++) {
+        const [a, b, c] = SURF[Math.floor(r.range(0, SURF.length))];
+        let s = r.next(), t = r.next();
+        if (k < 6) { s = k / 6; t = 0; } // on triangle edges too
+        if (s + t > 1) { s = 1 - s; t = 1 - t; }
+        const A = world(m, a), B = world(m, b), C = world(m, c);
+        const at = v3(A.x + (B.x - A.x) * s + (C.x - A.x) * t, A.y + (B.y - A.y) * s + (C.y - A.y) * t, A.z + (B.z - A.z) * s + (C.z - A.z) * t);
+        const d = norm(v3(), at);
+        worst = Math.max(worst, Math.abs(surfaceAt(p, d, nrm) - len(at)));
+        const tn = norm(v3(), cross(v3(), sub(v3(), B, A), sub(v3(), C, A)));
+        if (s > 0.01 && t > 0.01 && s + t < 0.99) worstN = Math.max(worstN, 1 - dot(tn, nrm)); // inside: one triangle
+        n++;
+      }
+    }
+    expect(n).toBe(4800);
+    expect(worst).toBeLessThan(0.01);
+    expect(worstN).toBeLessThan(1e-6);
+  });
+
+  it('surfaceRadius of the default planet is surfaceAt; other bodies keep their own surface', () => {
+    const d = norm(v3(), v3(0.3, 0.5, -0.8));
+    expect(surfaceRadius(p, d)).toBe(surfaceAt(p, d));
+    const moon = { ...makePlanet(1), kind: 'moon' as const };
+    expect(surfaceAt(moon, d)).toBe(rawSurfaceRadius(moon, d));
+  });
+
+  it('seams closed: no step across cells, tile edges, depths or cube edges (points 1e-7 apart)', () => {
+    const r = new Rng(9), a = v3(), b = v3();
+    let worst = 0;
+    for (let k = 0; k < 3000; k++) {
+      const face = Math.floor(r.range(0, 6)), n = TILE_N * SIDE;
+      // on a grid line (cell, tile and coarser tile edges are all grid lines) or on the face edge
+      const line = k % 3 === 0 ? (r.next() < 0.5 ? 0 : n) : Math.floor(r.range(0, n + 1));
+      // beyond u = +-1 faceDir runs on into the next face, so the pair straddles a cube edge there
+      const u = -1 + 2 * line / n, v = r.range(-1, 1), e = 1e-7;
+      faceDir(a, face, u - e, v); faceDir(b, face, u + e, v);
+      worst = Math.max(worst, Math.abs(surfaceAt(p, a) - surfaceAt(p, b)));
+    }
+    expect(worst).toBeLessThan(0.01);
+  });
+
+  it('is never steeper than SURFACE_SLOPE (MAX_SLOPE * sqrt 2) between points 5 apart', () => {
+    const r = new Rng(5), a = v3(), b = v3();
+    let worst = 0;
+    for (let k = 0; k < 20000; k++) {
+      const y = r.range(-1, 1), t = r.range(0, 2 * Math.PI), s = Math.sqrt(1 - y * y);
+      a.x = s * Math.cos(t); a.y = y; a.z = s * Math.sin(t);
+      const q = r.range(0, 2 * Math.PI), side = norm(v3(), cross(v3(), a, v3(0, 1, 0)));
+      const up = cross(v3(), side, a), step = 5 / p.radius;
+      b.x = a.x + (side.x * Math.cos(q) + up.x * Math.sin(q)) * step;
+      b.y = a.y + (side.y * Math.cos(q) + up.y * Math.sin(q)) * step;
+      b.z = a.z + (side.z * Math.cos(q) + up.z * Math.sin(q)) * step;
+      norm(b, b);
+      worst = Math.max(worst, Math.abs(surfaceAt(p, a) - surfaceAt(p, b)) / 5);
+    }
+    expect(worst).toBeLessThan(SURFACE_SLOPE);
+    expect(SURFACE_SLOPE).toBeCloseTo(MAX_SLOPE * Math.SQRT2, 9);
+  });
+
+  it('water vertices carry Mat.Water at their level; banks at or above the level do not', () => {
+    const l = layoutOf(p), g = { ground: 0, water: 0 }, d = v3();
+    const lake = l.lakes[0], river = l.rivers[0];
+    const places = [lake.centre, v3(river.pts[30], river.pts[31], river.pts[32])];
+    let wet = 0, banks = 0;
+    for (const at of places) {
+      const id = tileOf(norm(v3(), at)), m = buildTile(p, id);
+      for (let k = 0; k < ROW * ROW; k++) {
+        norm(d, world(m, k));
+        groundWater(p, d, g);
+        const r = len(world(m, k));
+        if (g.water > 0 && g.ground < g.water) {
+          wet++;
+          expect(m.mat[k]).toBe(Mat.Water);
+          expect(r - p.radius).toBeCloseTo(g.water, 2);
+        } else if (g.ground > 0) {
+          banks++;
+          expect(m.mat[k]).not.toBe(Mat.Water);
+          expect(r - p.radius).toBeCloseTo(g.ground, 2);
+        }
+      }
+    }
+    expect(wet).toBeGreaterThan(10);
+    expect(banks).toBeGreaterThan(10);
+  });
+});

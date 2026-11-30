@@ -3,7 +3,7 @@ import {
   type Quat, type Vec3, add, addScaled, copy, cross, dot, len, norm, qAxisAngle, qIdentity, qMul, qNorm, qRotate, qSlerp,
   scale, sub, v3, viewProj,
 } from './math';
-import { Mat, adoptLayout, altitude, atmoDensity, height, layoutOf, makePlanet, material, sharedLayout, surfaceRadius, waterLevel } from './planet';
+import { Mat, adoptLayout, altitude, atmoDensity, height, layoutOf, makePlanet, material, rawSurfaceRadius, sharedLayout, surfaceRadius, waterLevel } from './planet';
 import { MAX_SLOPE } from './terrain/sample';
 import { SCALE } from './scale';
 
@@ -109,14 +109,17 @@ describe('planet surface', () => {
   const atAltitude = (h: number, d: Vec3 = DIRS[0]): Vec3 => addScaled(v3(), p.center, d, p.radius + h);
   const water = DIRS.find(d => height(p, d) < -5)!, land = DIRS.find(d => height(p, d) > 5)!;
 
-  it('surface is the sea over water and the ground over land', () => {
-    expect(surfaceRadius(p, water)).toBe(p.radius);
-    expect(surfaceRadius(p, land)).toBe(p.radius + height(p, land));
+  it('surface is the sea over water and the ground over land (the true surface; the hit one is the mesh on it)', () => {
+    expect(rawSurfaceRadius(p, water)).toBe(p.radius);
+    expect(rawSurfaceRadius(p, land)).toBe(p.radius + height(p, land));
+    // the mesh: flat sea sags by the chord of one finest cell (10.6 units: 0.002) and land stays within 3 units
+    expect(surfaceRadius(p, water)).toBeCloseTo(p.radius, 2);
+    expect(Math.abs(surfaceRadius(p, land) - rawSurfaceRadius(p, land))).toBeLessThan(3);
   });
 
   it('altitude is measured from the surface below, relative to the centre', () => {
-    expect(altitude(p, atAltitude(300, water))).toBeCloseTo(300, 6);
-    expect(altitude(p, atAltitude(300, land))).toBeCloseTo(300 - height(p, land), 6);
+    expect(altitude(p, atAltitude(300, water))).toBeCloseTo(300 + p.radius - surfaceRadius(p, water), 6);
+    expect(altitude(p, atAltitude(300, land))).toBeCloseTo(300 + p.radius - surfaceRadius(p, land), 6);
     expect(altitude(p, copy(v3(), p.center))).toBeLessThan(0);
   });
 

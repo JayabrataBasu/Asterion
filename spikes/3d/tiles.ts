@@ -1,19 +1,10 @@
 /** Cube-sphere quadtree: which tiles to show from where, and their meshes, built from the planet's height function.
  *  A face's u runs along its right axis and v along its up axis, both -1..1; tile (ix, iy) counts along them. */
 import { type Vec3, add, addScaled, cross, len, norm, scale, sub, v3 } from './math';
-import { type Planet, height, material, surfaceRadius } from './planet';
+import { type Planet, groundWater, material, rawSurfaceRadius, surfaceRadius } from './planet';
+import { TILE_N, faceDir, finestDepth } from './terrain/cube';
 
-export const TILE_N = 16; // grid cells along a tile edge
-/** Grid step near the ground to aim for, in units: the mesh then stays within 3 units of the height function. */
-const FINE_STEP = 11;
-const MIN_FINEST = 6, MAX_FINEST = 10;
-
-/** The finest depth of a planet's tiles: the first whose grid step is at most FINE_STEP, kept within 6..10 (past 10,
- *  radii above 16 times the default, the step grows with the radius again). */
-export function finestDepth(p: Planet): number {
-  const depth = Math.ceil(Math.log2(p.radius * Math.PI / 2 / TILE_N / FINE_STEP));
-  return Math.min(MAX_FINEST, Math.max(MIN_FINEST, depth));
-}
+export { TILE_N, faceDir, finestDepth };
 
 export interface TileId { face: number; depth: number; ix: number; iy: number }
 
@@ -26,23 +17,6 @@ export interface TileMesh {
 
 /** One number per tile, for depths up to 15. */
 export function tileKey(t: TileId): number { return ((t.face * 16 + t.depth) * 65536 + t.ix) * 65536 + t.iy; }
-
-/** Outward, right and up axis of each face (+X -X +Y -Y +Z -Z); right x up = outward. */
-const FACES: readonly (readonly [Vec3, Vec3, Vec3])[] = [
-  [v3(1, 0, 0), v3(0, 0, -1), v3(0, 1, 0)],
-  [v3(-1, 0, 0), v3(0, 0, 1), v3(0, 1, 0)],
-  [v3(0, 1, 0), v3(1, 0, 0), v3(0, 0, -1)],
-  [v3(0, -1, 0), v3(1, 0, 0), v3(0, 0, 1)],
-  [v3(0, 0, 1), v3(1, 0, 0), v3(0, 1, 0)],
-  [v3(0, 0, -1), v3(-1, 0, 0), v3(0, 1, 0)],
-];
-
-/** Unit direction through the point (u, v) of a cube face. The tangent warp makes equal steps near equal angles. */
-export function faceDir(out: Vec3, face: number, u: number, v: number): Vec3 {
-  const [n, right, up] = FACES[face];
-  addScaled(out, n, right, Math.tan(u * Math.PI / 4));
-  return norm(out, addScaled(out, out, up, Math.tan(v * Math.PI / 4)));
-}
 
 /** Face coordinate of grid line `i` (0..TILE_N, or between) of the tile at `index`. Shared lines come out identical. */
 function coord(depth: number, index: number, i: number): number {
@@ -57,15 +31,53 @@ function root(face: number): TileId { return { face, depth: 0, ix: 0, iy: 0 }; }
 
 const mid = v3(), toMid = v3();
 
+/** How much the split distance grows per unit of height a tile holds: far mountains keep finer tiles. */
+export const SPAN_K = 3;
+const SPAN_N = 4; // span samples: (SPAN_N + 1)^2 over the tile
+/** Per tile of the default planet: the surface radius at its centre and the height it holds (highest less lowest of
+ *  a coarse sample grid). Kept per planet shape, since the tile set changes little from frame to frame. */
+const tileInfo = new Map<number, number>(), tileSpan = new Map<number, number>();
+let infoFor = '';
+function info(p: Planet, t: TileId): number {
+  const key = tileKey(t);
+  const r = tileInfo.get(key);
+  if (r !== undefined) return r;
+  if (tileInfo.size > 50000) { tileInfo.clear(); tileSpan.clear(); }
+  let lo = Infinity, hi = -Infinity;
+  for (let j = 0; j <= SPAN_N; j++) for (let i = 0; i <= SPAN_N; i++) {
+    faceDir(mid, t.face, coord(t.depth, t.ix, i * TILE_N / SPAN_N), coord(t.depth, t.iy, j * TILE_N / SPAN_N));
+    const h = rawSurfaceRadius(p, mid);
+    lo = Math.min(lo, h); hi = Math.max(hi, h);
+  }
+  faceDir(mid, t.face, coord(t.depth, t.ix, TILE_N / 2), coord(t.depth, t.iy, TILE_N / 2));
+  const c = rawSurfaceRadius(p, mid);
+  tileInfo.set(key, c); tileSpan.set(key, hi - lo);
+  return c;
+}
+
 /** The tiles wanted from `camPos`: they cover the sphere once, and a tile is split while the camera is nearer to its
- *  centre (on the surface) than `split` times its arc length, down to the planet's finest depth. */
-export function selectTiles(p: Planet, camPos: Vec3, split = 2.2): TileId[] {
+ *  centre (on the surface) than `split` times its arc length plus `spanK` times the height the tile holds (default
+ *  planet only), down to the planet's finest depth. */
+export function selectTiles(p: Planet, camPos: Vec3, split = 2.2, spanK = SPAN_K): TileId[] {
   const out: TileId[] = [], finest = finestDepth(p);
+  const terrain = !p.kind;
+  if (terrain) {
+    const shape = `${p.seed}|${p.radius}`;
+    if (shape !== infoFor) { infoFor = shape; tileInfo.clear(); tileSpan.clear(); }
+  }
   const visit = (t: TileId): void => {
     if (t.depth < finest) {
+      let reach = split * p.radius * Math.PI / 2 / 2 ** t.depth, r: number;
+      if (terrain) {
+        r = info(p, t);
+        reach += spanK * tileSpan.get(tileKey(t))!;
+      } else {
+        faceDir(mid, t.face, coord(t.depth, t.ix, TILE_N / 2), coord(t.depth, t.iy, TILE_N / 2));
+        r = surfaceRadius(p, mid);
+      }
       faceDir(mid, t.face, coord(t.depth, t.ix, TILE_N / 2), coord(t.depth, t.iy, TILE_N / 2));
-      add(toMid, p.center, scale(toMid, mid, surfaceRadius(p, mid)));
-      if (len(sub(toMid, toMid, camPos)) < split * p.radius * Math.PI / 2 / 2 ** t.depth) {
+      add(toMid, p.center, scale(toMid, mid, r));
+      if (len(sub(toMid, toMid, camPos)) < reach) {
         for (let k = 0; k < 4; k++) visit(child(t, k));
         return;
       }
@@ -160,14 +172,15 @@ export function tileIndices(): Uint16Array {
 
 // Half-width, in ground units, of the slope measurement behind a normal: about one cell at the finest depth.
 const NORMAL_STEP = 5;
+const gw = { ground: 0, water: 0 };
 const tangent = v3(), bitangent = v3(), probe = v3(), slope = v3();
 const X = v3(1, 0, 0), Y = v3(0, 1, 0);
 
 /** Rise of the surface per radian along the unit tangent `t` at `dir`. */
 function rise(p: Planet, dir: Vec3, t: Vec3): number {
   const step = NORMAL_STEP / p.radius;
-  const ahead = surfaceRadius(p, norm(probe, addScaled(probe, dir, t, step)));
-  return (ahead - surfaceRadius(p, norm(probe, addScaled(probe, dir, t, -step)))) / (2 * step);
+  const ahead = rawSurfaceRadius(p, norm(probe, addScaled(probe, dir, t, step)));
+  return (ahead - rawSurfaceRadius(p, norm(probe, addScaled(probe, dir, t, -step)))) / (2 * step);
 }
 
 /** Normal of the surface at radius `r` toward `dir`. It depends on nothing else, so tiles agree wherever they meet,
@@ -187,7 +200,7 @@ export function buildTile(p: Planet, id: TileId): TileMesh {
   const pos = new Float32Array(3 * count), nrm = new Float32Array(3 * count), mat = new Uint8Array(count);
   const dir = v3(), at = v3(), n = v3();
   faceDir(dir, id.face, coord(id.depth, id.ix, TILE_N / 2), coord(id.depth, id.iy, TILE_N / 2));
-  const middle = scale(v3(), dir, surfaceRadius(p, dir)); // from the planet's centre
+  const middle = scale(v3(), dir, rawSurfaceRadius(p, dir)); // from the planet's centre
 
   /* Skirt: a wall from the border straight down to one radius for all tiles. No surface, of any depth, goes lower
    * than the sag of the widest cell (a root's, pi / (2 TILE_N) radians) below sea level, and neighbours share the
@@ -198,10 +211,13 @@ export function buildTile(p: Planet, id: TileId): TileMesh {
     for (let i = 0; i <= TILE_N; i++) {
       const k = j * ROW + i;
       faceDir(dir, id.face, coord(id.depth, id.ix, i), coord(id.depth, id.iy, j));
-      const h = height(p, dir), dry = p.kind === 'moon', r = p.radius + (dry ? h : Math.max(0, h));
+      // a vertex is max(ground, water): the sea, lakes and rivers are drawn (and hit, terrain/surface.ts) at their level
+      groundWater(p, dir, gw);
+      const h = gw.ground, w = p.kind ? 0 : gw.water, dry = p.kind === 'moon', wet = !dry && (h <= 0 || h < w);
+      const r = p.radius + (dry ? h : Math.max(0, h, w));
       put(pos, k, sub(at, scale(at, dir, r), middle));
-      put(nrm, k, dry || h > 0 ? surfaceNormal(n, p, dir, r) : dir);
-      mat[k] = material(p, dir, h);
+      put(nrm, k, wet ? dir : surfaceNormal(n, p, dir, r));
+      mat[k] = material(p, dir, h, w);
     }
   }
   RING.forEach((top, k) => {
