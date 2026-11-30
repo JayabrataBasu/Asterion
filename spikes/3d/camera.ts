@@ -14,7 +14,13 @@ export const MIN_ALT = 6;
 /** How far off a ring rock the camera stays. */
 const ROCK_PAD = 3;
 
-const radial = v3();
+/** In a narrow valley (the wanted place is this far or more inside the ground) the camera moves toward the ship
+ *  instead of rising over the wall; between PULL_FROM and PULL_FULL it blends, so nothing jumps. */
+const PULL_FROM = 4, PULL_FULL = 16;
+/** The nearest the camera comes to the ship when pulled in, as a share of its offset. */
+const PULL_LEAST = 0.3;
+
+const radial = v3(), pulled = v3();
 
 export class ChaseCamera {
   readonly pos = v3();
@@ -44,9 +50,31 @@ export class ChaseCamera {
 
   private place(ship: Vec3, planet: Planet, moon?: Planet, ring?: Ring): void {
     add(this.pos, ship, qRotate(this.pos, this.q, this.offset));
+    this.pullIn(ship, planet);
     this.lift(planet);
     if (moon) this.lift(moon);
     ring?.eject(this.pos, ROCK_PAD);
+  }
+
+  /** Moves the camera along the line to the ship, to the farthest point of it that stands clear of the ground, when
+   *  the wanted place is deep inside a wall. */
+  private pullIn(ship: Vec3, planet: Planet): void {
+    const deep = MIN_ALT - altitude(planet, this.pos);
+    if (deep <= PULL_FROM) return;
+    const at = (f: number): number => {
+      pulled.x = ship.x + (this.pos.x - ship.x) * f; pulled.y = ship.y + (this.pos.y - ship.y) * f;
+      pulled.z = ship.z + (this.pos.z - ship.z) * f;
+      return altitude(planet, pulled);
+    };
+    let f = 1;
+    while (f > PULL_LEAST && at(f) < MIN_ALT) f -= 0.05;
+    if (f <= PULL_LEAST) return; // nothing clear on the line: rise as before
+    let hi = Math.min(1, f + 0.05);
+    for (let i = 0; i < 5; i++) { const m = (f + hi) / 2; if (at(m) >= MIN_ALT) f = m; else hi = m; }
+    at(f);
+    const w = Math.min(1, (deep - PULL_FROM) / (PULL_FULL - PULL_FROM)), k = w * w * (3 - 2 * w);
+    this.pos.x += (pulled.x - this.pos.x) * k; this.pos.y += (pulled.y - this.pos.y) * k;
+    this.pos.z += (pulled.z - this.pos.z) * k;
   }
 
   private lift(body: Planet): void {

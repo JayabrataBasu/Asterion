@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { CHASE, ChaseCamera, EASE, MIN_ALT } from './camera';
-import { type Quat, addScaled, len, norm, qAxisAngle, qIdentity, qRotate, sub, v3 } from './math';
-import { altitude, makePlanet, surfaceRadius } from './planet';
+import { type Quat, add, addScaled, cross, len, norm, qAxisAngle, qFromBasis, qIdentity, qRotate, scale, sub, v3 } from './math';
+import { altitude, layoutOf, makePlanet, surfaceRadius } from './planet';
+import { surfaceAt } from './terrain/surface';
 
 const planet = makePlanet(1);
 const far = v3(0, 0, 1e6);
@@ -66,6 +67,49 @@ describe('ChaseCamera', () => {
     c.update(ship, q, planet, DT);
     expect(altitude(planet, c.pos)).toBeGreaterThanOrEqual(MIN_ALT - 1e-6);
     expect(between(c.q, q)).toBeLessThan(1e-6); // lifting the camera does not turn it
+  });
+});
+
+describe('ChaseCamera in the terrain', () => {
+  it('never goes under the surface, and in a narrow valley moves toward the ship instead of over the wall', () => {
+    const l = layoutOf(planet), cam = new ChaseCamera(), at = v3(), next = v3();
+    let deep = 0, pulled = 0, n = 0;
+    for (const v of l.valleys) {
+      for (let i = v.trunk[0]; i + 1 < v.trunk[1]; i++) {
+        at.x = v.pts[3 * i]; at.y = v.pts[3 * i + 1]; at.z = v.pts[3 * i + 2];
+        next.x = v.pts[3 * i + 3]; next.y = v.pts[3 * i + 4]; next.z = v.pts[3 * i + 5];
+        const across = norm(v3(), cross(v3(), at, sub(v3(), next, at)));
+        for (const way of [1, -1]) {
+          // walk across to the foot of the wall on this side, then put the ship 15 short of it, 20 over the ground,
+          // nose away from the wall: "back" runs into it
+          const side = scale(v3(), across, way), probe = v3();
+          let foot = 0;
+          while (foot < 400 && surfaceAt(planet, norm(probe, addScaled(probe, at, side, foot / planet.radius))) < planet.radius + v.level[i] + 10) foot += 5;
+          if (foot >= 400 || foot < 20) continue;
+          const spot = norm(v3(), addScaled(v3(), at, side, (foot - 15) / planet.radius));
+          const nose = scale(v3(), side, -1), ship = addScaled(v3(), v3(), spot, surfaceAt(planet, spot) + 20);
+          const right = norm(v3(), cross(v3(), nose, spot)), up = cross(v3(), right, nose);
+          const q = qFromBasis(right, up, scale(v3(), nose, -1));
+          const wanted = add(v3(), ship, qRotate(v3(), q, CHASE));
+          cam.snap(ship, q, planet);
+          expect(altitude(planet, cam.pos)).toBeGreaterThanOrEqual(MIN_ALT - 1e-6);
+          n++;
+          if (MIN_ALT - altitude(planet, wanted) < 16) continue;
+          deep++;
+          if (len(sub(v3(), cam.pos, ship)) < Math.hypot(10, 40) - 1) pulled++;
+        }
+      }
+    }
+    expect(n).toBeGreaterThanOrEqual(50);
+    expect(deep).toBeGreaterThan(5);
+    expect(pulled).toBeGreaterThanOrEqual(0.8 * deep);
+  });
+
+  it('stays where it was over open ground (no pull without a wall)', () => {
+    const dir = norm(v3(), v3(0.3, 0.2, 0.9)), c = new ChaseCamera();
+    const ship = addScaled(v3(), v3(), dir, surfaceRadius(planet, dir) + 300);
+    c.snap(ship, qIdentity(), planet);
+    expect(len(sub(v3(), c.pos, ship))).toBeCloseTo(Math.hypot(10, 40), 6);
   });
 });
 
