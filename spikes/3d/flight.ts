@@ -14,6 +14,8 @@ import { SCALE } from './scale';
 import { SLOPE_K, surfaceAt } from './terrain/surface';
 
 export const SHIP_R = 5;
+/** Over the default planet the nose (the hull reaches 16 forward) is a second sphere, NOSE_R round, NOSE_AT ahead. */
+export const NOSE_AT = 12, NOSE_R = 4;
 
 const ROLL_RATE = 3.5, DEAD_ZONE = 0.05, GRAVITY = 9.5, LEVEL_RATE = 1.5;
 const LEVEL_LIMIT = Math.cos(10 * Math.PI / 180); // nose closer than this to straight up or down: no auto-level
@@ -127,14 +129,21 @@ function accelerate(s: ShipState, input: Input, planet: Planet, boosting: boolea
 }
 
 /** The heights over the planet and over the moon (if there is one) at the ship's place; `alt` is the lower. Over the
- *  default planet `ground` is the outward normal of the mesh triangle under the ship. */
-let overPlanet = 0, overMoon = Infinity;
-const ground = v3();
+ *  default planet `ground` is the outward normal of the mesh triangle under the ship, `clear` the ship's distance
+ *  square to that triangle's plane (height x normal.up: on a wall of slope 7 a height of 5 is 0.7 from the rock),
+ *  and `noseClear` / `noseGround` the same for the nose sphere's centre. */
+let overPlanet = 0, overMoon = Infinity, clear = Infinity, overNose = Infinity, noseClear = Infinity;
+const ground = v3(), noseGround = v3(), nosePt = v3(), noseUp = v3();
 function sense(s: ShipState, planet: Planet, near?: Surroundings): void {
-  if (planet.kind) overPlanet = altitude(planet, s.pos);
+  if (planet.kind) { overPlanet = altitude(planet, s.pos); clear = overPlanet; overNose = noseClear = Infinity; }
   else {
     const d = len(sub(radial, s.pos, planet.center));
     overPlanet = d > 0 ? d - surfaceAt(planet, scale(radial, radial, 1 / d), ground) : -planet.radius;
+    clear = overPlanet * dot(ground, radial);
+    addScaled(nosePt, s.pos, qRotate(noseUp, s.q, NOSE), NOSE_AT);
+    const e = len(sub(noseUp, nosePt, planet.center));
+    overNose = e > 0 ? e - surfaceAt(planet, scale(noseUp, noseUp, 1 / e), noseGround) : -planet.radius;
+    noseClear = overNose * dot(noseGround, noseUp);
   }
   overMoon = near?.moon ? altitude(near.moon.body, s.pos) : Infinity;
   s.alt = Math.min(overPlanet, overMoon);
@@ -147,7 +156,7 @@ function reach(planet: Planet): number {
   const moon = overMoon === Infinity ? Infinity : Math.max(WALK_STEP, overMoon - WALK_BELOW);
   const land = planet.kind
     ? Math.max(WALK_STEP, overPlanet - WALK_BELOW)
-    : Math.max(LAND_STEP, overPlanet - WALK_BELOW, overPlanet / SLOPE_K);
+    : Math.max(LAND_STEP, overPlanet - WALK_BELOW, Math.min(overPlanet, overNose) / SLOPE_K);
   return Math.min(land, moon);
 }
 
@@ -167,8 +176,9 @@ function move(s: ShipState, planet: Planet, dt: number, near?: Surroundings): vo
     }
     sense(s, planet, near);
     dropOutOfCruise(s, planet, near); // checked on the way: a long step may dip below the limit and bounce back out
-    if (overPlanet < SHIP_R) planet.kind ? contact(s, planet, overPlanet) : slide(s, planet, near);
-    else if (overMoon < SHIP_R) contact(s, near!.moon!.body, overMoon);
+    if (planet.kind ? overPlanet < SHIP_R : clear < SHIP_R || noseClear < NOSE_R) {
+      if (planet.kind) contact(s, planet, overPlanet); else slide(s, planet, near);
+    } else if (overMoon < SHIP_R) contact(s, near!.moon!.body, overMoon);
   }
 }
 
@@ -183,25 +193,33 @@ function contact(s: ShipState, body: Planet, alt: number): void {
   if (closing > HIT_SPEED) s.hits++;
 }
 
-const touched = v3();
-/** The default planet's contact: the ship slides. It is pushed out along the normal of the triangle it touched,
- *  loses the speed going into it and keeps the speed along it; a hit counts above HIT_SPEED. No bounce, so a wall
- *  cannot throw it up. */
+const touched = v3(), noseTouched = v3();
+/** The default planet's contact: the ship slides. It is pushed out along the normal of the triangle it touched, to
+ *  SHIP_R from its plane (and the nose to NOSE_R from the plane of the triangle under the nose), loses the speed going
+ *  into it and keeps the speed along it; a hit counts above HIT_SPEED. No bounce, so a wall cannot throw it up. */
 function slide(s: ShipState, planet: Planet, near?: Surroundings): void {
-  copy(touched, ground);
-  // out along the normal until SHIP_R over the ground again: a few tries (it may meet the next triangle), then radial
-  for (let k = 0; k < 4 && overPlanet < SHIP_R; k++) {
-    const up = dot(ground, norm(axis, sub(axis, s.pos, planet.center)));
-    addScaled(s.pos, s.pos, ground, (SHIP_R - overPlanet) * Math.max(up, 0.05) + 1e-6);
+  const body = clear < SHIP_R, nose = noseClear < NOSE_R;
+  copy(touched, ground); copy(noseTouched, noseGround);
+  // out along the normal: a few tries (it may meet the next triangle), then radially for the body
+  for (let k = 0; k < 4 && (clear < SHIP_R || noseClear < NOSE_R); k++) {
+    if (clear < SHIP_R) addScaled(s.pos, s.pos, ground, SHIP_R - clear + 1e-6);
+    else addScaled(s.pos, s.pos, noseGround, NOSE_R - noseClear + 1e-6);
     sense(s, planet, near);
   }
-  if (overPlanet < SHIP_R) {
-    addScaled(s.pos, s.pos, norm(axis, sub(axis, s.pos, planet.center)), SHIP_R - overPlanet + 1e-6);
+  if (clear < SHIP_R) {
+    const up = Math.max(dot(ground, norm(axis, sub(axis, s.pos, planet.center))), 0.05);
+    addScaled(s.pos, s.pos, axis, (SHIP_R - clear) / up + 1e-6);
     sense(s, planet, near);
   }
-  const closing = -dot(s.vel, touched);
-  if (closing <= 0) return;
-  addScaled(s.vel, s.vel, touched, closing);
+  let closing = 0;
+  if (body) {
+    const c = -dot(s.vel, touched);
+    if (c > 0) { addScaled(s.vel, s.vel, touched, c); closing = c; }
+  }
+  if (nose) {
+    const c = -dot(s.vel, noseTouched);
+    if (c > 0) { addScaled(s.vel, s.vel, noseTouched, c); closing = Math.max(closing, c); }
+  }
   if (closing > HIT_SPEED) s.hits++;
 }
 

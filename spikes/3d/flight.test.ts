@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { Rng } from '../../src/core/util';
 import { FLIGHT, WREN } from '../../src/sim/ships';
 import { DT } from '../../src/sim/sim';
-import { type Input, type ShipState, SHIP_R, newShip, stepShip } from './flight';
+import { type Input, NOSE_AT, NOSE_R, type ShipState, SHIP_R, newShip, stepShip } from './flight';
 import {
   type Quat, type Vec3, addScaled, copy, cross, dot, len, norm, qAxisAngle, qFromBasis, qMul, qRotate, scale, sub, v3,
 } from './math';
@@ -305,7 +305,10 @@ describe('ground contact (the default planet: sliding)', () => {
     s.vel.z = -WREN.maxSpeed * FLIGHT.BOOST_TOP_K;
     stepShip(s, input({ thrust: true, boost: true }), p, 0.25);
     expect(altitude(p, s.pos)).toBeGreaterThanOrEqual(SHIP_R - 1e-6);
-    expect(altitude(p, s.pos)).toBeLessThan(SHIP_R + 1);
+    // nose down, so the nose sphere meets the ground first: the lower sphere ends within 1 of it
+    const nose = altitude(p, addScaled(v3(), s.pos, forward(s), NOSE_AT)) - NOSE_R;
+    expect(nose).toBeGreaterThanOrEqual(-1e-6);
+    expect(Math.min(altitude(p, s.pos) - SHIP_R, nose)).toBeLessThan(1);
     expect(s.hits).toBe(1);
     expect(s.vel.z).toBeLessThan(1);
   });
@@ -336,6 +339,21 @@ describe('ground contact (the default planet: sliding)', () => {
       expect(worstUp).toBeLessThanOrEqual(v0 / 2 + 1);
       expect(s.hits).toBeGreaterThan(0);
     }
+  });
+
+  it('the nose stays out of the rock: flying level into 189 steep walls, the point 15 ahead never goes under', () => {
+    let worst = Infinity, wing = Infinity, runs = 0;
+    for (const w of walls(p, 189, 5)) {
+      const s = aimed(p, w.d, w.into, 30, 7, w.into, WREN.maxSpeed);
+      for (let i = 0; i < 40; i++) {
+        stepShip(s, input({ thrust: true }), p);
+        worst = Math.min(worst, altitude(p, addScaled(v3(), s.pos, forward(s), 15)));
+        for (const k of [-12, 12]) wing = Math.min(wing, altitude(p, addScaled(v3(), s.pos, shipRight(s), k)));
+      }
+      runs++;
+    }
+    expect(runs).toBe(189);
+    expect(worst, `wingtips ${wing.toFixed(1)}`).toBeGreaterThanOrEqual(0);
   });
 
   it('no pass-through at boost: 5000 random approaches to walls and crests never go through the surface', () => {
