@@ -22,7 +22,7 @@ const CAP_KNEE = 440;
 
 /** Segment record layout in Layout.seg (Float64Array, STRIDE numbers each). 0..2 a (unit), 3..5 b - a, 6 1/|b - a|^2,
  *  then per group: */
-export const STRIDE = 16;
+export const STRIDE = 17;
 export const G_CONT = 0, G_CHAIN = 1, G_VALLEY = 2, G_RIVER = 3, G_LAKE = 4, GROUPS = 5;
 // continent skeleton: 7 hwA, 8 hwB
 // chain / spur crest: 7 HA, 8 HB, 9 hwA, 10 hwB
@@ -30,6 +30,7 @@ export const G_CONT = 0, G_CHAIN = 1, G_VALLEY = 2, G_RIVER = 3, G_LAKE = 4, GRO
 // river: 7 levelA, 8 levelB, 9 rwA, 10 rwB, 11 bed depth
 // lake (0..2 centre, 3..5 long axis u, 6..8 short axis v): 9 a, 10 b, 11 level, 12 depth
 // 15: index reach (standard units) while building; afterwards, for valleys and rivers, the segment length
+// 16: valleys and rivers: the fall per unit their level goes on at past the segment's foot (negative: rises)
 
 /** Cells per cube-face edge of the index. */
 export const GRID = 48;
@@ -197,14 +198,16 @@ function segDist(seg: Float64Array, o: number, x: number, y: number, z: number):
   const dx = px - t * bx, dy = py - t * by, dz = pz - t * bz;
   return Math.sqrt(dx * dx + dy * dy + dz * dz) * RS;
 }
-/** A level along a downhill line (slots o, o + 1; segment length in slot 15): linear on the segment; past its head
- *  rising faster than its grade by CAP_UP, past its foot rising by CAP_DN. So a segment only sets the level where it
- *  is the one under the point: it never carries a lower level upstream, and a joining line never digs below its foot. */
-const CAP_UP = 0.4, CAP_DN = 0.02;
-function levelAt(seg: Float64Array, o: number, len: number): number {
-  const a = seg[o], b = seg[o + 1];
+/** A level along a downhill line (slots o, o + 1 of the record at s; length in s + 15, fall past the foot in s + 16):
+ *  linear on the segment; past its head rising faster than its grade by CAP_UP, so a segment never carries a lower
+ *  level upstream of where it applies; past its foot falling at the gentler of its own and the next segment's grade
+ *  (so neighbours agree round a bend and it never undercuts the next), and past a line's very end rising by CAP_DN
+ *  (a joining line never digs below its foot). The layout fills slot 16. */
+export const CAP_UP = 0.4, CAP_DN = 0.02;
+function levelAt(seg: Float64Array, o: number, s: number): number {
+  const a = seg[o], b = seg[o + 1], len = seg[s + 15];
   if (segU < 0) return a - ((a - b) + CAP_UP * len) * segU;
-  if (segU > 1) return b + CAP_DN * len * (segU - 1);
+  if (segU > 1) return b - seg[s + 16] * len * (segU - 1);
   return a + (b - a) * segU;
 }
 
@@ -326,7 +329,7 @@ export function sampleTerrain(l: Layout, dir: Vec3, out: Ground): Ground {
   for (let k = st[G_VALLEY][cell], e = st[G_VALLEY][cell + 1]; k < e; k++) {
     const o = it[G_VALLEY][k] * STRIDE, d = segDist(seg, o, x, y, z), t = segT;
     const ed = d - (seg[o + 9] + (seg[o + 10] - seg[o + 9]) * t);
-    const c = levelAt(seg, o + 7, seg[o + 15]) + wall(ed, seg[o + 11] + (seg[o + 12] - seg[o + 11]) * t, seg[o + 13] + (seg[o + 14] - seg[o + 13]) * t);
+    const c = levelAt(seg, o + 7, o) + wall(ed, seg[o + 11] + (seg[o + 12] - seg[o + 11]) * t, seg[o + 13] + (seg[o + 14] - seg[o + 13]) * t);
     if (c < carve) carve = c;
     if (ed < near) near = ed;
   }
@@ -334,7 +337,7 @@ export function sampleTerrain(l: Layout, dir: Vec3, out: Ground): Ground {
     const o = it[G_RIVER][k] * STRIDE, d = segDist(seg, o, x, y, z), t = segT;
     const rw = seg[o + 9] + (seg[o + 10] - seg[o + 9]) * t;
     if (d >= rw + BANK_W) continue;
-    const lv = levelAt(seg, o + 7, seg[o + 15]), q = d / rw;
+    const lv = levelAt(seg, o + 7, o), q = d / rw;
     const c = d < rw ? lv - seg[o + 11] * (1 - q * q) : lv + BANK * sm((d - rw) / BANK_W);
     if (c < carve) carve = c;
     if (d < rw) {

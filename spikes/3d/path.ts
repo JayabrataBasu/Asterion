@@ -22,7 +22,7 @@ const START_ALT = 60000, LOW_ALT = 150, TOP_ALT = 2000;
 const SPEED = 143;
 const DIVE = 50;                  // sink rate entering the atmosphere, units a second
 const TURN_RATE = 0.35, TURN_S = 7.5, BANK = 35 * Math.PI / 180; // low phase: right, left, right, left
-const RELIEF_WINDOW = 2.5, RELIEF_SAMPLES = 20;
+const RELIEF_WINDOW = 2, RELIEF_SAMPLES = 16;
 const DEG = Math.PI / 180;
 
 const L = norm(v3(), v3(...SUN));

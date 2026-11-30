@@ -6,7 +6,7 @@
 import { type Vec3, v3 } from '../math';
 import { noise } from '../noise';
 import {
-  BANK, CHAIN_HW_MIN, CREST_GRADE, CREST_PER_HW, COAST_AMP, E0_GRADE, FLOOR_GRADE, FOOT_OUT, G_CHAIN, G_CONT, G_LAKE,
+  BANK, CAP_DN, CHAIN_HW_MIN, CREST_GRADE, CREST_PER_HW, COAST_AMP, E0_GRADE, FLOOR_GRADE, FOOT_OUT, G_CHAIN, G_CONT, G_LAKE,
   G_RIVER, G_VALLEY, GRID, GROUPS, RAMP, RING, RING_FALL, RING_W, RS, SHELF, SMAX_GRADE, STRIDE, WALL_K, WALL_MAX, WARP_AMP,
   WIDTH_GRADE, BASE_MAX, CEIL, baseAt, cellOf, coastNoise, contField, contRaw, faceToDir,
 } from './sample';
@@ -93,6 +93,14 @@ function at(l: Poly, s: number): { p: P3; t: P3; i: number; f: number } {
   const t0 = { x: b.x - a.x, y: b.y - a.y, z: b.z - a.z }, d = dot3(t0, p);
   return { p, t: unit({ x: t0.x - p.x * d, y: t0.y - p.y * d, z: t0.z - p.z * d }), i, f };
 }
+/** Five-point moving average (ends use what they have). */
+function smooth5(v: number[]): number[] {
+  return v.map((_, i) => {
+    let s = 0, n = 0;
+    for (let k = Math.max(0, i - 2); k <= Math.min(v.length - 1, i + 2); k++) { s += v[k]; n++; }
+    return s / n;
+  });
+}
 /** Limits how fast values change along the line: |dv/ds| <= g (lowering only). */
 function gradeLimit(v: number[], s: number[], g: number): void {
   for (let i = 1; i < v.length; i++) v[i] = Math.min(v[i], v[i - 1] + g * (s[i] - s[i - 1]));
@@ -101,7 +109,7 @@ function gradeLimit(v: number[], s: number[], g: number): void {
 
 // ---- the segment table and index ----------------------------------------------------------------------------------
 class Segs {
-  data = new Float64Array(STRIDE * 1024); n = 0; group: number[] = []; lim: number[] = [];
+  data = new Float64Array(STRIDE * 1024); n = 0; group: number[] = []; lim: number[] = []; last: boolean[] = [];
   add(g: number, a: P3, b: P3, vals: number[], radius: number): number {
     if ((this.n + 1) * STRIDE > this.data.length) { const d = new Float64Array(this.data.length * 2); d.set(this.data); this.data = d; }
     const o = this.n * STRIDE, d = this.data;
@@ -111,7 +119,7 @@ class Segs {
     d[o + 6] = l2 > 0 ? 1 / l2 : 0;
     for (let i = 0; i < vals.length; i++) d[o + 7 + i] = vals[i];
     d[o + 15] = radius;
-    this.group.push(g); this.lim.push(2);
+    this.group.push(g); this.lim.push(2); this.last.push(false);
     return this.n++;
   }
 }
@@ -218,7 +226,7 @@ export function makeLayout(seed: number, radius: number): Layout {
   const conts = continents(r);
   // calibrate the coast offset to the land share wanted, on an even spread of points
   const contSegs = (floor: number): void => {
-    segs.n = 0; segs.group = []; segs.lim = [];
+    segs.n = 0; segs.group = []; segs.lim = []; segs.last = [];
     for (const c of conts) {
       for (let i = 0; i + 1 < c.p.length; i++) segs.add(G_CONT, c.p[i], c.p[i + 1], [c.w[i], c.w[i + 1]], Math.max(c.w[i], c.w[i + 1]) + floor + WARP_AMP);
     }
@@ -287,11 +295,13 @@ export function makeLayout(seed: number, radius: number): Layout {
       const reach = wf + WALL_K + Math.max(0, BASE_MAX - fl) / WALL_MAX + 1;
       segs.add(G_VALLEY, v.poly.p[i], v.poly.p[i + 1], [v.floor[i], v.floor[i + 1], v.poly.w[i], v.poly.w[i + 1],
         v.e0[i], v.e0[i + 1], v.smax[i], v.smax[i + 1]], reach);
+      segs.last[segs.n - 1] = i + 2 === v.poly.p.length;
     }
   }
   for (const rv of rivers) {
     for (let i = 0; i + 1 < rv.poly.p.length; i++) {
       segs.add(G_RIVER, rv.poly.p[i], rv.poly.p[i + 1], [rv.poly.h[i], rv.poly.h[i + 1], rv.poly.w[i], rv.poly.w[i + 1], rv.depth], Math.max(rv.poly.w[i], rv.poly.w[i + 1]) + 13);
+      segs.last[segs.n - 1] = i + 2 === rv.poly.p.length;
     }
   }
   L.lakes.forEach((lk, li) => {
@@ -304,7 +314,14 @@ export function makeLayout(seed: number, radius: number): Layout {
   });
   phase('lakes+rivers');
   setGroup(L, segs, G_VALLEY); setGroup(L, segs, G_RIVER); setGroup(L, segs, G_LAKE);
-  for (let s = 0; s < segs.n; s++) if (segs.group[s] === G_VALLEY || segs.group[s] === G_RIVER) segs.data[s * STRIDE + 15] = RS / Math.sqrt(segs.data[s * STRIDE + 6] || 1);
+  for (let s = 0; s < segs.n; s++) if (segs.group[s] === G_VALLEY || segs.group[s] === G_RIVER) {
+    const o = s * STRIDE, d = segs.data, len = RS / Math.sqrt(d[o + 6] || 1);
+    d[o + 15] = len;
+    // the fall per unit past the foot: the gentler of this and the next segment's grade; past a line's end, a rise
+    const g = Math.max(0, (d[o + 7] - d[o + 8]) / len), on = (s + 1) * STRIDE;
+    const gn = segs.last[s] ? -CAP_DN : Math.max(0, (d[on + 7] - d[on + 8]) / (RS / Math.sqrt(d[on + 6] || 1)));
+    d[o + 16] = segs.last[s] ? -CAP_DN : Math.min(g, gn);
+  }
   L.seg = segs.data.slice(0, segs.n * STRIDE);
   phase('index3');
 
@@ -669,6 +686,7 @@ function floors(l: Layout, v: VB, done: VB[], r: () => number): void {
     P.w[i] = wf; cmin.push(c); depth.push(d); fl.push(c - d);
     e0.push(150 + (80 - 150) * m); smax.push(0.3 + (v.steep - 0.3) * m);
   }
+  P.w = smooth5(P.w); e0.splice(0, n, ...smooth5(e0)); smax.splice(0, n, ...smooth5(smax));
   gradeLimit(P.w, P.s, WIDTH_GRADE);
   // wall shape changes slowly along the valley
   for (const [arr, g] of [[e0, E0_GRADE], [smax, SMAX_GRADE]] as const) {
@@ -684,6 +702,10 @@ function floors(l: Layout, v: VB, done: VB[], r: () => number): void {
     for (let i = 0; i < n; i++) if (distS(P.p[i], jp) < reach) fl[i] = hf;
   }
   for (let i = n - 2; i >= 0; i--) fl[i] = Math.min(fl[i], fl[i + 1] + FLOOR_GRADE * (P.s[i + 1] - P.s[i]));
+  // round off the floor's bends in grade (they show as creases across the walls); lowering only keeps it monotone
+  const end = fl[n - 1], sm5 = smooth5(fl);
+  for (let i = 0; i < n - 1; i++) fl[i] = Math.min(fl[i], sm5[i]);
+  fl[n - 1] = end;
   // a joined valley may have been raised: it must still lie below the ground beside it
   for (let i = 0; i < n; i++) if (fl[i] > cmin[i] - 10 && cmin[i] > 0) { v.floor = []; return; }
   v.floor = fl; v.cmin = cmin; v.depth = depth;
@@ -769,7 +791,7 @@ function riversFor(vb: VB[]): RB[] {
       // from the lake's outlet: the first point past the flat span
       const mid = v.lakeAt;
       f = mid; while (f < P.p.length - 1 && v.floor[f + 1] === v.floor[mid]) f++;
-    } else if (v.trunk[1] - v.trunk[0] >= 10 && len > 1500) {
+    } else if ((v.end === 'sea' && len > 1800) || (v.trunk[1] - v.trunk[0] >= 4 && len > 1500)) {
       f = 0; while (f < P.p.length - 1 && P.s[f] < Math.max(500, 0.25 * len)) f++;
     }
     if (need[vi] < Infinity) f = f < 0 ? need[vi] : Math.min(f, need[vi]);
