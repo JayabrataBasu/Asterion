@@ -1,16 +1,19 @@
 /** A still picture: ?pose=<seconds> shows that moment of the scripted path (0..60, default 0). &ship=0 hides the ship,
  *  &dump=1 logs the characters as text, &measure=1 times 300 frames once the tiles have settled. The title becomes
  *  'ready' once every wanted tile is drawn. In a world scene, &look=<name> shows one of its viewpoints instead.
- *  &flare=idle|thrust|boost shows the engine flare of free flight. */
+ *  &flare=idle|thrust|boost shows the engine flare of free flight. &at=<start> (see atStart) shows a flying start. */
 import { CHARSET } from '../../src/gfx/atlas';
 import { sceneLine } from './combat';
 import { modeLabel } from './controls';
 import { FLARE_LEVEL } from './flare';
 import { type Page, params, stabParam } from './page';
 import { PATH_SECONDS } from './path';
-import { altitude } from './planet';
 import { FOV_Y, type Frame3 } from './render';
-import { type Quat, type Vec3, cross, len, norm, qFromBasis, sub, v3 } from './math';
+import { CHASE } from './camera';
+import { newShip } from './flight';
+import { type Quat, type Vec3, cross, len, norm, qAxisAngle, qFromBasis, qIdentity, qMul, qRotate, sub, v3 } from './math';
+import { type Planet, altitude, surfaceRadius } from './planet';
+import { type StartName, parseStart, placeStart } from './session';
 import { SUN_DIR } from './terrain/sun';
 import { Measure } from './timing';
 
@@ -27,6 +30,26 @@ function faceSun(view: { camPos: Vec3; camQ: Quat; shipPos: Vec3; shipQ: Quat })
   view.shipPos.z = view.camPos.z - (back.z + up.z * 0.35) * d;
 }
 
+/** &at=chain|valley|coast: the chase view of a flying start (session.ts placeStart), moved &fwd units along the
+ *  heading, turned &yaw degrees (left positive) and lifted to &up over the ground if given: repeatable close-ups. */
+function atStart(view: { camPos: Vec3; camQ: Quat; shipPos: Vec3; shipQ: Quat }, planet: Planet, at: StartName): void {
+  const ship = newShip();
+  placeStart(ship, planet, at);
+  const up = norm(v3(), sub(v3(), ship.pos, planet.center));
+  const yaw = (Number(params.get('yaw')) || 0) * Math.PI / 180;
+  if (yaw) Object.assign(ship.q, qMul(qIdentity(), qAxisAngle(qIdentity(), up, yaw), ship.q));
+  const fwd = Number(params.get('fwd')) || 0, nose = qRotate(v3(), ship.q, v3(0, 0, -1));
+  ship.pos.x += nose.x * fwd; ship.pos.y += nose.y * fwd; ship.pos.z += nose.z * fwd;
+  const dir = norm(v3(), sub(v3(), ship.pos, planet.center));
+  if (params.has('up')) {
+    const r = surfaceRadius(planet, dir) + Number(params.get('up'));
+    ship.pos.x = planet.center.x + dir.x * r; ship.pos.y = planet.center.y + dir.y * r; ship.pos.z = planet.center.z + dir.z * r;
+  }
+  const back = qRotate(v3(), ship.q, CHASE);
+  Object.assign(view.shipPos, ship.pos); Object.assign(view.shipQ, ship.q); Object.assign(view.camQ, ship.q);
+  view.camPos.x = ship.pos.x + back.x; view.camPos.y = ship.pos.y + back.y; view.camPos.z = ship.pos.z + back.z;
+}
+
 export function showStill(page: Page): void {
   const { renderer, planet, info, gpuName, sync, combat, field, scene } = page;
   const seconds = Math.min(PATH_SECONDS, Math.max(0, Number(params.get('pose')) || 0));
@@ -35,6 +58,8 @@ export function showStill(page: Page): void {
   const showShip = params.get('ship') !== '0'; // ship=0 hides the ship, to look at the ground
   const view = scene.view(params.get('look') ?? '', seconds) ?? scene.pose(seconds);
   if (params.get('face') === 'sun') faceSun(view); // turn the camera toward the sun (pictures of the sun and sky)
+  const at = parseStart(params.get('at'));
+  if (at && !planet.kind) atStart(view, planet, at);
   renderer.rockDir = scene.focus;
 
   const burn = ['idle', 'thrust', 'boost'].indexOf(params.get('flare') ?? '');

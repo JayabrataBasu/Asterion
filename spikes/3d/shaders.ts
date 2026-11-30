@@ -537,7 +537,7 @@ float tn3(vec3 p){
   return texture(uNoise, (i + f * f * (3.0 - 2.0 * f) + 0.5) * ${(1 / NOISE_N).toFixed(7)}).r;
 }
 const vec3 L = vec3(${SUN.join(', ')});
-const vec3 SUN_C = vec3(1.0, 0.95, 0.86), SKY_C = vec3(0.50, 0.62, 0.86), NIGHT_C = vec3(0.02, 0.025, 0.04);
+const vec3 SUN_C = vec3(1.18, 0.98, 0.72), SKY_C = vec3(0.40, 0.54, 0.90), NIGHT_C = vec3(0.02, 0.025, 0.04);   // warm sun, cool shade
 void main(){
   float cell = max(vW * uCellK, 1e-3);
   float k = smoothstep(0.35, 0.7, uSpacing / cell);    // tile LOD keeps the grid step above ~0.7 cell
@@ -592,7 +592,7 @@ void main(){
   float skyl = 0.62 + 0.38 * dot(n, vRad);                // sky light: less on steep faces
   vec3 lt = L - vRad * dot(L, vRad);                      // fill from the bright sky opposite the sun, so that
   float fill = max(dot(n, normalize(vRad * 0.7 - lt)), 0.0);   // shaded slopes keep their relief
-  vec3 light = SUN_C * (diff * vSun * day) + SKY_C * ((0.45 * skyl + 0.3 * fill) * day) + NIGHT_C;
+  vec3 light = SUN_C * (diff * vSun * day) + SKY_C * ((0.5 * skyl + 0.12 * fill) * day) + NIGHT_C;
   vec3 c = alb * light + vec3(spec * vSun * day);
   oC = vec4(c, float(mat) / 255.0);
   float v = dot(light, vec3(0.2126, 0.7152, 0.0722)) * tex * (1.0 + 0.8 * mottle);
