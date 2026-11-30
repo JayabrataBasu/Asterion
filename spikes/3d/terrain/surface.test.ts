@@ -178,3 +178,22 @@ describe('tile selection keeps far mountains', () => {
     expect(more).toBeGreaterThan(20);
   });
 });
+
+describe.skipIf(!process.env.DOG_PERF)('surface timing', () => {
+  it('surfaceAt along a flight (2 units a call) under 1 us mean; at random directions under 6 us', () => {
+    const d = v3(), nrm = v3(), N = 200000;
+    for (let i = 0; i < 20000; i++) { d.x = Math.cos(i * 1e-4); d.y = 0.3; d.z = Math.sin(i * 1e-4); surfaceAt(p, norm(d, d), nrm); }
+    let t = performance.now();
+    for (let i = 0; i < N; i++) { const a = 0.5 + i * 2 / p.radius; d.x = Math.cos(a); d.y = 0.2; d.z = Math.sin(a); surfaceAt(p, norm(d, d), nrm); }
+    const along = (performance.now() - t) * 1000 / N;
+    t = performance.now();
+    for (let i = 0; i < N / 10; i++) {
+      const y = 1 - 2 * (i + 0.5) / (N / 10), q = Math.sqrt(1 - y * y), k = i * 2.39996;
+      d.x = q * Math.cos(k); d.y = y; d.z = q * Math.sin(k); surfaceAt(p, d, nrm);
+    }
+    const random = (performance.now() - t) * 1000 / (N / 10);
+    console.log(`surfaceAt us: along ${along.toFixed(3)}, random ${random.toFixed(3)}`);
+    expect(along).toBeLessThan(1);
+    expect(random).toBeLessThan(6);
+  });
+});
