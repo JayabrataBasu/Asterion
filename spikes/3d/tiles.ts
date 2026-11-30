@@ -44,13 +44,16 @@ export const SPAN_K = 1;
 const SPAN_N = 4; // span samples: (SPAN_N + 1)^2 over the tile
 /** Per tile of the default planet: the surface radius at its centre and the height it holds (highest less lowest of
  *  a coarse sample grid). Kept per planet shape, since the tile set changes little from frame to frame. */
-const tileInfo = new Map<number, number>(), tileSpan = new Map<number, number>();
+const tileInfo = new Map<number, number>(), tileSpan = new Map<number, number>(), INFO_MAX = 50000;
 let infoFor = '';
 function info(p: Planet, t: TileId): number {
   const key = tileKey(t);
   const r = tileInfo.get(key);
   if (r !== undefined) return r;
-  if (tileInfo.size > 50000) { tileInfo.clear(); tileSpan.clear(); }
+  if (tileInfo.size > INFO_MAX) { // drop the oldest half (Maps keep insertion order): no cold start in flight
+    let n = 0;
+    for (const k of tileInfo.keys()) { if (n++ >= INFO_MAX / 2) break; tileInfo.delete(k); tileSpan.delete(k); }
+  }
   let lo = Infinity, hi = -Infinity;
   for (let j = 0; j <= SPAN_N; j++) for (let i = 0; i <= SPAN_N; i++) {
     faceDir(mid, t.face, coord(t.depth, t.ix, i * TILE_N / SPAN_N), coord(t.depth, t.iy, j * TILE_N / SPAN_N));

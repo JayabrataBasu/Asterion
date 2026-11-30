@@ -445,14 +445,14 @@ export const FS_ASCII3 = (() => {
     }`,
     '    if (s.a > 0.0) bg = s.rgb * uBgK * uBgX;   // explicit character: a dim backdrop of its own colour');
   t = swap(t, '    fg = hue * (uFgBase + uFgGain * l);',
-    '    fg = hue * (uFgBase + uFgGain * l) * (1.0 + 3.0 * smoothstep(0.9, 6.0, lum));   // the sun and the brightest stars overexpose, so the bloom takes them');
+    '    fg = hue * (uFgBase + uFgGain * l) * (1.0 + 3.0 * uOver * smoothstep(0.9, 6.0, lum));   // the sun and the brightest stars overexpose, so the bloom takes them (not in the dogfight: uOver 0)');
   t = swap(t, '    if (s.a > 0.0) { g = int(s.a * 255.0 + 0.5); l = max(l, 0.14); }',
     '    if (s.a > 0.0) { g = int(s.a * 255.0 + 0.5); l = max(l, 0.14); if (g == 255) g = 0; }   // 255: explicit blank');
   t = swap(t, `    float h = 0.0;                                     // round falloff to the nearest sprite cell (cells are ~2x taller than wide, so dy counts double)
     for (int dy = -2; dy <= 2; dy++) for (int dx = -3; dx <= 3; dx++) {
       if (texelFetch(uMA, clamp(cell + ivec2(dx, dy), ivec2(0), uCells - 1), 0).a > 0.0) h = max(h, 1.0 - length(vec2(float(dx), float(dy) * 2.0)) / 4.5);
     }`, '    float h = texelFetch(uHalo, cell, 0).r;           // see FS_HALO');
-  return swap(t, 'out vec4 o;', 'out vec4 o;\nuniform sampler2D uHalo;\nuniform float uBgX;   // backdrop of explicit cells: BG_EXPLICIT, or BG_TERRAIN on the default planet');
+  return swap(t, 'out vec4 o;', 'out vec4 o;\nuniform sampler2D uHalo;\nuniform float uBgX;   // backdrop of explicit cells: BG_EXPLICIT, or BG_TERRAIN on the default planet\nuniform float uOver;   // 1: bright cells overexpose (0 in the dogfight, whose explosions and flashes stay as they were)');
 })();
 
 // ------------------------------------------------------------------ the default planet's terrain (stage 2)

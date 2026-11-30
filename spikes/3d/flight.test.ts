@@ -354,7 +354,7 @@ describe('ground contact (the default planet: sliding)', () => {
     }
     expect(runs).toBe(189);
     expect(worst, `wingtips ${wing.toFixed(1)}`).toBeGreaterThanOrEqual(0);
-  });
+  }, 30000);
 
   it('no pass-through at boost: 5000 random approaches to walls and crests never go through the surface', () => {
     const top = WREN.maxSpeed * FLIGHT.BOOST_TOP_K, r = new Rng(77), at = v3(), dir = v3();

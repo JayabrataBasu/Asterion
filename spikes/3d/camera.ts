@@ -22,6 +22,14 @@ const PULL_LEAST = 0.3;
 
 const radial = v3(), pulled = v3();
 
+/** The point a share `f` of the way from the ship to `from`, into `pulled`; returns its height over the planet. A
+ *  module function, so pulling in allocates nothing. */
+function pullAt(ship: Vec3, from: Vec3, f: number, planet: Planet): number {
+  pulled.x = ship.x + (from.x - ship.x) * f; pulled.y = ship.y + (from.y - ship.y) * f;
+  pulled.z = ship.z + (from.z - ship.z) * f;
+  return altitude(planet, pulled);
+}
+
 export class ChaseCamera {
   readonly pos = v3();
   readonly q = qIdentity();
@@ -61,17 +69,12 @@ export class ChaseCamera {
   private pullIn(ship: Vec3, planet: Planet): void {
     const deep = MIN_ALT - altitude(planet, this.pos);
     if (deep <= PULL_FROM) return;
-    const at = (f: number): number => {
-      pulled.x = ship.x + (this.pos.x - ship.x) * f; pulled.y = ship.y + (this.pos.y - ship.y) * f;
-      pulled.z = ship.z + (this.pos.z - ship.z) * f;
-      return altitude(planet, pulled);
-    };
     let f = 1;
-    while (f > PULL_LEAST && at(f) < MIN_ALT) f -= 0.05;
+    while (f > PULL_LEAST && pullAt(ship, this.pos, f, planet) < MIN_ALT) f -= 0.05;
     if (f <= PULL_LEAST) return; // nothing clear on the line: rise as before
     let hi = Math.min(1, f + 0.05);
-    for (let i = 0; i < 5; i++) { const m = (f + hi) / 2; if (at(m) >= MIN_ALT) f = m; else hi = m; }
-    at(f);
+    for (let i = 0; i < 5; i++) { const m = (f + hi) / 2; if (pullAt(ship, this.pos, m, planet) >= MIN_ALT) f = m; else hi = m; }
+    pullAt(ship, this.pos, f, planet);
     const w = Math.min(1, (deep - PULL_FROM) / (PULL_FULL - PULL_FROM)), k = w * w * (3 - 2 * w);
     this.pos.x += (pulled.x - this.pos.x) * k; this.pos.y += (pulled.y - this.pos.y) * k;
     this.pos.z += (pulled.z - this.pos.z) * k;

@@ -14,6 +14,7 @@ vi.mock('../../src/gfx/atlas', async importOriginal => {
 
 const { Renderer3 } = await import('./render');
 const { makePlanet } = await import('./planet');
+const { makeWorld } = await import('./world');
 const { newFlare } = await import('./flare');
 const { v3 } = await import('./math');
 const { newSwarm } = await import('./combat');
@@ -29,7 +30,8 @@ type DogFrame = import('./dogLayer').DogFrame;
 
 const planet = makePlanet(1);
 /** A camera well out from the planet, looking at it, and a ship ahead of it. */
-function frames(): Frame3[] {
+function frames(on = planet): Frame3[] {
+  const planet = on;
   const camPos = v3(0, 0, planet.radius * 2.2), camQ = { x: 0, y: 0, z: 0, w: 1 };
   const ship = { pos: v3(0, -10, planet.radius * 2.2 - 40), q: { x: 0, y: 0, z: 0, w: 1 }, flare: { ...newFlare(), level: 0.8 } };
   return [
@@ -40,13 +42,13 @@ function frames(): Frame3[] {
 }
 
 /** Construction and resize as a hash; the frames and a read-back in full. */
-function record(opts: Record<string, unknown>): { setup: string; frames: string } {
+function record(opts: Record<string, unknown>, on = planet): { setup: string; frames: string } {
   const s = glStub();
   const r = new Renderer3(stubCanvas(s), { sync: true, ...opts });
   r.resize(320, 200, 1);
   const setup = `${s.log.length} calls #${hashText(s.log.join('\n'))}`;
   s.log.length = 0;
-  for (const f of frames()) r.render(f);
+  for (const f of frames(on)) r.render(f);
   r.readGlyphs(new Uint8Array(r.cols * r.rows));
   return { setup, frames: s.log.join('\n') };
 }
@@ -56,6 +58,16 @@ describe('renderer call sequence', () => {
     const { setup, frames: log } = record({});
     await expect(`setup ${setup}\n${log}\n`).toMatchFileSnapshot('./__snapshots__/render-calls.txt');
   });
+});
+
+describe('renderer call sequence of the world scenes', () => {
+  for (const name of ['moon', 'gas', 'ring'] as const) {
+    it(`${name}: the frames' calls are pinned (against 16941b6: the listed uniforms, and in moon and ring the default planet's new tiles)`, async () => {
+      const world = makeWorld(name);
+      const { frames: log } = record({ world }, world.planet);
+      await expect(`${log}\n`).toMatchFileSnapshot(`./__snapshots__/render-calls-${name}.txt`);
+    });
+  }
 });
 
 // ------------------------------------------------------------------ the dogfight frame

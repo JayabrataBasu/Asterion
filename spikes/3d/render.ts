@@ -285,7 +285,7 @@ export class Renderer3 {
     const world = ['uVP', 'uOff', 'uPlanet', 'uR', 'uFC', 'uSpacing', 'uCellK', 'uRelief'];
     this.uShip = this.locs(this.pShip, SHIP_UNIFORMS);
     this.uMatch = this.locs(this.pMatch, ['uSpr', 'uSig', 'uCand', 'uNC', 'uFill']);
-    this.uAscii = this.locs(this.pAscii, ['uScene', 'uRamp', 'uAtlas', 'uMA', 'uMB', 'uCells', 'uOrigin', 'uCellPx', 'uExposure', 'uDither', 'uBgK', 'uFgBase', 'uFgGain', 'uTime', 'uReveal', 'uLayers', 'uQZ', 'uQN', 'uWorldCell', 'uHalo', 'uBgX']);
+    this.uAscii = this.locs(this.pAscii, ['uScene', 'uRamp', 'uAtlas', 'uMA', 'uMB', 'uCells', 'uOrigin', 'uCellPx', 'uExposure', 'uDither', 'uBgK', 'uFgBase', 'uFgGain', 'uTime', 'uReveal', 'uLayers', 'uQZ', 'uQN', 'uWorldCell', 'uHalo', 'uBgX', 'uOver']);
     this.uDown = this.locs(this.pDown, ['uSrc', 'uTexel', 'uPre', 'uThr', 'uKnee']);
     this.uUp = this.locs(this.pUp, ['uSrc', 'uTexel', 'uGain']);
     this.uComp = this.locs(this.pComp, COMP_UNIFORMS);
@@ -963,7 +963,7 @@ export class Renderer3 {
     gl.uniform1f(a.uFgBase, st.fgBase); gl.uniform1f(a.uFgGain, st.fgGain); gl.uniform1f(a.uTime, f.time);
     gl.uniform3f(a.uReveal, -1, 4, 0); gl.uniform1i(a.uLayers, 0); gl.uniform2i(a.uWorldCell, 0, 0);
     gl.uniform4fv(a.uQZ, QZ_NONE); gl.uniform1i(a.uQN, 0); gl.uniform1i(a.uHalo, 3);
-    gl.uniform1f(a.uBgX, terrain ? S.BG_TERRAIN : S.BG_EXPLICIT);
+    gl.uniform1f(a.uBgX, terrain ? S.BG_TERRAIN : S.BG_EXPLICIT); gl.uniform1f(a.uOver, dog ? 0 : 1);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     if (sw) { // markers, bolts and particles over the characters, so that bloom takes them too
       this.mark(PASS_SWARM_CHARS);
