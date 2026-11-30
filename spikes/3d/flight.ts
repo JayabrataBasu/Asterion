@@ -11,6 +11,7 @@ import type { Moon } from './moon';
 import type { Ring } from './ring';
 import { type Planet, altitude, atmoDensity } from './planet';
 import { SCALE } from './scale';
+import { SLOPE_K, surfaceAt } from './terrain/surface';
 
 export const SHIP_R = 5;
 
@@ -19,6 +20,9 @@ const LEVEL_LIMIT = Math.cos(10 * Math.PI / 180); // nose closer than this to st
 const CRUISE_EXIT = 1.5; // times the atmosphere height
 const AIRLESS_EXIT = 0.5; // of the radius: without an atmosphere, cruise ends no lower than this
 const WALK_BELOW = 500, WALK_STEP = 4;
+/** Over the default planet's steep land: the least piece of movement near the ground. Below a height of SLOPE_K
+ *  (about 7.3) a piece may reach into the ground by at most this, and contact then pushes the ship out. */
+const LAND_STEP = 1;
 const BOUNCE = 1.6, HIT_SPEED = 22;
 /** Closing on a ring rock faster than this chips the hull. */
 const CHIP_SPEED = 5;
@@ -122,20 +126,37 @@ function accelerate(s: ShipState, input: Input, planet: Planet, boosting: boolea
   if (speed > top) scale(vel, vel, 1 - Math.min(1, FLIGHT.SPEED_CAP_K * dt) * (1 - top / speed));
 }
 
-/** The heights over the planet and over the moon (if there is one) at the ship's place; `alt` is the lower. */
+/** The heights over the planet and over the moon (if there is one) at the ship's place; `alt` is the lower. Over the
+ *  default planet `ground` is the outward normal of the mesh triangle under the ship. */
 let overPlanet = 0, overMoon = Infinity;
+const ground = v3();
 function sense(s: ShipState, planet: Planet, near?: Surroundings): void {
-  overPlanet = altitude(planet, s.pos);
+  if (planet.kind) overPlanet = altitude(planet, s.pos);
+  else {
+    const d = len(sub(radial, s.pos, planet.center));
+    overPlanet = d > 0 ? d - surfaceAt(planet, scale(radial, radial, 1 / d), ground) : -planet.radius;
+  }
   overMoon = near?.moon ? altitude(near.moon.body, s.pos) : Infinity;
   s.alt = Math.min(overPlanet, overMoon);
+}
+
+/** How far the ship may move before it looks again. Nothing stands higher than WALK_BELOW over a body's surface
+ *  from far off; over the default planet's land the distance to the ground is at least the height over it divided
+ *  by SLOPE_K (the mesh's slope bound), so walls and crests cannot be passed between looks. */
+function reach(planet: Planet): number {
+  const moon = overMoon === Infinity ? Infinity : Math.max(WALK_STEP, overMoon - WALK_BELOW);
+  const land = planet.kind
+    ? Math.max(WALK_STEP, overPlanet - WALK_BELOW)
+    : Math.max(LAND_STEP, overPlanet - WALK_BELOW, overPlanet / SLOPE_K);
+  return Math.min(land, moon);
 }
 
 /** Moves for `dt`, near the ground in short pieces so that no speed or step length can pass through it. */
 function move(s: ShipState, planet: Planet, dt: number, near?: Surroundings): void {
   let left = dt, strikes = 0;
   while (left > 0) {
-    const reach = Math.max(WALK_STEP, s.alt - WALK_BELOW), speed = len(s.vel);
-    let t = speed * left > reach ? reach / speed : left;
+    const most = reach(planet), speed = len(s.vel);
+    let t = speed * left > most ? most / speed : left;
     const rock = near?.ring ? near.ring.hit(s.pos, s.vel, t, SHIP_R) : Infinity;
     if (rock <= t) t = rock;
     addScaled(s.pos, s.pos, s.vel, t);
@@ -146,12 +167,12 @@ function move(s: ShipState, planet: Planet, dt: number, near?: Surroundings): vo
     }
     sense(s, planet, near);
     dropOutOfCruise(s, planet, near); // checked on the way: a long step may dip below the limit and bounce back out
-    if (overPlanet < SHIP_R) contact(s, planet, overPlanet);
+    if (overPlanet < SHIP_R) planet.kind ? contact(s, planet, overPlanet) : slide(s, planet, near);
     else if (overMoon < SHIP_R) contact(s, near!.moon!.body, overMoon);
   }
 }
 
-/** Pushes the ship, `alt` over the body's ground, out along the body's radius and bounces it. */
+/** Pushes the ship, `alt` over the body's ground, out along the body's radius and bounces it (moon, gas floor). */
 function contact(s: ShipState, body: Planet, alt: number): void {
   norm(radial, sub(radial, s.pos, body.center));
   addScaled(s.pos, s.pos, radial, SHIP_R - alt);
@@ -159,6 +180,28 @@ function contact(s: ShipState, body: Planet, alt: number): void {
   const closing = -dot(s.vel, radial);
   if (closing <= 0) return;
   addScaled(s.vel, s.vel, radial, BOUNCE * closing);
+  if (closing > HIT_SPEED) s.hits++;
+}
+
+const touched = v3();
+/** The default planet's contact: the ship slides. It is pushed out along the normal of the triangle it touched,
+ *  loses the speed going into it and keeps the speed along it; a hit counts above HIT_SPEED. No bounce, so a wall
+ *  cannot throw it up. */
+function slide(s: ShipState, planet: Planet, near?: Surroundings): void {
+  copy(touched, ground);
+  // out along the normal until SHIP_R over the ground again: a few tries (it may meet the next triangle), then radial
+  for (let k = 0; k < 4 && overPlanet < SHIP_R; k++) {
+    const up = dot(ground, norm(axis, sub(axis, s.pos, planet.center)));
+    addScaled(s.pos, s.pos, ground, (SHIP_R - overPlanet) * Math.max(up, 0.05) + 1e-6);
+    sense(s, planet, near);
+  }
+  if (overPlanet < SHIP_R) {
+    addScaled(s.pos, s.pos, norm(axis, sub(axis, s.pos, planet.center)), SHIP_R - overPlanet + 1e-6);
+    sense(s, planet, near);
+  }
+  const closing = -dot(s.vel, touched);
+  if (closing <= 0) return;
+  addScaled(s.vel, s.vel, touched, closing);
   if (closing > HIT_SPEED) s.hits++;
 }
 

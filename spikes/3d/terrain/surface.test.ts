@@ -125,3 +125,37 @@ describe('one surface for mesh and collision', () => {
     expect(banks).toBeGreaterThan(10);
   });
 });
+
+describe('valley fly-through (T 9.2)', () => {
+  it('a bot flies every valley trunk at 118 u/s, 60 above the floor, wingtips 12 out, without contact (seeds 1..5)', () => {
+    const SPEED = 118, DT = 1 / 60, at = v3(), a = v3(), b = v3(), side = v3(), tip = v3();
+    let trunks = 0, steps = 0, least = Infinity;
+    for (let seed = 1; seed <= 5; seed++) {
+      const pl = makePlanet(seed), l = layoutOf(pl);
+      for (const v of l.valleys) {
+        if (v.trunk[1] <= v.trunk[0]) continue;
+        trunks++;
+        for (let i = v.trunk[0]; i + 1 < v.trunk[1]; i++) {
+          a.x = v.pts[3 * i]; a.y = v.pts[3 * i + 1]; a.z = v.pts[3 * i + 2];
+          b.x = v.pts[3 * i + 3]; b.y = v.pts[3 * i + 4]; b.z = v.pts[3 * i + 5];
+          const seg = Math.acos(Math.min(1, dot(a, b))) * pl.radius, n = Math.max(1, Math.round(seg / (SPEED * DT)));
+          norm(side, cross(side, a, sub(v3(), b, a)));
+          for (let k = 0; k < n; k++) {
+            const f = k / n, floor = v.level[i] + (v.level[i + 1] - v.level[i]) * f;
+            norm(at, v3(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f, a.z + (b.z - a.z) * f));
+            const r = pl.radius + floor + 60;
+            for (const off of [0, 12, -12]) {
+              norm(tip, v3(at.x * r + side.x * off, at.y * r + side.y * off, at.z * r + side.z * off));
+              const h = Math.hypot(at.x * r + side.x * off, at.y * r + side.y * off, at.z * r + side.z * off) - surfaceAt(pl, tip);
+              least = Math.min(least, h);
+            }
+            steps++;
+          }
+        }
+      }
+    }
+    expect(trunks).toBeGreaterThanOrEqual(20);
+    expect(steps).toBeGreaterThan(5000);
+    expect(least).toBeGreaterThan(5); // SHIP_R: contact begins below it
+  }, 60000);
+});
