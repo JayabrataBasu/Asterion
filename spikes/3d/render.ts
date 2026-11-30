@@ -68,6 +68,8 @@ const ZERO4 = new Float32Array(4), ONE1 = new Float32Array([1]);
 const DITHER = 0.09;
 /** Held mode: how far past a band edge the luminance must be before the cell changes band. */
 const HOLD = 0.05;
+/** The default planet's terrain in plain and dithered mode: this share of HOLD. */
+export const PLAIN_HOLD_K = 0.25;
 /** Resolve glyph table: index order matches the G_* defines in shaders.ts. */
 /** Pass names for the per-pass profile. */
 export const PASSES = ['world', 'resolve', 'ship+match', 'ascii', 'bloom', 'composite'];
@@ -854,7 +856,9 @@ export class Renderer3 {
       gl.uniform1i(u.uNrm, 9); gl.uniform1f(u.uFogK, TERRAIN_FOG);
     }
     gl.uniform1i(u.uCol, 3); gl.uniform1i(u.uDep, 6); gl.uniform1i(u.uPrev, 8);
-    gl.uniform1f(u.uDither, f.stab === 0 ? DITHER : 0); gl.uniform1f(u.uHold, f.stab === 2 && hold ? HOLD : 0);
+    gl.uniform1f(u.uDither, f.stab === 0 ? DITHER : 0); // terrain has no screen dither, so its plain and dithered modes keep a small hold (a quarter of the held mode's):
+    // five bands, six materials and the mottle would otherwise flip freely in low flight
+    gl.uniform1f(u.uHold, !hold ? 0 : f.stab === 2 ? HOLD : terrain ? HOLD * PLAIN_HOLD_K : 0);
     gl.uniform2i(u.uCells, cols, rows);
     qRotate(this.axX, f.camQ, v3x); qRotate(this.axY, f.camQ, v3y); qRotate(this.axZ, f.camQ, v3z);
     this.rot[0] = this.axX.x; this.rot[1] = this.axX.y; this.rot[2] = this.axX.z;
