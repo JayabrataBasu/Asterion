@@ -181,10 +181,11 @@ export class Renderer3 {
 
   private readonly sync: boolean;
   private hdr = false;
-  private pTile: WebGLProgram; private pRock: WebGLProgram; private pResolve: WebGLProgram; private pShip: WebGLProgram;
+  private pTile: WebGLProgram | null = null; private pRock: WebGLProgram | null = null; private pResolve: WebGLProgram | null = null;
+  private pShip: WebGLProgram;
   private pMatch: WebGLProgram; private pAscii: WebGLProgram; private pDown: WebGLProgram; private pUp: WebGLProgram;
   private pComp: WebGLProgram; private pGlyphs: WebGLProgram; private pHalo: WebGLProgram;
-  private uTile: Loc; private uRock: Loc; private uResolve: Loc; private uShip: Loc; private uMatch: Loc; private uAscii: Loc;
+  private uTile: Loc = {}; private uRock: Loc = {}; private uResolve: Loc = {}; private uShip: Loc; private uMatch: Loc; private uAscii: Loc;
   private uDown: Loc; private uUp: Loc; private uComp: Loc; private uGlyphs: Loc; private uHalo: Loc;
   private vaoEmpty: WebGLVertexArrayObject;
   private tilePos: WebGLBuffer; private tileNrm: WebGLBuffer; private tileMat: WebGLBuffer; private tileMorph: WebGLBuffer;
@@ -265,16 +266,21 @@ export class Renderer3 {
     this.gl = gl;
     this.hdr = !!gl.getExtension('EXT_color_buffer_float');
     this.timerExt = gl.getExtension('EXT_disjoint_timer_query_webgl2');
+    gl.getExtension('KHR_parallel_shader_compile'); // programs compile side by side where the browser can
 
-    this.pTile = this.prog(S.VS_TILE, S.FS_WORLD); this.pRock = this.prog(S.VS_ROCK, S.FS_WORLD);
-    this.pResolve = this.prog(VS_FULLSCREEN, S.FS_RESOLVE); this.pShip = this.prog(S.VS_SHIP, S.FS_SHIP);
+    const terrain = !opts.dog && !opts.world;
+    if (!terrain) this.baseWorld(); // the default planet's renderer makes them only if it draws another kind of body
+    this.pShip = this.prog(S.VS_SHIP, S.FS_SHIP);
     this.pMatch = this.prog(VS_FULLSCREEN, FS_MATCH); this.pAscii = this.prog(VS_FULLSCREEN, S.FS_ASCII3);
     this.pDown = this.prog(VS_FULLSCREEN, FS_BLOOM_DOWN); this.pUp = this.prog(VS_FULLSCREEN, FS_BLOOM_UP);
     this.pComp = this.prog(VS_FULLSCREEN, FS_COMPOSITE); this.pGlyphs = this.prog(VS_FULLSCREEN, S.FS_GLYPHS);
     this.pHalo = this.prog(VS_FULLSCREEN, S.FS_HALO);
+    if (terrain) {
+      this.pTerrain = this.prog(S.VS_TERRAIN, S.FS_TERRAIN);
+      this.pResolveT = this.prog(VS_FULLSCREEN, S.FS_RESOLVE_T);
+      this.pRockT = this.prog(S.VS_ROCK, S.FS_ROCK_T);
+    }
     const world = ['uVP', 'uOff', 'uPlanet', 'uR', 'uFC', 'uSpacing', 'uCellK', 'uRelief'];
-    this.uTile = this.locs(this.pTile, world); this.uRock = this.locs(this.pRock, world);
-    this.uResolve = this.locs(this.pResolve, RESOLVE_UNIFORMS);
     this.uShip = this.locs(this.pShip, SHIP_UNIFORMS);
     this.uMatch = this.locs(this.pMatch, ['uSpr', 'uSig', 'uCand', 'uNC', 'uFill']);
     this.uAscii = this.locs(this.pAscii, ['uScene', 'uRamp', 'uAtlas', 'uMA', 'uMB', 'uCells', 'uOrigin', 'uCellPx', 'uExposure', 'uDither', 'uBgK', 'uFgBase', 'uFgGain', 'uTime', 'uReveal', 'uLayers', 'uQZ', 'uQN', 'uWorldCell', 'uHalo', 'uBgX']);
@@ -283,17 +289,15 @@ export class Renderer3 {
     this.uComp = this.locs(this.pComp, COMP_UNIFORMS);
     this.uGlyphs = this.locs(this.pGlyphs, ['uScene', 'uMA', 'uRamp', 'uExposure']);
     this.uHalo = this.locs(this.pHalo, ['uMA', 'uCells']);
-    if (!opts.dog && !opts.world) {
-      this.pTerrain = this.prog(S.VS_TERRAIN, S.FS_TERRAIN);
+    if (this.pTerrain && this.pResolveT && this.pRockT) {
       this.uTerrain = this.locs(this.pTerrain, [...world, 'uGain', 'uMorphR', 'uSunFade', 'uNoise']);
-      this.pResolveT = this.prog(VS_FULLSCREEN, S.FS_RESOLVE_T);
       this.uResolveT = this.locs(this.pResolveT, [...RESOLVE_UNIFORMS, 'uNrm', 'uFogK']);
-      this.pRockT = this.prog(S.VS_ROCK, S.FS_ROCK_T); this.uRockT = this.locs(this.pRockT, world);
+      this.uRockT = this.locs(this.pRockT, world);
     }
     this.vaoEmpty = gl.createVertexArray()!;
     if (this.pTerrain) this.noiseTex = this.makeNoise();
-    this.swarmLayer = opts.swarm ? new SwarmLayer(gl, opts.swarm, (vs, fs) => this.prog(vs, fs)) : null;
-    this.dogLayer = opts.dog || opts.overlay ? new DogLayer(gl, !!opts.dog, (vs, fs) => this.prog(vs, fs)) : null;
+    this.swarmLayer = opts.swarm ? new SwarmLayer(gl, opts.swarm, (vs, fs) => this.checked(this.prog(vs, fs))) : null;
+    this.dogLayer = opts.dog || opts.overlay ? new DogLayer(gl, !!opts.dog, (vs, fs) => this.checked(this.prog(vs, fs))) : null;
     if (opts.dog) {
       this.pResolveDog = this.prog(VS_FULLSCREEN, FS_RESOLVE_DOG); this.uResolveDog = this.locs(this.pResolveDog, RESOLVE_UNIFORMS);
       this.pCompDog = this.prog(VS_FULLSCREEN, FS_COMPOSITE_DOG);
@@ -302,7 +306,7 @@ export class Renderer3 {
     }
     this.scene = opts.world
       ? makeSceneLayer(opts.world, {
-        gl, sync: this.sync, requestOrder, evictKeys, prog: (vs, fs) => this.prog(vs, fs), locs: (p, names) => this.locs(p, names),
+        gl, sync: this.sync, requestOrder, evictKeys, prog: (vs, fs) => this.checked(this.prog(vs, fs)), locs: (p, names) => this.locs(p, names),
       }) : null;
 
     // planet tiles: one big buffer per attribute, one slot per cached tile, one VAO per slot (all made here, once)
@@ -352,20 +356,42 @@ export class Renderer3 {
   }
 
   // ------------------------------------------------------------------ setup helpers
+  /** The world, rock and resolve programs of every body but the default planet (compiling them takes about 0.3 s). */
+  private baseWorld(): void {
+    if (this.pTile) return;
+    const world = ['uVP', 'uOff', 'uPlanet', 'uR', 'uFC', 'uSpacing', 'uCellK', 'uRelief'];
+    this.pTile = this.prog(S.VS_TILE, S.FS_WORLD); this.pRock = this.prog(S.VS_ROCK, S.FS_WORLD);
+    this.pResolve = this.prog(VS_FULLSCREEN, S.FS_RESOLVE);
+    this.uTile = this.locs(this.pTile, world); this.uRock = this.locs(this.pRock, world);
+    this.uResolve = this.locs(this.pResolve, RESOLVE_UNIFORMS);
+  }
+  /** Compiles and links without waiting: the status is read when the program is first used (locs, checked), so
+   *  the driver can compile the programs side by side. */
   private prog(vs: string, fs: string): WebGLProgram {
     const gl = this.gl;
     const mk = (type: number, src: string): WebGLShader => {
       const s = gl.createShader(type)!; gl.shaderSource(s, src); gl.compileShader(s);
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error('shader: ' + gl.getShaderInfoLog(s));
       return s;
     };
-    const p = gl.createProgram()!;
-    gl.attachShader(p, mk(gl.VERTEX_SHADER, vs)); gl.attachShader(p, mk(gl.FRAGMENT_SHADER, fs));
+    const p = gl.createProgram()!, a = mk(gl.VERTEX_SHADER, vs), b = mk(gl.FRAGMENT_SHADER, fs);
+    gl.attachShader(p, a); gl.attachShader(p, b);
     gl.linkProgram(p);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('link: ' + gl.getProgramInfoLog(p));
+    this.unchecked.set(p, [a, b]);
     return p;
   }
+  private readonly unchecked = new Map<WebGLProgram, WebGLShader[]>();
+  /** Throws with the compiler's message if `p` did not compile or link. */
+  private checked(p: WebGLProgram): WebGLProgram {
+    const shaders = this.unchecked.get(p);
+    if (!shaders) return p;
+    this.unchecked.delete(p);
+    const gl = this.gl;
+    if (gl.getProgramParameter(p, gl.LINK_STATUS)) return p;
+    for (const sh of shaders) if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error('shader: ' + gl.getShaderInfoLog(sh));
+    throw new Error('link: ' + gl.getProgramInfoLog(p));
+  }
   private locs(p: WebGLProgram, names: string[]): Loc {
+    this.checked(p);
     const o: Loc = {};
     for (const n of names) o[n] = this.gl.getUniformLocation(p, n);
     return o;
@@ -416,7 +442,7 @@ export class Renderer3 {
   /** FS_TERRAIN's noise lattice: an R8 3D texture, filled on the graphics chip one layer a draw (FS_NOISE3). */
   private makeNoise(): WebGLTexture {
     const gl = this.gl, n = S.NOISE_N, tex = gl.createTexture()!, fbo = gl.createFramebuffer()!;
-    const prog = this.prog(VS_FULLSCREEN, S.FS_NOISE3), uZ = gl.getUniformLocation(prog, 'uZ');
+    const prog = this.checked(this.prog(VS_FULLSCREEN, S.FS_NOISE3)), uZ = gl.getUniformLocation(prog, 'uZ');
     gl.bindTexture(gl.TEXTURE_3D, tex);
     gl.texStorage3D(gl.TEXTURE_3D, 1, gl.R8, n, n, n);
     gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
@@ -646,7 +672,7 @@ export class Renderer3 {
         const id = this.pendingIds.get(k)!; this.pendingIds.delete(k);
         this.insert(m, id);
       }
-      const capacity = this.workers.length * 2;
+      const capacity = this.workers.length * 4; // enough that no worker waits for the next frame
       let busy = 0;
       for (const n of this.inFlight) busy += n;
       if (busy < capacity) {
@@ -655,8 +681,13 @@ export class Renderer3 {
         while (busy < capacity && this.queue.length > 0) {
           const id = this.queue.shift()!, k = tileKey(id);
           if (this.cache.has(k) || this.pendingKeys.has(k)) continue;
-          let w = 0;
-          for (let i = 1; i < this.workers.length; i++) if (this.inFlight[i] < this.inFlight[w]) w = i;
+          // by region (the depth-3 ancestor), so each worker fills its own part of the sun lattice once; the least
+          // loaded one when the region's is two or more requests ahead of it
+          let least = 0;
+          for (let i = 1; i < this.workers.length; i++) if (this.inFlight[i] < this.inFlight[least]) least = i;
+          const up = Math.max(0, id.depth - 3), region = ((id.face * 8 + (id.ix >> up)) * 8 + (id.iy >> up)) * 2654435761 >>> 0;
+          let w = region % this.workers.length;
+          if (this.inFlight[w] >= this.inFlight[least] + 2) w = least;
           const msg: TileRequest = { seed: p.seed, radius2d: p.radius / SCALE.radiusK, scale: { ...SCALE }, id };
           // the page's layout goes with each worker's first request, so no worker builds its own
           if (!this.layoutSent[w]) { msg.layout = sharedLayout(p); this.layoutSent[w] = true; }
@@ -750,6 +781,7 @@ export class Renderer3 {
     gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.disable(gl.BLEND);
 
     const terrain = !scene && !dog && !p.kind && this.pTerrain !== null; // the default planet's own look (stage 2)
+    if (!terrain) this.baseWorld();
     let u = terrain ? this.uTerrain : this.uTile;
     gl.useProgram(terrain ? this.pTerrain : this.pTile);
     gl.uniformMatrix4fv(u.uVP, false, this.vp);
