@@ -399,15 +399,16 @@ export class Renderer3 {
     return t;
   }
   /** A colour texture of the frame's format (half float where it can be rendered to). */
-  private colorTex(w: number, h: number, linear = false, rgba8 = false): WebGLTexture {
+  private colorTex(w: number, h: number, linear = false, rgba8 = false, rgb = false): WebGLTexture {
     const gl = this.gl, t = this.tex2d();
-    if (this.hdr && !rgba8) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+    if (this.hdr && rgb) gl.texImage2D(gl.TEXTURE_2D, 0, gl.R11F_G11F_B10F, w, h, 0, gl.RGB, gl.HALF_FLOAT, null);
+    else if (this.hdr && !rgba8) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
     else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     if (linear) { gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); }
     return t;
   }
-  private target(w: number, h: number, linear = false, rgba8 = false): Target {
-    const gl = this.gl, tex = this.colorTex(w, h, linear, rgba8), fbo = gl.createFramebuffer()!;
+  private target(w: number, h: number, linear = false, rgba8 = false, rgb = false): Target {
+    const gl = this.gl, tex = this.colorTex(w, h, linear, rgba8, rgb), fbo = gl.createFramebuffer()!;
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
     return { tex, fbo, w, h };
@@ -494,7 +495,7 @@ export class Renderer3 {
 
     this.compose = this.target(this.W, this.H, true);
     let w = this.W, h = this.H;
-    for (let i = 0; i < BLOOM_LEVELS; i++) { w = Math.max(2, w >> 1); h = Math.max(2, h >> 1); this.bloom.push(this.target(w, h, true)); }
+    for (let i = 0; i < BLOOM_LEVELS; i++) { w = Math.max(2, w >> 1); h = Math.max(2, h >> 1); this.bloom.push(this.target(w, h, true, false, true)); } // RGB 11-11-10: half the bytes of RGBA16F
     this.glyphT = this.target(cols, rows, false, true);
     this.haloT = this.target(cols, rows, false, true);
     this.readBuf = new Uint8Array(cols * rows * 4);
