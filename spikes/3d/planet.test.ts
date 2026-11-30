@@ -3,7 +3,7 @@ import {
   type Quat, type Vec3, add, addScaled, copy, cross, dot, len, norm, qAxisAngle, qIdentity, qMul, qNorm, qRotate, qSlerp,
   scale, sub, v3, viewProj,
 } from './math';
-import { Mat, altitude, atmoDensity, height, layoutOf, makePlanet, material, surfaceRadius, waterLevel } from './planet';
+import { Mat, adoptLayout, altitude, atmoDensity, height, layoutOf, makePlanet, material, sharedLayout, surfaceRadius, waterLevel } from './planet';
 import { MAX_SLOPE } from './terrain/sample';
 import { SCALE } from './scale';
 
@@ -48,6 +48,15 @@ describe('planet height', () => {
     }
     expect(worst).toBeGreaterThan(0);
     expect(worst).toBeLessThanOrEqual(0.5 * MAX_SLOPE);
+  });
+
+  it('a tile worker can adopt the page\'s layout as sent (structured clone) and samples the same ground and water', () => {
+    const p = makePlanet(1), q = makePlanet(1), sent = structuredClone(sharedLayout(p)!);
+    expect(sent.valleys).toEqual([]);
+    adoptLayout(q, sent);
+    expect(layoutOf(q)).toBe(sent);
+    for (const d of DIRS) { expect(height(q, d)).toBe(height(p, d)); expect(waterLevel(q, d)).toBe(waterLevel(p, d)); }
+    expect(sharedLayout(makePlanet(1, 46))).toBeDefined();
   });
 
   it('keeps its layout, built once per seed and radius, out of the planet as a value', () => {

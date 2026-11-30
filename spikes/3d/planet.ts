@@ -37,6 +37,18 @@ export function layoutOf(p: Planet): Layout {
   return l;
 }
 
+/** The part of a built layout the sampler reads, small enough to send to a tile worker (typed arrays, no lines):
+ *  workers adopt it instead of building their own. Undefined for bodies without one. */
+export function sharedLayout(p: Planet): Layout | undefined {
+  if (p.kind) return undefined;
+  const l = layoutOf(p);
+  return { ...l, continents: [], chains: [], spurs: [], valleys: [], rivers: [], lakes: [], gullies: [] };
+}
+/** Gives a planet a layout built elsewhere (a worker, from the page's sharedLayout). */
+export function adoptLayout(p: Planet, l: Layout): void {
+  Object.defineProperty(p, 'layout', { value: l, enumerable: false, writable: true, configurable: true });
+}
+
 export function makePlanet(seed: number, radius2d = 46): Planet {
   const radius = radius2d * SCALE.radiusK;
   return {

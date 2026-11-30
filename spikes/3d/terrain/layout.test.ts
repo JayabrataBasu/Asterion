@@ -1,7 +1,7 @@
 /** The planned geography against the design's numbers (T 5, T 9.1), seeds 1..5 at the default radius. */
 import { describe, expect, it } from 'vitest';
 import { type Vec3, v3 } from '../math';
-import { type Layout, makeLayout, startPlaces } from './layout';
+import { type Layout, makeLayout, startPlaces, sunUp } from './layout';
 import { FLOOR_GRADE, RIVER_GRADE, RS, sampleTerrain } from './sample';
 
 /** The environment without node's types. */
@@ -232,6 +232,14 @@ describe.each(SEEDS)('seed %i', seed => {
       const st = s[k], here = at(l(), st.dir);
       expect(st.alt).toBeGreaterThan(Math.max(here.ground, here.water) + 20);
       expect(Math.abs(st.heading.x * st.dir.x + st.heading.y * st.dir.y + st.heading.z * st.dir.z)).toBeLessThan(1e-6);
+    }
+  });
+
+  it('every start is in daylight: the sun 0.3..0.8 up (sine of its elevation)', () => {
+    const s = startPlaces(l());
+    for (const k of ['chain', 'valley', 'coast'] as const) {
+      expect(sunUp(s[k].dir), k).toBeGreaterThanOrEqual(0.3);
+      expect(sunUp(s[k].dir), k).toBeLessThanOrEqual(0.8);
     }
   });
 });

@@ -19,7 +19,7 @@ import { FS_COMPOSITE_DOG, FS_DOG_SHIP, FS_RESOLVE_DOG, HIT_HULL, HIT_SHIELD, VS
 import { FLARE_REACH, type Flare, type Swish, bendFlame } from './flare';
 import { type Quat, type Vec3, add, len, qRotate, scale, sub, v3, viewProj } from './math';
 import { ENGINE_BACK, type Mesh, flameMesh, rockMesh, wrenMesh } from './meshes';
-import { type Planet, atmoDensity } from './planet';
+import { type Planet, atmoDensity, sharedLayout } from './planet';
 import { SCALE } from './scale';
 import { type Loc, RESOLVE_UNIFORMS, type SceneFrame, type SceneLayer, makeSceneLayer } from './sceneLayer';
 import * as S from './shaders';
@@ -220,7 +220,7 @@ export class Renderer3 {
   private queue: TileId[] = [];
   private readonly pendingKeys = new Set<number>();
   private readonly arrived: TileReply[] = [];
-  private workers: Worker[] = []; private readonly inFlight: number[] = [];
+  private workers: Worker[] = []; private readonly inFlight: number[] = []; private readonly layoutSent: boolean[] = [];
   private lastSelect = v3(Infinity, 0, 0);
   private frameNo = 0;
   private buildN = 0; private buildSum = 0;
@@ -491,13 +491,13 @@ export class Renderer3 {
   // ------------------------------------------------------------------ tiles
   private startWorkers(): void {
     for (const w of this.workers) w.terminate();
-    this.workers = []; this.inFlight.length = 0;
+    this.workers = []; this.inFlight.length = 0; this.layoutSent.length = 0;
     const n = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 2));
     for (let i = 0; i < n; i++) {
       const w = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
       w.onmessage = (e: MessageEvent<TileReply>) => { this.inFlight[i]--; this.arrived.push(e.data); };
       w.onerror = e => { console.error('tile worker', e.message); };
-      this.workers.push(w); this.inFlight.push(0);
+      this.workers.push(w); this.inFlight.push(0); this.layoutSent.push(false);
     }
   }
 
@@ -612,6 +612,8 @@ export class Renderer3 {
           let w = 0;
           for (let i = 1; i < this.workers.length; i++) if (this.inFlight[i] < this.inFlight[w]) w = i;
           const msg: TileRequest = { seed: p.seed, radius2d: p.radius / SCALE.radiusK, scale: { ...SCALE }, id };
+          // the page's layout goes with each worker's first request, so no worker builds its own
+          if (!this.layoutSent[w]) { msg.layout = sharedLayout(p); this.layoutSent[w] = true; }
           this.workers[w].postMessage(msg);
           this.inFlight[w]++; busy++;
           this.pendingKeys.add(k); this.pendingIds.set(k, id);

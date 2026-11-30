@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { type Vec3, v3 } from '../math';
 import { makeLayout } from './layout';
-import { MAX_SLOPE, RS, sampleTerrain } from './sample';
+import { G_CHAIN, G_CONT, G_FOOT, MAX_SLOPE, RS, STRIDE, bodySeg, cellOf, contRaw, contSeg, footSeg, sampleTerrain, warpOf } from './sample';
 
 const ENV = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env;
 const l1 = makeLayout(1, RS);
@@ -59,6 +59,38 @@ describe('sampleTerrain', () => {
     }
     expect(worst).toBeGreaterThan(0.5);
     expect(worst).toBeLessThanOrEqual(MAX_SLOPE);
+  });
+});
+
+describe('the index', () => {
+  it('its pruned continent and foot lists and the early stop on the chain body give the same values as every segment', () => {
+    const ix = l1.index, all = (g: number): number[] => [...new Set(ix.items[g])];
+    const cont = all(G_CONT), foot = all(G_FOOT), body = all(G_CHAIN), r = stream(21), d = v3();
+    const lines = [...l1.chains, ...l1.continents];
+    let checked = 0;
+    for (let n = 0; n < 4000; n++) {
+      const ln = lines[Math.floor(r() * lines.length)], k = Math.floor(r() * ln.pts.length / 3), s = 3000 / RS;
+      d.x = ln.pts[3 * k] + (r() - 0.5) * s; d.y = ln.pts[3 * k + 1] + (r() - 0.5) * s; d.z = ln.pts[3 * k + 2] + (r() - 0.5) * s; unit(d);
+      const cell = cellOf(d.x, d.y, d.z);
+      // continent field: the index's against the largest over all
+      const got = contRaw(l1, d.x, d.y, d.z, cell);
+      warpOf(l1.seed, d.x, d.y, d.z);
+      let want = -l1.contFloor;
+      for (const q of cont) want = Math.max(want, contSeg(l1.seg, q * STRIDE));
+      expect(got).toBeCloseTo(want, 9);
+      // foot and body: the index's lists (body with its early stop, as the sampler runs it) against all
+      let fi = 0, fa = 0, bi = 0, ba = 0;
+      for (let q = ix.start[G_FOOT][cell]; q < ix.start[G_FOOT][cell + 1]; q++) fi = Math.max(fi, footSeg(l1.seg, ix.items[G_FOOT][q] * STRIDE, d.x, d.y, d.z));
+      for (const q of foot) fa = Math.max(fa, footSeg(l1.seg, q * STRIDE, d.x, d.y, d.z));
+      for (let q = ix.start[G_CHAIN][cell]; q < ix.start[G_CHAIN][cell + 1]; q++) {
+        if (ix.ub[G_CHAIN][q] <= bi) break;
+        bi = Math.max(bi, bodySeg(l1.seg, ix.items[G_CHAIN][q] * STRIDE, d.x, d.y, d.z));
+      }
+      for (const q of body) ba = Math.max(ba, bodySeg(l1.seg, q * STRIDE, d.x, d.y, d.z));
+      expect(fi).toBeCloseTo(fa, 9); expect(bi).toBeCloseTo(ba, 9);
+      if (ba > 0) checked++;
+    }
+    expect(checked).toBeGreaterThan(500);
   });
 });
 
