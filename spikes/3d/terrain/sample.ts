@@ -49,11 +49,13 @@ const CAP_KNEE = 440;
 
 /** Segment record layout in Layout.seg (Float64Array, STRIDE numbers each). 0..2 a (unit), 3..5 b - a, 6 1/|b - a|^2,
  *  then per group: */
-export const STRIDE = 18;
+export const STRIDE = 25;
 export const G_CONT = 0, G_CHAIN = 1, G_VALLEY = 2, G_RIVER = 3, G_LAKE = 4, G_FOOT = 5, GROUPS = 6;
 // continent skeleton: 7 hwA, 8 hwB
 // chain / spur crest: 7 HA, 8 HB, 9 hwA, 10 hwB          foot (a coarser copy of the crest lines): 7 hwA, 8 hwB
-// valley axis: 7 floorA, 8 floorB, 9 wfA, 10 wfB, 11 e0A, 12 e0B, 13 smaxA, 14 smaxB, 17 lateral wobble
+// valley axis: 7 floorA, 8 floorB, 9 wfA, 10 wfB, 11 e0A, 12 e0B, 13 smaxA, 14 smaxB, 17 lateral wobble,
+//   18..23 the tangents (change over the segment) of wf, e0 and smax at A and B: the wall's shape is a cubic (Hermite)
+//   along the valley, smooth across the points, so the walls show no crease at each point; 24 which valley
 // river: 7 levelA, 8 levelB, 9 rwA, 10 rwB, 11 bed depth
 // lake (0..2 centre, 3..5 long axis u, 6..8 short axis v): 9 a, 10 b, 11 level, 12 depth
 // 15: index reach (standard units) while building; afterwards, for valleys and rivers, the segment length
@@ -85,7 +87,7 @@ const ABYSS = -230;
 /** Ridged factor on the chain body: body * (1 - R1_K + R1_K * ridged(R1_L)). */
 const R1_L = 620, R1_K = 0.12;
 /** Foothills: height, ridged wavelength, start (share of chain half width) and reach beyond the chain. */
-export const FOOT_H = 210, FOOT_L = 520, FOOT_IN = 0.4, FOOT_OUT = 1400;
+export const FOOT_H = 170, FOOT_L = 520, FOOT_IN = 0.4, FOOT_OUT = 1400;
 const FOOT_OCT: ReadonlyArray<readonly [number, number]> = [[FOOT_L, 0.7], [FOOT_L / 2.3, 0.3]];
 /** Mid-scale rock in the base and fine rock added after carving (ridged, >= 0), each wavelength, amplitude. The
  *  shortest is 40, as fine as the mesh shows. */
@@ -100,11 +102,13 @@ const FADE = 150;
 /** Chain cross-profile (1 - d / hw)^ENV_P: a sharp crest, flanks easing into the foothills. */
 export const ENV_P = 1.5;
 /** The crest is rounded over about this distance. */
-const CREST_R = 35;
+const CREST_R = 50;
 /** Most crest height per unit of chain half width (keeps narrow chains lower, and slopes bounded). */
 export const CREST_PER_HW = 0.7;
 /** Most crest change per unit along a chain and most half-width change per unit along any line (layout enforces). */
 export const CREST_GRADE = 0.45, WIDTH_GRADE = 0.2;
+/** Most change per unit along a valley of its floor width (layout enforces). */
+export const VALLEY_WG = 0.12;
 /** Narrowest chain half width (layout keeps to it). */
 export const CHAIN_HW_MIN = 450;
 /** Rock strength: chain body over this height is full rock. */
@@ -115,8 +119,8 @@ const MASK_H = 400;
  *  may fall faster. Beyond WALL_K from the floor's edge every wall climbs at WALL_MAX, so a carve stops biting within a
  *  known reach. */
 export const WALL_MAX = 2.0, FLOOR_GRADE = 0.35, GULLY_GRADE = 0.5, WALL_K = 260;
-/** Smooth min between valley segments on the walls: width KS, reached KS_W beyond the floor's edge. */
-const KS = 20, KS_W = 80;
+/** Smooth min where two valleys' walls meet: width SPUR_K, in full SPUR_W beyond both floors' edges. */
+const SPUR_K = 24, SPUR_W = 120;
 /** Most change per unit along a valley of its wall slope and of its parabola length (layout enforces). */
 export const SMAX_GRADE = 0.0006, E0_GRADE = 0.05;
 /** Walls are pushed out by up to `lateral wobble` (a valley's own amount, at most LAT_MAX) times a noise of wavelength
@@ -133,6 +137,9 @@ export const RIVER_GRADE = FLOOR_GRADE + 1.5 * BANK / RAMP;
 // ---- plains -------------------------------------------------------------------------------------------------------
 const BEACH_H = 30, BEACH_W = 600, CLIFF_W = 3, INLAND_H = 50, INLAND_W = 3500;
 const PLAIN: ReadonlyArray<readonly [number, number]> = [[1300, 26], [480, 9]];
+/** Islands: height on the shelf, noise wavelength and the band of it that lifts them, faded in over ISL_W from the coast
+ *  and out ISL_OUT from it. */
+const ISL_H = 80, ISL_L = 700, ISL_LO = 0.7, ISL_HI = 0.92, ISL_W = 1000, ISL_OUT = 2200;
 const PLAIN_IN = 600;
 const PLAT_H = 90, PLAT_BASE = 30, PLAT_L = 4000, PLAT_LO = 0.6, PLAT_HI = 0.72, PLAT_IN = 1500, PLAT_K = 0.12;
 /** Rock is gated off near the coast: it fades in from cf = GATE_A (where every cliff has topped out) over GATE_W. */
@@ -141,9 +148,12 @@ const Q_L = 3600, Q_LO = 0.42, Q_HI = 0.66, HC_LO = 30, HC_HI = 150, HC_L = 2600
 
 /** Seeds of the noise fields, offset from the planet seed. */
 const S_COAST = 11, S_WARP = 21, S_R1 = 31, S_FOOT = 37, S_MID = 41, S_FINE = 45, S_PLAIN = 51, S_PLAT = 55, S_Q = 57,
-  S_HC = 59, S_LAKE = 61, S_LAT = 65;
+  S_HC = 59, S_LAKE = 61, S_LAT = 65, S_ISL = 67;
 
 // ---- the slope bound ----------------------------------------------------------------------------------------------
+/** A Hermite cubic whose end tangents are central differences of evenly spaced values changes at most this much faster
+ *  than the steepest of the straight pieces next to it. */
+const HK = 1.25;
 const sumL = (oct: ReadonlyArray<readonly [number, number]>, k = 1): number => oct.reduce((s, [w, a]) => s + k * nl(a, w), 0);
 /** The warp stretches by at most 1 + |its Jacobian| (<= sqrt(3) * per-component slope). */
 const WARP_K = 1 + Math.sqrt(3) * nl(WARP_A, WARP_L);
@@ -152,6 +162,8 @@ export const CONT_L = (1 + WIDTH_GRADE) * WARP_K * 1.02;
 const CF_L = ((1 + WIDTH_GRADE) + sumL(COAST)) * WARP_K;
 /** Sea floor slope: below sea level (only on the coast side of GATE_A) the foothills and chains stand on it. */
 const SEA_SLOPE = Math.max(40 * 1.5 / 500, (-ABYSS - 40) * 1.5 / (SHELF - 500)) * CF_L;
+/** Islands add to the sea floor (not to what chains and foothills stand on). */
+const ISL_SLOPE = ISL_H * (1.5 / (ISL_HI - ISL_LO) * NOISE_GRAD / ISL_L + 2 * 1.5 / ISL_W * CF_L);
 /** Plain: coast rise (worst: cliff, 1.5 / CLIFF_W per unit of cf) times cf's slope, the cliff/beach blend and cliff
  *  height fields, the inland rise, the rolling hills faded in over PLAIN_IN. Plateau (max-combined): edge or wedge.
  *  Inland of GATE_A every cliff has topped out, so there only the beach rise remains of the coast rise. */
@@ -173,13 +185,13 @@ const MASK_SLOPE = Math.max(BODY_SLOPE / MASK_H, 0.6 * FOOT_L1);
 const GATE_SLOPE = 1.5 / GATE_W * CF_L;
 /** Bounds hold point by point (a gradient bound at each point), so the coast, where rock is gated off, and inland are
  *  bounded apart: max() and the smooth min take one gradient or a blend of them, sums add. */
-const COAST_SLOPE = Math.max(PLAIN_SLOPE, PLAT_SLOPE, CHAIN_SLOPE + SEA_SLOPE, FOOT_SLOPE + SEA_SLOPE);
+const COAST_SLOPE = Math.max(PLAIN_SLOPE, PLAT_SLOPE, SEA_SLOPE + ISL_SLOPE, CHAIN_SLOPE + SEA_SLOPE, FOOT_SLOPE + SEA_SLOPE);
 const BASE_SLOPE = Math.max(PLAIN_INLAND, PLAT_SLOPE, CHAIN_SLOPE, FOOT_SLOPE) + sumL(MID, 2) + MID_AMP * (MASK_SLOPE + GATE_SLOPE);
 /** Carves: valley wall (its distance stretched by the width grade and the wobble) + floor grade; river bed (depth <= 10
  *  over half width >= 20) and bank; lake shore, ring and basin (the ellipse metric with wobble overstates distance by at
  *  most 1.35). */
-const CARVE_SLOPE = Math.max(WALL_MAX * (1 + WIDTH_GRADE + nl(LAT_MAX, LAT_L)) + GULLY_GRADE + 0.4 + WALL_K * SMAX_GRADE + WALL_MAX / 2 * E0_GRADE
-  + 1.5 * KS / KS_W / 4 * (1 + WIDTH_GRADE + nl(LAT_MAX, LAT_L)),
+const CARVE_SLOPE = Math.max(WALL_MAX * (1 + HK * VALLEY_WG + nl(LAT_MAX, LAT_L)) + GULLY_GRADE + 0.4 + HK * (WALL_K * SMAX_GRADE + WALL_MAX / 2 * E0_GRADE)
+  + SPUR_K / 4 * 2 * 1.5 / SPUR_W * (1 + HK * VALLEY_WG + nl(LAT_MAX, LAT_L)),
   2 * 10 / 20 + RIVER_GRADE + 0.4, 1.5 * BANK / BANK_W + RIVER_GRADE + 0.4, 1.35 * Math.max(SHORE, RING_FALL, 1.5 * 40 / 60));
 const FINE_SLOPE = sumL(FINE, 2) + FINE_AMP * (MASK_SLOPE + GATE_SLOPE + 1.5 / FADE * 1.35 * (1 + nl(LAT_MAX, LAT_L)));
 /** Proven bound on |ground rise / run| anywhere on any default planet: min and max keep the larger bound, sums add,
@@ -293,10 +305,22 @@ export function contField(l: Layout, x: number, y: number, z: number, cell: numb
   return raw + coastNoise(l.seed) + l.delta;
 }
 
+/** The sea floor without islands, left by plain() (0 on land): what chains and foothills stand on. */
+let seaFloor = 0;
 /** Ground of the plains and sea floor from the continent field. */
 function plain(l: Layout, cf: number, x: number, y: number, z: number): number {
-  if (cf <= -SHELF) return ABYSS;
-  if (cf < 0) return -40 * sm(-cf / 500) + (ABYSS + 40) * sstep(500, SHELF, -cf);
+  seaFloor = 0;
+  if (cf <= -SHELF) { seaFloor = ABYSS; return ABYSS; }
+  if (cf < 0) {
+    const h = -40 * sm(-cf / 500) + (ABYSS + 40) * sstep(500, SHELF, -cf);
+    seaFloor = h;
+    // islands: low ones on the shelf, a few hundred out from the coast
+    if (cf > -ISL_OUT) {
+      const f = sm(-cf / ISL_W) * (1 - sm((-cf - (ISL_OUT - ISL_W)) / ISL_W));
+      if (f > 0) return h + ISL_H * f * sstep(ISL_LO, ISL_HI, noise(x * RS / ISL_L, y * RS / ISL_L, z * RS / ISL_L, l.seed * 97 + S_ISL));
+    }
+    return h;
+  }
   const s = l.seed * 97;
   const q = sstep(Q_LO, Q_HI, noise(x * RS / Q_L, y * RS / Q_L, z * RS / Q_L, s + S_Q));
   const hc = HC_LO + (HC_HI - HC_LO) * noise(x * RS / HC_L, y * RS / HC_L, z * RS / HC_L, s + S_HC);
@@ -355,7 +379,7 @@ export function baseAt(l: Layout, x: number, y: number, z: number, cell: number)
   rockMask = (m > 0.6 * foot ? (m < 1 ? m : 1) : 0.6 * foot) * sm((cf - GATE_A) / GATE_W);
   const s = l.seed * 97;
   // both stand on the sea floor where it is below 0, so they fade into it where their reach ends
-  const under = h < 0 ? h : 0;
+  const under = seaFloor;
   const fh = under + FOOT_H * foot * (0.5 + 0.5 * octaves(FOOT_OCT, true, s + S_FOOT, x, y, z));
   if (fh > h) h = fh;
   if (body > 0) {
@@ -404,14 +428,26 @@ export function sampleTerrain(l: Layout, dir: Vec3, out: Ground): Ground {
   const v0 = st[G_VALLEY][cell], v1 = st[G_VALLEY][cell + 1];
   if (v1 > v0) {
     const lat = noise(x * RS / LAT_L, y * RS / LAT_L, z * RS / LAT_L, l.seed * 97 + S_LAT);
+    let carveId = -1, carveEd = -1;
     for (let k = v0; k < v1; k++) {
       const o = it[G_VALLEY][k] * STRIDE, d = segDist(seg, o, x, y, z), t = segT;
-      const ed = d - (seg[o + 9] + (seg[o + 10] - seg[o + 9]) * t) - seg[o + 17] * lat;
-      const c = levelAt(seg, o + 7, o) + wall(ed, seg[o + 11] + (seg[o + 12] - seg[o + 11]) * t, seg[o + 13] + (seg[o + 14] - seg[o + 13]) * t);
-      // a smooth min on the walls (none on the floor, which stays exact) rounds the creases between segments
-      const ks = ed > 0 ? KS * sm(ed / KS_W) : 0, df = c - carve;
-      if (df < ks && df > -ks) carve = (c < carve ? c : carve) - (ks - Math.abs(df)) ** 2 / (4 * ks);
-      else if (c < carve) carve = c;
+      const t2 = t * t, t3 = t2 * t, h01 = 3 * t2 - 2 * t3, h10 = t3 - 2 * t2 + t, h11 = t3 - t2;
+      const ed = d - (seg[o + 9] + (seg[o + 10] - seg[o + 9]) * h01 + seg[o + 18] * h10 + seg[o + 19] * h11) - seg[o + 17] * lat;
+      const sl = seg[o + 13] + (seg[o + 14] - seg[o + 13]) * h01 + seg[o + 22] * h10 + seg[o + 23] * h11;
+      const c = levelAt(seg, o + 7, o) + wall(ed, seg[o + 11] + (seg[o + 12] - seg[o + 11]) * h01 + seg[o + 20] * h10 + seg[o + 21] * h11, sl < WALL_MAX ? sl : WALL_MAX);
+      // where the walls of two valleys meet (a spur between gullies, a ridge between valleys) a smooth min rounds the
+      // crest; none within a valley (its pieces meet smoothly) and none on floors (they stay exact)
+      const id = seg[o + 24];
+      if (id !== carveId && ed > 0 && carveEd > 0) {
+        const ks = SPUR_K * sm(ed / SPUR_W) * sm(carveEd / SPUR_W), df = c - carve;
+        if (df < ks && df > -ks) {
+          if (c < carve) { carveId = id; carveEd = ed; }
+          carve = (c < carve ? c : carve) - (ks - Math.abs(df)) ** 2 / (4 * ks);
+          if (ed < near) near = ed;
+          continue;
+        }
+      }
+      if (c < carve) { carve = c; carveId = id; carveEd = ed; }
       if (ed < near) near = ed;
     }
   }
