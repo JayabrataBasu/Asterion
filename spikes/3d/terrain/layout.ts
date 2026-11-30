@@ -138,21 +138,34 @@ const FINE_CELLS = cells(GRID), COARSE_CELLS = cells(COARSE);
 function segCellDist(d: Float64Array, o: number, cx: number, cy: number, cz: number): number {
   const px = cx - d[o], py = cy - d[o + 1], pz = cz - d[o + 2];
   let t = (px * d[o + 3] + py * d[o + 4] + pz * d[o + 5]) * d[o + 6];
-  t = clamp(t, 0, 1);
-  return Math.hypot(px - t * d[o + 3], py - t * d[o + 4], pz - t * d[o + 5]) * RS;
+  t = t < 0 ? 0 : t > 1 ? 1 : t;
+  const dx = px - t * d[o + 3], dy = py - t * d[o + 4], dz = pz - t * d[o + 5];
+  return Math.sqrt(dx * dx + dy * dy + dz * dz) * RS;
 }
 
 /** CSR list of the segments of group g whose reach overlaps each fine cell; coarse cells first narrow the search.
  *  A lake is a point (its record holds axes where a segment holds b - a). */
 function buildGroup(segs: Segs, g: number): { start: Int32Array; items: Int32Array } {
   const d = segs.data, nc = 6 * COARSE * COARSE, nf = 6 * GRID * GRID, cc = COARSE_CELLS.c, fc = FINE_CELLS.c;
-  const dist = (o: number, x: number, y: number, z: number): number =>
-    g === G_LAKE ? Math.hypot(x - d[o], y - d[o + 1], z - d[o + 2]) * RS : segCellDist(d, o, x, y, z);
+  const lake = g === G_LAKE;
+  const dist = (o: number, x: number, y: number, z: number): number => {
+    if (!lake) return segCellDist(d, o, x, y, z);
+    const dx = x - d[o], dy = y - d[o + 1], dz = z - d[o + 2];
+    return Math.sqrt(dx * dx + dy * dy + dz * dz) * RS;
+  };
+  // a quick reject first: the cell is farther from the segment's middle than reach + half its length
+  const near = (o: number, x: number, y: number, z: number, r: number): boolean => {
+    const h = lake ? 0 : 0.5;
+    const mx = d[o] + h * d[o + 3] - x, my = d[o + 1] + h * d[o + 4] - y, mz = d[o + 2] + h * d[o + 5] - z;
+    const lim = (d[o + 15] + r) / RS + (lake ? 0 : 0.5 / Math.sqrt(d[o + 6] || 1e30));
+    if (mx * mx + my * my + mz * mz > lim * lim) return false;
+    return dist(o, x, y, z) <= d[o + 15] + r;
+  };
   const coarse: number[][] = Array.from({ length: nc }, () => []);
   for (let s = 0; s < segs.n; s++) {
     if (segs.group[s] !== g) continue;
-    const o = s * STRIDE, reach = d[o + 15];
-    for (let k = 0; k < nc; k++) if (dist(o, cc[3 * k], cc[3 * k + 1], cc[3 * k + 2]) <= reach + COARSE_CELLS.r[k]) coarse[k].push(s);
+    const o = s * STRIDE;
+    for (let k = 0; k < nc; k++) if (near(o, cc[3 * k], cc[3 * k + 1], cc[3 * k + 2], COARSE_CELLS.r[k])) coarse[k].push(s);
   }
   let pairs = new Int32Array(1 << 16), np = 0;
   const count = new Int32Array(nf + 1);
@@ -163,7 +176,7 @@ function buildGroup(segs: Segs, g: number): { start: Int32Array; items: Int32Arr
       const k = f * GRID * GRID + j * GRID + i, x = fc[3 * k], y = fc[3 * k + 1], z = fc[3 * k + 2], rk = FINE_CELLS.r[k];
       for (const s of cand) {
         const o = s * STRIDE;
-        if (dist(o, x, y, z) > d[o + 15] + rk) continue;
+        if (!near(o, x, y, z, rk)) continue;
         if (np + 2 > pairs.length) { const q = new Int32Array(pairs.length * 2); q.set(pairs); pairs = q; }
         pairs[np++] = k; pairs[np++] = s; count[k + 1]++;
       }
@@ -217,7 +230,7 @@ export function makeLayout(seed: number, radius: number): Layout {
   L.seg = segs.data; L.contFloor = SHELF + COAST_AMP + 2500;
   L.index.start[G_CONT] = Int32Array.from({ length: nf + 1 }, (_, i) => i === 0 ? 0 : segs.n);
   L.index.items[G_CONT] = Int32Array.from({ length: segs.n }, (_, i) => i);
-  const share = 0.33 + 0.08 * r(), N = 5000, cfs = new Float64Array(N);
+  const share = 0.33 + 0.08 * r(), N = 2500, cfs = new Float64Array(N);
   for (let i = 0; i < N; i++) {
     const y = 1 - 2 * (i + 0.5) / N, q = Math.sqrt(1 - y * y), a = i * Math.PI * (3 - Math.sqrt(5));
     const x = q * Math.cos(a), z = q * Math.sin(a);
@@ -577,25 +590,30 @@ function walk(l: Layout, start: P3, head: P3, hash: PointHash, self: number, r: 
   if (pre) { const d = dot3(h, p); h.x -= p.x * d; h.y -= p.y * d; h.z -= p.z * d; unit(h); }
   let end: 'sea' | 'join' | null = null, into = -1, atI = -1, seaSteps = 0;
   const phase = r() * 100;
+  let want = 0, step = 0, turned = 0;
   while (s < 16000) {
-    // which way is down: the smooth ground's gradient in the mountains, the coast's on the plains
-    const side = cross3(p, h);
-    let fx: number, fy: number;
-    if (b > 120) {
-      fx = baseOf(l, offsetPt(p, h, eps)) - b; fy = baseOf(l, offsetPt(p, side, eps)) - b;
-    } else {
-      const c = cfAt(l, p);
-      fx = cfAt(l, offsetPt(p, h, eps * 3)) - c; fy = cfAt(l, offsetPt(p, side, eps * 3)) - c;
-    }
-    const want = Math.atan2(-fy, -fx); // angle of steepest descent relative to the heading, positive toward `side`
+    // which way is down (every other step; the heading turns little in between): the smooth ground's gradient in the
+    // mountains, the coast's on the plains
+    if ((step++ & 1) === 0) {
+      const side = cross3(p, h);
+      let fx: number, fy: number;
+      if (b > 120) {
+        fx = baseOf(l, offsetPt(p, h, eps)) - b; fy = baseOf(l, offsetPt(p, side, eps)) - b;
+      } else {
+        const c = cfAt(l, p);
+        fx = cfAt(l, offsetPt(p, h, eps * 3)) - c; fy = cfAt(l, offsetPt(p, side, eps * 3)) - c;
+      }
+      want = Math.atan2(-fy, -fx); // angle of steepest descent relative to the heading, positive toward `side`
+    } else want -= turned;
     const weight = s < 300 ? 0 : b > 180 ? 0.12 : 0.8;
     const meander = (b > 150 ? 0.12 : 0.35) * (2 * noise(s / 900 + phase, 0.5, 0.5, 17) - 1);
-    turn(h, p, clamp(want * weight + meander * MAX_TURN, -MAX_TURN, MAX_TURN));
+    turned = clamp(want * weight + meander * MAX_TURN, -MAX_TURN, MAX_TURN);
+    turn(h, p, turned);
     advance(p, h, VALLEY_STEP); s += VALLEY_STEP;
     b = baseOf(l, p);
     if (b > low + (low < 60 ? 25 : 110)) return null; // would climb out of the mountains, or across a lowland ridge
     // never back alongside itself (its own floor would cut its walls)
-    for (let i = 0; i < poly.p.length && poly.s[i] < s - 500; i += 2) if (distS(poly.p[i], p) < 350) return null;
+    if ((step & 3) === 0) for (let i = 0; i < poly.p.length && poly.s[i] < s - 500; i += 4) if (distS(poly.p[i], p) < 380) return null;
     low = Math.min(low, b);
     push(poly, { ...p }, 0, b);
     if (end === 'sea') { if (++seaSteps >= 3) break; continue; }
@@ -627,16 +645,24 @@ function floors(l: Layout, v: VB, done: VB[], r: () => number): void {
     P.p[n - 1] = host.poly.p[v.at]; P.s[n - 1] = P.s[n - 2] + distS(P.p[n - 2], P.p[n - 1]);
   }
   const fl: number[] = [], cmin: number[] = [], depth: number[] = [], e0: number[] = [], smax: number[] = [];
+  const sideG = new Float64Array(n), pend: { i: number; bAxis: number; m: number; wf: number }[] = [];
   for (let i = 0; i < n; i++) {
     const p = P.p[i], tn = i + 1 < n ? P.p[i + 1] : P.p[i], tp = i > 0 ? P.p[i - 1] : P.p[i];
     const t = unit({ x: tn.x - tp.x, y: tn.y - tp.y, z: tn.z - tp.z });
     const side = cross3(p, t), bAxis = P.h[i];
     const m = sm((bAxis - 110) / 200), head = 0.3 + 0.7 * sm(P.s[i] / 350);
     const wf = (wp + (wm - wp) * m) * head;
-    // the ground beside the floor and out where the rims will be
-    const off = wf + 70, far = wf + 70 + dv / v.steep;
-    const c = Math.min(bAxis, baseOf(l, offsetPt(p, side, off)), baseOf(l, offsetPt(p, side, -off)),
-      m > 0.3 ? Math.min(baseOf(l, offsetPt(p, side, far)), baseOf(l, offsetPt(p, side, -far))) : Infinity);
+    // beside the floor and out where the rims will be, on every other point (the others take their neighbours')
+    if (i % 2 === 0 || i === n - 1) {
+      const off = wf + 70, far = wf + 70 + dv / v.steep;
+      sideG[i] = Math.min(baseOf(l, offsetPt(p, side, off)), baseOf(l, offsetPt(p, side, -off)),
+        m > 0.3 ? Math.min(baseOf(l, offsetPt(p, side, far)), baseOf(l, offsetPt(p, side, -far))) : Infinity);
+    }
+    pend.push({ i, bAxis, m, wf });
+  }
+  for (let i = 1; i < n - 1; i += 2) sideG[i] = Math.min(sideG[i - 1], sideG[i + 1]);
+  for (const { i, bAxis, m, wf } of pend) {
+    const c = Math.min(bAxis, sideG[i]);
     // deep in the mountains, shallow on the plains: at most 45% (plains) to 70% (mountains) of the height above
     // the lowlands
     const d = Math.max(12, Math.min(dv * (0.7 + 0.3 * sm(P.s[i] / 350)), (0.45 + 0.25 * m) * (c - 10)));
