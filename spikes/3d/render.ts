@@ -219,7 +219,7 @@ export class Renderer3 {
   private sprT: Target | null = null; private sprDepth: WebGLRenderbuffer | null = null;
   private matchFbo: WebGLFramebuffer | null = null; private matchA: WebGLTexture | null = null; private matchB: WebGLTexture | null = null;
   private compose: Target | null = null; private bloom: Target[] = []; private glyphT: Target | null = null;
-  private haloT: Target | null = null;
+  private haloT: Target | null = null; private noiseTex: WebGLTexture | null = null;
   private readBuf = new Uint8Array(4);
 
   // tile cache
@@ -285,12 +285,13 @@ export class Renderer3 {
     this.uHalo = this.locs(this.pHalo, ['uMA', 'uCells']);
     if (!opts.dog && !opts.world) {
       this.pTerrain = this.prog(S.VS_TERRAIN, S.FS_TERRAIN);
-      this.uTerrain = this.locs(this.pTerrain, [...world, 'uGain', 'uMorphR', 'uSunFade']);
+      this.uTerrain = this.locs(this.pTerrain, [...world, 'uGain', 'uMorphR', 'uSunFade', 'uNoise']);
       this.pResolveT = this.prog(VS_FULLSCREEN, S.FS_RESOLVE_T);
       this.uResolveT = this.locs(this.pResolveT, [...RESOLVE_UNIFORMS, 'uNrm', 'uFogK']);
       this.pRockT = this.prog(S.VS_ROCK, S.FS_ROCK_T); this.uRockT = this.locs(this.pRockT, world);
     }
     this.vaoEmpty = gl.createVertexArray()!;
+    if (this.pTerrain) this.noiseTex = this.makeNoise();
     this.swarmLayer = opts.swarm ? new SwarmLayer(gl, opts.swarm, (vs, fs) => this.prog(vs, fs)) : null;
     this.dogLayer = opts.dog || opts.overlay ? new DogLayer(gl, !!opts.dog, (vs, fs) => this.prog(vs, fs)) : null;
     if (opts.dog) {
@@ -410,6 +411,26 @@ export class Renderer3 {
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
     return { tex, fbo, w, h };
+  }
+  /** FS_TERRAIN's noise lattice: an R8 3D texture, filled on the graphics chip one layer a draw (FS_NOISE3). */
+  private makeNoise(): WebGLTexture {
+    const gl = this.gl, n = S.NOISE_N, tex = gl.createTexture()!, fbo = gl.createFramebuffer()!;
+    const prog = this.prog(VS_FULLSCREEN, S.FS_NOISE3), uZ = gl.getUniformLocation(prog, 'uZ');
+    gl.bindTexture(gl.TEXTURE_3D, tex);
+    gl.texStorage3D(gl.TEXTURE_3D, 1, gl.R8, n, n, n);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    for (const w of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) gl.texParameteri(gl.TEXTURE_3D, w, gl.REPEAT);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(0, 0, n, n);
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE);
+    gl.useProgram(prog); gl.bindVertexArray(this.vaoEmpty);
+    for (let z = 0; z < n; z++) {
+      gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, tex, 0, z);
+      gl.uniform1f(uZ, z);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.bindVertexArray(null);
+    gl.deleteFramebuffer(fbo); gl.deleteProgram(prog);
+    return tex;
   }
   private free(t: Target | null): void { if (t) { this.gl.deleteTexture(t.tex); this.gl.deleteFramebuffer(t.fbo); } }
 
@@ -733,7 +754,10 @@ export class Renderer3 {
     gl.uniformMatrix4fv(u.uVP, false, this.vp);
     gl.uniform3f(u.uPlanet, this.planetRel.x, this.planetRel.y, this.planetRel.z);
     gl.uniform1f(u.uR, p.radius); gl.uniform1f(u.uFC, fc); gl.uniform1f(u.uCellK, cellK); gl.uniform1f(u.uRelief, p.relief);
-    if (terrain) gl.uniform1f(u.uGain, reliefGain(len(this.planetRel) - p.radius));
+    if (terrain) {
+      gl.uniform1f(u.uGain, reliefGain(len(this.planetRel) - p.radius));
+      gl.activeTexture(gl.TEXTURE10); gl.bindTexture(gl.TEXTURE_3D, this.noiseTex); gl.uniform1i(u.uNoise, 10);
+    }
     let tiles = 0;
     for (const t of this.drawList) {
       t.last = this.frameNo;

@@ -481,6 +481,19 @@ const FAM_SLOTS = (() => {
   return out;
 })();
 
+/** Size of FS_TERRAIN's noise lattice texture (R8, 2 MB at 128). */
+export const NOISE_N = 128;
+/** Fills layer uZ of the noise lattice: hash13 of the lattice point that texel stands for (-N/2..N/2-1 on each axis). */
+export const FS_NOISE3 = `#version 300 es
+precision highp float; precision highp int;
+uniform float uZ;
+out vec4 o;
+${NOISE}
+void main(){
+  vec3 k = vec3(floor(gl_FragCoord.xy), uZ);
+  o = vec4(hash13(k - step(${f1(NOISE_N / 2)}, k) * ${f1(NOISE_N)}), 0.0, 0.0, 1.0);
+}`;
+
 /** Tiles of the default planet: VS_TILE plus the morph toward the parent's surface (aMorph) by a factor from the
  *  vertex's own distance to the camera over its depth's range (uMorphR, tiles.ts morphRange), so neighbours draw a
  *  shared vertex alike, and the sun visibility in the material byte's high bits (terrain/sun.ts). uSunFade (1 on the
@@ -513,10 +526,16 @@ export const FS_TERRAIN = `#version 300 es
 precision highp float; precision highp int;
 in vec3 vN; in vec3 vRad; in vec3 vRel; in float vW; in float vH; in float vSun; flat in int vMat;
 uniform float uSpacing, uCellK, uRelief, uR, uGain;
+uniform highp sampler3D uNoise;   // NOISE_N^3 lattice of hash13 (FS_NOISE3), wrapping
 layout(location = 0) out vec4 oC;
 layout(location = 1) out vec4 oN;
-${NOISE}
 ${LOGDEPTH}
+/** vn3 from one filtered fetch: the lattice in a texture, the smooth weights folded into the coordinate. Equal to vn3
+ *  for lattice points within +-NOISE_N/2 of the origin; beyond that the lattice wraps. */
+float tn3(vec3 p){
+  vec3 i = floor(p), f = fract(p);
+  return texture(uNoise, (i + f * f * (3.0 - 2.0 * f) + 0.5) * ${(1 / NOISE_N).toFixed(7)}).r;
+}
 const vec3 L = vec3(${SUN.join(', ')});
 const vec3 SUN_C = vec3(1.0, 0.95, 0.86), SKY_C = vec3(0.50, 0.62, 0.86), NIGHT_C = vec3(0.02, 0.025, 0.04);
 void main(){
@@ -527,17 +546,17 @@ void main(){
   vec3 wp = vRad * uR;
   vec3 view = normalize(-vRel);
   float hs = uRelief / 500.0;                           // heights below are for the 500 relief
-  float n2 = vn3(wp * 0.017);
-  float nz = vn3(wp * 0.004) * 0.6 + n2 * 0.4;
+  float n2 = tn3(wp * 0.017);
+  float nz = tn3(wp * 0.004) * 0.6 + n2 * 0.4;
   float e = nz - 0.5;
   // texture inside a material: medium patches always, fine grain only while it is larger than a cell
   float fine = 1.0 - smoothstep(0.25, 0.5, cell / 9.0);
   float tex = 1.0;
-  if (fine > 0.0) tex += fine * 0.30 * (vn3(wp * 0.11 + 9.0) - 0.5);   // only near the camera
+  if (fine > 0.0) tex += fine * 0.30 * (tn3(wp * 0.11 + 9.0) - 0.5);   // only near the camera
   vec3 alb; float spec = 0.0; int mat;
   if (vMat == 1) {                                      // water: deep blue, sky in it at grazing angles, sun glint
     mat = 1;
-    float ripple = 0.5 + fine * (vn3(wp * 0.09) - 0.5);
+    float ripple = 0.5 + fine * (tn3(wp * 0.09) - 0.5);
     float fres = pow(1.0 - max(dot(vRad, view), 0.0), 4.0);
     alb = mix(vec3(0.05, 0.20, 0.48), vec3(0.45, 0.62, 0.90), fres * 0.8) * (0.85 + 0.3 * ripple);
     vec3 h = normalize(L + view);
@@ -563,9 +582,10 @@ void main(){
     mat = beachW > 0.5 ? 6 : snowW > 0.5 ? 3 : rockW > 0.5 ? 4 : dryW > 0.5 ? 7 : 2;
   }
   // a mottle about 2.5 cells across at every distance, anchored to the world: two octaves of world noise picked
-  // by cell size and blended (as mipmaps are), so wide even ground does not come out as one band and one character
+  // by cell size and blended (as mipmaps are), so wide even ground does not come out as one band and one character;
+  // each octave has its own field in either slot, so the blend has no seam where the octave changes
   float lod = log2(cell * 2.5), oct = floor(lod);
-  float mottle = mix(vn3(wp * exp2(-oct) + 17.0), vn3(wp * exp2(-oct - 1.0) + 31.0), lod - oct) - 0.5;
+  float mottle = mix(tn3(wp * exp2(-oct) + oct * 7.31), tn3(wp * exp2(-oct - 1.0) + (oct + 1.0) * 7.31), lod - oct) - 0.5;
   alb *= tex * (1.0 + 0.2 * mottle);
   float day = smoothstep(-0.12, 0.12, dot(vRad, L));     // relief cannot light the night side
   float diff = max(dot(n, L), 0.0);
