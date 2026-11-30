@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { Rng } from '../../../src/core/util';
-import { type Vec3, add, cross, dot, len, norm, sub, v3 } from '../math';
+import { type Vec3, add, addScaled, cross, dot, len, norm, sub, v3 } from '../math';
 import { Mat, groundWater, layoutOf, makePlanet, rawSurfaceRadius, surfaceRadius } from '../planet';
-import { TILE_N, type TileId, type TileMesh, buildTile, tileIndices } from '../tiles';
+import { SPAN_K, TILE_N, type TileId, type TileMesh, buildTile, selectTiles, tileIndices } from '../tiles';
+import { startPlaces } from './layout';
 import { faceDir, faceOf, faceUV, finestDepth } from './cube';
 import { MAX_SLOPE } from './sample';
 import { SURFACE_SLOPE, surfaceAt } from './surface';
@@ -158,4 +159,22 @@ describe('valley fly-through (T 9.2)', () => {
     expect(steps).toBeGreaterThan(5000);
     expect(least).toBeGreaterThan(5); // SHIP_R: contact begins below it
   }, 60000);
+});
+
+describe('tile selection keeps far mountains', () => {
+  it('splits tiles that hold height farther out, at no more than today\'s tile count + 25% (seeds 1..3, three starts)', () => {
+    let more = 0;
+    for (const seed of [1, 2, 3]) {
+      const pl = makePlanet(seed), st = startPlaces(layoutOf(pl));
+      for (const d of [st.chain.dir, st.valley.dir, st.coast.dir]) for (const alt of [60, 400, 1500, 6000]) {
+        const cam = addScaled(v3(), pl.center, d, surfaceRadius(pl, d) + alt);
+        const today = selectTiles(pl, cam, 2.2, 0).length, now = selectTiles(pl, cam).length;
+        expect(now, `${seed} ${alt}`).toBeLessThanOrEqual(1.25 * today);
+        expect(now).toBeGreaterThanOrEqual(today);
+        if (now > today) more++;
+      }
+    }
+    expect(SPAN_K).toBe(1);
+    expect(more).toBeGreaterThan(20);
+  });
 });

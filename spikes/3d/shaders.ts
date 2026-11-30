@@ -76,7 +76,7 @@ void main(){
       vec3 sand = vec3(0.86, 0.78, 0.52), grass = vec3(0.42, 0.74, 0.26), dry = vec3(0.74, 0.64, 0.38);
       vec3 rock = vec3(0.62, 0.58, 0.55), snow = vec3(0.90, 0.92, 0.96);
       alb = mix(grass, dry, smoothstep(0.25, 0.55, t + (nz - 0.5) * 0.35));
-      alb = mix(sand, alb, smoothstep(0.012, 0.035, t));
+      alb = mix(sand, alb, smoothstep(2.5, 7.0, vH));            // beaches: the same few units as before the 500 relief
       alb = mix(alb, rock, smoothstep(0.03, 0.09, slope * k) * 0.8);
       alb = mix(alb, rock, smoothstep(0.55, 0.7, t));
       alb = mix(alb, snow, smoothstep(0.72, 0.8, t + (nz - 0.5) * 0.1));

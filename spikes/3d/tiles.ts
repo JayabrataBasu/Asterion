@@ -32,7 +32,7 @@ function root(face: number): TileId { return { face, depth: 0, ix: 0, iy: 0 }; }
 const mid = v3(), toMid = v3();
 
 /** How much the split distance grows per unit of height a tile holds: far mountains keep finer tiles. */
-export const SPAN_K = 3;
+export const SPAN_K = 1;
 const SPAN_N = 4; // span samples: (SPAN_N + 1)^2 over the tile
 /** Per tile of the default planet: the surface radius at its centre and the height it holds (highest less lowest of
  *  a coarse sample grid). Kept per planet shape, since the tile set changes little from frame to frame. */
