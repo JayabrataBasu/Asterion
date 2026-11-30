@@ -1,9 +1,12 @@
-/** The seeded planet: one height function drives both collision and the mesh. */
+/** The seeded planet: one height function drives both collision and the mesh. The default planet's land is the
+ *  planned geography of terrain/ (layout.ts, sample.ts); the moon keeps its craters. */
 import { clamp } from '../../src/core/util';
 import { craterHeight } from './craters';
 import { floorRadius } from './gas';
 import { type Vec3, len, norm, sub, v3 } from './math';
-import { noise, smooth } from './noise';
+import { smooth } from './noise';
+import { type Layout, makeLayout } from './terrain/layout';
+import { CEIL, RS, sampleTerrain } from './terrain/sample';
 import { SCALE } from './scale';
 
 export enum Mat { Sky = 0, Water = 1, Land = 2, Ice = 3, Rock = 4, Hull = 5 }
@@ -13,30 +16,50 @@ export interface Planet {
   /** Absent: the default planet, land and sea. 'gas': no ground, cloud tops at `radius` and a hard floor below
    *  them (gas.ts). 'moon': airless, cratered ground above and below `radius` and no sea (moon.ts, craters.ts). */
   kind?: 'gas' | 'moon';
+  /** The default planet's geography, built on first use (layoutOf) and kept, not enumerable: planets still compare
+   *  and copy as plain values. */
+  layout?: Layout;
 }
 
-const OCTAVES = 7;
-const WAVELENGTH = 2700; // of the first octave; the last is about 42
-const AMP_SUM = 2 - 2 ** (1 - OCTAVES); // 1 + 1/2 + ... over all octaves
 const ICE_Y = 0.86;
+/** Built layouts by seed and radius: a page and each tile worker build each one once. */
+const layouts = new Map<string, Layout>();
+export function layoutOf(p: Planet): Layout {
+  if (p.layout) return p.layout;
+  const key = `${p.seed}|${p.radius}`;
+  let l = layouts.get(key);
+  if (!l) {
+    if (layouts.size >= 4) layouts.delete(layouts.keys().next().value!);
+    l = makeLayout(p.seed, p.radius);
+    layouts.set(key, l);
+  }
+  Object.defineProperty(p, 'layout', { value: l, enumerable: false, writable: true, configurable: true });
+  return l;
+}
 
 export function makePlanet(seed: number, radius2d = 46): Planet {
   const radius = radius2d * SCALE.radiusK;
   return {
     center: v3(), radius, seed,
-    atmo: radius * SCALE.atmoFrac, relief: Math.min(radius * SCALE.reliefFrac, SCALE.reliefMax),
+    // relief: the highest ground (the layout's ceiling, scaled as its heights are)
+    atmo: radius * SCALE.atmoFrac, relief: CEIL * Math.min(1, radius / RS),
   };
 }
 
-/** Ground height above `radius` toward the unit direction `dir`, within +-relief. Below 0 is seabed. */
+const ground = { ground: 0, water: 0 };
+/** Ground height above `radius` toward the unit direction `dir`, within +-relief. Below 0 is seabed. A gas giant has
+ *  none (0). */
 export function height(p: Planet, dir: Vec3): number {
   if (p.kind === 'moon') return craterHeight(p, dir);
-  let sum = 0, amp = 1, freq = p.radius / WAVELENGTH;
-  for (let o = 0; o < OCTAVES; o++) {
-    sum += amp * (2 * noise(dir.x * freq, dir.y * freq, dir.z * freq, p.seed * OCTAVES + o) - 1);
-    amp /= 2; freq *= 2;
-  }
-  return sum / AMP_SUM * p.relief;
+  if (p.kind === 'gas') return 0;
+  return sampleTerrain(layoutOf(p), dir, ground).ground;
+}
+
+/** Water level above `radius` toward `dir`: 0 for the sea, the local level in lakes and rivers (where it is above the
+ *  ground), -Infinity where a body has no water (moon, gas giant). The solid surface is max(height, waterLevel). */
+export function waterLevel(p: Planet, dir: Vec3): number {
+  if (p.kind) return -Infinity;
+  return sampleTerrain(layoutOf(p), dir, ground).water;
 }
 
 /** Distance from the centre to what you can hit: the ground, or the sea where the ground is below it; on a gas

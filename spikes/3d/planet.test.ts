@@ -3,7 +3,8 @@ import {
   type Quat, type Vec3, add, addScaled, copy, cross, dot, len, norm, qAxisAngle, qIdentity, qMul, qNorm, qRotate, qSlerp,
   scale, sub, v3, viewProj,
 } from './math';
-import { Mat, altitude, atmoDensity, height, makePlanet, material, surfaceRadius } from './planet';
+import { Mat, altitude, atmoDensity, height, layoutOf, makePlanet, material, surfaceRadius, waterLevel } from './planet';
+import { MAX_SLOPE } from './terrain/sample';
 import { SCALE } from './scale';
 
 const N = 10000;
@@ -27,10 +28,10 @@ describe('planet height', () => {
 
   it('differs between seeds', () => { expect(samples(1)).not.toEqual(samples(2)); });
 
-  it('stays within the relief and uses a good part of it', () => {
+  it('stays within the relief (500, the ceiling) and uses a good part of it', () => {
     const max = Math.max(...samples(1).map(Math.abs));
     expect(max).toBeLessThanOrEqual(makePlanet(1).relief);
-    expect(max).toBeGreaterThan(0.3 * makePlanet(1).relief);
+    expect(max).toBeGreaterThan(0.6 * makePlanet(1).relief);
   });
 
   it('is part water, part land', () => {
@@ -38,15 +39,30 @@ describe('planet height', () => {
     expect(waterFraction(1)).toBeLessThan(0.8);
   });
 
-  it('has no jumps: half a unit along the ground changes height by under one unit', () => {
+  it('has no jumps: half a unit along the ground changes height by at most half of MAX_SLOPE', () => {
     const p = makePlanet(1), q = v3();
     let worst = 0;
     for (const d of DIRS) {
-      norm(q, addScaled(q, d, v3(d.y, -d.x, 0), 0.5 / p.radius));
+      norm(q, addScaled(q, d, norm(v3(), v3(d.y, -d.x, 0)), 0.5 / p.radius));
       worst = Math.max(worst, Math.abs(height(p, q) - height(p, d)));
     }
     expect(worst).toBeGreaterThan(0);
-    expect(worst).toBeLessThan(1);
+    expect(worst).toBeLessThanOrEqual(0.5 * MAX_SLOPE);
+  });
+
+  it('keeps its layout, built once per seed and radius, out of the planet as a value', () => {
+    const a = makePlanet(1), b = makePlanet(1);
+    expect(layoutOf(a)).toBe(layoutOf(b));
+    expect(Object.keys(a)).not.toContain('layout');
+    expect(a).toEqual(makePlanet(1));
+  });
+
+  it('water is 0 at sea, a local level in lakes and rivers, and absent on other bodies', () => {
+    const p = makePlanet(1), l = layoutOf(p), lk = l.lakes[0];
+    expect(waterLevel(p, DIRS.find(d => height(p, d) < -50)!)).toBe(0);
+    expect(waterLevel(p, v3(lk.centre.x, lk.centre.y, lk.centre.z))).toBeCloseTo(lk.level, 6);
+    expect(waterLevel({ ...p, kind: 'moon' }, DIRS[0])).toBe(-Infinity);
+    expect(height({ ...p, kind: 'gas' }, DIRS[0])).toBe(0);
   });
 });
 
@@ -58,20 +74,23 @@ describe('planet size', () => {
     const p = makePlanet(1);
     expect(p.radius).toBe(6900);
     expect(p.atmo).toBeCloseTo(552);
-    expect(p.relief).toBeCloseTo(207);
+    expect(p.relief).toBe(500);
     expect(p.seed).toBe(1);
     expect(p.center).toEqual({ x: 0, y: 0, z: 0 });
     expect(makePlanet(1, 20).radius).toBe(3000);
   });
 
-  it('caps the relief of large planets', () => { expect(makePlanet(1, 90).relief).toBe(250); });
+  it('relief is 500 on large planets and shrinks with small ones', () => {
+    expect(makePlanet(1, 90).relief).toBe(500);
+    expect(makePlanet(1, 20).relief).toBeCloseTo(500 * 3000 / 6900);
+  });
 
   it('reads SCALE when the planet is made, not when the module loads', () => {
-    Object.assign(SCALE, { radiusK: 100, atmoFrac: 0.1, reliefFrac: 0.02, reliefMax: 50 });
+    Object.assign(SCALE, { radiusK: 100, atmoFrac: 0.1 });
     const p = makePlanet(1);
     expect(p.radius).toBe(4600);
     expect(p.atmo).toBeCloseTo(460);
-    expect(p.relief).toBe(50);
+    expect(p.relief).toBeCloseTo(500 * 4600 / 6900);
   });
 });
 
@@ -123,12 +142,12 @@ describe('scale URL overrides', () => {
   const load = async (): Promise<typeof SCALE> => { vi.resetModules(); return (await import('./scale')).SCALE; };
 
   it('has the defaults where there is no location', async () => {
-    expect(await load()).toEqual({ radiusK: 150, atmoFrac: 0.08, reliefFrac: 0.03, reliefMax: 250, cruiseGain: 0.35, cruiseMax: 20000 });
+    expect(await load()).toEqual({ radiusK: 150, atmoFrac: 0.08, cruiseGain: 0.35, cruiseMax: 20000 });
   });
 
   it('takes finite numbers from the URL and ignores everything else', async () => {
     vi.stubGlobal('location', { search: '?radiusK=200&cruiseGain=0.5&atmoFrac=&reliefFrac=abc&reliefMax=Infinity&cruiseMax=%20&other=3' });
-    expect(await load()).toEqual({ radiusK: 200, atmoFrac: 0.08, reliefFrac: 0.03, reliefMax: 250, cruiseGain: 0.5, cruiseMax: 20000 });
+    expect(await load()).toEqual({ radiusK: 200, atmoFrac: 0.08, cruiseGain: 0.5, cruiseMax: 20000 });
   });
 });
 

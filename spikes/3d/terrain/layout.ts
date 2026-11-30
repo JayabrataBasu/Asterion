@@ -259,7 +259,7 @@ export function makeLayout(seed: number, radius: number): Layout {
   // a lake may have raised a host's floor below it: joining valleys meet it again (hosts come first)
   for (const v of vb) {
     if (v.end !== 'join') continue;
-    const n = v.floor.length, host = vb[v.into], hf = host.floor[v.at], jp = host.poly.p[v.at];
+    const n = v.floor.length, host = vb[v.into], hf = host.floor[upAt(v, host)], jp = host.poly.p[v.at];
     for (let i = 0; i < n; i++) if (distS(v.poly.p[i], jp) < host.poly.w[v.at] + 60) v.floor[i] = hf;
     v.floor[n - 1] = hf;
     for (let i = n - 2; i >= 0; i--) v.floor[i] = Math.max(v.floor[i], v.floor[i + 1]);
@@ -314,10 +314,12 @@ function continents(r: () => number): Poly[] {
   const weights = Array.from({ length: n }, () => 0.6 + 0.8 * r()), wsum = weights.reduce((a, b) => a + b, 0);
   const out: Poly[] = [], centres: P3[] = [];
   for (let c = 0; c < n; c++) {
-    // a centre away from the poles and from the others
+    // a centre away from the others
     let p: P3 = { x: 1, y: 0, z: 0 };
     for (let tries = 0; tries < 200; tries++) {
-      const y = (2 * r() - 1) * 0.72, q = Math.sqrt(1 - y * y), a = r() * Math.PI * 2;
+      // the last one near a pole (land under the ice), the others away from them
+      const y0 = (2 * r() - 1) * 0.72, y = c === n - 1 ? Math.sign(y0 || 1) * (0.78 + 0.12 * Math.abs(y0) / 0.72) : y0;
+      const q = Math.sqrt(1 - y * y), a = r() * Math.PI * 2;
       p = { x: q * Math.cos(a), y, z: q * Math.sin(a) };
       if (centres.every(o => Math.acos(clamp(dot3(o, p), -1, 1)) > 1.05 - tries * 0.003)) break;
     }
@@ -607,6 +609,15 @@ function walk(l: Layout, start: P3, head: P3, hash: PointHash, self: number, r: 
   return { poly, floor: [], cmin: [], depth: [], e0: [], smax: [], steep: 1.5 + 0.4 * r(), trunk: [0, 0], end, into, at: atI, lake: -1, lakeAt: -1, chain: -1 };
 }
 
+/** The host point whose floor a joining valley meets: its own floor's half width upstream of the junction, so that
+ *  its floor, reaching that far round the junction, never digs below the host's. */
+function upAt(v: VB, host: VB): number {
+  const half = v.poly.w[v.poly.w.length - 2] ?? 60;
+  let j = v.at;
+  while (j > 0 && host.poly.s[v.at] - host.poly.s[j] < half + 10) j--;
+  return j;
+}
+
 /** Floor levels and widths along a walked valley: below the smooth ground beside it by the depth wanted, never rising
  *  toward the sea, no steeper than FLOOR_GRADE, meeting the valley it joins at that valley's floor. */
 function floors(l: Layout, v: VB, done: VB[], r: () => number): void {
@@ -641,7 +652,7 @@ function floors(l: Layout, v: VB, done: VB[], r: () => number): void {
   for (let i = 1; i < n; i++) fl[i] = Math.min(fl[i], fl[i - 1]);
   for (let i = 0; i < n; i++) fl[i] = Math.max(fl[i], -20);
   if (v.end === 'join') {
-    const host = done[v.into], hf = host.floor[v.at], reach = host.poly.w[v.at] + 60, jp = host.poly.p[v.at];
+    const host = done[v.into], hf = host.floor[upAt(v, host)], reach = host.poly.w[v.at] + 60, jp = host.poly.p[v.at];
     for (let i = 0; i < n; i++) fl[i] = Math.max(fl[i], hf);
     // on the host's floor it is the host's floor: no hanging river where it comes in
     for (let i = 0; i < n; i++) if (distS(P.p[i], jp) < reach) fl[i] = hf;
@@ -658,7 +669,7 @@ function floors(l: Layout, v: VB, done: VB[], r: () => number): void {
     if (!ok && a >= 0) { if (i - a > best[1] - best[0]) best = [a, i]; a = -1; }
   }
   // trimmed: its ends are where the walls are only just high enough
-  v.trunk = best[1] - best[0] >= 5 ? [best[0] + 1, best[1] - 1] : [0, 0];
+  v.trunk = best[1] - best[0] >= 6 ? [best[0] + 2, best[1] - 1] : [0, 0];
 }
 
 // ---- lakes --------------------------------------------------------------------------------------------------------
@@ -669,6 +680,7 @@ function lakes(l: Layout, chains: Poly[], vb: VB[], r: () => number): { u: P3; d
       .sort((a, b) => (b.v.trunk[1] - b.v.trunk[0]) - (a.v.trunk[1] - a.v.trunk[0]));
     const tryLake = (v: VB, vi: number, mid: number, a: number, b: number): boolean => {
       const P = v.poly, sL = P.s[mid], lv = v.floor[mid], fl = v.floor.slice();
+      if (lv < 60) return false; // upland lakes
       const sEnd = sL + a * 1.15 + 60;
       for (let j = mid; j < P.p.length; j++) {
         if (P.s[j] <= sEnd) fl[j] = lv;
@@ -737,7 +749,10 @@ function riversFor(vb: VB[]): RB[] {
     if (need[vi] < Infinity) f = f < 0 ? need[vi] : Math.min(f, need[vi]);
     if (f < 0 || f >= P.p.length - 2) continue;
     if (v.end === 'join') {
-      // the host's river must be there from the junction; if the host cannot carry one, neither can this
+      // only where the host runs gently past the junction (else this river would fall into it)
+      const hf = vb[v.into].floor, a = Math.max(0, v.at - 3), b = Math.min(hf.length - 1, v.at + 3);
+      if (hf[a] - hf[b] > 12) continue;
+      // the host's river must be there from the junction
       need[v.into] = Math.min(need[v.into], v.at);
     }
     from[vi] = f;

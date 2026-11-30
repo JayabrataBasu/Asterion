@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { type Vec3, v3 } from '../math';
 import { type Layout, makeLayout, startPlaces } from './layout';
-import { RIVER_GRADE, RS, sampleTerrain } from './sample';
+import { FLOOR_GRADE, RIVER_GRADE, RS, sampleTerrain } from './sample';
 
 /** The environment without node's types. */
 const ENV = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env;
@@ -130,7 +130,13 @@ describe.each(SEEDS)('seed %i', seed => {
       const last = v[k].level.length - 1;
       expect(at(l(), pt(v[k].pts, last)).ground).toBeLessThan(0);
       expect(hops).toBeLessThan(v.length);
-      if (x.end === 'join') expect(x.level[x.level.length - 1]).toBeCloseTo(v[x.into].level[x.at], 3);
+      // it meets the host's floor just upstream of the junction (its own floor reaches that far): at or above the
+      // junction's floor, by no more than the steepest floor over that distance
+      if (x.end === 'join') {
+        const end = x.level[x.level.length - 1], hf = v[x.into].level[x.at];
+        expect(end).toBeGreaterThanOrEqual(hf - 1e-3);
+        expect(end - hf).toBeLessThanOrEqual(FLOOR_GRADE * (x.width[x.width.length - 2] / 2 + 60));
+      }
     });
   });
 

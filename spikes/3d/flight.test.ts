@@ -3,7 +3,7 @@ import { WREN } from '../../src/sim/ships';
 import { DT } from '../../src/sim/sim';
 import { type Input, type ShipState, SHIP_R, newShip, stepShip } from './flight';
 import { type Quat, type Vec3, addScaled, cross, dot, len, norm, qAxisAngle, qMul, qRotate, sub, v3 } from './math';
-import { type Planet, altitude, atmoDensity, makePlanet, surfaceRadius } from './planet';
+import { type Planet, altitude, atmoDensity, height, makePlanet, surfaceRadius } from './planet';
 import { SCALE } from './scale';
 
 const X = v3(1, 0, 0), Y = v3(0, 1, 0), Z = v3(0, 0, 1);
@@ -203,7 +203,10 @@ describe('atmosphere', () => {
 
   it('flies level over the north pole without spinning', () => {
     const s = newShip(), start = 0.4; // radians short of the pole, along a meridian
-    const r = p.radius + p.relief + 90;
+    // 90 above the highest ground under the path (the relief, 500, is above the air)
+    let top = 0;
+    for (let a = -start; a <= start + 0.2; a += 0.0005) top = Math.max(top, height(p, v3(0, Math.cos(a), Math.sin(a))));
+    const r = p.radius + top + 90;
     s.pos = v3(0, r * Math.cos(start), r * Math.sin(start));
     qAxisAngle(s.q, X, start); // nose along the horizon toward the pole, up away from the centre
     qMul(s.q, s.q, qAxisAngle({ x: 0, y: 0, z: 0, w: 1 }, Z, -0.8)); // banked, so levelling has work to do
