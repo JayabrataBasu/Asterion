@@ -292,7 +292,7 @@ export class Renderer3 {
     this.uGlyphs = this.locs(this.pGlyphs, ['uScene', 'uMA', 'uRamp', 'uExposure']);
     this.uHalo = this.locs(this.pHalo, ['uMA', 'uCells']);
     if (this.pTerrain && this.pResolveT && this.pRockT) {
-      this.uTerrain = this.locs(this.pTerrain, [...world, 'uGain', 'uMorphR', 'uSunFade', 'uNoise']);
+      this.uTerrain = this.locs(this.pTerrain, [...world, 'uGain', 'uMorphR', 'uSunFade', 'uNoise', 'uShipS', 'uShipR', 'uShipF', 'uTime']);
       this.uResolveT = this.locs(this.pResolveT, [...RESOLVE_UNIFORMS, 'uNrm', 'uFogK']);
       this.uRockT = this.locs(this.pRockT, world);
     }
@@ -792,6 +792,14 @@ export class Renderer3 {
     if (terrain) {
       gl.uniform1f(u.uGain, reliefGain(len(this.planetRel) - p.radius));
       gl.activeTexture(gl.TEXTURE10); gl.bindTexture(gl.TEXTURE_3D, this.noiseTex); gl.uniform1i(u.uNoise, 10);
+      // the ship's shadow on the ground (FS_TERRAIN): where it is and which way its wings and nose point
+      if (f.ship) {
+        sub(this.rel, f.ship.pos, f.camPos);
+        qRotate(this.axX, f.ship.q, v3x); qRotate(this.axZ, f.ship.q, v3z);
+        gl.uniform4f(u.uShipS, this.rel.x, this.rel.y, this.rel.z, 1);
+        gl.uniform3f(u.uShipR, this.axX.x, this.axX.y, this.axX.z); gl.uniform3f(u.uShipF, this.axZ.x, this.axZ.y, this.axZ.z);
+      } else gl.uniform4f(u.uShipS, 0, 0, 0, 0);
+      gl.uniform1f(u.uTime, f.time);
     }
     let tiles = 0;
     for (let rep = 0; rep < this.repeat; rep++)

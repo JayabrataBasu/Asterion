@@ -527,8 +527,10 @@ void main(){
 export const FS_TERRAIN = `#version 300 es
 precision highp float; precision highp int;
 in vec3 vN; in vec3 vRad; in vec3 vRel; in float vW; in float vH; in float vSun; flat in int vMat; flat in float vSlope;
-uniform float uSpacing, uCellK, uRelief, uR, uGain;
+uniform float uSpacing, uCellK, uRelief, uR, uGain, uTime;
 uniform highp sampler3D uNoise;   // NOISE_N^3 lattice of hash13 (FS_NOISE3), wrapping
+uniform vec4 uShipS;              // the ship relative to the camera; w 0: no ship
+uniform vec3 uShipR, uShipF;      // its right and back axes
 layout(location = 0) out vec4 oC;
 layout(location = 1) out vec4 oN;
 ${LOGDEPTH}
@@ -541,6 +543,19 @@ float tn3(vec3 p){
 const vec3 L = vec3(${SUN.join(', ')});
 const vec3 SUN_C = vec3(1.18, 0.98, 0.72), SKY_C = vec3(0.40, 0.54, 0.90), NIGHT_C = vec3(0.02, 0.025, 0.04);   // warm sun, cool shade
 const vec3 BOUNCE_C = vec3(0.55, 0.45, 0.30);
+/** 0..1, how much of the ship's shadow falls here: the ship's offset from the sun ray through this point, in its
+ *  own frame, against a body (8 across, 18 long) and wings (26 across, 6 deep); soft edges, fading out 300..600 away. */
+float shipShadow(){
+  if (uShipS.w < 0.5) return 0.0;
+  vec3 o = uShipS.xyz - vRel;
+  float t = dot(o, L);
+  if (t <= 0.0) return 0.0;
+  vec3 q = o - L * t;
+  vec2 e = vec2(dot(q, uShipR), dot(q, uShipF));
+  float body = 1.0 - smoothstep(0.7, 1.0, length(e / vec2(4.0, 9.0)));
+  float wing = (1.0 - smoothstep(10.0, 13.0, abs(e.x))) * (1.0 - smoothstep(1.5, 3.0, abs(e.y - 2.0)));
+  return max(body, wing) * (1.0 - smoothstep(300.0, 600.0, t));
+}
 void main(){
   float cell = max(vW * uCellK, 1e-3);
   float k = smoothstep(0.35, 0.7, uSpacing / cell);    // tile LOD keeps the grid step above ~0.7 cell
@@ -559,7 +574,9 @@ void main(){
   vec3 alb; float spec = 0.0; int mat;
   if (vMat == 1) {                                      // water: deep blue, sky in it at grazing angles, sun glint
     mat = 1;
-    float ripple = 0.5 + fine * (tn3(wp * 0.09) - 0.5);
+    // ripples drifting slowly with the wind (a few units a second), and long swells: they give the water a size
+    float swell = sin(dot(wp, vec3(0.37, 0.21, 0.29)) + uTime * 0.6) * 0.5;
+    float ripple = 0.5 + fine * (tn3(wp * 0.09 + vec3(0.25, 0.0, 0.18) * uTime) - 0.5 + swell * 0.6);
     float fres = pow(1.0 - max(dot(vRad, view), 0.0), 4.0);
     alb = mix(vec3(0.05, 0.20, 0.48), vec3(0.45, 0.62, 0.90), fres * 0.8) * (0.85 + 0.3 * ripple);
     vec3 h = normalize(L + view);
@@ -626,15 +643,16 @@ void main(){
   float mottle = mix(tn3(wp * exp2(-oct) + oct * 7.31), tn3(wp * exp2(-oct - 1.0) + (oct + 1.0) * 7.31), lod - oct) - 0.5;
   alb *= tex * (1.0 + 0.2 * mottle);
   float day = smoothstep(-0.12, 0.12, dot(vRad, L));     // relief cannot light the night side
+  float sun = vSun * (1.0 - 0.8 * shipShadow());
   float diff = max(dot(n, L), 0.0);
   float skyl = (0.62 + 0.38 * dot(n, vRad)) * (1.0 - 0.45 * gully);   // sky light: less on steep faces, in gullies
   vec3 lt = L - vRad * dot(L, vRad);                      // fill from the bright sky opposite the sun, so that
   float fill = max(dot(n, normalize(vRad * 0.7 - lt)), 0.0);   // shaded slopes keep their relief
   float bounce = 0.3 * (1.0 - dot(n, vRad));              // warm light thrown up from the sunlit ground onto walls
-  vec3 light = SUN_C * (diff * vSun * day) + (SKY_C * (0.55 * skyl + 0.12 * fill) + BOUNCE_C * bounce) * day + NIGHT_C;
-  vec3 c = alb * light + vec3(spec * vSun * day);
+  vec3 light = SUN_C * (diff * sun * day) + (SKY_C * (0.55 * skyl + 0.12 * fill) + BOUNCE_C * bounce) * day + NIGHT_C;
+  vec3 c = alb * light + vec3(spec * sun * day);
   oC = vec4(c, float(mat) / 255.0);
-  float lb = dot(SUN_C, vec3(0.2126, 0.7152, 0.0722)) * max(dot(n0, L), 0.0) * vSun * day + dot(SKY_C, vec3(0.2126, 0.7152, 0.0722)) * 0.5 * (0.62 + 0.38 * dot(n0, vRad)) * day;
+  float lb = dot(SUN_C, vec3(0.2126, 0.7152, 0.0722)) * max(dot(n0, L), 0.0) * sun * day + dot(SKY_C, vec3(0.2126, 0.7152, 0.0722)) * 0.5 * (0.62 + 0.38 * dot(n0, vRad)) * day;
   float v = lb * tex * (1.0 + 0.8 * mottle);   // bands from the light without the fake relief (it flickers in characters)
   oN = vec4(clamp(v / ${f1(LIGHT_SCALE)}, 0.0, 1.0), kind / 255.0, dir2);
   gl_FragDepth = logDepth(vW);
