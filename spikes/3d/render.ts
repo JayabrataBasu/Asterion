@@ -794,6 +794,7 @@ export class Renderer3 {
       gl.activeTexture(gl.TEXTURE10); gl.bindTexture(gl.TEXTURE_3D, this.noiseTex); gl.uniform1i(u.uNoise, 10);
     }
     let tiles = 0;
+    for (let rep = 0; rep < this.repeat; rep++)
     for (const t of this.drawList) {
       t.last = this.frameNo;
       sub(this.rel, t.center, f.camPos);
@@ -870,7 +871,7 @@ export class Renderer3 {
     gl.uniform1f(u.uR, p.radius); gl.uniform1f(u.uAtmo, p.atmo); gl.uniform1f(u.uTime, f.time);
     gl.uniform1f(u.uSunK, st.sun); gl.uniform1fv(u.uG, this.G); gl.uniform1f(u.uFC, fc); gl.uniform1i(u.uDebug, this.debug);
     if (own) scene!.resolveUniforms(this.sceneFrame(f, tanY, aspect, fc, cellK));
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    for (let rep = 0; rep < this.repeat; rep++) gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     // ---- pass 3: ships at 4x8 samples per cell, behind-world fragments dropped; then glyph matching
     const raiders = dog ? dl!.prepareShips(dog, f.camPos) : 0;
@@ -1124,6 +1125,9 @@ export class Renderer3 {
   /** Per-pass graphics timing instead of the whole frame (prototype measurement; needs the timer extension).
    *  Set before the first frame. While it is on, onGpu is not called and stats.gpuMs is the sum of the passes. */
   profile = false;
+  /** Measurement only (still.ts &repeat=): the ground tiles and the resolve are drawn this many times a frame, so
+   *  their cost stands out of the timer noise. 1 otherwise. */
+  repeat = 1;
   /** Smoothed graphics ms per pass, in passNames order, while profiling. */
   readonly passMs = new Float64Array(SWARM_PASSES.length);
   /** The names that go with passMs: the swarm's two only if there is room for a swarm. */

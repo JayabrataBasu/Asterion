@@ -61,6 +61,7 @@ export function showStill(page: Page): void {
   const at = parseStart(params.get('at'));
   if (at && !planet.kind) atStart(view, planet, at);
   renderer.rockDir = scene.focus;
+  renderer.repeat = Math.max(1, Math.min(50, Number(params.get('repeat')) || 1)); // measurement: see Renderer3.repeat
 
   const burn = ['idle', 'thrust', 'boost'].indexOf(params.get('flare') ?? '');
   const flare = burn < 0 ? undefined : { level: FLARE_LEVEL[burn], boost: burn === 2 };
@@ -74,7 +75,8 @@ export function showStill(page: Page): void {
   const alt = Math.min(altitude(planet, view.shipPos), moon ? altitude(moon.body, view.shipPos) : Infinity);
   let ready = false;
   let win: Measure | null = null, lateLeft = LATE_FRAMES;
-  let report = '', dumpText = '', prevNow = 0;
+  let report = '', dumpText = '', prevNow = 0, passFrames = 0;
+  const passSum = new Float64Array(renderer.passMs.length);
   renderer.onGpu = (f, ms) => win?.gpu(f, ms);
 
   /** Ends the measurement window: one line for the readout and the console. */
@@ -115,13 +117,17 @@ export function showStill(page: Page): void {
       `build ms mean ${st.buildMsMean.toFixed(2)} max ${st.buildMsMax.toFixed(2)}  gpu ${renderer.hasTimer ? st.gpuMs.toFixed(2) + ' ms' : 'n/a'}\n` +
       (combat ? sceneLine(combat) + `  lists ${renderer.swarmBuildMs.toFixed(2)} ms\n` : '') +
       (renderer.profile ? 'passes ms: ' + renderer.passNames.map((n, i) => `${n} ${renderer.passMs[i].toFixed(2)}`).join('  ') + '\n' : '') +
+      (renderer.profile && report ? 'passes mean over the window: ' + renderer.passNames.map((n, i) => `${n} ${(passSum[i] / Math.max(1, passFrames)).toFixed(3)}`).join('  ') + '\n' : '') +
       `${gpuName}${report}${dumpText}`;
     requestAnimationFrame(tick);
     // the window: whole-callback processor time (resize check, render, readout, scheduling the next frame). Its first
     // tick is skipped, as the interval before it covers the frame in which the tiles settled.
     if (ready && measure && !report) {
       if (!win) win = new Measure(MEASURE_FRAMES, 1);
-      else if (!win.full) win.frame(renderer.frame, now - prevNow, performance.now() - t0);
+      else if (!win.full) {
+        win.frame(renderer.frame, now - prevNow, performance.now() - t0);
+        if (renderer.profile) { passFrames++; renderer.passMs.forEach((ms, i) => { passSum[i] += ms; }); }
+      }
       else if (--lateLeft === 0) { report = measureReport(win); console.log('MEASURE pose', seconds, renderer.W + 'x' + renderer.H, report.trim()); }
     }
     prevNow = now;
