@@ -10,9 +10,22 @@ import { type Page, params, stabParam } from './page';
 import { PATH_SECONDS } from './path';
 import { altitude } from './planet';
 import { FOV_Y, type Frame3 } from './render';
+import { type Quat, type Vec3, cross, len, norm, qFromBasis, sub, v3 } from './math';
+import { SUN_DIR } from './terrain/sun';
 import { Measure } from './timing';
 
 const MEASURE_FRAMES = 300, LATE_FRAMES = 30; // graphics results arrive a few frames late
+
+/** Turns a view's camera to look at the sun, the ship kept ahead of it on the same line. */
+function faceSun(view: { camPos: Vec3; camQ: Quat; shipPos: Vec3; shipQ: Quat }): void {
+  const back = v3(-SUN_DIR.x, -SUN_DIR.y, -SUN_DIR.z);
+  const right = norm(v3(), cross(v3(), v3(0, 1, 0), back)), up = cross(v3(), back, right);
+  const q = qFromBasis(right, up, back);
+  Object.assign(view.camQ, q); Object.assign(view.shipQ, q);
+  const d = len(sub(v3(), view.shipPos, view.camPos));
+  view.shipPos.x = view.camPos.x - (back.x + up.x * 0.35) * d; view.shipPos.y = view.camPos.y - (back.y + up.y * 0.35) * d;
+  view.shipPos.z = view.camPos.z - (back.z + up.z * 0.35) * d;
+}
 
 export function showStill(page: Page): void {
   const { renderer, planet, info, gpuName, sync, combat, field, scene } = page;
@@ -21,6 +34,7 @@ export function showStill(page: Page): void {
   const measure = params.get('measure') === '1';
   const showShip = params.get('ship') !== '0'; // ship=0 hides the ship, to look at the ground
   const view = scene.view(params.get('look') ?? '', seconds) ?? scene.pose(seconds);
+  if (params.get('face') === 'sun') faceSun(view); // turn the camera toward the sun (pictures of the sun and sky)
   renderer.rockDir = scene.focus;
 
   const burn = ['idle', 'thrust', 'boost'].indexOf(params.get('flare') ?? '');

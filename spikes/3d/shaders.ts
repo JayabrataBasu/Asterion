@@ -137,6 +137,8 @@ ${G}
 const vec3 L = vec3(${SUN.join(', ')});
 const vec3 SKY = vec3(0.30, 0.55, 1.0);
 const float STAR_N = 30.0;     // star direction cells per unit of cube face
+const vec3 GAL_N = vec3(-0.7479, 0.0000, 0.6638);   // the galaxy's pole
+const vec3 GAL_C = vec3(-0.1280, 0.9812, -0.1442);   // toward its core, in its plane
 const float EDGE_JUMP = 0.04;    // depth step, as a share of distance, that makes an edge
 
 float viewDepth(float d){ return exp2(d / uFC) - 1.0; }
@@ -198,22 +200,36 @@ float banded(int fam, float lum, ivec2 cell){
   return g[b];
 }
 
-/** The star whose direction cell is gc on the cube face, if it lands in this character cell. */
+/** The Milky Way's density toward d: a band about the galaxy's plane, wider and brighter toward its core. */
+float galBand(vec3 d){
+  float b = dot(d, GAL_N), core = max(dot(d, GAL_C), 0.0);
+  float w = 0.12 + 0.14 * core * core;
+  return exp(-b * b / (w * w)) * (0.5 + 0.5 * core);
+}
+
+/** The star whose direction cell is gc on the cube face, if it lands in this character cell. Stars are more common
+ *  in the Milky Way and gather in clumps there; whether a star exists depends on its own direction only, so stars
+ *  neither crawl nor blink as the view turns. */
 vec3 star(vec2 gc, vec3 face, int axis, ivec2 cell){
   vec3 seed = vec3(gc, dot(face, vec3(1.0, 2.0, 3.0)) * 101.0);
-  if (hash13(seed) > 0.1) return vec3(0.0);
   vec2 sp = (gc + vec2(hash13(seed + 1.7), hash13(seed + 3.1))) / STAR_N;
   float sg = dot(face, vec3(1.0));
-  vec3 sd = axis == 0 ? vec3(sg, sp) : axis == 1 ? vec3(sp.x, sg, sp.y) : vec3(sp, sg);
-  vec3 v = transpose(uCamRot) * normalize(sd);
+  vec3 sd = normalize(axis == 0 ? vec3(sg, sp) : axis == 1 ? vec3(sp.x, sg, sp.y) : vec3(sp, sg));
+  float h = hash13(seed);
+  if (h > 0.12) {
+    float dens = galBand(sd);
+    if (dens < 0.05 || h > 0.12 + dens * (0.08 + 0.42 * smoothstep(0.4, 0.75, vn3(sd * 14.0)))) return vec3(0.0);
+  }
+  vec3 v = transpose(uCamRot) * sd;
   if (v.z >= 0.0) return vec3(0.0);
   ivec2 sc = ivec2(floor((v.xy / -v.z / uTan * 0.5 + 0.5) * vec2(uCells)));
   if (sc != cell) return vec3(0.0);
   float b = hash13(seed + 5.3), k = hash13(seed + 7.9);
   vec3 tint = k < 0.5 ? vec3(0.65, 0.78, 1.0) : k < 0.85 ? vec3(1.0, 0.92, 0.72) : vec3(1.0, 0.6, 0.4);
-  return tint * (0.05 + 0.45 * b * b * b);
+  return tint * (b > 0.985 ? 1.4 : 0.05 + 0.45 * b * b * b);   // a few bright ones, which bloom
 }
 
+float skyGlow;   // the galaxy's and nebulae's luminance from the last sky()
 vec3 sky(vec3 d, ivec2 cell, out vec3 stars){
   // stars: one candidate per direction cell of the cube, each shown in exactly the character cell it falls in
   vec3 ad = abs(d);
@@ -224,12 +240,23 @@ vec3 sky(vec3 d, ivec2 cell, out vec3 stars){
   stars = vec3(0.0);
   for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) stars += star(gc + vec2(i, j), face, axis, cell);
   vec3 col = vec3(0.0);
-  // nebula: faint, large, two colours
-  float neb = smoothstep(0.5, 0.8, fbm3(d * 2.2 + 3.0));
-  col += mix(vec3(0.35, 0.12, 0.45), vec3(0.10, 0.25, 0.45), fbm3(d * 1.3 + 11.0)) * neb * 0.07;
-  // sun
+  // the Milky Way: star clouds in a band, dark dust lanes along its middle, a warm core; shown as backdrop only
+  // (skyGlow), dim enough that marks and ships stay readable over it
+  float band = galBand(d), core = pow(max(dot(d, GAL_C), 0.0), 8.0);
+  if (band + core > 0.02) {
+    float b = dot(d, GAL_N);
+    float clouds = smoothstep(0.3, 0.75, fbm3(d * 4.0 + 2.0));
+    float lane = smoothstep(0.48, 0.7, fbm3(d * 8.0 + 13.0)) * exp(-b * b / 0.0036);
+    float g = min((band * (0.25 + 0.75 * clouds) + core) * (1.0 - 0.85 * lane), 1.1);   // under the ramp's first dot
+    col += mix(vec3(0.45, 0.52, 0.85), vec3(1.0, 0.80, 0.55), clamp(core * 2.0 + band * clouds * 0.3, 0.0, 1.0)) * g * 0.22;
+  }
+  // nebulae: large and faint, two colours, brighter near the band
+  float neb = smoothstep(0.5, 0.8, fbm3(d * 2.2 + 3.0)) * (0.5 + 0.8 * band);
+  col += mix(vec3(0.45, 0.12, 0.42), vec3(0.10, 0.32, 0.50), fbm3(d * 1.3 + 11.0)) * neb * 0.13;
+  skyGlow = dot(col, vec3(0.2126, 0.7152, 0.0722));
+  // sun, with a wide soft halo
   float sa = acos(clamp(dot(d, L), -1.0, 1.0));
-  col += vec3(1.0, 0.9, 0.7) * (exp(-sa * sa / 0.0004) * 8.0 + exp(-sa / 0.05) * 0.4) * uSunK;
+  col += vec3(1.0, 0.9, 0.7) * (exp(-sa * sa / 0.0004) * 8.0 + exp(-sa / 0.05) * 0.4 + exp(-sa / 0.18) * 0.1) * uSunK;
   return col;
 }
 
@@ -271,7 +298,7 @@ void main(){
     stars *= hide;
     rgb = rgb * hide + air;
     float sl = dot(stars, vec3(0.2126, 0.7152, 0.0722));
-    float glyph = 0.0;
+    float glyph = skyGlow * hide > 0.01 && dot(rgb, vec3(0.2126, 0.7152, 0.0722)) < 0.25 ? 1.0 : 0.0;   // Milky Way, nebulae: backdrop only (255)
     if (sl > 0.03) { glyph = sl > 0.2 ? G_STAR : sl > 0.09 ? G_TICK : G_DOT; rgb += stars * 1.5; }
     if (a > 0.8) glyph = banded(FAM_HAZE, dot(rgb, vec3(0.2126, 0.7152, 0.0722)), cell);   // dense haze
     o = vec4(rgb, glyph);
@@ -417,6 +444,8 @@ export const FS_ASCII3 = (() => {
       bg = (na > 0.0 ? acc / na : min(s.rgb * 0.25, vec3(0.05))) * uBgK;
     }`,
     '    if (s.a > 0.0) bg = s.rgb * uBgK * uBgX;   // explicit character: a dim backdrop of its own colour');
+  t = swap(t, '    fg = hue * (uFgBase + uFgGain * l);',
+    '    fg = hue * (uFgBase + uFgGain * l) * (1.0 + 3.0 * smoothstep(0.9, 6.0, lum));   // the sun and the brightest stars overexpose, so the bloom takes them');
   t = swap(t, '    if (s.a > 0.0) { g = int(s.a * 255.0 + 0.5); l = max(l, 0.14); }',
     '    if (s.a > 0.0) { g = int(s.a * 255.0 + 0.5); l = max(l, 0.14); if (g == 255) g = 0; }   // 255: explicit blank');
   t = swap(t, `    float h = 0.0;                                     // round falloff to the nearest sprite cell (cells are ~2x taller than wide, so dy counts double)
@@ -627,12 +656,12 @@ void main(){
     stars *= hide;
     rgb = rgb * hide + air + vec3(1.0, 0.9, 0.7) * disc * (1.0 - hide);
     float sl = dot(stars, vec3(0.2126, 0.7152, 0.0722));
-    float glyph = 0.0;
+    float glyph = skyGlow * hide > 0.01 && dot(rgb, vec3(0.2126, 0.7152, 0.0722)) < 0.25 ? 1.0 : 0.0;   // Milky Way, nebulae: backdrop only (255)
     if (sl > 0.03) { glyph = sl > 0.2 ? G_STAR : sl > 0.09 ? G_TICK : G_DOT; rgb += stars * 1.5; }
-    if (a > 0.25 && disc < 0.3) {                              // day sky: backdrop, thin haze characters low down
+    if (a > 0.03 && disc < 0.3 && sl <= 0.03) {              // day sky: backdrop, thin haze characters low down
       glyph = BLANK;
       float haze = hz * a;
-      if (haze > 0.55) glyph = haze > 0.8 ? G_COLON : haze > 0.68 ? G_COMMA : G_DOT;
+      if (haze > 0.7) glyph = haze > 0.85 ? G_COMMA : G_DOT;
     }
     o = vec4(rgb, glyph);
     return;
