@@ -24,8 +24,11 @@ import { SCALE } from './scale';
 import { type Loc, RESOLVE_UNIFORMS, type SceneFrame, type SceneLayer, makeSceneLayer } from './sceneLayer';
 import * as S from './shaders';
 import {
-  TILE_N, type TileId, type TileMesh, buildTile, faceDir, finestDepth, resolveDrawList, selectTiles, tileIndices, tileKey,
+  TILE_N, type TileId, type TileMesh, buildTile, faceDir, finestDepth, morphRange, resolveDrawList, selectTiles, tileIndices,
+  tileKey,
 } from './tiles';
+import { TERRAIN_FOG, morphK, reliefGain } from './terrain/look';
+import { sunLevel } from './terrain/sun';
 import { FrameTimer, type QueryApi, shownGpuMs } from './timing';
 import type { TileReply, TileRequest } from './worker';
 import type { World } from './world';
@@ -71,7 +74,7 @@ export const PASSES = ['world', 'resolve', 'ship+match', 'ascii', 'bloom', 'comp
 /** With a swarm there are two more. */
 const SWARM_PASSES = [...PASSES, 'swarm ships', 'swarm characters'];
 const PASS_SWARM_SHIPS = 6, PASS_SWARM_CHARS = 7;
-export const GLYPHS3 = ['-', '/', '|', '\\', '~', '=', ':', '%', '#', '.', "'", '*', ',', ';'];
+export const GLYPHS3 = S.GLYPHS3;
 
 // ------------------------------------------------------------------ culling and cache rules (pure)
 
@@ -126,7 +129,12 @@ export function keepsHistory(prev: HistoryKey | null, now: HistoryKey): boolean 
 // ------------------------------------------------------------------ renderer
 
 interface Target { tex: WebGLTexture; fbo: WebGLFramebuffer; w: number; h: number }
-interface Tile { id: TileId; key: number; slot: number; center: Vec3; radius: number; spacing: number; last: number }
+/** `morph`: morphRange (camera distance to `center`); `sunFade`: on the coarsest depth with shadows, which fade in as
+ *  its tiles split (default planet only). */
+interface Tile {
+  id: TileId; key: number; slot: number; center: Vec3; radius: number; spacing: number; last: number;
+  morph: [number, number]; sunFade: boolean;
+}
 interface Rock { pos: Vec3; size: number; q: Quat; kind: number }
 
 /** Unit tangent axes at a direction, for placing things around it. */
@@ -179,7 +187,11 @@ export class Renderer3 {
   private uTile: Loc; private uRock: Loc; private uResolve: Loc; private uShip: Loc; private uMatch: Loc; private uAscii: Loc;
   private uDown: Loc; private uUp: Loc; private uComp: Loc; private uGlyphs: Loc; private uHalo: Loc;
   private vaoEmpty: WebGLVertexArrayObject;
-  private tilePos: WebGLBuffer; private tileNrm: WebGLBuffer; private tileMat: WebGLBuffer;
+  private tilePos: WebGLBuffer; private tileNrm: WebGLBuffer; private tileMat: WebGLBuffer; private tileMorph: WebGLBuffer;
+  /** The default planet's terrain programs (not compiled for the dogfight or a world scene). */
+  private readonly pTerrain: WebGLProgram | null = null; private readonly pResolveT: WebGLProgram | null = null;
+  private readonly pRockT: WebGLProgram | null = null;
+  private readonly uTerrain: Loc = {}; private readonly uResolveT: Loc = {}; private readonly uRockT: Loc = {};
   private readonly tileVao: WebGLVertexArrayObject[] = [];
   private readonly nIdx: number;
   private readonly rockVao: WebGLVertexArrayObject[] = []; private readonly rockVerts: number[] = [];
@@ -193,7 +205,7 @@ export class Renderer3 {
   private readonly rampLut = new Uint8Array(256);
   private lastRamp = -1; private lastWeight = -1; private lastCell = -1;
   private readonly fill = Int32Array.from(Array.from(FILL_CHARS, c => gi(c)));
-  private readonly G = new Float32Array(16);
+  private readonly G = new Float32Array(32);
 
   // size-dependent targets
   private worldFbo: WebGLFramebuffer | null = null; private worldCol: WebGLTexture | null = null;
@@ -265,12 +277,19 @@ export class Renderer3 {
     this.uResolve = this.locs(this.pResolve, RESOLVE_UNIFORMS);
     this.uShip = this.locs(this.pShip, SHIP_UNIFORMS);
     this.uMatch = this.locs(this.pMatch, ['uSpr', 'uSig', 'uCand', 'uNC', 'uFill']);
-    this.uAscii = this.locs(this.pAscii, ['uScene', 'uRamp', 'uAtlas', 'uMA', 'uMB', 'uCells', 'uOrigin', 'uCellPx', 'uExposure', 'uDither', 'uBgK', 'uFgBase', 'uFgGain', 'uTime', 'uReveal', 'uLayers', 'uQZ', 'uQN', 'uWorldCell', 'uHalo']);
+    this.uAscii = this.locs(this.pAscii, ['uScene', 'uRamp', 'uAtlas', 'uMA', 'uMB', 'uCells', 'uOrigin', 'uCellPx', 'uExposure', 'uDither', 'uBgK', 'uFgBase', 'uFgGain', 'uTime', 'uReveal', 'uLayers', 'uQZ', 'uQN', 'uWorldCell', 'uHalo', 'uBgX']);
     this.uDown = this.locs(this.pDown, ['uSrc', 'uTexel', 'uPre', 'uThr', 'uKnee']);
     this.uUp = this.locs(this.pUp, ['uSrc', 'uTexel', 'uGain']);
     this.uComp = this.locs(this.pComp, COMP_UNIFORMS);
     this.uGlyphs = this.locs(this.pGlyphs, ['uScene', 'uMA', 'uRamp', 'uExposure']);
     this.uHalo = this.locs(this.pHalo, ['uMA', 'uCells']);
+    if (!opts.dog && !opts.world) {
+      this.pTerrain = this.prog(S.VS_TERRAIN, S.FS_TERRAIN);
+      this.uTerrain = this.locs(this.pTerrain, [...world, 'uGain', 'uMorphK', 'uSunW']);
+      this.pResolveT = this.prog(VS_FULLSCREEN, S.FS_RESOLVE_T);
+      this.uResolveT = this.locs(this.pResolveT, [...RESOLVE_UNIFORMS, 'uNrm', 'uFogK']);
+      this.pRockT = this.prog(S.VS_ROCK, S.FS_ROCK_T); this.uRockT = this.locs(this.pRockT, world);
+    }
     this.vaoEmpty = gl.createVertexArray()!;
     this.swarmLayer = opts.swarm ? new SwarmLayer(gl, opts.swarm, (vs, fs) => this.prog(vs, fs)) : null;
     this.dogLayer = opts.dog || opts.overlay ? new DogLayer(gl, !!opts.dog, (vs, fs) => this.prog(vs, fs)) : null;
@@ -289,12 +308,13 @@ export class Renderer3 {
     const idx = tileIndices(); this.nIdx = idx.length;
     const ibo = gl.createBuffer()!;
     this.tilePos = this.buffer(MAX_TILES * VERTS * 12); this.tileNrm = this.buffer(MAX_TILES * VERTS * 12);
-    this.tileMat = this.buffer(MAX_TILES * VERTS);
+    this.tileMat = this.buffer(MAX_TILES * VERTS); this.tileMorph = this.buffer(MAX_TILES * VERTS * 4);
     for (let s = 0; s < MAX_TILES; s++) {
       const vao = gl.createVertexArray()!; gl.bindVertexArray(vao);
       this.attr(0, this.tilePos, 3, gl.FLOAT, 0, s * VERTS * 12, 0);
       this.attr(1, this.tileNrm, 3, gl.FLOAT, 0, s * VERTS * 12, 0);
       this.attr(2, this.tileMat, 1, gl.UNSIGNED_BYTE, 0, s * VERTS, 0);
+      this.attr(3, this.tileMorph, 1, gl.FLOAT, 0, s * VERTS * 4, 0);
       if (s === 0) { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW); }
       else gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
       this.tileVao.push(vao); this.freeSlots.push(MAX_TILES - 1 - s);
@@ -541,9 +561,13 @@ export class Renderer3 {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.tilePos); gl.bufferSubData(gl.ARRAY_BUFFER, slot * VERTS * 12, m.pos);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.tileNrm); gl.bufferSubData(gl.ARRAY_BUFFER, slot * VERTS * 12, m.nrm);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.tileMat); gl.bufferSubData(gl.ARRAY_BUFFER, slot * VERTS, m.mat);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.tileMorph); gl.bufferSubData(gl.ARRAY_BUFFER, slot * VERTS * 4, m.morph);
+    const p = this.planet!, terrain = !p.kind;
     this.cache.set(m.key, {
       id, key: m.key, slot, center: v3(m.center.x, m.center.y, m.center.z), radius: Math.sqrt(r2),
-      spacing: this.planet!.radius * Math.PI / 2 / 2 ** id.depth / TILE_N, last: this.frameNo,
+      spacing: p.radius * Math.PI / 2 / 2 ** id.depth / TILE_N, last: this.frameNo,
+      morph: terrain ? morphRange(p, id) : NO_MORPH,
+      sunFade: terrain && id.depth > 0 && sunLevel(p, id.depth) >= 0 && sunLevel(p, id.depth - 1) < 0,
     });
     this.dirty = true;
   }
@@ -703,11 +727,13 @@ export class Renderer3 {
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.depthMask(true);
     gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.disable(gl.BLEND);
 
-    let u = this.uTile;
-    gl.useProgram(this.pTile);
+    const terrain = !scene && !dog && !p.kind && this.pTerrain !== null; // the default planet's own look (stage 2)
+    let u = terrain ? this.uTerrain : this.uTile;
+    gl.useProgram(terrain ? this.pTerrain : this.pTile);
     gl.uniformMatrix4fv(u.uVP, false, this.vp);
     gl.uniform3f(u.uPlanet, this.planetRel.x, this.planetRel.y, this.planetRel.z);
     gl.uniform1f(u.uR, p.radius); gl.uniform1f(u.uFC, fc); gl.uniform1f(u.uCellK, cellK); gl.uniform1f(u.uRelief, p.relief);
+    if (terrain) gl.uniform1f(u.uGain, reliefGain(len(this.planetRel) - p.radius));
     let tiles = 0;
     for (const t of this.drawList) {
       t.last = this.frameNo;
@@ -716,6 +742,10 @@ export class Renderer3 {
       if (!inView(qRotate(this.view, this.invQ, this.rel), t.radius, tanY, aspect, NEAR)) continue;
       gl.uniform3f(u.uOff, this.rel.x, this.rel.y, this.rel.z);
       gl.uniform1f(u.uSpacing, t.spacing);
+      if (terrain) {
+        const k = morphK(t.morph, len(this.rel));
+        gl.uniform1f(u.uMorphK, k); gl.uniform1f(u.uSunW, t.sunFade ? 1 - k : 1);
+      }
       gl.bindVertexArray(this.tileVao[t.slot]);
       gl.drawElements(gl.TRIANGLES, this.nIdx, gl.UNSIGNED_SHORT, 0);
       tiles++;
@@ -736,7 +766,7 @@ export class Renderer3 {
         d[o + 4] = r.q.x; d[o + 5] = r.q.y; d[o + 6] = r.q.z; d[o + 7] = r.q.w;
       }
       gl.bindBuffer(gl.ARRAY_BUFFER, this.rockInst); gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.rockData);
-      gl.useProgram(this.pRock); u = this.uRock;
+      if (terrain) { gl.useProgram(this.pRockT); u = this.uRockT; } else { gl.useProgram(this.pRock); u = this.uRock; }
       gl.uniformMatrix4fv(u.uVP, false, this.vp); gl.uniform1f(u.uFC, fc); gl.uniform1f(u.uCellK, cellK);
       gl.uniform1f(u.uSpacing, 1.5); gl.uniform1f(u.uR, p.radius); gl.uniform1f(u.uRelief, p.relief);
       for (let k = 0; k < ROCK_KINDS; k++) {
@@ -757,11 +787,16 @@ export class Renderer3 {
     this.bandNow = 1 - this.bandNow;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.resolveFbo[this.bandNow]); gl.viewport(0, 0, cols, rows);
     const own = scene?.resolve;
-    gl.useProgram(own ? own.program : dog ? this.pResolveDog : this.pResolve); gl.bindVertexArray(this.vaoEmpty);
+    gl.useProgram(own ? own.program : dog ? this.pResolveDog : terrain ? this.pResolveT : this.pResolve);
+    gl.bindVertexArray(this.vaoEmpty);
     gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.worldCol);
     gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.worldDep);
     gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, this.bandState[1 - this.bandNow]);
-    u = own ? own.u : dog ? this.uResolveDog : this.uResolve;
+    u = own ? own.u : dog ? this.uResolveDog : terrain ? this.uResolveT : this.uResolve;
+    if (terrain) {
+      gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, this.worldNrm);
+      gl.uniform1i(u.uNrm, 9); gl.uniform1f(u.uFogK, TERRAIN_FOG);
+    }
     gl.uniform1i(u.uCol, 3); gl.uniform1i(u.uDep, 6); gl.uniform1i(u.uPrev, 8);
     gl.uniform1f(u.uDither, f.stab === 0 ? DITHER : 0); gl.uniform1f(u.uHold, f.stab === 2 && hold ? HOLD : 0);
     gl.uniform2i(u.uCells, cols, rows);
@@ -868,6 +903,7 @@ export class Renderer3 {
     gl.uniform1f(a.uFgBase, st.fgBase); gl.uniform1f(a.uFgGain, st.fgGain); gl.uniform1f(a.uTime, f.time);
     gl.uniform3f(a.uReveal, -1, 4, 0); gl.uniform1i(a.uLayers, 0); gl.uniform2i(a.uWorldCell, 0, 0);
     gl.uniform4fv(a.uQZ, QZ_NONE); gl.uniform1i(a.uQN, 0); gl.uniform1i(a.uHalo, 3);
+    gl.uniform1f(a.uBgX, terrain ? S.BG_TERRAIN : S.BG_EXPLICIT);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     if (sw) { // markers, bolts and particles over the characters, so that bloom takes them too
       this.mark(PASS_SWARM_CHARS);
@@ -1086,6 +1122,7 @@ export class Renderer3 {
 const never = (): boolean => false;
 const v3x = v3(1, 0, 0), v3y = v3(0, 1, 0), v3z = v3(0, 0, 1);
 const QZ_NONE = new Float32Array(64);
+const NO_MORPH: [number, number] = [1e9, 2e9];
 const SHIP_UNIFORMS = ['uVP', 'uRot', 'uOff', 'uFC', 'uDep', 'uSky'];
 const COMP_UNIFORMS = ['uScene', 'uBloom', 'uCanvas', 'uTime', 'uBloomK', 'uChroma', 'uCurve', 'uScan', 'uVig', 'uFlash', 'uHit', 'uGrain', 'uWarp'];
 const WARP_NONE = new Float32Array(24);

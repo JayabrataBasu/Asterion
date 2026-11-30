@@ -1,0 +1,55 @@
+/** How the default planet's ground is drawn: pure numbers and character families. shaders.ts builds the terrain
+ *  shaders' GLSL constants from these, so the tests here pin what the pictures use. */
+
+const smooth = (a: number, b: number, x: number): number => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+/** Hillshade exaggeration by camera altitude: honest when skimming, today's 6 from 1,200 up (N 5). */
+export function reliefGain(altitude: number): number {
+  return 1.5 + (6 - 1.5) * smooth(150, 1200, altitude);
+}
+
+/** Morph factor of a tile at `dist` from the camera, for its morphRange [start, end]: 0 up to start (drawn equals
+ *  hit), 1 from end on (the tile looks like its parent). */
+export function morphK(range: readonly [number, number], dist: number): number {
+  return smooth(range[0], range[1], dist);
+}
+
+/** Five bands of light (sun + sky light, times the material's own texture), held by HOLD as before. The world pass
+ *  writes light / LIGHT_SCALE; the edges are in light units. */
+export const BAND_EDGES = [0.48, 0.66, 0.88, 1.12] as const;
+export const LIGHT_SCALE = 2;
+/** Scales the terrain's optical depth only; the sky keeps its own (N 2). */
+export const TERRAIN_FOG = 0.45;
+/** Fog at which a cell moves from the near family to the far one, and from the far one to haze. */
+export const TIER_FOG = [0.3, 0.6] as const;
+/** The margin of fog by which a cell's tier is held. */
+export const TIER_HOLD = 0.04;
+
+/** Material ids the world pass writes (planet.ts Mat 1..4, and two that exist only in the shader). */
+export const TMAT = { water: 1, grass: 2, snow: 3, rock: 4, beach: 6, dry: 7 } as const;
+export type Family = keyof typeof TMAT | 'haze';
+
+/** Characters by band, sparse to dense, from printable ASCII only (every font has them: no missing-glyph boxes), none
+ *  of the edge characters - / | \ (N 6) and none of the dogfight's reserved marks. `far`: one step sparser. */
+export const FAMILIES: Record<Family, { near: string; far: string }> = {
+  water: { near: ".,~~=", far: "..,~~" },
+  beach: { near: ".,:;%", far: "..,:;" },
+  grass: { near: ".,\";%", far: "..,\";" },
+  dry: { near: ".:+x%", far: "..:+x" },
+  rock: { near: ":;%#&", far: "::;%#" },
+  snow: { near: ".':*#", far: "..':*" },
+  haze: { near: ",,::;", far: ",,::;" },
+};
+
+/** Ink order used to check that each family runs sparse to dense (by eye from the atlas; ties allowed). */
+export const INK = " .`',:\"~;^+=x*%#&@";
+
+/** Every character the families use, in a fixed order. */
+export function familyChars(): string[] {
+  const out: string[] = [];
+  for (const f of Object.values(FAMILIES)) for (const c of f.near + f.far) if (!out.includes(c)) out.push(c);
+  return out;
+}

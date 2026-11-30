@@ -2,6 +2,7 @@
  *  read-back. Everything is drawn relative to the camera; every geometry shader writes logarithmic depth,
  *  log2(1 + w) * uFC with w the view depth, so that near ships and far planets sort in one buffer. */
 import { FS_ASCII, NOISE } from '../../src/gfx/shaders';
+import { BAND_EDGES, FAMILIES, LIGHT_SCALE, TIER_FOG, TIER_HOLD, TMAT, familyChars } from './terrain/look';
 import { SUN } from './terrain/sun';
 
 /** Sun direction, as FS_SCENE's L (terrain/sun.ts holds the numbers). */
@@ -125,7 +126,7 @@ uniform vec2 uTan;       // tangent of the half field of view: x, y
 uniform vec3 uEye;       // camera relative to the planet's centre
 uniform float uR, uAtmo, uTime, uSunK;
 uniform int uDebug;      // 1: terrain red, no fog (prototype check)
-uniform float uG[16];
+uniform float uG[32];
 uniform sampler2D uPrev;     // last frame's oState
 uniform float uDither, uHold;
 layout(location = 0) out vec4 o;
@@ -370,7 +371,7 @@ void main(){
   vec4 s = texelFetch(uScene, c, 0), ma = texelFetch(uMA, c, 0);
   int g;
   if (ma.a > 0.0) g = int(ma.a * 255.0 + 0.5);
-  else if (s.a > 0.0) g = int(s.a * 255.0 + 0.5);
+  else if (s.a > 0.0) { g = int(s.a * 255.0 + 0.5); if (g == 255) g = 0; }   // 255: an explicit blank (FS_RESOLVE_T)
   else {
     float l = 1.0 - exp(-dot(s.rgb, vec3(0.2126, 0.7152, 0.0722)) * uExposure);
     g = int(texelFetch(uRamp, ivec2(int(clamp(l, 0.0, 1.0) * 255.0), 0), 0).r * 255.0 + 0.5);
@@ -393,11 +394,14 @@ void main(){
 }`;
 
 /** FS_ASCII with two changes.
- *  1. A cell with an explicit character keeps a dim backdrop of its own colour instead of borrowing one from plain
- *     cells two away: in 3D whole regions are explicit (terrain, haze), and the borrowed backdrop turned every band
- *     edge into a bright or dark block.
+ *  1. A cell with an explicit character keeps a dim backdrop of its own colour (uBgX: BG_EXPLICIT, or BG_TERRAIN
+ *     on the default planet) instead of borrowing one from plain cells two away: in 3D whole regions are explicit
+ *     (terrain, haze), and the borrowed backdrop turned every band edge into a bright or dark block. Character 255
+ *     is an explicit blank: backdrop only (the default planet's day sky).
  *  2. The ship's halo comes from FS_HALO (one value per cell) instead of 35 fetches per pixel: about 3.5 ms of
  *     graphics time at 1920x1080 on Iris Xe. */
+/** Backdrop of explicit cells as a share of uBgK: other scenes, and the default planet's terrain and day sky. */
+export const BG_EXPLICIT = 0.65, BG_TERRAIN = 1.1;
 export const FS_ASCII3 = (() => {
   const swap = (text: string, from: string, to: string): string => {
     if (!text.includes(from)) throw new Error('FS_ASCII changed: update FS_ASCII3');
@@ -412,10 +416,288 @@ export const FS_ASCII3 = (() => {
       }
       bg = (na > 0.0 ? acc / na : min(s.rgb * 0.25, vec3(0.05))) * uBgK;
     }`,
-    '    if (s.a > 0.0) bg = s.rgb * uBgK * BG_EXPLICIT;   // explicit character: a dim backdrop of its own colour');
+    '    if (s.a > 0.0) bg = s.rgb * uBgK * uBgX;   // explicit character: a dim backdrop of its own colour');
+  t = swap(t, '    if (s.a > 0.0) { g = int(s.a * 255.0 + 0.5); l = max(l, 0.14); }',
+    '    if (s.a > 0.0) { g = int(s.a * 255.0 + 0.5); l = max(l, 0.14); if (g == 255) g = 0; }   // 255: explicit blank');
   t = swap(t, `    float h = 0.0;                                     // round falloff to the nearest sprite cell (cells are ~2x taller than wide, so dy counts double)
     for (int dy = -2; dy <= 2; dy++) for (int dx = -3; dx <= 3; dx++) {
       if (texelFetch(uMA, clamp(cell + ivec2(dx, dy), ivec2(0), uCells - 1), 0).a > 0.0) h = max(h, 1.0 - length(vec2(float(dx), float(dy) * 2.0)) / 4.5);
     }`, '    float h = texelFetch(uHalo, cell, 0).r;           // see FS_HALO');
-  return swap(t, 'out vec4 o;', 'out vec4 o;\nuniform sampler2D uHalo;\nconst float BG_EXPLICIT = 0.65;');
+  return swap(t, 'out vec4 o;', 'out vec4 o;\nuniform sampler2D uHalo;\nuniform float uBgX;   // backdrop of explicit cells: BG_EXPLICIT, or BG_TERRAIN on the default planet');
+})();
+
+// ------------------------------------------------------------------ the default planet's terrain (stage 2)
+
+/** Resolve glyph table: the first 14 match the G_* defines; the rest are the terrain families' characters
+ *  (terrain/look.ts), each with a slot of its own. */
+export const GLYPHS3: readonly string[] = (() => {
+  const t = ['-', '/', '|', '\\', '~', '=', ':', '%', '#', '.', "'", '*', ',', ';'];
+  for (const c of familyChars()) if (!t.includes(c)) t.push(c);
+  if (t.length > 32) throw new Error('GLYPHS3: more than uG holds');
+  return t;
+})();
+
+const f1 = (x: number): string => x.toFixed(4);
+/** Family character slots, [(material * 2 + tier) * 5 + band] for materials 0..7 and tiers near, far; materials with
+ *  no family of their own (0 sky, 5 hull) use grass. Then haze at [80 + band]. */
+const FAM_SLOTS = (() => {
+  const byId: Record<number, keyof typeof TMAT> = {};
+  for (const [k, v] of Object.entries(TMAT)) byId[v] = k as keyof typeof TMAT;
+  const out: number[] = [];
+  for (let m = 0; m < 8; m++) {
+    const f = FAMILIES[byId[m] ?? 'grass'];
+    for (const s of [f.near, f.far]) for (const c of s) out.push(GLYPHS3.indexOf(c));
+  }
+  for (const c of FAMILIES.haze.near) out.push(GLYPHS3.indexOf(c));
+  return out;
+})();
+
+/** Tiles of the default planet: VS_TILE plus the morph toward the parent's surface (aMorph, uMorphK) and the sun
+ *  visibility in the material byte's high bits (terrain/sun.ts). uSunW fades the shadows in on the coarsest shadowed
+ *  depth as its tiles split. */
+export const VS_TERRAIN = `#version 300 es
+layout(location = 0) in vec3 aPos; layout(location = 1) in vec3 aNrm; layout(location = 2) in float aMat;
+layout(location = 3) in float aMorph;
+uniform mat4 uVP; uniform vec3 uOff; uniform vec3 uPlanet; uniform float uR; uniform float uMorphK, uSunW;
+out vec3 vN; out vec3 vRad; out vec3 vRel; out float vW; out float vH; out float vSun; flat out int vMat;
+void main(){
+  vec3 p = aPos + uOff;
+  vec3 q = p - uPlanet;
+  float r = length(q);
+  vRad = q / r;
+  float drop = aMorph * uMorphK;
+  p -= vRad * drop;
+  vH = r - drop - uR; vN = aNrm; vRel = p;
+  int m = int(aMat + 0.5);
+  vMat = m & 7; vSun = mix(1.0, float(m >> 3) / 31.0, uSunW);
+  gl_Position = uVP * vec4(p, 1.0);
+  vW = gl_Position.w;
+}`;
+
+/** The default planet's ground at 2x4 samples per cell. The material is chosen per sample from height, honest
+ *  slope and world noise (water and ice come from the vertex). Light = sun (with its visibility) + sky light, so
+ *  shaded slopes stay readable. Out 0: lit colour + material / 255. Out 1: r = light (times the material's own
+ *  texture) / LIGHT_SCALE, which picks the character band in FS_RESOLVE_T. */
+export const FS_TERRAIN = `#version 300 es
+precision highp float; precision highp int;
+in vec3 vN; in vec3 vRad; in vec3 vRel; in float vW; in float vH; in float vSun; flat in int vMat;
+uniform float uSpacing, uCellK, uRelief, uR, uGain;
+layout(location = 0) out vec4 oC;
+layout(location = 1) out vec4 oN;
+${NOISE}
+${LOGDEPTH}
+const vec3 L = vec3(${SUN.join(', ')});
+const vec3 SUN_C = vec3(1.0, 0.95, 0.86), SKY_C = vec3(0.50, 0.62, 0.86), NIGHT_C = vec3(0.02, 0.025, 0.04);
+void main(){
+  float cell = max(vW * uCellK, 1e-3);
+  float k = smoothstep(0.35, 0.7, uSpacing / cell);    // tile LOD keeps the grid step above ~0.7 cell
+  vec3 nd = normalize(vN);
+  vec3 n = normalize(vRad + (nd - vRad * dot(nd, vRad)) * uGain * k);
+  vec3 wp = vRad * uR;
+  vec3 view = normalize(-vRel);
+  float hs = uRelief / 500.0;                           // heights below are for the 500 relief
+  float nz = vn3(wp * 0.004) * 0.6 + vn3(wp * 0.017) * 0.4;
+  float e = nz - 0.5;
+  // texture inside a material: medium patches always, fine grain only while it is larger than a cell
+  float fine = 1.0 - smoothstep(0.25, 0.5, cell / 9.0);
+  float tex = 0.86 + 0.28 * vn3(wp * 0.031 + 3.0) + fine * 0.30 * (vn3(wp * 0.11 + 9.0) - 0.5);
+  vec3 alb; float spec = 0.0; int mat;
+  if (vMat == 1) {                                      // water: deep blue, sky in it at grazing angles, sun glint
+    mat = 1;
+    float ripple = 0.5 + fine * (vn3(wp * 0.09) - 0.5);
+    float fres = pow(1.0 - max(dot(vRad, view), 0.0), 4.0);
+    alb = mix(vec3(0.05, 0.20, 0.48), vec3(0.45, 0.62, 0.90), fres * 0.8) * (0.85 + 0.3 * ripple);
+    vec3 h = normalize(L + view);
+    spec = pow(max(dot(n, h), 0.0), 60.0) * 1.2;
+    tex = 0.8 + 0.4 * ripple;
+  } else if (vMat == 3) {                               // polar ice
+    mat = 3; alb = vec3(0.86, 0.90, 0.97);
+  } else {
+    float slope = 1.0 - dot(nd, vRad);
+    float beachW = (1.0 - smoothstep(5.0, 10.0, vH / hs + e * 6.0)) * (1.0 - smoothstep(0.03, 0.08, slope));
+    float snowW = smoothstep(400.0, 440.0, vH / hs + e * 80.0) * (1.0 - smoothstep(0.25, 0.35, slope));
+    float rockW = max(smoothstep(0.05, 0.08, slope + e * 0.04), smoothstep(340.0, 380.0, vH / hs + e * 60.0));
+    float dryW = smoothstep(170.0, 240.0, vH / hs + e * 90.0);
+    float woods = smoothstep(0.35, 0.65, vn3(wp * 0.011 + 7.0));
+    vec3 grass = mix(vec3(0.34, 0.66, 0.22), vec3(0.15, 0.42, 0.16), woods);
+    vec3 dry = mix(vec3(0.74, 0.62, 0.36), vec3(0.58, 0.52, 0.30), woods);
+    float strata = 0.5 + 0.5 * sin(vH * 0.21 + e * 9.0);
+    vec3 rock = mix(vec3(0.50, 0.46, 0.43), vec3(0.62, 0.55, 0.47), nz) * (0.9 + 0.2 * mix(0.5, strata, fine));
+    alb = mix(grass, dry, dryW);
+    alb = mix(alb, rock, rockW);
+    alb = mix(alb, vec3(0.92, 0.94, 0.98), snowW);
+    alb = mix(alb, vec3(0.90, 0.80, 0.56), beachW);
+    mat = beachW > 0.5 ? 6 : snowW > 0.5 ? 3 : rockW > 0.5 ? 4 : dryW > 0.5 ? 7 : 2;
+  }
+  // a mottle about 2.5 cells across at every distance, anchored to the world: two octaves of world noise picked
+  // by cell size and blended (as mipmaps are), so wide even ground does not come out as one band and one character
+  float lod = log2(cell * 2.5), oct = floor(lod);
+  float mottle = mix(vn3(wp * exp2(-oct) + 17.0), vn3(wp * exp2(-oct - 1.0) + 31.0), lod - oct) - 0.5;
+  alb *= tex * (1.0 + 0.12 * mottle);
+  float day = smoothstep(-0.12, 0.12, dot(vRad, L));     // relief cannot light the night side
+  float diff = max(dot(n, L), 0.0);
+  float skyl = 0.62 + 0.38 * dot(n, vRad);                // sky light: less on steep faces
+  vec3 lt = L - vRad * dot(L, vRad);                      // fill from the bright sky opposite the sun, so that
+  float fill = max(dot(n, normalize(vRad * 0.7 - lt)), 0.0);   // shaded slopes keep their relief
+  vec3 light = SUN_C * (diff * vSun * day) + SKY_C * ((0.45 * skyl + 0.3 * fill) * day) + NIGHT_C;
+  vec3 c = alb * light + vec3(spec * vSun * day);
+  oC = vec4(c, float(mat) / 255.0);
+  float v = dot(light, vec3(0.2126, 0.7152, 0.0722)) * tex * (1.0 + 0.8 * mottle);
+  oN = vec4(clamp(v / ${f1(LIGHT_SCALE)}, 0.0, 1.0), 0.0, 0.0, 1.0);
+  gl_FragDepth = logDepth(vW);
+}`;
+
+/** FS_RESOLVE for the default planet's terrain and sky.
+ *  - Ground: terrain fog scaled by uFogK; the character from the material's family (near, far, haze by fog, the
+ *    tier held across TIER_HOLD) and one of five bands of light (held as before). Depth-step ridge edges are held
+ *    at half the threshold once shown. oState: r = 1 + material * 3 + tier (0: not banded), g = band, b = edge.
+ *  - Sky: by day a blue that pales toward the horizon and warms toward the sun, as a backdrop (explicit blank), thin
+ *    haze characters along the horizon; stars only where the sky is dark. */
+export const FS_RESOLVE_T = FS_RESOLVE.slice(0, FS_RESOLVE.indexOf('void main(){')) + `
+uniform sampler2D uNrm;
+uniform float uFogK;
+const float BLANK = 1.0;                       // character 255: backdrop only (FS_ASCII3)
+const vec3 ZEN = vec3(0.12, 0.30, 0.80), HOR = vec3(0.62, 0.76, 1.0), HAZE_C = vec3(0.60, 0.70, 0.88);
+const int FAMG[85] = int[85](${FAM_SLOTS.join(', ')});
+int band5(float v){ return v < ${f1(BAND_EDGES[0] / LIGHT_SCALE)} ? 0 : v < ${f1(BAND_EDGES[1] / LIGHT_SCALE)} ? 1 : v < ${f1(BAND_EDGES[2] / LIGHT_SCALE)} ? 2 : v < ${f1(BAND_EDGES[3] / LIGHT_SCALE)} ? 3 : 4; }
+int tierOf(float fog){ return fog < ${f1(TIER_FOG[0])} ? 0 : fog < ${f1(TIER_FOG[1])} ? 1 : 2; }
+
+/** The day sky's colour along d, from scatter()'s sunlit and total optical depth; a: how much sunlit air. */
+vec3 daySky(vec3 d, float lit, float opt, out float a){
+  a = 1.0 - exp(-lit * 14.0);
+  float hz = 1.0 - exp(-opt * 1.2);                          // toward the horizon: paler
+  float sd = max(dot(d, L), 0.0);
+  return (mix(ZEN, HOR, hz) + vec3(1.0, 0.80, 0.50) * (pow(sd, 32.0) * 0.6 + pow(sd, 5.0) * 0.15)) * a * 1.9;
+}
+
+/** The character of a ground cell from its material, fog and light; writes the state for the next frame. */
+float terrainGlyph(int mat, float fog, float v, ivec2 cell, float edge){
+  int tier = tierOf(fog), b = band5(v);
+  if (uHold > 0.0) {
+    vec3 prev = texelFetch(uPrev, cell, 0).rgb * 255.0;
+    int pf = int(prev.r + 0.5) - 1;
+    if (pf >= 0 && pf / 3 == mat) {
+      int pt = pf - (pf / 3) * 3;
+      tier = clamp(pt, tierOf(fog - ${f1(TIER_HOLD)}), tierOf(fog + ${f1(TIER_HOLD)}));
+      if (tier == pt) b = clamp(int(prev.g + 0.5), band5(v - uHold / ${f1(LIGHT_SCALE)}), band5(v + uHold / ${f1(LIGHT_SCALE)}));
+    }
+  }
+  oState = vec4(float(1 + mat * 3 + tier) / 255.0, float(b) / 255.0, edge, 1.0);
+  return uG[tier == 2 ? FAMG[80 + b] : FAMG[(mat * 2 + tier) * 5 + b]];
+}
+
+void main(){
+  ivec2 cell = ivec2(gl_FragCoord.xy);
+  oState = vec4(0.0);
+  ivec2 base = cell * ivec2(2, 4);
+  ivec2 lim = uCells * ivec2(2, 4) - 1;
+  vec2 ndc = (vec2(cell) + 0.5) / vec2(uCells) * 2.0 - 1.0;
+  vec3 vd = vec3(ndc * uTan, -1.0);
+  float vlen = length(vd);
+  vec3 dir = uCamRot * (vd / vlen);
+
+  float W[24];
+  for (int y = 0; y < 6; y++) for (int x = 0; x < 4; x++) {
+    float d = texelFetch(uDep, clamp(base + ivec2(x - 1, y - 1), ivec2(0), lim), 0).r;
+    W[y * 4 + x] = d >= 1.0 ? -1.0 : viewDepth(d);
+  }
+  vec3 csum = vec3(0.0); int n = 0; float lsum = 0.0;
+  int mcount[8] = int[8](0, 0, 0, 0, 0, 0, 0, 0);
+  vec2 cov = vec2(0.0), sk = vec2(0.0); float wsum = 0.0;
+  for (int y = 0; y < 4; y++) for (int x = 0; x < 2; x++) {
+    float w = W[(y + 1) * 4 + x + 1];
+    vec2 sp = vec2(float(x) - 0.5, float(y) - 1.5);
+    if (w < 0.0) { sk += sp; continue; }
+    vec4 c = texelFetch(uCol, base + ivec2(x, y), 0);
+    lsum += texelFetch(uNrm, base + ivec2(x, y), 0).r;
+    csum += c.rgb; n++; cov += sp; wsum += w;
+    mcount[clamp(int(c.a * 255.0 + 0.5), 0, 7)]++;
+  }
+
+  if (n == 0) {                                                // sky
+    float opt, lit = scatter(uEye, dir, 1e9, opt);
+    float a; vec3 air = daySky(dir, lit, opt, a);
+    float hz = 1.0 - exp(-opt * 1.2), sd = max(dot(dir, L), 0.0);
+    vec3 stars, rgb = sky(dir, cell, stars);
+    float hide = exp(-lit * 60.0 - opt * 2.0);
+    float sa = acos(clamp(sd, -1.0, 1.0));
+    float disc = exp(-sa * sa / 0.0004) * 8.0 * uSunK;         // the sun itself shows by day as well
+    stars *= hide;
+    rgb = rgb * hide + air + vec3(1.0, 0.9, 0.7) * disc * (1.0 - hide);
+    float sl = dot(stars, vec3(0.2126, 0.7152, 0.0722));
+    float glyph = 0.0;
+    if (sl > 0.03) { glyph = sl > 0.2 ? G_STAR : sl > 0.09 ? G_TICK : G_DOT; rgb += stars * 1.5; }
+    if (a > 0.25 && disc < 0.3) {                              // day sky: backdrop, thin haze characters low down
+      glyph = BLANK;
+      float haze = hz * a;
+      if (haze > 0.55) glyph = haze > 0.8 ? G_COLON : haze > 0.68 ? G_COMMA : G_DOT;
+    }
+    o = vec4(rgb, glyph);
+    return;
+  }
+
+  vec3 rgb = csum / float(n);
+  float v = lsum / float(n);
+  float w = wsum / float(n);
+  float opt, lit = scatter(uEye, dir, w * vlen, opt);
+  float fog = 1.0 - exp(-opt * 2.0 * uFogK);
+  if (uDebug == 1) { o = vec4(1.0, 0.1, 0.1, G_HASH); return; }
+  rgb = mix(rgb, HAZE_C * (lit / max(opt, 1e-6)) * 0.85, fog);
+  if (n < 8) {                                                  // part sky: its colour in the backdrop too
+    float so, sa, sl = scatter(uEye, dir, 1e9, so);
+    rgb = mix(daySky(dir, sl, so, sa), rgb, float(n) / 8.0);
+  }
+  float lum = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+
+  int mat = 2;
+  for (int i = 1; i <= 7; i++) if (mcount[i] > mcount[mat]) mat = i;
+
+  // edges: part sky, or a step in depth whose near side is in this cell (held at half the step once shown)
+  float was = uHold > 0.0 ? texelFetch(uPrev, cell, 0).b : 0.0;
+  float need = was > 0.5 ? EDGE_JUMP * 0.5 : EDGE_JUMP;
+  vec2 edge = vec2(0.0);
+  if (n < 8) edge = sk / float(8 - n) - cov / float(n);
+  else {
+    float jump = 0.0;
+    for (int y = 1; y <= 4; y++) for (int x = 1; x <= 2; x++) {
+      float c = W[y * 4 + x];
+      float l = W[y * 4 + x - 1], r = W[y * 4 + x + 1], d = W[(y - 1) * 4 + x], u = W[(y + 1) * 4 + x];
+      if (l > 0.0 && r > 0.0) jump = max(jump, (l + r - 2.0 * c) / c);
+      if (d > 0.0 && u > 0.0) jump = max(jump, (d + u - 2.0 * c) / c);
+      if (l < 0.0 || r < 0.0 || d < 0.0 || u < 0.0) jump = max(jump, 1.0);
+    }
+    if (jump > need) {
+      float lo = 1e30, hi = 0.0;
+      for (int i = 0; i < 24; i++) { float q = W[i] < 0.0 ? 1e30 : W[i]; lo = min(lo, q); hi = max(hi, q); }
+      float mid = hi >= 1e29 ? lo * 2.0 : (lo + hi) * 0.5;
+      vec2 fa = vec2(0.0), ne = vec2(0.0); float nf = 0.0, nn = 0.0;
+      for (int y = 0; y < 6; y++) for (int x = 0; x < 4; x++) {
+        float q = W[y * 4 + x] < 0.0 ? 1e30 : W[y * 4 + x];
+        vec2 sp = vec2(float(x) - 1.5, float(y) - 2.5);
+        if (q > mid) { fa += sp; nf += 1.0; } else { ne += sp; nn += 1.0; }
+      }
+      if (nf > 0.0 && nn > 0.0) edge = fa / nf - ne / nn;
+    }
+  }
+  bool isEdge = dot(edge, edge) > 1e-4 && lum >= 0.02;
+
+  float glyph = 0.0;                                            // night: the plain ramp, which is blank this dark
+  if (lum >= 0.02) glyph = terrainGlyph(mat, fog, v, cell, isEdge ? 1.0 : 0.0);
+  if (isEdge) {
+    glyph = edgeGlyph(vec2(-edge.y, edge.x));
+    rgb = rgb * 1.3 + 0.02;
+  }
+  o = vec4(rgb, glyph);
+}`;
+
+/** The default planet's floating rocks: FS_WORLD with sky light on their shaded side (a dark rock on a day sky read
+ *  as a hole) and the light out for FS_RESOLVE_T's bands. */
+export const FS_ROCK_T = (() => {
+  const swap = (t: string, a: string, b: string): string => {
+    if (!t.includes(a)) throw new Error('FS_WORLD changed: update FS_ROCK_T');
+    return t.replace(a, b);
+  };
+  const t = swap(FS_WORLD, 'vec3 c = alb * (0.02 + 1.05 * diff * day)', 'vec3 c = alb * (0.45 + 1.05 * diff * day)');
+  return swap(t, 'oN = vec4(n * 0.5 + 0.5, 1.0);',
+    `oN = vec4(clamp((0.45 + 1.05 * diff) * 0.6 / ${f1(LIGHT_SCALE)}, 0.0, 1.0), 0.0, 0.0, 1.0);`);
 })();
