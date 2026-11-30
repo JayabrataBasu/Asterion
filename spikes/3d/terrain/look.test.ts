@@ -7,7 +7,7 @@ import { layoutOf, makePlanet, rawSurfaceRadius, surfaceRadius } from '../planet
 import { FS_RESOLVE_T, GLYPHS3 } from '../shaders';
 import { MORPH_EXACT, TILE_N, type TileId, type TileMesh, buildTile, faceDir, finestDepth, morphRange, selectTiles, splitReach, tileKey } from '../tiles';
 import { startPlaces } from './layout';
-import { FAMILIES, INK, SKY_TOP, TIER_FOG, familyChars, morphK, reliefGain, skyAir } from './look';
+import { AO_K, AO_STEP, FAMILIES, INK, SKY_TOP, TIER_FOG, familyChars, morphK, reliefGain, skyAir } from './look';
 
 describe('reliefGain', () => {
   it('is 1.5 below 150 up, 6 above 1200, and never falls with height', () => {
@@ -75,6 +75,11 @@ describe('character families', () => {
   it('slope characters: the resolve picks - / | \\ (gullies) and = (strata) by uG slot 0..3 and 5', () => {
     expect([0, 1, 2, 3, 5].map(i => GLYPHS3[i]).join('')).toBe('-/|\\=');
     expect(FS_RESOLVE_T).toContain('glyph = uG[s]; oState.a = float(s + 1) / 255.0;');
+  });
+  it('crevice darkening leaves at least 45% of a cell\'s colour, and reaches the shader', () => {
+    expect(AO_K).toBeGreaterThan(0); expect(AO_K).toBeLessThanOrEqual(0.55);
+    expect(AO_STEP).toBeGreaterThan(0); expect(AO_STEP).toBeLessThan(0.5);
+    expect(FS_RESOLVE_T).toContain(`const float AO_K = ${AO_K.toFixed(4)}`);
   });
   it('leave index 255 free for the explicit blank', () => {
     expect(CHARSET.length).toBeLessThan(255);

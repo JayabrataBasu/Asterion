@@ -1,4 +1,4 @@
-setup 20549 calls #b1578666
+setup 20549 calls #e2a2644c
 bindBuffer(978898, @140)
 bufferSubData(978898, 0, Float32Array[1059]#a1b8c249)
 bindBuffer(978898, @141)

@@ -2,7 +2,7 @@
  *  read-back. Everything is drawn relative to the camera; every geometry shader writes logarithmic depth,
  *  log2(1 + w) * uFC with w the view depth, so that near ships and far planets sort in one buffer. */
 import { FS_ASCII, NOISE } from '../../src/gfx/shaders';
-import { BAND_EDGES, FAMILIES, LIGHT_SCALE, SKY_TAIL, SKY_TAIL_H, SKY_TOP, TIER_FOG, TIER_HOLD, TMAT, familyChars } from './terrain/look';
+import { AO_K, AO_STEP, BAND_EDGES, FAMILIES, LIGHT_SCALE, SKY_TAIL, SKY_TAIL_H, SKY_TOP, TIER_FOG, TIER_HOLD, TMAT, familyChars } from './terrain/look';
 import { SUN } from './terrain/sun';
 
 /** Sun direction, as FS_SCENE's L (terrain/sun.ts holds the numbers). */
@@ -540,6 +540,7 @@ float tn3(vec3 p){
 }
 const vec3 L = vec3(${SUN.join(', ')});
 const vec3 SUN_C = vec3(1.18, 0.98, 0.72), SKY_C = vec3(0.40, 0.54, 0.90), NIGHT_C = vec3(0.02, 0.025, 0.04);   // warm sun, cool shade
+const vec3 BOUNCE_C = vec3(0.55, 0.45, 0.30);
 void main(){
   float cell = max(vW * uCellK, 1e-3);
   float k = smoothstep(0.35, 0.7, uSpacing / cell);    // tile LOD keeps the grid step above ~0.7 cell
@@ -629,7 +630,8 @@ void main(){
   float skyl = (0.62 + 0.38 * dot(n, vRad)) * (1.0 - 0.45 * gully);   // sky light: less on steep faces, in gullies
   vec3 lt = L - vRad * dot(L, vRad);                      // fill from the bright sky opposite the sun, so that
   float fill = max(dot(n, normalize(vRad * 0.7 - lt)), 0.0);   // shaded slopes keep their relief
-  vec3 light = SUN_C * (diff * vSun * day) + SKY_C * ((0.5 * skyl + 0.12 * fill) * day) + NIGHT_C;
+  float bounce = 0.3 * (1.0 - dot(n, vRad));              // warm light thrown up from the sunlit ground onto walls
+  vec3 light = SUN_C * (diff * vSun * day) + (SKY_C * (0.55 * skyl + 0.12 * fill) + BOUNCE_C * bounce) * day + NIGHT_C;
   vec3 c = alb * light + vec3(spec * vSun * day);
   oC = vec4(c, float(mat) / 255.0);
   float lb = dot(SUN_C, vec3(0.2126, 0.7152, 0.0722)) * max(dot(n0, L), 0.0) * vSun * day + dot(SKY_C, vec3(0.2126, 0.7152, 0.0722)) * 0.5 * (0.62 + 0.38 * dot(n0, vRad)) * day;
@@ -647,6 +649,7 @@ void main(){
 export const FS_RESOLVE_T = FS_RESOLVE.slice(0, FS_RESOLVE.indexOf('void main(){')) + `
 uniform sampler2D uNrm;
 uniform float uFogK;
+const float AO_K = ${f1(AO_K)}, AO_STEP = ${f1(AO_STEP)};   // crevice darkening (terrain/look.ts)
 const float BLANK = 1.0;                       // character 255: backdrop only (FS_ASCII3)
 const vec3 ZEN = vec3(0.12, 0.30, 0.80), HOR = vec3(0.62, 0.76, 1.0), HAZE_C = vec3(0.60, 0.70, 0.88);
 const int FAMG[85] = int[85](${FAM_SLOTS.join(', ')});
@@ -762,6 +765,22 @@ void main(){
   float opt, lit = scatter(uEye, dir, w * vlen, opt);
   float fog = 1.0 - exp(-opt * 2.0 * uFogK);
   if (uDebug == 1) { o = vec4(1.0, 0.1, 0.1, G_HASH); return; }
+  // crevices and valley floors: screen-space concavity of the depth at two reaches (about 2 and 5 cells), along four
+  // lines through the cell. For a plane 1/depth is affine on screen, so the mean of 1/depth at a symmetric pair less
+  // the cell's own is ~0 on even ground, > 0 in a hollow; a pair across a depth step counts at most AO_STEP. Colour
+  // only (the characters keep their bands); faded out with the fog.
+  if (n == 8) {
+    float ic = 1.0 / max(w, 1e-3), ao = 0.0;
+    for (int r = 0; r < 2; r++) for (int i = 0; i < 4; i++) {
+      ivec2 o = (i == 0 ? ivec2(1, 0) : i == 1 ? ivec2(0, 1) : i == 2 ? ivec2(1, 1) : ivec2(1, -1)) * (r == 0 ? ivec2(4, 8) : ivec2(10, 20));
+      ivec2 c0 = base + ivec2(1, 2);
+      float da = texelFetch(uDep, clamp(c0 + o, ivec2(0), lim), 0).r, db = texelFetch(uDep, clamp(c0 - o, ivec2(0), lim), 0).r;
+      if (da >= 1.0 || db >= 1.0) continue;
+      float m = 0.5 / max(viewDepth(da), 1e-3) + 0.5 / max(viewDepth(db), 1e-3);
+      ao += min((m - ic) / ic, AO_STEP);
+    }
+    rgb *= 1.0 - AO_K * smoothstep(0.0, 0.35, ao) * (1.0 - fog);
+  }
   rgb = mix(rgb, HAZE_C * (lit / max(opt, 1e-6)) * 0.85, fog);
   if (n < 8) {                                                  // part sky: its colour in the backdrop too
     float so, sa, sl = scatterSky(uEye, dir, so);

@@ -33,6 +33,9 @@ export function skyAir(h: number): number {
   const lo = h < 1 ? Math.exp(-3 * h) * (1 - h) : 0;
   return lo + SKY_TAIL * Math.exp(-h / SKY_TAIL_H) * (1 - smooth(0, SKY_TOP, h));
 }
+/** Crevice and valley-floor darkening in FS_RESOLVE_T (screen-space concavity of the depth): the most it takes off a
+ *  cell's colour, and the most one pair of depth samples across a depth step adds. Colour only, never the bands. */
+export const AO_K = 0.55, AO_STEP = 0.15;
 /** Fog at which a cell moves from the near family to the far one, and from the far one to haze. */
 export const TIER_FOG = [0.3, 0.6] as const;
 /** The margin of fog by which a cell's tier is held. */
