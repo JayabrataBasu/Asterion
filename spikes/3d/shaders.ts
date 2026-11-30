@@ -503,6 +503,7 @@ layout(location = 0) in vec3 aPos; layout(location = 1) in vec3 aNrm; layout(loc
 layout(location = 3) in float aMorph;
 uniform mat4 uVP; uniform vec3 uOff; uniform vec3 uPlanet; uniform float uR; uniform vec2 uMorphR; uniform float uSunFade;
 out vec3 vN; out vec3 vRad; out vec3 vRel; out float vW; out float vH; out float vSun; flat out int vMat;
+flat out float vSlope;   // the provoking vertex's slope: FS_TERRAIN's fake relief runs only on steep triangles
 void main(){
   vec3 p = aPos + uOff;
   vec3 q = p - uPlanet;
@@ -514,6 +515,7 @@ void main(){
   vH = r - drop - uR; vN = aNrm; vRel = p;
   int m = int(aMat + 0.5);
   vMat = m & 7; vSun = mix(1.0, float(m >> 3) / 31.0, uSunFade > 0.5 ? 1.0 - k : 1.0);
+  vSlope = 1.0 - dot(normalize(aNrm), vRad);
   gl_Position = uVP * vec4(p, 1.0);
   vW = gl_Position.w;
 }`;
@@ -524,7 +526,7 @@ void main(){
  *  texture) / LIGHT_SCALE, which picks the character band in FS_RESOLVE_T. */
 export const FS_TERRAIN = `#version 300 es
 precision highp float; precision highp int;
-in vec3 vN; in vec3 vRad; in vec3 vRel; in float vW; in float vH; in float vSun; flat in int vMat;
+in vec3 vN; in vec3 vRad; in vec3 vRel; in float vW; in float vH; in float vSun; flat in int vMat; flat in float vSlope;
 uniform float uSpacing, uCellK, uRelief, uR, uGain;
 uniform highp sampler3D uNoise;   // NOISE_N^3 lattice of hash13 (FS_NOISE3), wrapping
 layout(location = 0) out vec4 oC;
@@ -581,6 +583,41 @@ void main(){
     alb = mix(alb, vec3(0.90, 0.80, 0.56), beachW);
     mat = beachW > 0.5 ? 6 : snowW > 0.5 ? 3 : rockW > 0.5 ? 4 : dryW > 0.5 ? 7 : 2;
   }
+  // fake relief on steep ground, anchored to it (collision unchanged): gullies down the fall line (value noise
+  // stretched 4x along the height, its 0.5 contour the gully floor) and rock strata along the contours (a sawtooth
+  // in height, warped). Their sizes go by cell size in octaves, blended, so they stay a few cells wide at any range.
+  // The bump goes into the normal (surface gradient from screen derivatives); where a gully floor or a strata step
+  // is about a cell wide or more, the sample asks for a slope character: oN.g its kind, oN.ba its screen direction.
+  // Only on triangles whose provoking vertex is steep (flat across the triangle, so the derivatives stay defined).
+  vec3 n0 = n;
+  float gully = 0.0, kind = 0.0;
+  vec2 dir2 = vec2(0.5);                                  // the screen direction as a doubled angle, so it averages
+  if (vSlope > 0.03 && vMat != 1 && vMat != 3) {
+    vec3 dpx = dFdx(vRel), dpy = dFdy(vRel);
+    vec3 r1 = cross(dpy, nd), r2 = cross(nd, dpx);
+    float det = dot(dpx, r1);
+    vec3 F = nd * dot(nd, vRad) - vRad;                     // down the fall line, |F| = sine of the slope
+    float steep = smoothstep(0.06, 0.16, 1.0 - dot(nd, vRad));
+    float glod = log2(cell * 10.0), goct = floor(glod), gt = glod - goct;
+    float gs0 = exp2(-goct), gs1 = gs0 * 0.5;
+    vec3 gq = vRad * (uR + vH * 0.25);
+    float g0 = abs(tn3(gq * gs0 + goct * 3.7) - 0.5) * 2.0, g1 = abs(tn3(gq * gs1 + goct * 3.7 + 3.7) - 0.5) * 2.0;
+    float gl = mix(g0, g1, gt);                             // 0 on a gully floor
+    // strata: period about 2.5 cells in height, two nested octaves blended (the coarser one's steps are every other
+    // step of the finer one, so steps fade out rather than move)
+    float slod = log2(cell * 2.5), sp = exp2(floor(slod)), st = slod - floor(slod);
+    float sv = vH / sp + (n2 - 0.5) * 3.0, s0 = fract(sv), s1 = fract(sv * 0.5);
+    float sfr = s1;                                         // characters: the coarser steps only, 5..10 cells apart
+    float ledge = mix(sp * (smoothstep(0.0, 0.7, s0) - smoothstep(0.7, 1.0, s0)), 2.0 * sp * (smoothstep(0.0, 0.7, s1) - smoothstep(0.7, 1.0, s1)), st);
+    float bump = (-0.5 * exp2(goct) * (1.0 - smoothstep(0.0, 0.45, gl)) + 0.3 * ledge) * steep;
+    vec3 sg = sign(det) * (dFdx(bump) * r1 + dFdy(bump) * r2);
+    n = normalize(abs(det) * n - sg);
+    gully = (1.0 - smoothstep(0.0, 0.35, gl)) * steep; // crevice: less sky light (item 3 adds the valleys)
+    vec2 scr = vec2(0.0);                                   // kind 1: gully floor, 2: strata step
+    if (steep > 0.5 && gl < 0.16) { scr = vec2(dot(F, r1), dot(F, r2)); kind = 1.0; }          // down the gully on screen
+    else if (steep > 0.5 && sfr < 0.25) { vec3 C = cross(nd, F); scr = vec2(dot(C, r1), dot(C, r2)); kind = 2.0; }   // along the strata
+    if (kind > 0.0) { float a = atan(scr.y, scr.x); dir2 = vec2(cos(2.0 * a), sin(2.0 * a)) * 0.5 + 0.5; }
+  }
   // a mottle about 2.5 cells across at every distance, anchored to the world: two octaves of world noise picked
   // by cell size and blended (as mipmaps are), so wide even ground does not come out as one band and one character;
   // each octave has its own field in either slot, so the blend has no seam where the octave changes
@@ -589,14 +626,15 @@ void main(){
   alb *= tex * (1.0 + 0.2 * mottle);
   float day = smoothstep(-0.12, 0.12, dot(vRad, L));     // relief cannot light the night side
   float diff = max(dot(n, L), 0.0);
-  float skyl = 0.62 + 0.38 * dot(n, vRad);                // sky light: less on steep faces
+  float skyl = (0.62 + 0.38 * dot(n, vRad)) * (1.0 - 0.45 * gully);   // sky light: less on steep faces, in gullies
   vec3 lt = L - vRad * dot(L, vRad);                      // fill from the bright sky opposite the sun, so that
   float fill = max(dot(n, normalize(vRad * 0.7 - lt)), 0.0);   // shaded slopes keep their relief
   vec3 light = SUN_C * (diff * vSun * day) + SKY_C * ((0.5 * skyl + 0.12 * fill) * day) + NIGHT_C;
   vec3 c = alb * light + vec3(spec * vSun * day);
   oC = vec4(c, float(mat) / 255.0);
-  float v = dot(light, vec3(0.2126, 0.7152, 0.0722)) * tex * (1.0 + 0.8 * mottle);
-  oN = vec4(clamp(v / ${f1(LIGHT_SCALE)}, 0.0, 1.0), 0.0, 0.0, 1.0);
+  float lb = dot(SUN_C, vec3(0.2126, 0.7152, 0.0722)) * max(dot(n0, L), 0.0) * vSun * day + dot(SKY_C, vec3(0.2126, 0.7152, 0.0722)) * 0.5 * (0.62 + 0.38 * dot(n0, vRad)) * day;
+  float v = lb * tex * (1.0 + 0.8 * mottle);   // bands from the light without the fake relief (it flickers in characters)
+  oN = vec4(clamp(v / ${f1(LIGHT_SCALE)}, 0.0, 1.0), kind / 255.0, dir2);
   gl_FragDepth = logDepth(vW);
 }`;
 
@@ -660,7 +698,7 @@ float terrainGlyph(int mat, float fog, float v, ivec2 cell, float edge){
       if (tier == pt) b = clamp(int(prev.g + 0.5), band5(v - uHold / ${f1(LIGHT_SCALE)}), band5(v + uHold / ${f1(LIGHT_SCALE)}));
     }
   }
-  oState = vec4(float(1 + mat * 3 + tier) / 255.0, float(b) / 255.0, edge, 1.0);
+  oState = vec4(float(1 + mat * 3 + tier) / 255.0, float(b) / 255.0, edge, 0.0);
   return uG[tier == 2 ? FAMG[80 + b] : FAMG[(mat * 2 + tier) * 5 + b]];
 }
 
@@ -681,13 +719,17 @@ void main(){
   }
   vec3 csum = vec3(0.0); int n = 0; float lsum = 0.0;
   int mcount[8] = int[8](0, 0, 0, 0, 0, 0, 0, 0);
+  int nk[3] = int[3](0, 0, 0); vec2 kdir[3] = vec2[3](vec2(0.0), vec2(0.0), vec2(0.0));
   vec2 cov = vec2(0.0), sk = vec2(0.0); float wsum = 0.0;
   for (int y = 0; y < 4; y++) for (int x = 0; x < 2; x++) {
     float w = W[(y + 1) * 4 + x + 1];
     vec2 sp = vec2(float(x) - 0.5, float(y) - 1.5);
     if (w < 0.0) { sk += sp; continue; }
     vec4 c = texelFetch(uCol, base + ivec2(x, y), 0);
-    lsum += texelFetch(uNrm, base + ivec2(x, y), 0).r;
+    vec4 nl = texelFetch(uNrm, base + ivec2(x, y), 0);
+    lsum += nl.r;
+    int kd = clamp(int(nl.g * 255.0 + 0.5), 0, 2);
+    nk[kd]++; kdir[kd] += nl.ba * 2.0 - 1.0;
     csum += c.rgb; n++; cov += sp; wsum += w;
     mcount[clamp(int(c.a * 255.0 + 0.5), 0, 7)]++;
   }
@@ -761,6 +803,21 @@ void main(){
 
   float glyph = 0.0;                                            // night: the plain ramp, which is blank this dark
   if (lum >= 0.02) glyph = terrainGlyph(mat, fog, v, cell, isEdge ? 1.0 : 0.0);
+  // slope characters (FS_TERRAIN oN.gba): if at least 4 of the 8 samples are on a gully floor or a strata step (1
+  // if the cell showed one last frame), their mean screen direction picks | / \ - (gullies) or | / \ = (strata), the
+  // last frame's character kept within 0.14 radians past its edge; oState.a keeps it for the next frame
+  int kind = nk[1] >= 2 || nk[1] >= nk[2] ? 1 : 2;
+  int sprev = uHold > 0.0 ? int(texelFetch(uPrev, cell, 0).a * 255.0 + 0.5) - 1 : -1;
+  bool held = sprev >= 0 && sprev < 6;
+  if (lum >= 0.02 && fog < ${f1(TIER_FOG[0])} && nk[kind] >= (held ? 1 : 4)) {
+    float a = atan(kdir[kind].y, kdir[kind].x) * 0.5;          // -pi/2..pi/2, 0 along the screen's x
+    if (a < 0.0) a += 3.14159265;
+    float pa = sprev == 1 ? 0.7854 : sprev == 2 ? 1.5708 : sprev == 3 ? 2.3562 : 0.0;   // the last frame's centre
+    float da = abs(a - pa); da = min(da, 3.14159265 - da);
+    int s = (a < 0.3927 || a > 2.7489) ? (kind == 1 ? 0 : 5) : a < 1.1781 ? 1 : a < 1.9635 ? 2 : 3;
+    if (held && da < 0.3927 + 0.14) s = sprev == 0 || sprev == 5 ? (kind == 1 ? 0 : 5) : sprev;
+    glyph = uG[s]; oState.a = float(s + 1) / 255.0;
+  }
   if (isEdge) {
     glyph = edgeGlyph(vec2(-edge.y, edge.x));
     rgb = rgb * 1.3 + 0.02;

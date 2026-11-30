@@ -72,6 +72,10 @@ describe('character families', () => {
     expect(FS_RESOLVE_T).toContain('uniform float uG[32];');
     expect(TIER_FOG[0]).toBeLessThan(TIER_FOG[1]);
   });
+  it('slope characters: the resolve picks - / | \\ (gullies) and = (strata) by uG slot 0..3 and 5', () => {
+    expect([0, 1, 2, 3, 5].map(i => GLYPHS3[i]).join('')).toBe('-/|\\=');
+    expect(FS_RESOLVE_T).toContain('glyph = uG[s]; oState.a = float(s + 1) / 255.0;');
+  });
   it('leave index 255 free for the explicit blank', () => {
     expect(CHARSET.length).toBeLessThan(255);
   });
