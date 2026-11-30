@@ -179,7 +179,8 @@ describe('tile selection keeps far mountains', () => {
   });
 });
 
-describe.skipIf(!process.env.DOG_PERF)('surface timing', () => {
+const ENV = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env;
+describe.skipIf(!ENV.DOG_PERF)('surface timing', () => {
   it('surfaceAt along a flight (2 units a call) under 1 us mean; at random directions under 6 us', () => {
     const d = v3(), nrm = v3(), N = 200000;
     for (let i = 0; i < 20000; i++) { d.x = Math.cos(i * 1e-4); d.y = 0.3; d.z = Math.sin(i * 1e-4); surfaceAt(p, norm(d, d), nrm); }
