@@ -224,6 +224,40 @@ function surfaceNormal(out: Vec3, p: Planet, dir: Vec3, r: number): Vec3 {
   return norm(out, addScaled(out, scale(out, dir, r), slope, -1));
 }
 
+// face coordinates of the tile's grid lines; on the finest depth the samples half way between vertices, which two
+// neighbouring vertices share (NaN: not yet taken): midU[j * (TILE_N + 2) + i] left of vertex i, midV[...] below j
+const gU = new Float64Array(TILE_N + 1), gV = new Float64Array(TILE_N + 1);
+const midU = new Float64Array((TILE_N + 2) * (TILE_N + 2) * 3), midV = new Float64Array((TILE_N + 2) * (TILE_N + 2) * 3);
+const ga = v3(), gb = v3(), gc = v3(), gd = v3(), gdir = v3();
+
+/** The surface point (from the centre) at face coordinates (u, v), into `out`. */
+function surfacePoint(out: Vec3, p: Planet, face: number, u: number, v: number): Vec3 {
+  faceDir(gdir, face, u, v);
+  return scale(out, gdir, rawSurfaceRadius(p, gdir));
+}
+/** A shared half-way sample of a finest tile: from the table, or taken now and kept. */
+function midPoint(out: Vec3, table: Float64Array, slot: number, p: Planet, face: number, u: number, v: number): Vec3 {
+  const o = 3 * slot;
+  if (Number.isNaN(table[o])) { surfacePoint(out, p, face, u, v); table[o] = out.x; table[o + 1] = out.y; table[o + 2] = out.z; }
+  else { out.x = table[o]; out.y = table[o + 1]; out.z = table[o + 2]; }
+  return out;
+}
+/** Normal of the default planet's surface at grid vertex (i, j) away from the cube's edges: central differences
+ *  along the face's own axes, half a finest grid step to either side. The sample points depend only on the vertex's
+ *  place on its face, so tiles of every depth agree where they meet; on the finest depth each sample is shared by
+ *  two vertices (about 40% fewer height samples a tile). Same size of step as surfaceNormal's NORMAL_STEP. */
+function gridNormal(out: Vec3, p: Planet, id: TileId, i: number, j: number, finest: boolean): Vec3 {
+  const h = 1 / (TILE_N * 2 ** finestDepth(p)), u = gU[i], v = gV[j], W = TILE_N + 2;
+  if (finest) {
+    midPoint(ga, midU, j * W + i, p, id.face, u - h, v); midPoint(gb, midU, j * W + i + 1, p, id.face, u + h, v);
+    midPoint(gc, midV, j * W + i, p, id.face, u, v - h); midPoint(gd, midV, (j + 1) * W + i, p, id.face, u, v + h);
+  } else {
+    surfacePoint(ga, p, id.face, u - h, v); surfacePoint(gb, p, id.face, u + h, v);
+    surfacePoint(gc, p, id.face, u, v - h); surfacePoint(gd, p, id.face, u, v + h);
+  }
+  return norm(out, cross(out, sub(gb, gb, ga), sub(gd, gd, gc)));
+}
+
 function put(into: Float32Array, k: number, a: Vec3): void { into[3 * k] = a.x; into[3 * k + 1] = a.y; into[3 * k + 2] = a.z; }
 
 // per grid vertex of the tile being built: unit direction and surface radius
@@ -262,6 +296,9 @@ export function buildTile(p: Planet, id: TileId): TileMesh {
    * vertical plane of their common edge, so the wall of the higher one closes any step. 1 unit spare for rounding. */
   const foot = p.radius * Math.cos(Math.PI / (4 * TILE_N)) - 1 - (p.kind === 'moon' ? p.relief : 0); // craters go below
 
+  const finest = !p.kind && id.depth === finestDepth(p);
+  for (let i = 0; i <= TILE_N; i++) { gU[i] = coord(id.depth, id.ix, i); gV[i] = coord(id.depth, id.iy, i); }
+  if (finest) { midU.fill(NaN); midV.fill(NaN); }
   for (let j = 0; j <= TILE_N; j++) {
     for (let i = 0; i <= TILE_N; i++) {
       const k = j * ROW + i;
@@ -271,7 +308,9 @@ export function buildTile(p: Planet, id: TileId): TileMesh {
       const h = gw.ground, w = p.kind ? 0 : gw.water, dry = p.kind === 'moon', wet = !dry && (h <= 0 || h < w);
       const r = p.radius + (dry ? h : Math.max(0, h, w));
       put(pos, k, sub(at, scale(at, dir, r), middle));
-      put(nrm, k, wet ? dir : surfaceNormal(n, p, dir, r));
+      if (wet) put(nrm, k, dir);
+      else if (p.kind || Math.abs(gU[i]) === 1 || Math.abs(gV[j]) === 1) put(nrm, k, surfaceNormal(n, p, dir, r));
+      else put(nrm, k, gridNormal(n, p, id, i, j, finest));
       const sun = field ? Math.round(SUN_MAX * sunVisibility(field, dir, level)) : SUN_MAX;
       mat[k] = material(p, dir, h, w) | sun << SUN_SHIFT;
       gDir[3 * k] = dir.x; gDir[3 * k + 1] = dir.y; gDir[3 * k + 2] = dir.z; gR[k] = r;
