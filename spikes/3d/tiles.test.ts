@@ -241,8 +241,8 @@ describe('tile mesh', () => {
       for (let k = 0; k < GRID; k++) {
         const d = norm(v3(), sub(v3(), world(m, k), p.center)), h = height(p, d);
         if (Math.abs(h) < 0.01 || Math.abs(Math.abs(d.y) - 0.86) < 1e-4) continue; // on a boundary, where rounding decides
-        expect(m.mat[k]).toBe(material(p, d, h, waterLevel(p, d)));
-        seen.add(m.mat[k]);
+        expect(m.mat[k] & 7).toBe(material(p, d, h, waterLevel(p, d)));
+        seen.add(m.mat[k] & 7);
       }
     }
     expect(seen.size).toBe(3); // water, land and ice were all checked
@@ -514,7 +514,7 @@ describe('tile worker', () => {
     const { buildMs, ...built } = mesh as TileMesh & { buildMs: number };
     expect(built).toEqual(buildTile(makePlanet(3, 30), id));
     expect(buildMs).toBeGreaterThanOrEqual(0);
-    expect(transfer).toEqual([mesh.pos.buffer, mesh.nrm.buffer, mesh.mat.buffer]);
+    expect(transfer).toEqual([mesh.pos.buffer, mesh.nrm.buffer, mesh.mat.buffer, mesh.morph.buffer]);
   });
 
   it('makes the planet again only when the request describes another one', () => {

@@ -113,11 +113,11 @@ describe('one surface for mesh and collision', () => {
         const r = len(world(m, k));
         if (g.water > 0 && g.ground < g.water) {
           wet++;
-          expect(m.mat[k]).toBe(Mat.Water);
+          expect(m.mat[k] & 7).toBe(Mat.Water);
           expect(r - p.radius).toBeCloseTo(g.water, 2);
         } else if (g.ground > 0) {
           banks++;
-          expect(m.mat[k]).not.toBe(Mat.Water);
+          expect(m.mat[k] & 7).not.toBe(Mat.Water);
           expect(r - p.radius).toBeCloseTo(g.ground, 2);
         }
       }

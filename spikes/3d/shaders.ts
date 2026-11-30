@@ -2,9 +2,10 @@
  *  read-back. Everything is drawn relative to the camera; every geometry shader writes logarithmic depth,
  *  log2(1 + w) * uFC with w the view depth, so that near ships and far planets sort in one buffer. */
 import { FS_ASCII, NOISE } from '../../src/gfx/shaders';
+import { SUN } from './terrain/sun';
 
-/** Sun direction, as FS_SCENE's L. */
-export const SUN = [0.568, 0.5165, 0.640] as const;
+/** Sun direction, as FS_SCENE's L (terrain/sun.ts holds the numbers). */
+export { SUN };
 
 const LOGDEPTH = `
 uniform float uFC;
@@ -19,7 +20,7 @@ void main(){
   vec3 p = aPos + uOff;
   vec3 q = p - uPlanet;
   float r = length(q);
-  vRad = q / r; vH = r - uR; vN = aNrm; vRel = p; vMat = int(aMat + 0.5); vCol = vec3(0.0);
+  vRad = q / r; vH = r - uR; vN = aNrm; vRel = p; vMat = int(aMat + 0.5) & 7; vCol = vec3(0.0); // low 3 bits: material (the rest: sun, terrain/sun.ts)
   gl_Position = uVP * vec4(p, 1.0);
   vW = gl_Position.w;
 }`;

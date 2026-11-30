@@ -29,5 +29,5 @@ self.onmessage = (e: MessageEvent<TileRequest>) => {
   const start = performance.now();
   const mesh: TileReply = { ...buildTile(planet, id), buildMs: 0 };
   mesh.buildMs = performance.now() - start;
-  self.postMessage(mesh, { transfer: [mesh.pos.buffer, mesh.nrm.buffer, mesh.mat.buffer] });
+  self.postMessage(mesh, { transfer: [mesh.pos.buffer, mesh.nrm.buffer, mesh.mat.buffer, mesh.morph.buffer] });
 };

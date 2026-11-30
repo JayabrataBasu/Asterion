@@ -11,7 +11,7 @@ import {
   SMAX_GRADE, STRIDE, WALL_K, WALL_MAX, WARP_AMP, WIDTH_GRADE, BASE_MAX, CEIL, baseAt, bodyBound, sampleTerrain, cellOf, coastNoise,
   contField, contRaw, contSeg, faceToDir, footSeg, warpOf,
 } from './sample';
-import { SUN } from '../shaders';
+import { SUN } from './sun';
 
 /** A line on the planet from head to mouth: unit points, full width and level (true units) at each point. */
 export interface Line { pts: Float32Array; width: Float32Array; level: Float32Array }
@@ -1164,6 +1164,15 @@ export function sunUp(d: P3): number {
 /** Daylight wanted at a start: the sun 0.3..0.8 up (sine), with a margin. */
 const DAY_LO = 0.34, DAY_HI = 0.76;
 const lit = (d: P3): boolean => { const u = sunUp(d); return u >= DAY_LO && u <= DAY_HI; };
+/** Across the sun: the heading `h` at `d` is at least 60 degrees from the sun's bearing. */
+export function sunBearingCos(d: P3, h: P3): number {
+  const u = sunUp(d), n = Math.hypot(SUN[0], SUN[1], SUN[2]);
+  const tx = SUN[0] / n - d.x * u, ty = SUN[1] / n - d.y * u, tz = SUN[2] / n - d.z * u;
+  return (h.x * tx + h.y * ty + h.z * tz) / (Math.hypot(tx, ty, tz) || 1);
+}
+const across = (d: P3, h: P3): boolean => Math.abs(sunBearingCos(d, h)) <= 0.5;
+/** Floor depth below the ground beside it wanted at an across-the-sun valley start. */
+const ACROSS_DEEP = 100;
 /** Starting places in daylight (alt: height above `radius`): over the highest lit crest, at the mouth of the longest
  *  lit valley trunk heading up it, and along a lit coast where a valley reaches the sea. */
 export function startPlaces(l: Layout): Record<'chain' | 'valley' | 'coast', Start> {
@@ -1181,9 +1190,21 @@ export function startPlaces(l: Layout): Record<'chain' | 'valley' | 'coast', Sta
     }
     if (best > -Infinity) break;
   }
-  // valley: the longest trunk run that is lit, from its lowest lit point (the trunk's mouth when that is lit)
+  // valley: first choice, a lit point where a valley runs across the sun (one wall shades the floor), at least
+  // ACROSS_DEEP deep there and for the most points up it (at least 6); else the longest trunk run that is lit, from
+  // its lowest lit point (the trunk's mouth when that is lit)
   let va = l.valleys[0], mouth = 0, bestT = -1;
+  for (const v of l.valleys) {
+    const deep = (i: number): boolean => v.side[i] - v.level[i] >= ACROSS_DEEP;
+    for (let m = v.level.length - 2; m > 6; m--) {
+      if (!deep(m) || !lit(vec(v.pts, m)) || !across(vec(v.pts, m), tangent(v.pts, m, m - 2))) continue;
+      let t = 1;
+      while (t < 20 && m - t >= 0 && deep(m - t)) t++;
+      if (t >= 6 && t > bestT) { bestT = t; va = v; mouth = m; }
+    }
+  }
   for (const pass of [true, false]) {
+    if (bestT >= 0) break;
     for (const v of l.valleys) {
       if (v.trunk[1] <= v.trunk[0]) continue;
       for (let m = Math.min(v.level.length - 2, v.trunk[1] + 8); m > v.trunk[0] + 2; m--) {
@@ -1193,7 +1214,6 @@ export function startPlaces(l: Layout): Record<'chain' | 'valley' | 'coast', Sta
         break;
       }
     }
-    if (bestT >= 0) break;
   }
   const up = Math.max(0, mouth - 2);
   // coast: where the longest lit valley to the sea meets it

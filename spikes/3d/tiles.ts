@@ -3,17 +3,25 @@
 import { type Vec3, add, addScaled, cross, len, norm, scale, sub, v3 } from './math';
 import { type Planet, groundWater, material, rawSurfaceRadius, surfaceRadius } from './planet';
 import { TILE_N, faceDir, finestDepth } from './terrain/cube';
+import { sunFieldOf, sunLevel, sunVisibility } from './terrain/sun';
 
 export { TILE_N, faceDir, finestDepth };
 
 export interface TileId { face: number; depth: number; ix: number; iy: number }
 
 /** Positions are relative to `center`, which is in the same space as the planet's centre.
- *  Vertices: the (TILE_N + 1)^2 grid row by row (v), each row along u, then the foot of the skirt. */
+ *  Vertices: the (TILE_N + 1)^2 grid row by row (v), each row along u, then the foot of the skirt.
+ *  `mat`: material (Mat) in the low 3 bits, sun visibility 0..31 above them (terrain/sun.ts; 31 = lit).
+ *  `morph`: own surface radius less the parent tile's surface on the same radial line (its triangles, as tileIndices
+ *  splits them); 0 at the parent's vertices and on roots. pos - morph x (unit radial) lies on the parent's mesh. */
 export interface TileMesh {
   key: number; center: Vec3;
   pos: Float32Array<ArrayBuffer>; nrm: Float32Array<ArrayBuffer>; mat: Uint8Array<ArrayBuffer>;
+  morph: Float32Array<ArrayBuffer>;
 }
+
+/** Sun visibility in a mat byte: 0..31, above the material's 3 bits. */
+export const SUN_SHIFT = 3, SUN_MAX = 31;
 
 /** One number per tile, for depths up to 15. */
 export function tileKey(t: TileId): number { return ((t.face * 16 + t.depth) * 65536 + t.ix) * 65536 + t.iy; }
@@ -86,6 +94,35 @@ export function selectTiles(p: Planet, camPos: Vec3, split = 2.2, spanK = SPAN_K
   };
   for (let face = 0; face < 6; face++) visit(root(face));
   return out;
+}
+
+/** Tiles whose centre is nearer the camera than this are never morphed (drawn equals hit near the ship). */
+export const MORPH_EXACT = 600;
+const parentMid = v3(), ownMid = v3();
+/** The morph factor's range for a tile, against the camera's distance to its centre (TileMesh.center):
+ *  smoothstep(start, end, distance). `end` is where the tile appears, the parent's split distance in selectTiles
+ *  (same split and spanK) less the distance between the two centres, so a tile is fully morphed (looks like its
+ *  parent) when it appears. start = 0.7 end, but at least MORPH_EXACT (and below end). Roots never morph.
+ *  Costs one height sample (the parent's comes from selectTiles' cache): call it once per tile. */
+export function morphRange(p: Planet, id: TileId, split = 2.2, spanK = SPAN_K): [start: number, end: number] {
+  if (id.depth === 0) return [1e9, 2e9];
+  const parent: TileId = { face: id.face, depth: id.depth - 1, ix: id.ix >> 1, iy: id.iy >> 1 };
+  let end = split * p.radius * Math.PI / 2 / 2 ** parent.depth, rp: number;
+  if (!p.kind) {
+    const shape = `${p.seed}|${p.radius}`;
+    if (shape !== infoFor) { infoFor = shape; tileInfo.clear(); tileSpan.clear(); }
+    rp = info(p, parent);
+    end += spanK * tileSpan.get(tileKey(parent))!;
+  } else {
+    faceDir(parentMid, parent.face, coord(parent.depth, parent.ix, TILE_N / 2), coord(parent.depth, parent.iy, TILE_N / 2));
+    rp = surfaceRadius(p, parentMid);
+  }
+  faceDir(parentMid, parent.face, coord(parent.depth, parent.ix, TILE_N / 2), coord(parent.depth, parent.iy, TILE_N / 2));
+  scale(parentMid, parentMid, rp);
+  faceDir(ownMid, id.face, coord(id.depth, id.ix, TILE_N / 2), coord(id.depth, id.iy, TILE_N / 2));
+  scale(ownMid, ownMid, rawSurfaceRadius(p, ownMid)); // as buildTile's centre
+  end -= len(sub(ownMid, ownMid, parentMid));
+  return [Math.min(Math.max(0.7 * end, MORPH_EXACT), 0.98 * end), end];
 }
 
 /** What to draw for the wanted tiles while only some meshes exist (`has`). A wanted tile is drawn itself, or else by
@@ -195,9 +232,33 @@ function surfaceNormal(out: Vec3, p: Planet, dir: Vec3, r: number): Vec3 {
 
 function put(into: Float32Array, k: number, a: Vec3): void { into[3 * k] = a.x; into[3 * k + 1] = a.y; into[3 * k + 2] = a.z; }
 
+// per grid vertex of the tile being built: unit direction and surface radius
+const gDir = new Float64Array(3 * GRID), gR = new Float64Array(GRID);
+
+/** Surface radius of the parent's triangle under grid vertex k, of the cell (2I, 2J)..(2I + 2, 2J + 2), with the
+ *  diagonal (2I, 2J)-(2I + 2, 2J + 2) as tileIndices winds it: the side is decided as in terrain/surface.ts. */
+function parentRadius(k: number, I: number, J: number): number {
+  const a = 2 * J * ROW + 2 * I, b = a + 2, c = a + 2 * ROW + 2, d = a + 2 * ROW;
+  const ax = gDir[3 * a], ay = gDir[3 * a + 1], az = gDir[3 * a + 2];
+  const cxd = gDir[3 * c], cyd = gDir[3 * c + 1], czd = gDir[3 * c + 2];
+  const dx = gDir[3 * k], dy = gDir[3 * k + 1], dz = gDir[3 * k + 2];
+  // the plane through the centre, a and c: dir on b's side or d's
+  const px = ay * czd - az * cyd, py = az * cxd - ax * czd, pz = ax * cyd - ay * cxd;
+  const bSide = gDir[3 * b] * px + gDir[3 * b + 1] * py + gDir[3 * b + 2] * pz, side = dx * px + dy * py + dz * pz;
+  const e = side * bSide >= 0 ? b : d;
+  const ra = gR[a], rc = gR[c], re = gR[e];
+  const Ax = ax * ra, Ay = ay * ra, Az = az * ra;
+  const ux = gDir[3 * e] * re - Ax, uy = gDir[3 * e + 1] * re - Ay, uz = gDir[3 * e + 2] * re - Az;
+  const vx = cxd * rc - Ax, vy = cyd * rc - Ay, vz = czd * rc - Az;
+  const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+  return (nx * Ax + ny * Ay + nz * Az) / (nx * dx + ny * dy + nz * dz);
+}
+
 export function buildTile(p: Planet, id: TileId): TileMesh {
   const count = GRID + RING.length;
   const pos = new Float32Array(3 * count), nrm = new Float32Array(3 * count), mat = new Uint8Array(count);
+  const morph = new Float32Array(count);
+  const level = p.kind ? -1 : sunLevel(p, id.depth), field = level >= 0 ? sunFieldOf(p) : undefined;
   const dir = v3(), at = v3(), n = v3();
   faceDir(dir, id.face, coord(id.depth, id.ix, TILE_N / 2), coord(id.depth, id.iy, TILE_N / 2));
   const middle = scale(v3(), dir, rawSurfaceRadius(p, dir)); // from the planet's centre
@@ -217,7 +278,16 @@ export function buildTile(p: Planet, id: TileId): TileMesh {
       const r = p.radius + (dry ? h : Math.max(0, h, w));
       put(pos, k, sub(at, scale(at, dir, r), middle));
       put(nrm, k, wet ? dir : surfaceNormal(n, p, dir, r));
-      mat[k] = material(p, dir, h, w);
+      const sun = field ? Math.round(SUN_MAX * sunVisibility(field, dir, level)) : SUN_MAX;
+      mat[k] = material(p, dir, h, w) | sun << SUN_SHIFT;
+      gDir[3 * k] = dir.x; gDir[3 * k + 1] = dir.y; gDir[3 * k + 2] = dir.z; gR[k] = r;
+    }
+  }
+  if (id.depth > 0) {
+    for (let j = 0; j <= TILE_N; j++) for (let i = 0; i <= TILE_N; i++) {
+      if (!((i | j) & 1)) continue; // the parent's own vertices: 0
+      const k = j * ROW + i;
+      morph[k] = gR[k] - parentRadius(k, Math.min(i >> 1, TILE_N / 2 - 1), Math.min(j >> 1, TILE_N / 2 - 1));
     }
   }
   RING.forEach((top, k) => {
@@ -225,6 +295,7 @@ export function buildTile(p: Planet, id: TileId): TileMesh {
     put(pos, GRID + k, sub(at, scale(at, dir, foot), middle));
     nrm.copyWithin(3 * (GRID + k), 3 * top, 3 * top + 3);
     mat[GRID + k] = mat[top];
+    morph[GRID + k] = morph[top];
   });
-  return { key: tileKey(id), center: add(v3(), p.center, middle), pos, nrm, mat };
+  return { key: tileKey(id), center: add(v3(), p.center, middle), pos, nrm, mat, morph };
 }
