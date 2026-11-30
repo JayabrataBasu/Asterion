@@ -23,6 +23,16 @@ export const BAND_EDGES = [0.48, 0.66, 0.88, 1.12] as const;
 export const LIGHT_SCALE = 2;
 /** Scales the terrain's optical depth only; the sky keeps its own (N 2). */
 export const TERRAIN_FOG = 0.45;
+/** The sky's air (FS_RESOLVE_T scatterSky), in atmosphere heights: the air below one height as before, plus a thin
+ *  layer SKY_TAIL as dense as sea-level air, thinning over SKY_TAIL_H and gone at SKY_TOP. Seen straight up its sky
+ *  is 0.89 dense at sea level (0.72 before), 0.53 at 300 up (0.07), 0.37 at 650 (0), 0.25 at 1,000, 0.12 at 1,500
+ *  and nothing above about 2,500. The ground's fog, flight and cruise keep the planet's own atmosphere. */
+export const SKY_TOP = 6, SKY_TAIL = 0.08, SKY_TAIL_H = 4;
+/** Density of the sky's air at height h (in atmosphere heights), relative to sea level: as scatterSky. */
+export function skyAir(h: number): number {
+  const lo = h < 1 ? Math.exp(-3 * h) * (1 - h) : 0;
+  return lo + SKY_TAIL * Math.exp(-h / SKY_TAIL_H) * (1 - smooth(0, SKY_TOP, h));
+}
 /** Fog at which a cell moves from the near family to the far one, and from the far one to haze. */
 export const TIER_FOG = [0.3, 0.6] as const;
 /** The margin of fog by which a cell's tier is held. */

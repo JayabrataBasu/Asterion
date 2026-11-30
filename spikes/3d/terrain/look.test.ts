@@ -7,7 +7,7 @@ import { layoutOf, makePlanet, rawSurfaceRadius, surfaceRadius } from '../planet
 import { FS_RESOLVE_T, GLYPHS3 } from '../shaders';
 import { MORPH_EXACT, TILE_N, type TileId, type TileMesh, buildTile, faceDir, finestDepth, morphRange, selectTiles, splitReach, tileKey } from '../tiles';
 import { startPlaces } from './layout';
-import { FAMILIES, INK, TIER_FOG, familyChars, morphK, reliefGain } from './look';
+import { FAMILIES, INK, SKY_TOP, TIER_FOG, familyChars, morphK, reliefGain, skyAir } from './look';
 
 describe('reliefGain', () => {
   it('is 1.5 below 150 up, 6 above 1200, and never falls with height', () => {
@@ -17,6 +17,28 @@ describe('reliefGain', () => {
     expect(reliefGain(20000)).toBe(6);
     let last = 0;
     for (let a = 0; a <= 2000; a += 5) { expect(reliefGain(a)).toBeGreaterThanOrEqual(last); last = reliefGain(a); }
+  });
+});
+
+describe('the sky\'s air', () => {
+  /** Sky density straight up from height h0 (atmosphere heights): 1 - exp(-14 x sunlit optical depth), all lit. */
+  const zenith = (h0: number): number => {
+    let opt = 0;
+    for (let h = h0; h < SKY_TOP; h += 0.001) opt += skyAir(h) * 0.001 / 2.5;
+    return 1 - Math.exp(-14 * opt);
+  };
+  it('thins with height, is the old air near the ground plus under 10%, and is gone at SKY_TOP', () => {
+    let last = Infinity;
+    for (let h = 0; h <= SKY_TOP; h += 0.05) { expect(skyAir(h)).toBeLessThanOrEqual(last + 1e-12); last = skyAir(h); }
+    expect(skyAir(0)).toBeLessThan(1.1);
+    expect(skyAir(SKY_TOP)).toBe(0);
+  });
+  it('keeps a blue sky overhead well above the peaks (650 up) and fades it out smoothly by about 2,500 up', () => {
+    const at = (units: number): number => zenith(units / makePlanet(1).atmo);
+    expect(at(650)).toBeGreaterThan(0.3);
+    expect(at(1500)).toBeGreaterThan(0.08);
+    expect(at(2500)).toBeLessThan(0.03);
+    for (let u = 0; u < 3000; u += 250) expect(at(u + 250)).toBeLessThan(at(u));
   });
 });
 

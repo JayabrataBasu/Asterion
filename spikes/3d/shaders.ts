@@ -2,7 +2,7 @@
  *  read-back. Everything is drawn relative to the camera; every geometry shader writes logarithmic depth,
  *  log2(1 + w) * uFC with w the view depth, so that near ships and far planets sort in one buffer. */
 import { FS_ASCII, NOISE } from '../../src/gfx/shaders';
-import { BAND_EDGES, FAMILIES, LIGHT_SCALE, TIER_FOG, TIER_HOLD, TMAT, familyChars } from './terrain/look';
+import { BAND_EDGES, FAMILIES, LIGHT_SCALE, SKY_TAIL, SKY_TAIL_H, SKY_TOP, TIER_FOG, TIER_HOLD, TMAT, familyChars } from './terrain/look';
 import { SUN } from './terrain/sun';
 
 /** Sun direction, as FS_SCENE's L (terrain/sun.ts holds the numbers). */
@@ -615,6 +615,31 @@ const int FAMG[85] = int[85](${FAM_SLOTS.join(', ')});
 int band5(float v){ return v < ${f1(BAND_EDGES[0] / LIGHT_SCALE)} ? 0 : v < ${f1(BAND_EDGES[1] / LIGHT_SCALE)} ? 1 : v < ${f1(BAND_EDGES[2] / LIGHT_SCALE)} ? 2 : v < ${f1(BAND_EDGES[3] / LIGHT_SCALE)} ? 3 : 4; }
 int tierOf(float fog){ return fog < ${f1(TIER_FOG[0])} ? 0 : fog < ${f1(TIER_FOG[1])} ? 1 : 2; }
 
+/** The visible air of the sky (not the ground's fog, flight or cruise, which keep uAtmo): the same air below one
+ *  atmosphere height, plus a thin layer that thins with height and is gone at SKY_TOP heights, so the sky stays blue
+ *  well above the peaks and fades smoothly toward space. Optical depth along o + d t (opt); returns its sunlit part. */
+const float SKY_TOP = ${f1(SKY_TOP)}, SKY_TAIL = ${f1(SKY_TAIL)}, SKY_TAIL_H = ${f1(SKY_TAIL_H)};
+float scatterSky(vec3 o, vec3 d, out float opt){
+  opt = 0.0;
+  float Ra = uR + uAtmo * SKY_TOP;
+  float b = dot(o, d), c = dot(o, o) - Ra * Ra, disc = b * b - c;
+  if (disc <= 0.0) return 0.0;
+  float s = sqrt(disc);
+  float t0 = max(0.0, -b - s), t1 = -b + s;
+  if (t1 <= t0) return 0.0;
+  float dt = (t1 - t0) / 16.0, lit = 0.0;
+  for (int i = 0; i < 16; i++) {
+    vec3 p = o + d * (t0 + (float(i) + 0.5) * dt);
+    float r = length(p);
+    float h = max((r - uR) / uAtmo, 0.0);
+    float air = exp(-h * 3.0) * max(1.0 - h, 0.0) + SKY_TAIL * exp(-h / SKY_TAIL_H) * (1.0 - smoothstep(0.0, SKY_TOP, h));
+    float dd = air * dt / (uAtmo * OPT_LEN);
+    lit += dd * smoothstep(-0.18, 0.3, dot(p / r, L));
+    opt += dd;
+  }
+  return lit;
+}
+
 /** The day sky's colour along d, from scatter()'s sunlit and total optical depth; a: how much sunlit air. */
 vec3 daySky(vec3 d, float lit, float opt, out float a){
   a = 1.0 - exp(-lit * 14.0);
@@ -668,7 +693,7 @@ void main(){
   }
 
   if (n == 0) {                                                // sky
-    float opt, lit = scatter(uEye, dir, 1e9, opt);
+    float opt, lit = scatterSky(uEye, dir, opt);
     float a; vec3 air = daySky(dir, lit, opt, a);
     float hz = 1.0 - exp(-opt * 1.2), sd = max(dot(dir, L), 0.0);
     vec3 stars, rgb = sky(dir, cell, stars);
@@ -697,7 +722,7 @@ void main(){
   if (uDebug == 1) { o = vec4(1.0, 0.1, 0.1, G_HASH); return; }
   rgb = mix(rgb, HAZE_C * (lit / max(opt, 1e-6)) * 0.85, fog);
   if (n < 8) {                                                  // part sky: its colour in the backdrop too
-    float so, sa, sl = scatter(uEye, dir, 1e9, so);
+    float so, sa, sl = scatterSky(uEye, dir, so);
     rgb = mix(daySky(dir, sl, so, sa), rgb, float(n) / 8.0);
   }
   float lum = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
