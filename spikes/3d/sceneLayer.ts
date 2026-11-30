@@ -45,7 +45,7 @@ export interface SceneLayer {
   readonly pending: number; readonly settled: boolean;
 }
 
-export const RESOLVE_UNIFORMS = ['uCol', 'uDep', 'uCells', 'uCamRot', 'uTan', 'uEye', 'uR', 'uAtmo', 'uTime', 'uSunK', 'uG', 'uFC', 'uDebug', 'uPrev', 'uDither', 'uHold'];
+export const RESOLVE_UNIFORMS = ['uCol', 'uDep', 'uCells', 'uCamRot', 'uTan', 'uEye', 'uR', 'uAtmo', 'uTime', 'uSunK', 'uG', 'uFC', 'uDebug', 'uPrev', 'uDither', 'uHold', 'uSky', 'uStarK'];
 
 const X = v3(1, 0, 0), Y = v3(0, 1, 0), Z = v3(0, 0, 1);
 

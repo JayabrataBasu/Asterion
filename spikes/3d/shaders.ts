@@ -93,6 +93,16 @@ void main(){
   gl_FragDepth = logDepth(vW);
 }`;
 
+/** Resolve glyph table: the first 14 match the G_* defines; then the terrain families' characters (terrain/look.ts)
+ *  and the sky's (SKY_CHARS), each with a slot of its own. */
+export const SKY_CHARS = ['≈', '≡', '@'] as const;   // nebula: mid veil, lit rim, bright knot
+export const GLYPHS3: readonly string[] = (() => {
+  const t = ['-', '/', '|', '\\', '~', '=', ':', '%', '#', '.', "'", '*', ',', ';'];
+  for (const c of [...familyChars(), ...SKY_CHARS]) if (!t.includes(c)) t.push(c);
+  if (t.length > 32) throw new Error('GLYPHS3: more than uG holds');
+  return t;
+})();
+
 /** Glyph table order for the resolve; see GLYPHS3 in render.ts. */
 const G = `
 #define G_DASH uG[0]
@@ -108,7 +118,11 @@ const G = `
 #define G_TICK uG[10]
 #define G_STAR uG[11]
 #define G_COMMA uG[12]
-#define G_SEMI uG[13]`;
+#define G_SEMI uG[13]
+#define G_AMP uG[${GLYPHS3.indexOf('&')}]
+#define G_VEIL uG[${GLYPHS3.indexOf(SKY_CHARS[0])}]
+#define G_RIM uG[${GLYPHS3.indexOf(SKY_CHARS[1])}]
+#define G_KNOT uG[${GLYPHS3.indexOf(SKY_CHARS[2])}]`;
 
 /** One fragment per cell: reads the cell's 2x4 world samples (and a ring of one around them) and writes rgb +
  *  glyph/255 as FS_ASCII expects. Glyph 0 leaves the choice to FS_ASCII's luminance ramp (sky, night side).
@@ -129,6 +143,8 @@ uniform int uDebug;      // 1: terrain red, no fog (prototype check)
 uniform float uG[32];
 uniform sampler2D uPrev;     // last frame's oState
 uniform float uDither, uHold;
+uniform samplerCube uStarK;   // star clumps, drawn with uSky
+uniform samplerCube uSky;   // the slow sky, drawn once (FS_SKY_BAKE): nebulae and the Milky Way; a = knot - rim, as a * 0.5 + 0.5
 layout(location = 0) out vec4 o;
 layout(location = 1) out vec4 oState;
 ${NOISE}
@@ -136,7 +152,7 @@ ${LOGDEPTH}
 ${G}
 const vec3 L = vec3(${SUN.join(', ')});
 const vec3 SKY = vec3(0.30, 0.55, 1.0);
-const float STAR_N = 30.0;     // star direction cells per unit of cube face
+const float STAR_N = 60.0;     // star direction cells per unit of cube face
 const vec3 GAL_N = vec3(-0.7479, 0.0000, 0.6638);   // the galaxy's pole
 const vec3 GAL_C = vec3(-0.1280, 0.9812, -0.1442);   // toward its core, in its plane
 const float EDGE_JUMP = 0.04;    // depth step, as a share of distance, that makes an edge
@@ -207,52 +223,64 @@ float galBand(vec3 d){
   return exp(-b * b / (w * w)) * (0.5 + 0.5 * core);
 }
 
-/** The star whose direction cell is gc on the cube face, if it lands in this character cell. Stars are more common
- *  in the Milky Way and gather in clumps there; whether a star exists depends on its own direction only, so stars
- *  neither crawl nor blink as the view turns. */
-vec3 star(vec2 gc, vec3 face, int axis, ivec2 cell){
+/** The star of direction cell gc on the cube face, if it shows in this character cell or beside it. Stars gather in
+ *  clumps with gaps between, and more in the Milky Way; whether a star exists depends on its own direction only, so
+ *  stars neither crawl nor blink as the view turns. A star in this cell goes to stars (the brightest wins); a bright
+ *  one beside it lends this cell a flare arm (armG, armC): - beside it, | above or below. */
+float armG; vec3 armC;
+void star(vec2 gc, vec3 face, int axis, ivec2 cell, inout vec3 stars, inout float best){
   vec3 seed = vec3(gc, dot(face, vec3(1.0, 2.0, 3.0)) * 101.0);
+  float h = hash13(seed);
+  if (h > 0.42) return;                                      // more than any spot holds
   vec2 sp = (gc + vec2(hash13(seed + 1.7), hash13(seed + 3.1))) / STAR_N;
   float sg = dot(face, vec3(1.0));
   vec3 sd = normalize(axis == 0 ? vec3(sg, sp) : axis == 1 ? vec3(sp.x, sg, sp.y) : vec3(sp, sg));
-  float h = hash13(seed);
-  if (h > 0.12) {
-    float dens = galBand(sd);
-    if (dens < 0.05 || h > 0.12 + dens * (0.08 + 0.42 * smoothstep(0.4, 0.75, vn3(sd * 14.0)))) return vec3(0.0);
-  }
+  float clump = textureLod(uStarK, sd, 0.0).r;               // rich lumps and empty gaps (FS_SKY_BAKE)
+  if (h > (0.03 + 0.22 * clump) * (0.75 + 0.6 * galBand(sd))) return;
   vec3 v = transpose(uCamRot) * sd;
-  if (v.z >= 0.0) return vec3(0.0);
-  ivec2 sc = ivec2(floor((v.xy / -v.z / uTan * 0.5 + 0.5) * vec2(uCells)));
-  if (sc != cell) return vec3(0.0);
+  if (v.z >= 0.0) return;
+  ivec2 ic = ivec2(floor((v.xy / -v.z / uTan * 0.5 + 0.5) * vec2(uCells))) - cell;
+  if (abs(ic.x) > 2 || abs(ic.y) > 1) return;
   float b = hash13(seed + 5.3), k = hash13(seed + 7.9);
-  vec3 tint = k < 0.5 ? vec3(0.65, 0.78, 1.0) : k < 0.85 ? vec3(1.0, 0.92, 0.72) : vec3(1.0, 0.6, 0.4);
-  return tint * (b > 0.985 ? 1.4 : 0.05 + 0.45 * b * b * b);   // a few bright ones, which bloom
+  vec3 tint = k < 0.45 ? mix(vec3(0.55, 0.72, 1.0), vec3(0.92, 0.95, 1.0), k * 2.2)   // stellar class: blue-white,
+    : k < 0.85 ? mix(vec3(1.0, 0.92, 0.70), vec3(1.0, 0.78, 0.50), (k - 0.45) * 2.5)    // yellow,
+    : vec3(1.0, 0.52, 0.34);                                                             // orange-red
+  float br = b > 0.965 ? 1.5 : 0.06 + 0.5 * b * b;           // a few bright ones, which bloom and flare
+  if (ic == ivec2(0)) { if (br > best) { best = br; stars = tint * br; } return; }
+  if (br < 1.0 || (ic.y != 0 && (ic.x != 0 || abs(ic.y) > 1)) || (ic.y == 0 && abs(ic.x) > 2)) return;
+  float s = ic.y != 0 ? 0.30 : abs(ic.x) == 1 ? 0.30 : 0.14;
+  if (s > dot(armC, vec3(0.3333))) { armG = ic.y != 0 ? G_BAR : G_DASH; armC = tint * s; }
+}
+
+/** A star's character by brightness: . , : ; and * for the brightest. */
+float starGlyph(float sl){ return sl < 0.07 ? G_DOT : sl < 0.14 ? G_COMMA : sl < 0.26 ? G_COLON : sl < 0.9 ? G_SEMI : G_STAR; }
+
+/** A nebula's (or the Milky Way's) character: g its luminance as seen, f the knot (> 0) or lit rim (< 0) there.
+ *  1.0 (character 255) leaves the faint parts as backdrop colour only; 0 hands the sun's glow to the ramp. */
+float skyFeat;
+float nebGlyph(float g, float other){
+  if (other > 0.2) return 0.0;
+  if (skyFeat > 0.3 && g > 0.05) return skyFeat > 0.6 ? G_KNOT : G_AMP;
+  if (skyFeat < -0.7 && g > 0.06) return G_RIM;
+  if (g < 0.05) return g > 0.004 ? 1.0 : 0.0;
+  return g < 0.085 ? G_TILDE : g < 0.15 ? G_VEIL : G_PCT;
 }
 
 float skyGlow;   // the galaxy's and nebulae's luminance from the last sky()
-vec3 sky(vec3 d, ivec2 cell, out vec3 stars){
+vec3 sky(vec3 d, ivec2 cell, float hide, out vec3 stars){
   // stars: one candidate per direction cell of the cube, each shown in exactly the character cell it falls in
   vec3 ad = abs(d);
   int axis = ad.x >= ad.y && ad.x >= ad.z ? 0 : ad.y >= ad.z ? 1 : 2;
   vec3 face = axis == 0 ? vec3(sign(d.x), 0.0, 0.0) : axis == 1 ? vec3(0.0, sign(d.y), 0.0) : vec3(0.0, 0.0, sign(d.z));
   vec2 uv = axis == 0 ? d.yz / ad.x : axis == 1 ? d.xz / ad.y : d.xy / ad.z;
   vec2 gc = floor(uv * STAR_N);
-  stars = vec3(0.0);
-  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) stars += star(gc + vec2(i, j), face, axis, cell);
-  vec3 col = vec3(0.0);
-  // the Milky Way: star clouds in a band, dark dust lanes along its middle, a warm core; shown as backdrop only
-  // (skyGlow), dim enough that marks and ships stay readable over it
-  float band = galBand(d), core = pow(max(dot(d, GAL_C), 0.0), 8.0);
-  if (band + core > 0.02) {
-    float b = dot(d, GAL_N);
-    float clouds = smoothstep(0.3, 0.75, fbm3(d * 4.0 + 2.0));
-    float lane = smoothstep(0.48, 0.7, fbm3(d * 8.0 + 13.0)) * exp(-b * b / 0.0036);
-    float g = min((band * (0.25 + 0.75 * clouds) + core) * (1.0 - 0.85 * lane), 1.1);   // under the ramp's first dot
-    col += mix(vec3(0.45, 0.52, 0.85), vec3(1.0, 0.80, 0.55), clamp(core * 2.0 + band * clouds * 0.3, 0.0, 1.0)) * g * 0.22;
-  }
-  // nebulae: large and faint, two colours, brighter near the band
-  float neb = smoothstep(0.5, 0.8, fbm3(d * 2.2 + 3.0)) * (0.5 + 0.8 * band);
-  col += mix(vec3(0.45, 0.12, 0.42), vec3(0.10, 0.32, 0.50), fbm3(d * 1.3 + 11.0)) * neb * 0.13;
+  stars = vec3(0.0); armG = 0.0; armC = vec3(0.0);
+  float best = 0.0;
+  if (hide > 0.02) for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) star(gc + vec2(i, j), face, axis, cell, stars, best);
+  // nebulae and the Milky Way, from the cube map
+  vec4 s = textureLod(uSky, d, 0.0);
+  vec3 col = s.rgb;
+  skyFeat = s.a * 2.0 - 1.0;
   skyGlow = dot(col, vec3(0.2126, 0.7152, 0.0722));
   // sun, with a wide soft halo
   float sa = acos(clamp(dot(d, L), -1.0, 1.0));
@@ -293,13 +321,15 @@ void main(){
     float opt, lit = scatter(uEye, dir, 1e9, opt);
     float a = smoothstep(0.12, 0.65, lit);
     vec3 air = SKY * a * 0.42;                                 // dark toward the zenith, haze at the horizon
-    vec3 stars, rgb = sky(dir, cell, stars);
     float hide = exp(-lit * 25.0 - opt * 2.0);                 // a sunlit sky hides the stars
+    vec3 stars, rgb = sky(dir, cell, hide, stars);
     stars *= hide;
     rgb = rgb * hide + air;
     float sl = dot(stars, vec3(0.2126, 0.7152, 0.0722));
-    float glyph = skyGlow * hide > 0.01 && dot(rgb, vec3(0.2126, 0.7152, 0.0722)) < 0.25 ? 1.0 : 0.0;   // Milky Way, nebulae: backdrop only (255)
-    if (sl > 0.03) { glyph = sl > 0.2 ? G_STAR : sl > 0.09 ? G_TICK : G_DOT; rgb += stars * 1.5; }
+    float glyph = nebGlyph(skyGlow * hide, dot(rgb, vec3(0.2126, 0.7152, 0.0722)) - skyGlow * hide);   // Milky Way, nebulae
+    // stars and flare arms: 1 + character marks a point of light, whose backdrop FS_ASCII3 takes from beside it
+    if (sl > 0.02) { glyph = 1.0 + starGlyph(sl); rgb += stars * 1.5; }
+    else if (armG > 0.0 && hide > 0.5) { glyph = 1.0 + armG; rgb += armC * hide; }
     if (a > 0.8) glyph = banded(FAM_HAZE, dot(rgb, vec3(0.2126, 0.7152, 0.0722)), cell);   // dense haze
     o = vec4(rgb, glyph);
     return;
@@ -398,7 +428,7 @@ void main(){
   vec4 s = texelFetch(uScene, c, 0), ma = texelFetch(uMA, c, 0);
   int g;
   if (ma.a > 0.0) g = int(ma.a * 255.0 + 0.5);
-  else if (s.a > 0.0) { g = int(s.a * 255.0 + 0.5); if (g == 255) g = 0; }   // 255: an explicit blank (FS_RESOLVE_T)
+  else if (s.a > 0.0) { g = int(fract(min(s.a, 1.999)) * 255.0 + 0.5); if (s.a > 0.999 && s.a < 1.001) g = 0; }   // 255: an explicit blank; 1 + character: a point of light
   else {
     float l = 1.0 - exp(-dot(s.rgb, vec3(0.2126, 0.7152, 0.0722)) * uExposure);
     g = int(texelFetch(uRamp, ivec2(int(clamp(l, 0.0, 1.0) * 255.0), 0), 0).r * 255.0 + 0.5);
@@ -443,7 +473,17 @@ export const FS_ASCII3 = (() => {
       }
       bg = (na > 0.0 ? acc / na : min(s.rgb * 0.25, vec3(0.05))) * uBgK;
     }`,
-    '    if (s.a > 0.0) bg = s.rgb * uBgK * uBgX;   // explicit character: a dim backdrop of its own colour');
+    `    if (pt) {                                           // a star or flare arm: the backdrop from beside it (no lit box)
+      vec3 acc = vec3(0.0); float na = 0.0;
+      for (int i = 0; i < 4; i++) {
+        ivec2 o4 = i == 0 ? ivec2(-1, 0) : i == 1 ? ivec2(1, 0) : i == 2 ? ivec2(0, 1) : ivec2(0, -1);
+        vec4 nb = texelFetch(uScene, clamp(cell + o4, ivec2(0), uCells - 1), 0);
+        if (nb.a <= 1.001) { acc += nb.rgb; na += 1.0; }
+      }
+      bg = na > 0.0 ? acc / na * uBgK * uBgX : vec3(0.0);
+    } else if (s.a > 0.0) bg = s.rgb * uBgK * uBgX;   // explicit character: a dim backdrop of its own colour`);
+  t = swap(t, '  vec4 s = texelFetch(uScene, cell, 0);',
+    '  vec4 s = texelFetch(uScene, cell, 0);\n  bool pt = s.a > 1.001; if (pt) s.a -= 1.0;   // 1 + character: a point of light in the sky (FS_RESOLVE)');
   t = swap(t, '    fg = hue * (uFgBase + uFgGain * l);',
     '    fg = hue * (uFgBase + uFgGain * l) * (1.0 + 3.0 * uOver * smoothstep(0.9, 6.0, lum));   // the sun and the brightest stars overexpose, so the bloom takes them (not in the dogfight: uOver 0)');
   t = swap(t, '    if (s.a > 0.0) { g = int(s.a * 255.0 + 0.5); l = max(l, 0.14); }',
@@ -456,15 +496,6 @@ export const FS_ASCII3 = (() => {
 })();
 
 // ------------------------------------------------------------------ the default planet's terrain (stage 2)
-
-/** Resolve glyph table: the first 14 match the G_* defines; the rest are the terrain families' characters
- *  (terrain/look.ts), each with a slot of its own. */
-export const GLYPHS3: readonly string[] = (() => {
-  const t = ['-', '/', '|', '\\', '~', '=', ':', '%', '#', '.', "'", '*', ',', ';'];
-  for (const c of familyChars()) if (!t.includes(c)) t.push(c);
-  if (t.length > 32) throw new Error('GLYPHS3: more than uG holds');
-  return t;
-})();
 
 const f1 = (x: number): string => x.toFixed(4);
 /** Family character slots, [(material * 2 + tier) * 5 + band] for materials 0..7 and tiers near, far; materials with
@@ -760,15 +791,17 @@ void main(){
     float opt, lit = scatterSky(uEye, dir, opt);
     float a; vec3 air = daySky(dir, lit, opt, a);
     float hz = 1.0 - exp(-opt * 1.2), sd = max(dot(dir, L), 0.0);
-    vec3 stars, rgb = sky(dir, cell, stars);
     float hide = exp(-lit * 60.0 - opt * 2.0);
+    vec3 stars, rgb = sky(dir, cell, hide, stars);
     float sa = acos(clamp(sd, -1.0, 1.0));
     float disc = exp(-sa * sa / 0.0004) * 8.0 * uSunK;         // the sun itself shows by day as well
     stars *= hide;
     rgb = rgb * hide + air + vec3(1.0, 0.9, 0.7) * disc * (1.0 - hide);
     float sl = dot(stars, vec3(0.2126, 0.7152, 0.0722));
-    float glyph = skyGlow * hide > 0.01 && dot(rgb, vec3(0.2126, 0.7152, 0.0722)) < 0.25 ? 1.0 : 0.0;   // Milky Way, nebulae: backdrop only (255)
-    if (sl > 0.03) { glyph = sl > 0.2 ? G_STAR : sl > 0.09 ? G_TICK : G_DOT; rgb += stars * 1.5; }
+    float glyph = nebGlyph(skyGlow * hide, dot(rgb, vec3(0.2126, 0.7152, 0.0722)) - skyGlow * hide);   // Milky Way, nebulae
+    // stars and flare arms: 1 + character marks a point of light, whose backdrop FS_ASCII3 takes from beside it
+    if (sl > 0.02) { glyph = 1.0 + starGlyph(sl); rgb += stars * 1.5; }
+    else if (armG > 0.0 && hide > 0.5) { glyph = 1.0 + armG; rgb += armC * hide; }
     if (a > 0.03 && disc < 0.3 && sl <= 0.03) {              // day sky: backdrop, thin haze characters low down
       glyph = BLANK;
       float haze = hz * a;
@@ -888,3 +921,61 @@ export const FS_ROCK_T = (() => {
   return swap(t, 'oN = vec4(n * 0.5 + 0.5, 1.0);',
     `oN = vec4(clamp((0.45 + 1.05 * diff) * 0.6 / ${f1(LIGHT_SCALE)}, 0.0, 1.0), 0.0, 0.0, 1.0);`);
 })();
+
+/** Edge of each face of the sky's cube map (FS_SKY_BAKE), in texels: about a third of a character cell's width. */
+export const SKY_N = 256;
+/** The slow part of the sky, drawn once into a cube map (face uFace, SKY_N square): the 2D game's nebulae (FS_SCENE
+ *  nebLayer: warped clouds, dust lanes lit along their edges, ridges and glowing knots, a palette turned per star
+ *  system by uStyle.x) laid on the sphere of directions, and the Milky Way's star clouds and lanes. rgb: colour;
+ *  a: knot (> 0) or lit rim (< 0), as a * 0.5 + 0.5. Out 1: the stars' clumps (R8), so the resolve fetches them. */
+export const FS_SKY_BAKE = `#version 300 es
+precision highp float; precision highp int;
+uniform int uFace;
+uniform vec4 uStyle;   // x palette hue, y seed, z amount, w filament / dust strength
+layout(location = 0) out vec4 o;
+layout(location = 1) out vec4 oK;   // star clumps (FS_RESOLVE star): r
+${NOISE}
+const vec3 GAL_N = vec3(-0.7479, 0.0000, 0.6638), GAL_C = vec3(-0.1280, 0.9812, -0.1442);
+const vec3 L = vec3(${SUN.join(', ')});
+vec3 hueRgb(float h){ return clamp(abs(fract(h + vec3(0.0, 0.6667, 0.3333)) * 6.0 - 3.0) - 1.0, 0.0, 1.0); }
+float galBand(vec3 d){
+  float b = dot(d, GAL_N), core = max(dot(d, GAL_C), 0.0);
+  float w = 0.12 + 0.14 * core * core;
+  return exp(-b * b / (w * w)) * (0.5 + 0.5 * core);
+}
+void main(){
+  vec2 c = gl_FragCoord.xy / ${SKY_N}.0 * 2.0 - 1.0;   // the cube map's s, t on this face
+  vec3 d = normalize(uFace == 0 ? vec3(1.0, -c.y, -c.x) : uFace == 1 ? vec3(-1.0, -c.y, c.x) : uFace == 2 ? vec3(c.x, 1.0, c.y)
+    : uFace == 3 ? vec3(c.x, -1.0, -c.y) : uFace == 4 ? vec3(c.x, -c.y, 1.0) : vec3(-c.x, -c.y, -1.0));
+  vec3 q = d * 5.0 + uStyle.y * 13.7;
+  float w = fbm3(q);
+  float n = fbm3(q * 1.55 + w * 2.5 + 11.3);
+  float band = galBand(d);
+  float region = smoothstep(0.36, 0.6, fbm3(d * 1.1 + uStyle.y * 5.0 + 40.0));     // where the nebulae are
+  float reach = clamp(region + band * 0.5, 0.0, 1.0) * uStyle.z;
+  float dens = smoothstep(0.37, 0.80, n) * reach;
+  float core = smoothstep(0.55, 0.85, n) * reach;
+  float h2 = smoothstep(0.38, 0.62, fbm3(q * 0.35 - 30.0)), h3 = smoothstep(0.42, 0.62, fbm3(q * 0.30 + 50.0));
+  vec3 A = hueRgb(uStyle.x) * 0.95, B = hueRgb(uStyle.x - 0.23) * 0.95, C = hueRgb(uStyle.x + 0.19) * 1.15;
+  vec3 hot = mix(vec3(1.0, 0.72, 0.45), hueRgb(uStyle.x + 0.45), 0.35);           // star-forming cores glow warm
+  vec3 col = mix(mix(A, B, h2), C, h3 * 0.8);
+  float lane = smoothstep(0.50, 0.66, fbm3(q * 2.6 + w * 1.5 + 90.0));
+  float rim = lane * (1.0 - lane) * 4.0; rim *= rim * rim;                         // dust lanes lit along their edges
+  float rid = 1.0 - abs(fbm3(q * 2.3 + w * 1.2 + 40.0) * 2.0 - 1.0); rid *= rid; rid *= rid;
+  float knot = smoothstep(0.58, 0.80, fbm3(q * 3.4 + w * 2.0 + 70.0)); knot *= knot;
+  vec3 res = col * (pow(dens, 1.6) * 0.72 + core * 0.42) * (1.0 - 0.9 * lane * (0.5 + uStyle.w));
+  res += hot * core * core * 0.45 + hot * rim * dens * 0.35;
+  res += hueRgb(uStyle.x + 0.12) * knot * dens * 1.05;
+  res += rid * dens * mix(hueRgb(uStyle.x - 0.2) * 0.8 + 0.25, hueRgb(uStyle.x + 0.2) * 0.8 + 0.25, h3) * (0.25 + 0.8 * uStyle.w);
+  float feat = clamp(knot * smoothstep(0.0, 0.25, dens) * 1.6, 0.0, 1.0) - clamp(rim * dens * (1.0 - knot) * 2.5, 0.0, 1.0);
+  // the Milky Way: star clouds in a band, dark dust lanes along its middle, a warm core
+  float coreG = pow(max(dot(d, GAL_C), 0.0), 8.0);
+  float b = dot(d, GAL_N);
+  float clouds = smoothstep(0.3, 0.75, fbm3(d * 4.0 + 2.0));
+  float glane = smoothstep(0.48, 0.7, fbm3(d * 8.0 + 13.0)) * exp(-b * b / 0.0036);
+  float g = min((band * (0.25 + 0.75 * clouds) + coreG) * (1.0 - 0.85 * glane), 1.1);
+  res += mix(vec3(0.45, 0.52, 0.85), vec3(1.0, 0.80, 0.55), clamp(coreG * 2.0 + band * clouds * 0.3, 0.0, 1.0)) * g * 0.16;
+  res *= 1.0 - 0.8 * glane * band;
+  o = vec4(res * 0.5, feat * 0.5 + 0.5);
+  oK = vec4(smoothstep(0.3, 0.72, vn3(d * 9.0 + 5.0)), 0.0, 0.0, 1.0);
+}`;

@@ -33,9 +33,10 @@ export const FS_COMPOSITE_DOG = (() => {
   return t;
 })();
 
-export const FS_RESOLVE_DOG = patch('FS_RESOLVE', FS_RESOLVE,
-  'if (sl > 0.03) { glyph = sl > 0.2 ? G_STAR : sl > 0.09 ? G_TICK : G_DOT; rgb += stars * 1.5; }',
-  'if (sl > 0.03) { glyph = sl > 0.09 ? G_TICK : G_DOT; rgb += stars * 1.5; }   // no star shapes: they read as marks');
+export const FS_RESOLVE_DOG = patch('FS_RESOLVE', patch('FS_RESOLVE', patch('FS_RESOLVE', FS_RESOLVE,
+  '  vec3 col = s.rgb;', '  vec3 col = s.rgb * 0.5;   // nebulae calmer in a fight: ships and marks first'),
+  'sl < 0.9 ? G_SEMI : G_STAR; }', 'G_SEMI; }   // no star shapes in the dogfight: they read as marks'),
+  'else if (armG > 0.0 && hide > 0.5)', 'else if (false)');
 
 export const VS_DOG_GLYPH = (() => {
   let t = patch('VS_SWARM_GLYPH', VS_SWARM_GLYPH, 'uniform int uMode, uOcclude;',

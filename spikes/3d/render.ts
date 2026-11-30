@@ -195,6 +195,8 @@ export class Renderer3 {
   private uTile: Loc = {}; private uRock: Loc = {}; private uResolve: Loc = {}; private uShip: Loc; private uMatch: Loc; private uAscii: Loc;
   private uDown: Loc; private uUp: Loc; private uComp: Loc; private uGlyphs: Loc; private uHalo: Loc;
   private vaoEmpty: WebGLVertexArrayObject;
+  /** The slow sky (FS_SKY_BAKE), drawn once per star system seed. */
+  private readonly pSkyBake: WebGLProgram; private skyTex: WebGLTexture | null = null; private starKTex: WebGLTexture | null = null; private skySeed = NaN;
   private tilePos: WebGLBuffer; private tileNrm: WebGLBuffer; private tileMat: WebGLBuffer; private tileMorph: WebGLBuffer;
   /** The default planet's terrain programs (not compiled for the dogfight or a world scene). */
   private readonly pTerrain: WebGLProgram | null = null; private readonly pResolveT: WebGLProgram | null = null;
@@ -305,6 +307,7 @@ export class Renderer3 {
       this.uRockT = this.locs(this.pRockT, world);
     }
     this.vaoEmpty = gl.createVertexArray()!;
+    this.pSkyBake = this.prog(VS_FULLSCREEN, S.FS_SKY_BAKE);
     if (this.pTerrain) this.noiseTex = this.makeNoise();
     if (this.pTerrain) { // the default planet's ground scenery (scatter.ts): the rock shapes and a tree, instanced
       this.sceneryInst = this.buffer(this.sceneryData.byteLength);
@@ -479,6 +482,35 @@ export class Renderer3 {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.bindVertexArray(null);
     gl.deleteFramebuffer(fbo); gl.deleteProgram(prog);
     return tex;
+  }
+  /** Draws the slow sky for star system `seed` into the sky cube map (made on first use): six draws, once. */
+  private bakeSky(seed: number): void {
+    const gl = this.gl, n = S.SKY_N, prog = this.checked(this.pSkyBake);
+    const cube = (format: number): WebGLTexture => {
+      const t = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_CUBE_MAP, t);
+      gl.texStorage2D(gl.TEXTURE_CUBE_MAP, 1, format, n, n);
+      gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      return t;
+    };
+    this.skyTex ??= cube(this.hdr ? gl.RGBA16F : gl.RGBA8);
+    this.starKTex ??= cube(gl.R8);
+    const fbo = gl.createFramebuffer()!;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(0, 0, n, n);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+    gl.useProgram(prog); gl.bindVertexArray(this.vaoEmpty);
+    const uFace = gl.getUniformLocation(prog, 'uFace');
+    // the palette's hue turns with the seed (the golden ratio spreads neighbouring seeds apart); seed 1 is magenta-blue
+    gl.uniform4f(gl.getUniformLocation(prog, 'uStyle'), (0.85 + (seed - 1) * 0.618034) % 1, (seed * 0.37) % 1, 1, 0.5);
+    for (let i = 0; i < 6; i++) {
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_CUBE_MAP_POSITIVE_X + i, this.skyTex, 0);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_CUBE_MAP_POSITIVE_X + i, this.starKTex, 0);
+      gl.uniform1i(uFace, i);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+    gl.deleteFramebuffer(fbo);
+    this.skySeed = seed;
   }
   private free(t: Target | null): void { if (t) { this.gl.deleteTexture(t.tex); this.gl.deleteFramebuffer(t.fbo); } }
 
@@ -902,6 +934,7 @@ export class Renderer3 {
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
     const hold = this.stepHistory(f);
     this.bandNow = 1 - this.bandNow;
+    if (this.skySeed !== p.seed) this.bakeSky(p.seed);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.resolveFbo[this.bandNow]); gl.viewport(0, 0, cols, rows);
     const own = scene?.resolve;
     gl.useProgram(own ? own.program : dog ? this.pResolveDog : terrain ? this.pResolveT : this.pResolve);
@@ -914,7 +947,9 @@ export class Renderer3 {
       gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, this.worldNrm);
       gl.uniform1i(u.uNrm, 9); gl.uniform1f(u.uFogK, TERRAIN_FOG);
     }
-    gl.uniform1i(u.uCol, 3); gl.uniform1i(u.uDep, 6); gl.uniform1i(u.uPrev, 8);
+    gl.activeTexture(gl.TEXTURE11); gl.bindTexture(gl.TEXTURE_CUBE_MAP, this.skyTex);
+    gl.activeTexture(gl.TEXTURE12); gl.bindTexture(gl.TEXTURE_CUBE_MAP, this.starKTex);
+    gl.uniform1i(u.uCol, 3); gl.uniform1i(u.uDep, 6); gl.uniform1i(u.uPrev, 8); gl.uniform1i(u.uSky, 11); gl.uniform1i(u.uStarK, 12);
     gl.uniform1f(u.uDither, f.stab === 0 ? DITHER : 0); // terrain has no screen dither, so its plain and dithered modes keep a small hold (a quarter of the held mode's):
     // five bands, six materials and the mottle would otherwise flip freely in low flight
     gl.uniform1f(u.uHold, !hold ? 0 : f.stab === 2 ? HOLD : terrain ? HOLD * PLAIN_HOLD_K : 0);
