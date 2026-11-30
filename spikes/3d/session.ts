@@ -3,7 +3,9 @@ import { DT } from '../../src/sim/sim';
 import type { Controls } from './controls';
 import { type Input, type ShipState, type Surroundings, newShip, stepShip } from './flight';
 import { type Vec3, addScaled, copy, cross, dot, norm, qFromBasis, qIdentity, qSlerp, v3 } from './math';
-import { type Planet, surfaceRadius } from './planet';
+import { WREN } from '../../src/sim/ships';
+import { type Planet, layoutOf, surfaceRadius } from './planet';
+import { startPlaces } from './terrain/layout';
 
 export const START_ALT = 20000;
 /** Most steps one frame may run; time beyond that is dropped, so a stall cannot become a leap. */
@@ -23,6 +25,33 @@ function placeAtStart(ship: ShipState, planet: Planet, dir: Vec3): void {
   Object.assign(ship.prevQ, ship.q);
   ship.alt = START_ALT;
 }
+
+/** The default planet's start choices (URL start=, the start menu); absent: in space over the scene's focus. */
+export const START_NAMES = ['orbit', 'chain', 'valley', 'coast'] as const;
+export type StartName = typeof START_NAMES[number];
+export function parseStart(v: string | null): StartName | null {
+  return (START_NAMES as readonly string[]).includes(v ?? '') ? v as StartName : null;
+}
+/** The least height over the surface a low start keeps. */
+export const START_CLEAR = 30;
+
+/** Places `ship` at a start of the default planet (terrain/layout.ts startPlaces): 'orbit' in space over the
+ *  chain start, nose to the centre, at rest; the others at their place, nose level along their heading, flying at
+ *  the top speed. */
+export function placeStart(ship: ShipState, planet: Planet, name: StartName): void {
+  const st = startPlaces(layoutOf(planet));
+  if (name === 'orbit') { placeAtStart(ship, planet, st.chain.dir); return; }
+  const { dir, heading, alt } = st[name];
+  const r = Math.max(planet.radius + alt, surfaceRadius(planet, dir) + START_CLEAR);
+  addScaled(ship.pos, planet.center, dir, r);
+  const right = norm(v3(), cross(v3(), heading, dir)), back = v3(-heading.x, -heading.y, -heading.z);
+  Object.assign(ship.q, qFromBasis(right, cross(v3(), back, right), back));
+  scaleTo(ship.vel, heading, WREN.maxSpeed);
+  copy(ship.prevPos, ship.pos);
+  Object.assign(ship.prevQ, ship.q);
+  ship.alt = r - surfaceRadius(planet, dir);
+}
+function scaleTo(out: Vec3, d: Vec3, k: number): void { out.x = d.x * k; out.y = d.y * k; out.z = d.z * k; }
 
 /** A world scene's part in a flight: what else there is to fly among, and where the flight starts. */
 export interface Setup {

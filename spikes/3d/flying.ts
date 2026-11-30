@@ -1,7 +1,8 @@
 /** Free flight in the browser: mouse capture, keys, the loop, reticle, pause screen and readout. The rules are in
  *  controls.ts, session.ts and camera.ts. The title becomes 'ready' once the first tiles are all drawn. In
  *  ?scene=dogfight the fight (dogFlying.ts) plugs into the session's steps and each frame, and only there do the
- *  mouse buttons, the fight's keys, help and legend exist. */
+ *  mouse buttons, the fight's keys, help and legend exist. ?start=orbit|chain|valley|coast starts the default
+ *  planet's flight at one of its places (session.ts placeStart). */
 import { ChaseCamera } from './camera';
 import { sceneLine } from './combat';
 import { type Action, Controls, isGameKey, modeLabel } from './controls';
@@ -10,7 +11,7 @@ import { easeFlare, newFlare, newSwish, resetSwish, stepSwish } from './flare';
 import { len } from './math';
 import { type Page, element, params, stabParam } from './page';
 import type { Frame3 } from './render';
-import { FlightSession } from './session';
+import { FlightSession, parseStart, placeStart } from './session';
 import { sceneStatus } from './status';
 
 const READOUT_MS = 250;
@@ -26,9 +27,11 @@ export function fly(page: Page): void {
   renderer.rockDir = focus;
   const controls = new Controls();
   const dog = makeDogFlight(params, planet, controls, focus);
+  // ?start=orbit|chain|valley|coast (the start menu's "Fly the planet"): only over the default planet's own scene
+  const where = !dog && !planet.kind && !scene.start ? parseStart(params.get('start')) : null;
   const session = new FlightSession(planet, focus, dog
     ? { start: s => dog.start(s), beforeStep: (s, i) => dog.beforeStep(s, i), afterStep: (s, i, dt) => dog.afterStep(s, i, dt) }
-    : { near: scene.near, start: scene.start?.bind(scene) });
+    : { near: scene.near, start: where ? s => placeStart(s, planet, where) : scene.start?.bind(scene) });
   const camera = dog ? new ChaseCamera(dog.camOffset, dog.camLag) : new ChaseCamera();
   const moon = scene.near?.moon?.body, ring = scene.near?.ring;
   camera.snap(session.pos, session.q, planet, moon, ring);

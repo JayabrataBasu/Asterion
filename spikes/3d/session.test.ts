@@ -5,7 +5,7 @@ import { SHIP_R } from './flight';
 import { dot, len, norm, qRotate, sub, v3 } from './math';
 import { pathFocus } from './path';
 import { altitude, makePlanet } from './planet';
-import { FlightSession, MAX_STEPS, START_ALT } from './session';
+import { FlightSession, MAX_STEPS, START_ALT, START_NAMES, parseStart, placeStart } from './session';
 
 const planet = makePlanet(1), focus = pathFocus(planet);
 const make = (): { s: FlightSession; c: Controls } => {
@@ -44,6 +44,38 @@ describe('start', () => {
     expect([c.mx, c.my]).toEqual([0, 0]);
     s.advance(DT, c);
     expect(s.ship.cruising).toBe(false);
+  });
+});
+
+describe('start choices (?start=, the start menu)', () => {
+  it('each start is above the surface with its heading level, and flies on for 2 s without contact (seeds 1..5)', () => {
+    for (let seed = 1; seed <= 5; seed++) {
+      const pl = makePlanet(seed);
+      for (const name of START_NAMES) {
+        const c = new Controls(); c.resume();
+        const s = new FlightSession(pl, focus, { start: ship => placeStart(ship, pl, name) });
+        const up = norm(v3(), sub(v3(), s.ship.pos, pl.center));
+        expect(altitude(pl, s.ship.pos), `${seed} ${name}`).toBeGreaterThanOrEqual(name === 'orbit' ? START_ALT - 1e-3 : 30 - 1e-3);
+        if (name === 'orbit') expect(dot(nose(s), up)).toBeCloseTo(-1, 9);
+        else {
+          expect(Math.abs(dot(nose(s), up)), `${seed} ${name}`).toBeLessThan(1e-9); // level
+          expect(dot(qRotate(v3(), s.ship.q, v3(0, 1, 0)), up)).toBeCloseTo(1, 9); // upright
+          expect(dot(s.ship.vel, nose(s))).toBeCloseTo(118, 6);
+        }
+        for (let i = 0; i < 120; i++) s.advance(DT, c);
+        expect(s.ship.hits, `${seed} ${name}`).toBe(0);
+        expect(s.ship.alt, `${seed} ${name}`).toBeGreaterThan(SHIP_R);
+        s.restart(c); // the same place again
+        expect(altitude(pl, s.ship.pos)).toBeGreaterThanOrEqual(name === 'orbit' ? START_ALT - 1e-3 : 30 - 1e-3);
+      }
+    }
+  });
+
+  it('reads only the four names', () => {
+    expect(START_NAMES).toEqual(['orbit', 'chain', 'valley', 'coast']);
+    expect(parseStart('valley')).toBe('valley');
+    expect(parseStart(null)).toBe(null);
+    expect(parseStart('moon')).toBe(null);
   });
 });
 

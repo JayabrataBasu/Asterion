@@ -13,7 +13,7 @@
   label{margin-right:18px;cursor:pointer}
   select,button{font:inherit;background:#000;color:#cfe;border:1px solid #575;padding:2px 6px}
   button{cursor:pointer}
-  #fly{display:block;width:100%;margin:18px 0 12px;padding:10px;font-size:22px;color:#000;background:#ffd75f;border:0}
+  #fly,#land{display:block;width:100%;margin:18px 0 12px;padding:10px;font-size:22px;color:#000;background:#ffd75f;border:0}
   pre{color:#9ab;white-space:pre-wrap;font-size:13px}
 </style>
 </head>
@@ -51,6 +51,15 @@
     <label><input type="radio" name="sound" value="0"> off</label>
   </fieldset>
 </form>
+<form id="planet" action="index.html">
+  <button id="land">FLY THE PLANET</button>
+  <fieldset><legend>Start</legend>
+    <label><input type="radio" name="start" value="orbit" checked> from orbit</label>
+    <label><input type="radio" name="start" value="chain"> over a mountain chain</label>
+    <br><label><input type="radio" name="start" value="valley"> at a valley mouth</label>
+    <label><input type="radio" name="start" value="coast"> at a coast</label>
+  </fieldset>
+</form>
 <p><button id="free">Free flight (no enemies)</button></p>
 <pre>First click captures the mouse.  Esc pauses and shows help.
 Fire: left mouse or Space.        Next target: T or middle click.
@@ -60,9 +69,9 @@ Sound off / on while flying: M.
 Back to this menu: the browser's Back button.</pre>
 </main>
 <script>
-  // Remembers the last choices; the form itself builds the address.
-  const menu = document.getElementById('menu'), KEY = 'asterion3d.menu';
-  const fields = [...menu.querySelectorAll('input:not([type=hidden]),select')];
+  // Remembers the last choices; each form itself builds the address.
+  const forms = [document.getElementById('menu'), document.getElementById('planet')], KEY = 'asterion3d.menu';
+  const fields = forms.flatMap(m => [...m.querySelectorAll('input:not([type=hidden]),select')]);
   const id = f => f.type === 'radio' ? f.name + '=' + f.value : f.name;
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) || '{}');
@@ -71,7 +80,7 @@ Back to this menu: the browser's Back button.</pre>
       if (f.type === 'radio' || f.type === 'checkbox') f.checked = saved[id(f)]; else f.value = saved[id(f)];
     }
   } catch { /* no storage: defaults */ }
-  menu.addEventListener('submit', () => {
+  for (const m of forms) m.addEventListener('submit', () => {
     const now = {};
     for (const f of fields) now[id(f)] = f.type === 'radio' || f.type === 'checkbox' ? f.checked : f.value;
     try { localStorage.setItem(KEY, JSON.stringify(now)); } catch { /* ignore */ }
