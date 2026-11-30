@@ -18,7 +18,8 @@ import { type DogFrame, DogLayer } from './dogLayer';
 import { FS_COMPOSITE_DOG, FS_DOG_SHIP, FS_RESOLVE_DOG, HIT_HULL, HIT_SHIELD, VS_DOG_SHIP } from './dogShaders';
 import { FLARE_REACH, type Flare, type Swish, bendFlame } from './flare';
 import { type Quat, type Vec3, add, len, qRotate, scale, sub, v3, viewProj } from './math';
-import { ENGINE_BACK, type Mesh, flameMesh, rockMesh, wrenMesh } from './meshes';
+import { ENGINE_BACK, type Mesh, flameMesh, rockMesh, treeMesh, wrenMesh } from './meshes';
+import { GroundScatter, TREE } from './scatter';
 import { type Planet, atmoDensity, sharedLayout } from './planet';
 import { SCALE } from './scale';
 import { type Loc, RESOLVE_UNIFORMS, type SceneFrame, type SceneLayer, makeSceneLayer } from './sceneLayer';
@@ -61,6 +62,10 @@ const FC = 1 / Math.log2(FAR + 1);
 export const MAX_TILES = 1024;
 const VERTS = (TILE_N + 1) ** 2 + 4 * TILE_N;
 const ROCKS = 150, ROCK_KINDS = 4;
+/** Ground scenery instances a kind at most (scatter.ts). */
+const SCENERY_MAX = 300;
+/** Ground scenery is drawn only while its width is at least this many cells. */
+const SCENERY_MIN_CELLS = 1.2;
 const UPLOADS_PER_FRAME = 12;
 const BLOOM_LEVELS = 5;
 const ZERO4 = new Float32Array(4), ONE1 = new Float32Array([1]);
@@ -200,6 +205,9 @@ export class Renderer3 {
   private readonly rockVao: WebGLVertexArrayObject[] = []; private readonly rockVerts: number[] = [];
   private rockInst: WebGLBuffer; private readonly rockData = new Float32Array(ROCK_KINDS * ROCKS * 8);
   private readonly rockCount = new Int32Array(ROCK_KINDS);
+  private sceneryInst: WebGLBuffer | null = null; private readonly sceneryVao: WebGLVertexArrayObject[] = [];
+  private readonly sceneryVerts: number[] = []; private readonly sceneryData = new Float32Array((TREE + 1) * SCENERY_MAX * 8);
+  private readonly sceneryCount = new Int32Array(TREE + 1); private scatter: GroundScatter | null = null;
   private shipVao: WebGLVertexArrayObject; private readonly shipVerts: number;
   private flameVao: WebGLVertexArrayObject[]; private readonly flameVerts: number; // thrust, boost
   private flameBuf: WebGLBuffer[] = []; private readonly flameBase: Float32Array[]; private readonly flameBent: Float32Array;
@@ -298,6 +306,17 @@ export class Renderer3 {
     }
     this.vaoEmpty = gl.createVertexArray()!;
     if (this.pTerrain) this.noiseTex = this.makeNoise();
+    if (this.pTerrain) { // the default planet's ground scenery (scatter.ts): the rock shapes and a tree, instanced
+      this.sceneryInst = this.buffer(this.sceneryData.byteLength);
+      for (let k = 0; k <= TREE; k++) {
+        const m = k === TREE ? treeMesh() : rockMesh(k + 1);
+        this.sceneryVao.push(this.meshVao(m, () => {
+          this.attr(3, this.sceneryInst!, 4, gl.FLOAT, 32, k * SCENERY_MAX * 32, 1);
+          this.attr(4, this.sceneryInst!, 4, gl.FLOAT, 32, k * SCENERY_MAX * 32 + 16, 1);
+        }));
+        this.sceneryVerts.push(m.pos.length / 3);
+      }
+    }
     this.swarmLayer = opts.swarm ? new SwarmLayer(gl, opts.swarm, (vs, fs) => this.checked(this.prog(vs, fs))) : null;
     this.dogLayer = opts.dog || opts.overlay ? new DogLayer(gl, !!opts.dog, (vs, fs) => this.checked(this.prog(vs, fs))) : null;
     if (opts.dog) {
@@ -723,6 +742,36 @@ export class Renderer3 {
     return this.wantedKeys.length > 0 && this.stats.pending === 0 && this.wantedKeys.every(k => this.cache.has(k));
   }
 
+  /** Boulders and trees near the camera (scatter.ts), with the rock program already in use; returns triangles. */
+  private drawScenery(f: Frame3, p: Planet, tanY: number, aspect: number, cellK: number): number {
+    const gl = this.gl;
+    if (!this.scatter || this.scatter.planet !== p) this.scatter = new GroundScatter(p);
+    this.scatter.update(f.camPos, len(this.planetRel) - p.radius - p.relief);
+    this.sceneryCount.fill(0);
+    const d = this.sceneryData;
+    for (const r of this.scatter.items) {
+      if (this.sceneryCount[r.kind] >= SCENERY_MAX) continue;
+      sub(this.rel, r.pos, f.camPos);
+      // only while at least about a cell wide: smaller ones would come and go between frames
+      if ((r.kind === TREE ? 0.68 : 1.4) * r.size < SCENERY_MIN_CELLS * len(this.rel) * cellK) continue;
+      if (!inView(qRotate(this.view, this.invQ, this.rel), r.size * 1.2, tanY, aspect, NEAR)) continue;
+      const o = (r.kind * SCENERY_MAX + this.sceneryCount[r.kind]++) * 8;
+      d[o] = this.rel.x; d[o + 1] = this.rel.y; d[o + 2] = this.rel.z; d[o + 3] = r.size;
+      d[o + 4] = r.q.x; d[o + 5] = r.q.y; d[o + 6] = r.q.z; d[o + 7] = r.q.w;
+    }
+    let tris = 0, any = false;
+    for (let k = 0; k <= TREE; k++) any ||= this.sceneryCount[k] > 0;
+    if (!any) return 0;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.sceneryInst); gl.bufferSubData(gl.ARRAY_BUFFER, 0, d);
+    for (let k = 0; k <= TREE; k++) {
+      if (this.sceneryCount[k] === 0) continue;
+      gl.bindVertexArray(this.sceneryVao[k]);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, this.sceneryVerts[k], this.sceneryCount[k]);
+      tris += this.sceneryVerts[k] / 3 * this.sceneryCount[k];
+    }
+    return tris;
+  }
+
   // ------------------------------------------------------------------ rocks
   private placeRocks(p: Planet): void {
     const d0 = this.rocksDir;
@@ -842,6 +891,7 @@ export class Renderer3 {
         gl.drawArraysInstanced(gl.TRIANGLES, 0, this.rockVerts[k], this.rockCount[k]);
         tris += this.rockVerts[k] / 3 * this.rockCount[k];
       }
+      if (terrain) tris += this.drawScenery(f, p, tanY, aspect, cellK);
     } else {
       tris += scene.draw(this.sceneFrame(f, tanY, aspect, fc, cellK));
       this.stats.pending = (scene.planetTiles ? this.stats.pending : 0) + scene.pending;

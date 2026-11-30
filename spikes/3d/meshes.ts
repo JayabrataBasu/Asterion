@@ -145,6 +145,20 @@ function hash(n: number): number {
 
 /** A lumpy rock of about unit radius: an icosahedron, split `splits` times, pushed in and out by a seeded bump
  *  field. Fewer splits give the same shape in fewer triangles. */
+/** A tree for the ground scenery (scatter.ts), one unit tall, base at the origin, up +Y: a short trunk and a
+ *  six-sided cone of dark green, two tones so the sides read. */
+export function treeMesh(): Mesh {
+  const b = new Builder(), S = 6, ring = (y: number, r: number, i: number): P => [Math.cos(i * 2 * Math.PI / S) * r, y, Math.sin(i * 2 * Math.PI / S) * r];
+  const TRUNK: C = [0.32, 0.22, 0.14], LEAF: C = [0.12, 0.34, 0.12], LEAF2: C = [0.16, 0.42, 0.14];
+  for (let i = 0; i < S; i++) {
+    b.tri(ring(0, 0.07, i), ring(0, 0.07, i + 1), ring(0.3, 0.07, i + 1), TRUNK, [0, 0.15, 0]);
+    b.tri(ring(0, 0.07, i), ring(0.3, 0.07, i + 1), ring(0.3, 0.07, i), TRUNK, [0, 0.15, 0]);
+    b.tri(ring(0.22, 0.34, i), ring(0.22, 0.34, i + 1), [0, 1, 0], i & 1 ? LEAF : LEAF2, [0, 0.4, 0]);
+    b.tri(ring(0.22, 0.34, i), ring(0.22, 0.34, i + 1), [0, 0.22, 0], LEAF, [0, 0.4, 0]);
+  }
+  return b.done();
+}
+
 export function rockMesh(seed: number, splits = 2): Mesh {
   const t = (1 + Math.sqrt(5)) / 2;
   let verts: P[] = [[-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0], [0, -1, t], [0, 1, t], [0, -1, -t], [0, 1, -t],
