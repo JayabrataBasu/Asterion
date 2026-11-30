@@ -496,11 +496,13 @@ void main(){
   vec3 wp = vRad * uR;
   vec3 view = normalize(-vRel);
   float hs = uRelief / 500.0;                           // heights below are for the 500 relief
-  float nz = vn3(wp * 0.004) * 0.6 + vn3(wp * 0.017) * 0.4;
+  float n2 = vn3(wp * 0.017);
+  float nz = vn3(wp * 0.004) * 0.6 + n2 * 0.4;
   float e = nz - 0.5;
   // texture inside a material: medium patches always, fine grain only while it is larger than a cell
   float fine = 1.0 - smoothstep(0.25, 0.5, cell / 9.0);
-  float tex = 0.86 + 0.28 * vn3(wp * 0.031 + 3.0) + fine * 0.30 * (vn3(wp * 0.11 + 9.0) - 0.5);
+  float tex = 1.0;
+  if (fine > 0.0) tex += fine * 0.30 * (vn3(wp * 0.11 + 9.0) - 0.5);   // only near the camera
   vec3 alb; float spec = 0.0; int mat;
   if (vMat == 1) {                                      // water: deep blue, sky in it at grazing angles, sun glint
     mat = 1;
@@ -518,7 +520,7 @@ void main(){
     float snowW = smoothstep(400.0, 440.0, vH / hs + e * 80.0) * (1.0 - smoothstep(0.25, 0.35, slope));
     float rockW = max(smoothstep(0.05, 0.08, slope + e * 0.04), smoothstep(340.0, 380.0, vH / hs + e * 60.0));
     float dryW = smoothstep(170.0, 240.0, vH / hs + e * 90.0);
-    float woods = smoothstep(0.35, 0.65, vn3(wp * 0.011 + 7.0));
+    float woods = smoothstep(0.38, 0.62, n2);
     vec3 grass = mix(vec3(0.34, 0.66, 0.22), vec3(0.15, 0.42, 0.16), woods);
     vec3 dry = mix(vec3(0.74, 0.62, 0.36), vec3(0.58, 0.52, 0.30), woods);
     float strata = 0.5 + 0.5 * sin(vH * 0.21 + e * 9.0);
@@ -533,7 +535,7 @@ void main(){
   // by cell size and blended (as mipmaps are), so wide even ground does not come out as one band and one character
   float lod = log2(cell * 2.5), oct = floor(lod);
   float mottle = mix(vn3(wp * exp2(-oct) + 17.0), vn3(wp * exp2(-oct - 1.0) + 31.0), lod - oct) - 0.5;
-  alb *= tex * (1.0 + 0.12 * mottle);
+  alb *= tex * (1.0 + 0.2 * mottle);
   float day = smoothstep(-0.12, 0.12, dot(vRad, L));     // relief cannot light the night side
   float diff = max(dot(n, L), 0.0);
   float skyl = 0.62 + 0.38 * dot(n, vRad);                // sky light: less on steep faces
