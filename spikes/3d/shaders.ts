@@ -650,6 +650,7 @@ export const FS_RESOLVE_T = FS_RESOLVE.slice(0, FS_RESOLVE.indexOf('void main(){
 uniform sampler2D uNrm;
 uniform float uFogK;
 const float AO_K = ${f1(AO_K)}, AO_STEP = ${f1(AO_STEP)};   // crevice darkening (terrain/look.ts)
+const float CREST = 0.12;   // an inner ridge outline: the depth this convex across a line at both reaches (item 5)
 const float BLANK = 1.0;                       // character 255: backdrop only (FS_ASCII3)
 const vec3 ZEN = vec3(0.12, 0.30, 0.80), HOR = vec3(0.62, 0.76, 1.0), HAZE_C = vec3(0.60, 0.70, 0.88);
 const int FAMG[85] = int[85](${FAM_SLOTS.join(', ')});
@@ -769,6 +770,7 @@ void main(){
   // lines through the cell. For a plane 1/depth is affine on screen, so the mean of 1/depth at a symmetric pair less
   // the cell's own is ~0 on even ground, > 0 in a hollow; a pair across a depth step counts at most AO_STEP. Colour
   // only (the characters keep their bands); faded out with the fog.
+  float cv[4] = float[4](0.0, 0.0, 0.0, 0.0);                  // convexity across each line (item 5)
   if (n == 8) {
     float ic = 1.0 / max(w, 1e-3), ao = 0.0;
     for (int r = 0; r < 2; r++) for (int i = 0; i < 4; i++) {
@@ -778,6 +780,7 @@ void main(){
       if (da >= 1.0 || db >= 1.0) continue;
       float m = 0.5 / max(viewDepth(da), 1e-3) + 0.5 / max(viewDepth(db), 1e-3);
       ao += min((m - ic) / ic, AO_STEP);
+      cv[i] = r == 0 ? (ic - m) / ic : min(cv[i], (ic - m) / ic * 0.5);   // convex at both reaches: no lone mesh crease
     }
     rgb *= 1.0 - AO_K * smoothstep(0.0, 0.35, ao) * (1.0 - fog);
   }
@@ -818,6 +821,17 @@ void main(){
       if (nf > 0.0 && nn > 0.0) edge = fa / nf - ne / nn;
     }
   }
+  // inner ridges: a crest (the depth convex across one of the four lines by more than CREST, held at half once shown)
+  // is outlined along the other way, so spurs stand out in front of the slopes behind them
+  // (the last frame's outline kept while its line stays over a third of CREST); oState.a keeps the character
+  int crestI = -1;
+  if (dot(edge, edge) <= 1e-4 && fog < ${f1(TIER_FOG[0])} && (mat == 4 || mat == 3)) {   // rock and snow
+    int ps = uHold > 0.0 ? int(texelFetch(uPrev, cell, 0).a * 255.0 + 0.5) - 1 : -1;   // | - \ / are slots 2 0 3 1
+    int pi = was > 0.5 ? (ps == 2 ? 0 : ps == 0 ? 1 : ps == 3 ? 2 : ps == 1 ? 3 : -1) : -1;
+    if (pi >= 0 && cv[pi] > CREST * 0.25) crestI = pi;
+    else for (int i = 0; i < 4; i++) if (cv[i] > CREST && (crestI < 0 || cv[i] > cv[crestI])) crestI = i;
+    if (crestI >= 0) edge = crestI == 0 ? vec2(1.0, 0.0) : crestI == 1 ? vec2(0.0, 1.0) : crestI == 2 ? vec2(1.0, 1.0) : vec2(1.0, -1.0);
+  }
   bool isEdge = dot(edge, edge) > 1e-4 && lum >= 0.02;
 
   float glyph = 0.0;                                            // night: the plain ramp, which is blank this dark
@@ -840,6 +854,7 @@ void main(){
   if (isEdge) {
     glyph = edgeGlyph(vec2(-edge.y, edge.x));
     rgb = rgb * 1.3 + 0.02;
+    if (crestI >= 0) oState.a = float(crestI == 0 ? 3 : crestI == 1 ? 1 : crestI == 2 ? 4 : 2) / 255.0;
   }
   o = vec4(rgb, glyph);
 }`;
