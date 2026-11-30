@@ -1,0 +1,790 @@
+/** The planned geography of the default planet, built once from the seed: continents (skeleton lines with a half
+ *  width), mountain chains with spurs, valleys from high in the chains to the sea, rivers on their floors and upland
+ *  lakes, all indexed by a cube-face grid so that a height query (sample.ts) looks at few features.
+ *  Deterministic: one seeded generator, no Math.random, no clock. Lengths are standard units (radius 6,900), see
+ *  sample.ts; Line widths and levels are in true units, as the sampler returns them. */
+import { type Vec3, v3 } from '../math';
+import { noise } from '../noise';
+import {
+  BANK, CHAIN_HW_MIN, CREST_GRADE, CREST_PER_HW, COAST_AMP, E0_GRADE, FLOOR_GRADE, FOOT_OUT, G_CHAIN, G_CONT, G_LAKE,
+  G_RIVER, G_VALLEY, GRID, GROUPS, RAMP, RING, RING_FALL, RING_W, RS, SHELF, SMAX_GRADE, STRIDE, WALL_K, WALL_MAX, WARP_AMP,
+  WIDTH_GRADE, BASE_MAX, CEIL, baseAt, cellOf, coastNoise, contField, contRaw, faceToDir,
+} from './sample';
+
+/** A line on the planet from head to mouth: unit points, full width and level (true units) at each point. */
+export interface Line { pts: Float32Array; width: Float32Array; level: Float32Array }
+/** A valley: level is the floor, width the floor width. `trunk` is the point range [from, to) of its mountain trunk
+ *  (the fly-through part; empty if none); `rim` the rim-to-rim width it was laid out for; `end` how it ends: in the
+ *  sea, or joining valley `into` at its point `at`. */
+export interface Valley extends Line {
+  trunk: [number, number]; end: 'sea' | 'join'; into: number; at: number; lake: number;
+  /** Lowest smooth ground beside the floor (axis and both sides) that the floor was laid out against. */
+  side: Float32Array;
+}
+/** A river: level is the water surface, width the full width; it lies on valley `valley` from its point `from`. */
+export interface River extends Line { valley: number; from: number }
+export interface Lake { centre: Vec3; radius: number; level: number; /** half axes, standard units */ a: number; b: number; valley: number; chain: number }
+export interface Index { start: Int32Array[]; items: Int32Array[] }
+
+export interface Layout {
+  seed: number; radius: number; k: number; /** height scale, min(k, 1) */ hk: number;
+  continents: Line[]; chains: Line[]; spurs: Line[]; valleys: Valley[]; rivers: River[]; lakes: Lake[];
+  /** Segment table (sample.ts STRIDE), its index, the continent field's floor and offset. */
+  seg: Float64Array; index: Index; contFloor: number; delta: number;
+  /** Build time in milliseconds (performance.now where present). */
+  buildMs: number;
+  /** Build time by phase, milliseconds. */
+  phases: Record<string, number>;
+}
+
+// ---- seeded randomness --------------------------------------------------------------------------------------------
+function rngOf(seed: number): () => number {
+  let a = (seed * 0x9e3779b1 + 0x6d2b79f5) >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// ---- sphere helpers (unit vectors; distances in standard units) ---------------------------------------------------
+type P3 = { x: number; y: number; z: number };
+const unit = (o: P3): P3 => { const n = 1 / Math.hypot(o.x, o.y, o.z); o.x *= n; o.y *= n; o.z *= n; return o; };
+const cross3 = (a: P3, b: P3): P3 => ({ x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x });
+const dot3 = (a: P3, b: P3): number => a.x * b.x + a.y * b.y + a.z * b.z;
+const distS = (a: P3, b: P3): number => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) * RS;
+/** Moves p by `len` along the tangent h, and keeps h a unit tangent at the new point. */
+function advance(p: P3, h: P3, len: number): void {
+  const s = len / RS;
+  p.x += h.x * s; p.y += h.y * s; p.z += h.z * s; unit(p);
+  const d = dot3(h, p);
+  h.x -= p.x * d; h.y -= p.y * d; h.z -= p.z * d; unit(h);
+}
+/** Turns the tangent h about the normal p by `a` radians (positive: toward p x h). */
+function turn(h: P3, p: P3, a: number): void {
+  const s = cross3(p, h), c = Math.cos(a), sn = Math.sin(a);
+  h.x = h.x * c + s.x * sn; h.y = h.y * c + s.y * sn; h.z = h.z * c + s.z * sn; unit(h);
+}
+const offsetPt = (p: P3, side: P3, len: number): P3 => unit({ x: p.x + side.x * len / RS, y: p.y + side.y * len / RS, z: p.z + side.z * len / RS });
+/** A random unit tangent at p. */
+function randomTangent(p: P3, r: () => number): P3 {
+  const a = Math.abs(p.y) < 0.9 ? { x: 0, y: 1, z: 0 } : { x: 1, y: 0, z: 0 };
+  const e1 = unit(cross3(p, a)), e2 = cross3(p, e1), t = r() * Math.PI * 2;
+  return unit({ x: e1.x * Math.cos(t) + e2.x * Math.sin(t), y: e1.y * Math.cos(t) + e2.y * Math.sin(t), z: e1.z * Math.cos(t) + e2.z * Math.sin(t) });
+}
+const sm = (t: number): number => t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
+const clamp = (v: number, a: number, b: number): number => v < a ? a : v > b ? b : v;
+
+// ---- working polylines --------------------------------------------------------------------------------------------
+interface Poly { p: P3[]; s: number[]; w: number[]; h: number[] } // points, arc position, half width, height
+const newPoly = (): Poly => ({ p: [], s: [], w: [], h: [] });
+function push(l: Poly, p: P3, w: number, h: number): void {
+  l.s.push(l.p.length ? l.s[l.s.length - 1] + distS(l.p[l.p.length - 1], p) : 0);
+  l.p.push(p); l.w.push(w); l.h.push(h);
+}
+/** Point of a polyline at arc position s (linear between points), with the tangent. */
+function at(l: Poly, s: number): { p: P3; t: P3; i: number; f: number } {
+  let i = 0;
+  while (i < l.s.length - 2 && l.s[i + 1] < s) i++;
+  const a = l.p[i], b = l.p[i + 1], f = clamp((s - l.s[i]) / Math.max(1e-9, l.s[i + 1] - l.s[i]), 0, 1);
+  const p = unit({ x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, z: a.z + (b.z - a.z) * f });
+  const t0 = { x: b.x - a.x, y: b.y - a.y, z: b.z - a.z }, d = dot3(t0, p);
+  return { p, t: unit({ x: t0.x - p.x * d, y: t0.y - p.y * d, z: t0.z - p.z * d }), i, f };
+}
+/** Limits how fast values change along the line: |dv/ds| <= g (lowering only). */
+function gradeLimit(v: number[], s: number[], g: number): void {
+  for (let i = 1; i < v.length; i++) v[i] = Math.min(v[i], v[i - 1] + g * (s[i] - s[i - 1]));
+  for (let i = v.length - 2; i >= 0; i--) v[i] = Math.min(v[i], v[i + 1] + g * (s[i + 1] - s[i]));
+}
+
+// ---- the segment table and index ----------------------------------------------------------------------------------
+class Segs {
+  data = new Float64Array(STRIDE * 1024); n = 0; group: number[] = []; lim: number[] = [];
+  add(g: number, a: P3, b: P3, vals: number[], radius: number): number {
+    if ((this.n + 1) * STRIDE > this.data.length) { const d = new Float64Array(this.data.length * 2); d.set(this.data); this.data = d; }
+    const o = this.n * STRIDE, d = this.data;
+    d[o] = a.x; d[o + 1] = a.y; d[o + 2] = a.z;
+    d[o + 3] = b.x - a.x; d[o + 4] = b.y - a.y; d[o + 5] = b.z - a.z;
+    const l2 = d[o + 3] ** 2 + d[o + 4] ** 2 + d[o + 5] ** 2;
+    d[o + 6] = l2 > 0 ? 1 / l2 : 0;
+    for (let i = 0; i < vals.length; i++) d[o + 7 + i] = vals[i];
+    d[o + 15] = radius;
+    this.group.push(g); this.lim.push(2);
+    return this.n++;
+  }
+}
+
+const COARSE = 8, FINE = GRID / COARSE;
+/** Cube-face cells: centre directions and the chord radius (standard units) that holds each cell. */
+function cells(n: number): { c: Float64Array; r: Float64Array } {
+  const c = new Float64Array(6 * n * n * 3), r = new Float64Array(6 * n * n), d = v3(), q = v3();
+  for (let f = 0; f < 6; f++) for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const k = f * n * n + j * n + i;
+    faceToDir(d, f, (i + 0.5) / n * 2 - 1, (j + 0.5) / n * 2 - 1);
+    c[3 * k] = d.x; c[3 * k + 1] = d.y; c[3 * k + 2] = d.z;
+    let m = 0;
+    for (const [a, b] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+      faceToDir(q, f, (i + a) / n * 2 - 1, (j + b) / n * 2 - 1);
+      m = Math.max(m, distS(d, q));
+    }
+    r[k] = m * 1.02 + 1;
+  }
+  return { c, r };
+}
+const FINE_CELLS = cells(GRID), COARSE_CELLS = cells(COARSE);
+
+function segCellDist(d: Float64Array, o: number, cx: number, cy: number, cz: number): number {
+  const px = cx - d[o], py = cy - d[o + 1], pz = cz - d[o + 2];
+  let t = (px * d[o + 3] + py * d[o + 4] + pz * d[o + 5]) * d[o + 6];
+  t = clamp(t, 0, 1);
+  return Math.hypot(px - t * d[o + 3], py - t * d[o + 4], pz - t * d[o + 5]) * RS;
+}
+
+/** CSR list of the segments of group g whose reach overlaps each fine cell; coarse cells first narrow the search.
+ *  A lake is a point (its record holds axes where a segment holds b - a). */
+function buildGroup(segs: Segs, g: number): { start: Int32Array; items: Int32Array } {
+  const d = segs.data, nc = 6 * COARSE * COARSE, nf = 6 * GRID * GRID, cc = COARSE_CELLS.c, fc = FINE_CELLS.c;
+  const dist = (o: number, x: number, y: number, z: number): number =>
+    g === G_LAKE ? Math.hypot(x - d[o], y - d[o + 1], z - d[o + 2]) * RS : segCellDist(d, o, x, y, z);
+  const coarse: number[][] = Array.from({ length: nc }, () => []);
+  for (let s = 0; s < segs.n; s++) {
+    if (segs.group[s] !== g) continue;
+    const o = s * STRIDE, reach = d[o + 15];
+    for (let k = 0; k < nc; k++) if (dist(o, cc[3 * k], cc[3 * k + 1], cc[3 * k + 2]) <= reach + COARSE_CELLS.r[k]) coarse[k].push(s);
+  }
+  let pairs = new Int32Array(1 << 16), np = 0;
+  const count = new Int32Array(nf + 1);
+  for (let f = 0; f < 6; f++) for (let cj = 0; cj < COARSE; cj++) for (let ci = 0; ci < COARSE; ci++) {
+    const cand = coarse[f * COARSE * COARSE + cj * COARSE + ci];
+    if (!cand.length) continue;
+    for (let j = cj * FINE; j < (cj + 1) * FINE; j++) for (let i = ci * FINE; i < (ci + 1) * FINE; i++) {
+      const k = f * GRID * GRID + j * GRID + i, x = fc[3 * k], y = fc[3 * k + 1], z = fc[3 * k + 2], rk = FINE_CELLS.r[k];
+      for (const s of cand) {
+        const o = s * STRIDE;
+        if (dist(o, x, y, z) > d[o + 15] + rk) continue;
+        if (np + 2 > pairs.length) { const q = new Int32Array(pairs.length * 2); q.set(pairs); pairs = q; }
+        pairs[np++] = k; pairs[np++] = s; count[k + 1]++;
+      }
+    }
+  }
+  for (let k = 0; k < nf; k++) count[k + 1] += count[k];
+  const items = new Int32Array(np / 2), fill = count.slice(0, nf);
+  for (let q = 0; q < np; q += 2) items[fill[pairs[q]]++] = pairs[q + 1];
+  return { start: count, items };
+}
+function setGroup(L: Layout, segs: Segs, g: number): void {
+  const { start, items } = buildGroup(segs, g);
+  L.seg = segs.data; L.index.start[g] = start; L.index.items[g] = items;
+}
+
+function toLine(l: Poly, widthK: number, levelK: number): Line {
+  const pts = new Float32Array(l.p.length * 3);
+  l.p.forEach((p, i) => { pts[3 * i] = p.x; pts[3 * i + 1] = p.y; pts[3 * i + 2] = p.z; });
+  return { pts, width: Float32Array.from(l.w, w => 2 * w * widthK), level: Float32Array.from(l.h, h => h * levelK) };
+}
+const ptOf = (line: Line, i: number): P3 => ({ x: line.pts[3 * i], y: line.pts[3 * i + 1], z: line.pts[3 * i + 2] });
+
+// ---- the build ----------------------------------------------------------------------------------------------------
+/** Highest laid-out crest: rock on top makes the summits, up to about 480. */
+const CREST_TOP = 460;
+const CONT_STEP = 450, CHAIN_STEP = 120, VALLEY_STEP = 50;
+
+export function makeLayout(seed: number, radius: number): Layout {
+  const t0 = typeof performance === 'undefined' ? 0 : performance.now();
+  const r = rngOf(seed), k = radius / RS, hk = Math.min(k, 1);
+  const L: Layout = {
+    seed, radius, k, hk, continents: [], chains: [], spurs: [], valleys: [], rivers: [], lakes: [],
+    seg: new Float64Array(0), index: { start: [], items: [] }, contFloor: SHELF + COAST_AMP, delta: 0, buildMs: 0, phases: {},
+  };
+  const segs = new Segs();
+  const now = (): number => typeof performance === 'undefined' ? 0 : performance.now();
+  let tp = t0;
+  const phase = (name: string): void => { const t = now(); L.phases[name] = (L.phases[name] ?? 0) + t - tp; tp = t; };
+  const conts = continents(r);
+  // calibrate the coast offset to the land share wanted, on an even spread of points
+  const contSegs = (floor: number): void => {
+    segs.n = 0; segs.group = []; segs.lim = [];
+    for (const c of conts) {
+      for (let i = 0; i + 1 < c.p.length; i++) segs.add(G_CONT, c.p[i], c.p[i + 1], [c.w[i], c.w[i + 1]], Math.max(c.w[i], c.w[i + 1]) + floor + WARP_AMP);
+    }
+  };
+  // empty lists for every group, then the continents in one cell that every query is sent to, for the calibration
+  const nf = 6 * GRID * GRID;
+  for (let g = 0; g < GROUPS; g++) { L.index.start[g] = new Int32Array(nf + 1); L.index.items[g] = new Int32Array(0); }
+  contSegs(SHELF + COAST_AMP + 2500);
+  L.seg = segs.data; L.contFloor = SHELF + COAST_AMP + 2500;
+  L.index.start[G_CONT] = Int32Array.from({ length: nf + 1 }, (_, i) => i === 0 ? 0 : segs.n);
+  L.index.items[G_CONT] = Int32Array.from({ length: segs.n }, (_, i) => i);
+  const share = 0.33 + 0.08 * r(), N = 5000, cfs = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    const y = 1 - 2 * (i + 0.5) / N, q = Math.sqrt(1 - y * y), a = i * Math.PI * (3 - Math.sqrt(5));
+    const x = q * Math.cos(a), z = q * Math.sin(a);
+    cfs[i] = contRaw(L, x, y, z, 0) + coastNoise(seed, x, y, z);
+  }
+  const sorted = Array.from(cfs).sort((a, b) => a - b);
+  L.delta = clamp(-sorted[Math.floor((1 - share) * N)], -2000, 2500);
+  L.contFloor = SHELF + COAST_AMP + Math.max(0, L.delta);
+  contSegs(L.contFloor);
+  setGroup(L, segs, G_CONT);
+
+  phase('continents');
+  // mountain chains and spurs
+  const chains: Poly[] = [], spurs: Poly[] = [], chainOf: number[] = [];
+  conts.forEach((c, ci) => {
+    const made = chainsFor(L, c, r);
+    for (const ch of made) { chains.push(ch); chainOf.push(ci); }
+  });
+  for (const ch of chains) {
+    const tw = twinFor(L, ch, r);
+    if (tw) spurs.push(tw);
+    spurs.push(...spursFor(L, ch, r));
+  }
+  const addChain = (ch: Poly): void => {
+    for (let i = 0; i + 1 < ch.p.length; i++) {
+      const hw = Math.max(ch.w[i], ch.w[i + 1]);
+      segs.add(G_CHAIN, ch.p[i], ch.p[i + 1], [ch.h[i], ch.h[i + 1], ch.w[i], ch.w[i + 1]], hw + FOOT_OUT + 1);
+    }
+  };
+  phase('chains');
+  chains.forEach(addChain); spurs.forEach(addChain);
+  setGroup(L, segs, G_CHAIN);
+  phase('index2');
+
+  // valleys, then lakes on them, then rivers
+  const vb = valleys(L, chains, r);
+  phase('valleys');
+  const lakeX = lakes(L, chains, vb, r);
+  // a lake may have raised a host's floor below it: joining valleys meet it again (hosts come first)
+  for (const v of vb) {
+    if (v.end !== 'join') continue;
+    const n = v.floor.length, host = vb[v.into], hf = host.floor[v.at], jp = host.poly.p[v.at];
+    for (let i = 0; i < n; i++) if (distS(v.poly.p[i], jp) < host.poly.w[v.at] + 60) v.floor[i] = hf;
+    v.floor[n - 1] = hf;
+    for (let i = n - 2; i >= 0; i--) v.floor[i] = Math.max(v.floor[i], v.floor[i + 1]);
+  }
+  const rivers = riversFor(vb);
+
+  // final segments and index
+  for (const v of vb) {
+    for (let i = 0; i + 1 < v.poly.p.length; i++) {
+      const fl = Math.min(v.floor[i], v.floor[i + 1]), wf = Math.max(v.poly.w[i], v.poly.w[i + 1]);
+      // the carve no longer bites once floor + wall passes the highest base
+      const reach = wf + WALL_K + Math.max(0, BASE_MAX - fl) / WALL_MAX + 1;
+      segs.add(G_VALLEY, v.poly.p[i], v.poly.p[i + 1], [v.floor[i], v.floor[i + 1], v.poly.w[i], v.poly.w[i + 1],
+        v.e0[i], v.e0[i + 1], v.smax[i], v.smax[i + 1]], reach);
+    }
+  }
+  for (const rv of rivers) {
+    for (let i = 0; i + 1 < rv.poly.p.length; i++) {
+      segs.add(G_RIVER, rv.poly.p[i], rv.poly.p[i + 1], [rv.poly.h[i], rv.poly.h[i + 1], rv.poly.w[i], rv.poly.w[i + 1], rv.depth], Math.max(rv.poly.w[i], rv.poly.w[i + 1]) + 13);
+    }
+  }
+  L.lakes.forEach((lk, li) => {
+    const u = lakeX[li].u, vv = cross3(lk.centre, u);
+    const reach = (1.2 + (RING_W + (lk.level / hk + RING + 260) / RING_FALL) / lk.b) * lk.a;
+    segs.add(G_LAKE, lk.centre, lk.centre, [], reach);
+    const o = (segs.n - 1) * STRIDE, d = segs.data;
+    d[o + 3] = u.x; d[o + 4] = u.y; d[o + 5] = u.z; d[o + 6] = vv.x; d[o + 7] = vv.y; d[o + 8] = vv.z;
+    d[o + 9] = lk.a; d[o + 10] = lk.b; d[o + 11] = lk.level / hk; d[o + 12] = lakeX[li].depth;
+  });
+  phase('lakes+rivers');
+  setGroup(L, segs, G_VALLEY); setGroup(L, segs, G_RIVER); setGroup(L, segs, G_LAKE);
+  for (let s = 0; s < segs.n; s++) if (segs.group[s] === G_VALLEY || segs.group[s] === G_RIVER) segs.data[s * STRIDE + 15] = RS / Math.sqrt(segs.data[s * STRIDE + 6] || 1);
+  L.seg = segs.data.slice(0, segs.n * STRIDE);
+  phase('index3');
+
+  // exported lines (true units)
+  L.continents = conts.map(c => toLine(c, k, hk));
+  L.chains = chains.map(c => toLine(c, k, hk));
+  L.spurs = spurs.map(c => toLine(c, k, hk));
+  L.valleys = vb.map(v => {
+    const line = toLine({ ...v.poly, h: v.floor }, k, hk);
+    return { ...line, trunk: v.trunk, end: v.end, into: v.into, at: v.at, lake: v.lake, side: Float32Array.from(v.cmin, c => c * hk) };
+  });
+  L.rivers = rivers.map(rv => ({ ...toLine(rv.poly, k, hk), valley: rv.valley, from: rv.from }));
+  L.buildMs = (typeof performance === 'undefined' ? 0 : performance.now()) - t0;
+  return L;
+}
+
+// ---- continents ---------------------------------------------------------------------------------------------------
+function continents(r: () => number): Poly[] {
+  const n = 4 + Math.floor(r() * 4), area = 4 * Math.PI * RS * RS;
+  const weights = Array.from({ length: n }, () => 0.6 + 0.8 * r()), wsum = weights.reduce((a, b) => a + b, 0);
+  const out: Poly[] = [], centres: P3[] = [];
+  for (let c = 0; c < n; c++) {
+    // a centre away from the poles and from the others
+    let p: P3 = { x: 1, y: 0, z: 0 };
+    for (let tries = 0; tries < 200; tries++) {
+      const y = (2 * r() - 1) * 0.72, q = Math.sqrt(1 - y * y), a = r() * Math.PI * 2;
+      p = { x: q * Math.cos(a), y, z: q * Math.sin(a) };
+      if (centres.every(o => Math.acos(clamp(dot3(o, p), -1, 1)) > 1.05 - tries * 0.003)) break;
+    }
+    centres.push(p);
+    const a = 0.4 * area * weights[c] / wsum, aspect = 2.2 + 2.2 * r();
+    const hw = Math.sqrt(a / (2 * aspect + Math.PI)), len = aspect * hw;
+    // skeleton: walk both ways from the centre with a wandering heading
+    const h0 = randomTangent(p, r), poly = newPoly(), half: P3[][] = [];
+    for (const sgn of [1, -1]) {
+      const q = { ...p }, h = { x: h0.x * sgn, y: h0.y * sgn, z: h0.z * sgn }, pts: P3[] = [];
+      let bend = (r() - 0.5) * 0.25;
+      for (let s = CONT_STEP; s <= len / 2; s += CONT_STEP) {
+        bend = clamp(bend * 0.7 + (r() - 0.5) * 0.18, -0.22, 0.22);
+        turn(h, q, bend); advance(q, h, CONT_STEP);
+        if (centres.some((o, i) => i !== c && distS(o, q) < 4200)) break;
+        pts.push({ ...q });
+      }
+      half.push(pts);
+    }
+    const all = [...half[1].reverse(), p, ...half[0]];
+    const phase = r() * 100;
+    for (const q of all) push(poly, q, 0, 0);
+    poly.w = poly.s.map(s => hw * (0.7 + 0.6 * noise(s / 2600 + phase, 0.5, 0.5, 7)));
+    gradeLimit(poly.w, poly.s, WIDTH_GRADE);
+    out.push(poly);
+    // one or two lobes branching off
+    const lobes = 1 + Math.floor(r() * 2);
+    for (let b = 0; b < lobes && poly.p.length > 4; b++) {
+      const i = 1 + Math.floor(r() * (poly.p.length - 2)), base = at(poly, poly.s[i]);
+      const q = { ...base.p }, h = { ...base.t };
+      turn(h, q, (r() < 0.5 ? 1 : -1) * (0.7 + 0.5 * r()));
+      const lobe = newPoly(), lw = poly.w[i] * (0.5 + 0.25 * r()), ll = len * (0.25 + 0.3 * r());
+      push(lobe, { ...q }, lw, 0);
+      for (let s = CONT_STEP; s <= ll; s += CONT_STEP) {
+        turn(h, q, (r() - 0.5) * 0.3); advance(q, h, CONT_STEP);
+        if (centres.some((o, j) => j !== c && distS(o, q) < 4200)) break;
+        push(lobe, { ...q }, lw * (1 - 0.4 * s / ll), 0);
+      }
+      gradeLimit(lobe.w, lobe.s, WIDTH_GRADE);
+      if (lobe.p.length > 1) out.push(lobe);
+    }
+  }
+  return out;
+}
+
+// ---- chains -------------------------------------------------------------------------------------------------------
+const cfAt = (l: Layout, p: P3): number => contField(l, p.x, p.y, p.z, cellOf(p.x, p.y, p.z));
+const baseOf = (l: Layout, p: P3): number => baseAt(l, p.x, p.y, p.z, cellOf(p.x, p.y, p.z));
+
+/** Crest heights along a chain: summits and saddles, one or two passes, ends tapering into foothills. */
+function crest(ch: Poly, hc: number, r: () => number): void {
+  const len = ch.s[ch.s.length - 1], phase = r() * 100;
+  const passes = Array.from({ length: 1 + Math.floor(r() * 2) }, () => len * (0.25 + 0.5 * r()));
+  ch.h = ch.s.map((s, i) => {
+    let h = hc * (0.74 + 0.26 * noise(s / 480 + phase, 0.5, 0.5, 9));
+    for (const ps of passes) { const x = (s - ps) / 380; if (Math.abs(x) < 1) h *= 1 - 0.38 * (1 - x * x) ** 2; }
+    h *= 0.3 + 0.7 * sm(Math.min(s, len - s) / 900);
+    return Math.min(h, CREST_PER_HW * ch.w[i]);
+  });
+  gradeLimit(ch.h, ch.s, CREST_GRADE);
+  (ch as Poly & { passes?: number[] }).passes = passes;
+}
+
+function chainsFor(l: Layout, c: Poly, r: () => number): Poly[] {
+  const len = c.s[c.s.length - 1];
+  if (len < 3600) return [];
+  const out: Poly[] = [];
+  const want = len > 11000 ? 2 : 1;
+  for (let n = 0; n < want; n++) {
+    let best: Poly | null = null;
+    for (let attempt = 0; attempt < 6 && !best; attempt++) {
+      const hw = 620 + 280 * r(), span = clamp(len * (want === 2 ? 0.45 : 0.82), 3000, 9000);
+      const s0 = want === 2 ? (n === 0 ? 0.04 : 0.53) * len : (len - span) / 2 * (0.4 + 0.6 * r());
+      const side = r() < 0.5 ? 1 : -1, frac = attempt < 3 ? 0.25 + 0.5 * r() : 0, phase = r() * 100;
+      const ch = newPoly();
+      for (let s = s0; s <= s0 + span; s += CHAIN_STEP) {
+        const a = at(c, s), cw = c.w[a.i] + (c.w[Math.min(a.i + 1, c.w.length - 1)] - c.w[a.i]) * a.f;
+        const perp = cross3(a.p, a.t);
+        const off = side * frac * Math.max(0, cw - hw - 900) + 380 * (2 * noise(s / 2200 + phase, 0.5, 0.5, 13) - 1);
+        push(ch, offsetPt(a.p, perp, off), hw * (0.92 + 0.16 * noise(s / 3000 + phase, 1.5, 0.5, 13)), 0);
+      }
+      gradeLimit(ch.w, ch.s, WIDTH_GRADE);
+      // keep the longest run that stays well inland
+      let runA = 0, bestA = 0, bestB = -1;
+      for (let i = 0; i < ch.p.length; i++) {
+        if (cfAt(l, ch.p[i]) < ch.w[i] * 0.9 + 350) { runA = i + 1; continue; }
+        if (i - runA > bestB - bestA) { bestA = runA; bestB = i; }
+      }
+      if (bestB < 0 || ch.s[bestB] - ch.s[bestA] < 3000) continue;
+      const kept = newPoly();
+      for (let i = bestA; i <= bestB; i++) push(kept, ch.p[i], ch.w[i], 0);
+      crest(kept, Math.min(CREST_TOP, CREST_PER_HW * hw) * (0.88 + 0.12 * r()), r);
+      best = kept;
+    }
+    if (best) out.push(best);
+  }
+  return out;
+}
+
+interface Twin { s0: number; s1: number; sd: number; o: number }
+/** A lower sister ridge along one flank of a chain for part of its length, close enough that the longitudinal valley
+ *  between them is 250..700 rim to rim: the long trunk valleys and their lakes lie there. */
+function twinFor(l: Layout, ch: Poly, r: () => number): Poly | null {
+  const len = ch.s[ch.s.length - 1], sd0 = r() < 0.5 ? 1 : -1, o = 450 + 50 * r();
+  const ls = clamp(len * (0.35 + 0.15 * r()), 1800, 3600), s0 = (len - ls) * (0.3 + 0.4 * r()), s1 = s0 + ls;
+  return twinSide(l, ch, sd0, o, s0, s1) ?? twinSide(l, ch, -sd0, o, s0, s1);
+}
+function twinSide(l: Layout, ch: Poly, sd: number, o: number, s0: number, s1: number): Poly | null {
+  const tw = newPoly();
+  for (let s = s0; s <= s1; s += CHAIN_STEP) {
+    const a = at(ch, s), perp = cross3(a.p, a.t), q = offsetPt(a.p, perp, sd * o);
+    const hw = Math.max(CHAIN_HW_MIN, ch.w[a.i] * 0.75);
+    if (cfAt(l, q) < 0.6 * hw + 200) return null;
+    push(tw, q, hw, 0);
+    tw.h[tw.h.length - 1] = Math.min(CREST_PER_HW * hw, ch.h[a.i] * 0.85 * (0.35 + 0.65 * sm(Math.min(s - s0, s1 - s) / 500)));
+  }
+  gradeLimit(tw.h, tw.s, CREST_GRADE);
+  (ch as Poly & { twin?: Twin }).twin = { s0, s1, sd, o };
+  return tw;
+}
+
+function spursFor(l: Layout, ch: Poly, r: () => number): Poly[] {
+  const out: Poly[] = [], len = ch.s[ch.s.length - 1], n = 1 + Math.floor(r() * 3);
+  for (let b = 0; b < n; b++) {
+    const a = at(ch, len * (0.2 + 0.6 * r())), q = { ...a.p }, h = { ...a.t };
+    turn(h, q, (r() < 0.5 ? 1 : -1) * (0.6 + 0.5 * r()));
+    const sp = newPoly(), hw = Math.max(CHAIN_HW_MIN / 0.7, ch.w[a.i] * 0.62), ll = 900 + 1500 * r(), h0 = ch.h[a.i] * 0.8;
+    push(sp, { ...q }, hw, h0);
+    for (let s = CHAIN_STEP; s <= ll; s += CHAIN_STEP) {
+      turn(h, q, (r() - 0.5) * 0.12); advance(q, h, CHAIN_STEP);
+      if (cfAt(l, q) < hw + 400) break;
+      push(sp, { ...q }, hw * (1 - 0.3 * s / ll), h0 * (1 - 0.6 * s / ll));
+    }
+    for (let i = 0; i < sp.h.length; i++) sp.h[i] = Math.min(sp.h[i], CREST_PER_HW * sp.w[i]);
+    gradeLimit(sp.h, sp.s, CREST_GRADE);
+    if (sp.p.length > 3) out.push(sp);
+  }
+  return out;
+}
+
+// ---- valleys ------------------------------------------------------------------------------------------------------
+interface VB {
+  poly: Poly; floor: number[]; cmin: number[]; depth: number[]; e0: number[]; smax: number[]; steep: number;
+  trunk: [number, number]; end: 'sea' | 'join'; into: number; at: number; lake: number; lakeAt: number; chain: number;
+}
+
+/** Hash of valley points for joining: 300-unit cells of the unit cube. */
+class PointHash {
+  m = new Map<number, number[]>(); pts: { p: P3; v: number; i: number }[] = [];
+  private key(x: number, y: number, z: number): number { const c = RS / 300; return (Math.floor(x * c) + 64) * 16641 + (Math.floor(y * c) + 64) * 129 + Math.floor(z * c) + 64; }
+  add(p: P3, v: number, i: number): void {
+    const k = this.key(p.x, p.y, p.z), id = this.pts.length;
+    this.pts.push({ p, v, i });
+    const b = this.m.get(k); if (b) b.push(id); else this.m.set(k, [id]);
+  }
+  near(p: P3, within: number, skip: number): { v: number; i: number; d: number } | null {
+    const c = RS / 300, bx = Math.floor(p.x * c), by = Math.floor(p.y * c), bz = Math.floor(p.z * c);
+    let best: { v: number; i: number; d: number } | null = null;
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
+      const b = this.m.get((bx + dx + 64) * 16641 + (by + dy + 64) * 129 + bz + dz + 64);
+      if (!b) continue;
+      for (const id of b) {
+        const e = this.pts[id];
+        if (e.v === skip) continue;
+        const d = distS(e.p, p);
+        if (d < within && (!best || d < best.d)) best = { v: e.v, i: e.i, d };
+      }
+    }
+    return best;
+  }
+}
+
+function valleys(l: Layout, chains: Poly[], r: () => number): VB[] {
+  const out: VB[] = [], hash = new PointHash();
+  const heads: { p: P3; h: P3; chain: number; prio: number; sgn: number; pre?: P3[]; alt?: { p: P3; h: P3; pre: P3[] } }[] = [];
+  chains.forEach((ch, ci) => {
+    const len = ch.s[ch.s.length - 1], passes = (ch as Poly & { passes?: number[] }).passes ?? [];
+    const spacing = 560 + 260 * r();
+    let side = r() < 0.5 ? 1 : -1;
+    for (let s = 350; s < len - 350; s += spacing * (0.8 + 0.4 * r())) {
+      const a = at(ch, s), hw = ch.w[a.i];
+      for (const sd of [side, -side]) {
+        if (r() < 0.15) continue;
+        const perp = cross3(a.p, a.t), p = offsetPt(a.p, perp, sd * hw * 0.12);
+        const fwd = r() < 0.5 ? 1 : -1, h = { x: a.t.x * fwd, y: a.t.y * fwd, z: a.t.z * fwd };
+        // rotate the along-chain heading toward this side by 30..55 degrees
+        const ang = (0.52 + 0.44 * r()) * sd * fwd;
+        turn(h, p, ang);
+        heads.push({ p, h, chain: ci, prio: r(), sgn: Math.sign(ang) });
+      }
+      side = -side;
+    }
+    for (const ps of passes) {
+      const a = at(ch, ps), hw = ch.w[a.i], perp = cross3(a.p, a.t);
+      for (const sd of [1, -1]) {
+        const p = offsetPt(a.p, perp, sd * hw * 0.08), h = { x: perp.x * sd, y: perp.y * sd, z: perp.z * sd };
+        turn(h, p, (r() - 0.5) * 0.6);
+        heads.push({ p, h, chain: ci, prio: -1, sgn: 0 }); // passes first: they make the crossings
+      }
+    }
+  });
+  // the longitudinal valley between each chain and its twin, first: the long trunks
+  chains.forEach((ch, ci) => {
+    const tw = (ch as Poly & { twin?: Twin }).twin;
+    if (!tw) return;
+    const pre: P3[] = [];
+    for (let s = tw.s0 + 250; s <= tw.s1 - 100; s += VALLEY_STEP) {
+      const a = at(ch, s);
+      pre.push(offsetPt(a.p, cross3(a.p, a.t), tw.sd * tw.o / 2));
+    }
+    if (pre.length < 8) return;
+    const end = at(ch, tw.s1 - 100), h = { ...end.t };
+    turn(h, pre[pre.length - 1], tw.sd * 0.5);
+    // or out of the other end
+    const back = pre.slice().reverse(), start = at(ch, tw.s0 + 250), hb = { x: -start.t.x, y: -start.t.y, z: -start.t.z };
+    turn(hb, back[back.length - 1], -tw.sd * 0.5);
+    heads.push({ p: pre[0], h, chain: ci, prio: -2, sgn: 0, pre, alt: { p: back[0], h: hb, pre: back } });
+  });
+  heads.sort((a, b) => a.prio - b.prio);
+  for (const hd of heads) {
+    let v = walk(l, hd.p, hd.h, hash, out.length, r, hd.pre);
+    if (!v && hd.sgn) { // straighter down the flank
+      const h = { ...hd.h };
+      turn(h, hd.p, hd.sgn * 0.6);
+      v = walk(l, hd.p, h, hash, out.length, r);
+    }
+    if (!v && hd.alt) v = walk(l, hd.alt.p, hd.alt.h, hash, out.length, r, hd.alt.pre);
+    if (!v) continue;
+    v.chain = hd.chain;
+    floors(l, v, out, r);
+    if (!v.floor.length) continue;
+    const id = out.length;
+    out.push(v);
+    v.poly.p.forEach((p, i) => { if (v.poly.s[i] > 250 || v.end === 'sea') hash.add(p, id, i); });
+  }
+  return out;
+}
+
+const MAX_TURN = VALLEY_STEP / 650; // bends no tighter than a 650 radius
+
+/** Walks a valley from its head down to the sea or into an earlier valley. Null if it cannot get there. */
+function walk(l: Layout, start: P3, head: P3, hash: PointHash, self: number, r: () => number, pre?: P3[]): VB | null {
+  const p = { ...start }, h = { ...head }, poly = newPoly();
+  const eps = 40;
+  let b = baseOf(l, p), low = b, s = 0;
+  if (b < 150) return null;
+  push(poly, { ...p }, 0, b);
+  // a laid-out start (the longitudinal valley), then walk on from its end
+  for (const q of pre?.slice(1) ?? []) {
+    b = baseOf(l, q); low = Math.min(low, b);
+    push(poly, { ...q }, 0, b);
+    Object.assign(p, q);
+  }
+  s = poly.s[poly.s.length - 1];
+  if (pre) { const d = dot3(h, p); h.x -= p.x * d; h.y -= p.y * d; h.z -= p.z * d; unit(h); }
+  let end: 'sea' | 'join' | null = null, into = -1, atI = -1, seaSteps = 0;
+  const phase = r() * 100;
+  while (s < 16000) {
+    // which way is down: the smooth ground's gradient in the mountains, the coast's on the plains
+    const side = cross3(p, h);
+    let fx: number, fy: number;
+    if (b > 120) {
+      fx = baseOf(l, offsetPt(p, h, eps)) - b; fy = baseOf(l, offsetPt(p, side, eps)) - b;
+    } else {
+      const c = cfAt(l, p);
+      fx = cfAt(l, offsetPt(p, h, eps * 3)) - c; fy = cfAt(l, offsetPt(p, side, eps * 3)) - c;
+    }
+    const want = Math.atan2(-fy, -fx); // angle of steepest descent relative to the heading, positive toward `side`
+    const weight = s < 300 ? 0 : b > 180 ? 0.12 : 0.8;
+    const meander = (b > 150 ? 0.12 : 0.35) * (2 * noise(s / 900 + phase, 0.5, 0.5, 17) - 1);
+    turn(h, p, clamp(want * weight + meander * MAX_TURN, -MAX_TURN, MAX_TURN));
+    advance(p, h, VALLEY_STEP); s += VALLEY_STEP;
+    b = baseOf(l, p);
+    if (b > low + (low < 60 ? 25 : 110)) return null; // would climb out of the mountains, or across a lowland ridge
+    // never back alongside itself (its own floor would cut its walls)
+    for (let i = 0; i < poly.p.length && poly.s[i] < s - 500; i += 2) if (distS(poly.p[i], p) < 350) return null;
+    low = Math.min(low, b);
+    push(poly, { ...p }, 0, b);
+    if (end === 'sea') { if (++seaSteps >= 3) break; continue; }
+    if (b < -6) { end = 'sea'; continue; }
+    if (s > 300) {
+      const n = hash.near(p, 230, self);
+      if (n) { end = 'join'; into = n.v; atI = n.i; break; }
+    }
+  }
+  if (!end) return null;
+  return { poly, floor: [], cmin: [], depth: [], e0: [], smax: [], steep: 1.5 + 0.4 * r(), trunk: [0, 0], end, into, at: atI, lake: -1, lakeAt: -1, chain: -1 };
+}
+
+/** Floor levels and widths along a walked valley: below the smooth ground beside it by the depth wanted, never rising
+ *  toward the sea, no steeper than FLOOR_GRADE, meeting the valley it joins at that valley's floor. */
+function floors(l: Layout, v: VB, done: VB[], r: () => number): void {
+  const P = v.poly, n = P.p.length, dv = 170 + 80 * r(), wm = 45 + 50 * r(), wp = 55 + 30 * r();
+  if (v.end === 'join') {
+    const host = done[v.into];
+    P.p[n - 1] = host.poly.p[v.at]; P.s[n - 1] = P.s[n - 2] + distS(P.p[n - 2], P.p[n - 1]);
+  }
+  const fl: number[] = [], cmin: number[] = [], depth: number[] = [], e0: number[] = [], smax: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const p = P.p[i], tn = i + 1 < n ? P.p[i + 1] : P.p[i], tp = i > 0 ? P.p[i - 1] : P.p[i];
+    const t = unit({ x: tn.x - tp.x, y: tn.y - tp.y, z: tn.z - tp.z });
+    const side = cross3(p, t), bAxis = P.h[i];
+    const m = sm((bAxis - 110) / 200), head = 0.3 + 0.7 * sm(P.s[i] / 350);
+    const wf = (wp + (wm - wp) * m) * head;
+    // the ground beside the floor and out where the rims will be
+    const off = wf + 70, far = wf + 70 + dv / v.steep;
+    const c = Math.min(bAxis, baseOf(l, offsetPt(p, side, off)), baseOf(l, offsetPt(p, side, -off)),
+      m > 0.3 ? Math.min(baseOf(l, offsetPt(p, side, far)), baseOf(l, offsetPt(p, side, -far))) : Infinity);
+    // deep in the mountains, shallow on the plains: at most 45% (plains) to 70% (mountains) of the height above
+    // the lowlands
+    const d = Math.max(12, Math.min(dv * (0.7 + 0.3 * sm(P.s[i] / 350)), (0.45 + 0.25 * m) * (c - 10)));
+    P.w[i] = wf; cmin.push(c); depth.push(d); fl.push(c - d);
+    e0.push(150 + (80 - 150) * m); smax.push(0.3 + (v.steep - 0.3) * m);
+  }
+  gradeLimit(P.w, P.s, WIDTH_GRADE);
+  // wall shape changes slowly along the valley
+  for (const [arr, g] of [[e0, E0_GRADE], [smax, SMAX_GRADE]] as const) {
+    for (let i = 1; i < n; i++) arr[i] = clamp(arr[i], arr[i - 1] - g * (P.s[i] - P.s[i - 1]), arr[i - 1] + g * (P.s[i] - P.s[i - 1]));
+  }
+  v.e0 = e0; v.smax = smax;
+  for (let i = 1; i < n; i++) fl[i] = Math.min(fl[i], fl[i - 1]);
+  for (let i = 0; i < n; i++) fl[i] = Math.max(fl[i], -20);
+  if (v.end === 'join') {
+    const host = done[v.into], hf = host.floor[v.at], reach = host.poly.w[v.at] + 60, jp = host.poly.p[v.at];
+    for (let i = 0; i < n; i++) fl[i] = Math.max(fl[i], hf);
+    // on the host's floor it is the host's floor: no hanging river where it comes in
+    for (let i = 0; i < n; i++) if (distS(P.p[i], jp) < reach) fl[i] = hf;
+  }
+  for (let i = n - 2; i >= 0; i--) fl[i] = Math.min(fl[i], fl[i + 1] + FLOOR_GRADE * (P.s[i + 1] - P.s[i]));
+  // a joined valley may have been raised: it must still lie below the ground beside it
+  for (let i = 0; i < n; i++) if (fl[i] > cmin[i] - 10 && cmin[i] > 0) { v.floor = []; return; }
+  v.floor = fl; v.cmin = cmin; v.depth = depth;
+  // the trunk: the longest run past the head where the valley is well over 100 deep
+  let a = -1, best: [number, number] = [0, 0];
+  for (let i = 0; i <= n; i++) {
+    const ok = i < n && P.s[i] >= 300 && cmin[i] - fl[i] >= 135; // margin: rims are measured on real ground
+    if (ok && a < 0) a = i;
+    if (!ok && a >= 0) { if (i - a > best[1] - best[0]) best = [a, i]; a = -1; }
+  }
+  // trimmed: its ends are where the walls are only just high enough
+  v.trunk = best[1] - best[0] >= 5 ? [best[0] + 1, best[1] - 1] : [0, 0];
+}
+
+// ---- lakes --------------------------------------------------------------------------------------------------------
+function lakes(l: Layout, chains: Poly[], vb: VB[], r: () => number): { u: P3; depth: number }[] {
+  const extra: { u: P3; depth: number }[] = [];
+  chains.forEach((_, ci) => {
+    const cands = vb.map((v, i) => ({ v, i })).filter(({ v }) => v.chain === ci && v.trunk[1] - v.trunk[0] >= 4)
+      .sort((a, b) => (b.v.trunk[1] - b.v.trunk[0]) - (a.v.trunk[1] - a.v.trunk[0]));
+    const tryLake = (v: VB, vi: number, mid: number, a: number, b: number): boolean => {
+      const P = v.poly, sL = P.s[mid], lv = v.floor[mid], fl = v.floor.slice();
+      const sEnd = sL + a * 1.15 + 60;
+      for (let j = mid; j < P.p.length; j++) {
+        if (P.s[j] <= sEnd) fl[j] = lv;
+        else fl[j] = Math.max(fl[j], lv - FLOOR_GRADE * (P.s[j] - sEnd));
+        if (fl[j] > v.cmin[j] - 25) return false;
+        if (P.s[j] > sEnd && fl[j] === v.floor[j]) break;
+      }
+      // the lake must sit in ground well above it (except along the valley, which the floor holds), away from other
+      // valleys, which would cut its rim
+      const t = at(P, sL).t, c = P.p[mid], side = cross3(c, t);
+      const spanEnd = P.s.findIndex(x => x > sEnd);
+      for (let w = 0; w < vb.length; w++) {
+        // valleys joining this one at or above the lake's outlet meet it at the lake's level or higher
+        if (w === vi || (vb[w].end === 'join' && vb[w].into === vi && (spanEnd < 0 || vb[w].at <= spanEnd))) continue;
+        const o = vb[w].poly;
+        for (let i = 0; i < o.p.length; i += 2) if (distS(o.p[i], c) < a * 1.2 + o.w[i] + 150) return false;
+      }
+      for (let q = 0; q < 16; q++) {
+        const ang = q / 16 * Math.PI * 2;
+        const pt = offsetPt(offsetPt(c, t, Math.cos(ang) * a * 1.25), side, Math.sin(ang) * b * 1.25);
+        if (baseOf(l, pt) < lv + 20 && Math.abs(Math.cos(ang)) < 0.8) return false;
+      }
+      v.floor = fl; v.lake = l.lakes.length; v.lakeAt = mid;
+      l.lakes.push({ centre: { ...c }, radius: a * l.k, level: lv * l.hk, a, b, valley: vi, chain: ci });
+      extra.push({ u: t, depth: 18 + 20 * r() });
+      return true;
+    };
+    const a0 = 170 + 190 * r(), ratio = 0.55 + 0.25 * r();
+    search: for (const { v, i: vi } of cands) {
+      const [ta, tb] = v.trunk, mid = Math.floor((ta + tb) / 2);
+      for (let k = 0; k <= (tb - ta) / 2 + 4; k += 2) {
+        for (const m of [mid + k, mid - k]) {
+          if (m <= ta - 4 || m >= tb + 4 || m < 6 || m >= v.poly.p.length - 6) continue;
+          for (const f of [1, 0.7]) if (tryLake(v, vi, m, a0 * f, Math.max(125, a0 * f * ratio))) break search;
+        }
+      }
+    }
+    if (l.lakes.some(x => x.chain === ci)) return;
+    // no trunk could hold one: any valley of the chain, wherever it is at least 100 deep
+    for (const [vi, v] of vb.entries()) {
+      if (v.chain !== ci || v.lake >= 0) continue;
+      for (let m = 6; m < v.poly.p.length - 6; m += 2) {
+        if (v.cmin[m] - v.floor[m] < 100) continue;
+        for (const f of [1, 0.7]) if (tryLake(v, vi, m, a0 * f, Math.max(125, a0 * f * ratio))) return;
+      }
+    }
+  });
+  return extra;
+}
+
+// ---- rivers -------------------------------------------------------------------------------------------------------
+interface RB { poly: Poly; depth: number; valley: number; from: number }
+function riversFor(vb: VB[]): RB[] {
+  const need = vb.map(() => Infinity); // a tributary's river needs its host to carry one from that point
+  const from = vb.map(() => -1);
+  for (let vi = vb.length - 1; vi >= 0; vi--) {
+    const v = vb[vi], P = v.poly, len = P.s[P.s.length - 1];
+    let f = -1;
+    if (v.lake >= 0) {
+      // from the lake's outlet: the first point past the flat span
+      const mid = v.lakeAt;
+      f = mid; while (f < P.p.length - 1 && v.floor[f + 1] === v.floor[mid]) f++;
+    } else if (v.trunk[1] - v.trunk[0] >= 10 && len > 1500) {
+      f = 0; while (f < P.p.length - 1 && P.s[f] < Math.max(500, 0.25 * len)) f++;
+    }
+    if (need[vi] < Infinity) f = f < 0 ? need[vi] : Math.min(f, need[vi]);
+    if (f < 0 || f >= P.p.length - 2) continue;
+    if (v.end === 'join') {
+      // the host's river must be there from the junction; if the host cannot carry one, neither can this
+      need[v.into] = Math.min(need[v.into], v.at);
+    }
+    from[vi] = f;
+  }
+  // hosts processed after their tributaries may have gained a need: second pass sets them
+  for (let vi = 0; vi < vb.length; vi++) if (need[vi] < Infinity) from[vi] = from[vi] < 0 ? need[vi] : Math.min(from[vi], need[vi]);
+  const out: RB[] = [];
+  vb.forEach((v, vi) => {
+    const f = from[vi], P = v.poly;
+    if (f < 0 || f >= P.p.length - 1) return;
+    const poly = newPoly(), s0 = P.s[f], len = P.s[P.s.length - 1] - s0;
+    for (let i = f; i < P.p.length; i++) {
+      const u = (P.s[i] - s0) / Math.max(1, len);
+      const rw = Math.min(20 + 25 * sm(u * 1.4), Math.max(20, P.w[i] - 14));
+      push(poly, P.p[i], rw, v.floor[i] - BANK * sm((P.s[i] - s0) / RAMP));
+    }
+    out.push({ poly, depth: 6 + 4 * Math.min(1, len / 4000), valley: vi, from: f });
+  });
+  return out;
+}
+
+// ---- starts -------------------------------------------------------------------------------------------------------
+export interface Start { dir: Vec3; heading: Vec3; alt: number }
+/** Starting places (alt: height above `radius`): over the highest chain, at the mouth of the longest valley trunk
+ *  heading up it, and along a coast. */
+export function startPlaces(l: Layout): Record<'chain' | 'valley' | 'coast', Start> {
+  const vec = (q: Float32Array, i: number): Vec3 => v3(q[3 * i], q[3 * i + 1], q[3 * i + 2]);
+  const tangent = (q: Float32Array, i: number, j: number): Vec3 => {
+    const a = vec(q, i), b = vec(q, j), d = v3(b.x - a.x, b.y - a.y, b.z - a.z), k = dot3(d, a);
+    return unit({ x: d.x - a.x * k, y: d.y - a.y * k, z: d.z - a.z * k }) as Vec3;
+  };
+  let ci = 0;
+  l.chains.forEach((c, i) => { if (Math.max(...c.level) > Math.max(...l.chains[ci].level)) ci = i; });
+  const ch = l.chains[ci], cm = Math.floor(ch.level.length / 2);
+  let vi = 0;
+  l.valleys.forEach((v, i) => { if (v.trunk[1] - v.trunk[0] > l.valleys[vi].trunk[1] - l.valleys[vi].trunk[0]) vi = i; });
+  const va = l.valleys[vi], n = va.level.length;
+  const mouth = Math.min(n - 2, va.trunk[1] + 8), up = Math.max(0, mouth - 2);
+  let sea = vi;
+  while (l.valleys[sea].end === 'join') sea = l.valleys[sea].into;
+  const sv = l.valleys[sea], sn = sv.level.length, along = tangent(sv.pts, sn - 3, sn - 1);
+  const cdir = vec(sv.pts, sn - 3), coastH = unit(cross3(cdir, along)) as Vec3;
+  return {
+    chain: { dir: vec(ch.pts, cm), heading: tangent(ch.pts, cm, cm + 1), alt: CEIL * l.hk + 150 * l.k },
+    valley: { dir: vec(va.pts, mouth), heading: tangent(va.pts, mouth, up), alt: va.level[mouth] + 70 * l.hk },
+    coast: { dir: cdir, heading: coastH, alt: 120 * l.hk },
+  };
+}
+
+export { ptOf };
