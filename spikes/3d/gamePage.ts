@@ -6,7 +6,7 @@ import { DOG_INFO, writeDogHelp } from './dogFlying';
 import { CHOICES, load, remember } from './gameOptions';
 import { Cover, Game } from './game';
 import { DESTS, DEST_IDS, type DestId, START_LABELS, type StartId, parseDest } from './gameDest';
-import { optionForm } from './gameForm';
+import { optionForm, reloadWhenRestored } from './gameForm';
 import { bindInput } from './gameInput';
 import { makeGameRenderer } from './gameRenderer';
 import { len } from './math';
@@ -49,6 +49,7 @@ function play(): void {
   const canvas = element<HTMLCanvasElement>('c'), info = element<HTMLPreElement>('info'), warn = element('warn');
   const help = element('help'), note = element('note'), keys = element<HTMLPreElement>('keys'), hint = element('hint');
   const reticle = element('reticle'), centre = element('centre'), fade = element('fade'), where = element('where');
+  reloadWhenRestored(window, () => location.reload()); // the address holds the place and the fight
   const saved = load(params);
   const renderer = makeGameRenderer(canvas, { sync: params.get('sync') === '1', timers: intParam('timers', 6, 600, 6) });
   renderer.debug = intParam('dbg', 0, 1, 0);

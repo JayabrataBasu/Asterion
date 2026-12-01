@@ -1,6 +1,13 @@
-/** The dogfight options as a form, for the menu (play.html) and the pause screen (game.html): one list per option. */
+/** What the menu (play.html) and the game page share: the dogfight options as a form, one list per option, and the
+ *  reload of a page brought back by Back or Forward. */
 import type { DogParams } from './dogConfig';
 import { CHOICES, type Choice, choiceOf, withChoice } from './gameOptions';
+
+/** A page the browser brings back whole (Back, Forward) still shows the choices as they were when it was left, and
+ *  would store them over newer ones: it is loaded anew instead. */
+export function reloadWhenRestored(page: EventTarget, reload: () => void): void {
+  page.addEventListener('pageshow', e => { if ((e as PageTransitionEvent).persisted) reload(); });
+}
 
 /** Fills `into` with one labelled list per option; `change` gets the new options on every change. */
 export function optionForm(into: HTMLElement, start: DogParams, change: (next: DogParams) => void): void {

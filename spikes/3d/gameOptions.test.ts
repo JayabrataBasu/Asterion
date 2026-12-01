@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DOG } from './dogConfig';
+import { reloadWhenRestored } from './gameForm';
 import { CHOICES, CLOSE_LAG, choiceOf, gameQuery, parseSaved, serialise, withChoice } from './gameOptions';
 
 describe('remembered choices', () => {
@@ -43,5 +44,17 @@ describe('remembered choices', () => {
   it('name the game page', () => {
     expect(gameQuery('gas', 'space', true)).toBe('game.html?game=gas&start=space&fight=1');
     expect(gameQuery('home', 'coast', false)).toBe('game.html?game=home&start=coast');
+  });
+});
+
+describe('a page brought back by the browser (Back, Forward)', () => {
+  it('is loaded anew, so that it cannot show or store choices changed since', () => {
+    const page = new EventTarget();
+    let loads = 0;
+    reloadWhenRestored(page, () => { loads++; });
+    page.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: false })); // an ordinary load
+    expect(loads).toBe(0);
+    page.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+    expect(loads).toBe(1);
   });
 });

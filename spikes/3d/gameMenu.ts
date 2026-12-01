@@ -1,8 +1,9 @@
 /** The menu (play.html): where to go, where to start and the dogfight's options, all remembered; then the game page. */
 import { DESTS, DEST_IDS, START_LABELS, parseStartId } from './gameDest';
-import { optionForm } from './gameForm';
+import { optionForm, reloadWhenRestored } from './gameForm';
 import { gameQuery, load, save } from './gameOptions';
 
+reloadWhenRestored(window, () => location.reload());
 const saved = load();
 const at = (id: string): HTMLElement => document.getElementById(id)!;
 
