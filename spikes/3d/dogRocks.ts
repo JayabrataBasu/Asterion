@@ -41,8 +41,9 @@ export class RockCache {
   private readonly kind = new Uint8Array(SIDE ** 3); private readonly q = new Float32Array(SIDE ** 3 * 4);
 
   /** `clear`: no rock within DOG.rockClear of it (null: none); none in the planet's air (or within rockMax of the
-   *  ground of an airless one). */
-  constructor(readonly seed: number, private readonly clear: Vec3 | null, private readonly planet: Planet | null) {}
+   *  ground of an airless one). `keepsOut` (gameGround.ts): none either where it says. */
+  constructor(readonly seed: number, private readonly clear: Vec3 | null, private readonly planet: Planet | null,
+    private readonly keepsOut?: (x: number, y: number, z: number, r: number) => boolean) {}
 
   /** Lists into `out` the rocks within rockGone of `centre`, sized by their distance. When there are more than
    *  ROOM.rocks, the nearest are kept. */
@@ -89,6 +90,7 @@ export class RockCache {
         const px = at.x - planet.center.x, py = at.y - planet.center.y, pz = at.z - planet.center.z;
         if (px * px + py * py + pz * pz < keep * keep) continue;
       }
+      if (this.keepsOut?.(at.x, at.y, at.z, full)) continue;
       this.pos[n * 3] = at.x; this.pos[n * 3 + 1] = at.y; this.pos[n * 3 + 2] = at.z; this.full[n] = full;
       const a = wrap(i), b = wrap(j), c = wrap(k);
       this.kind[n] = Math.floor(hashCell(a, b, c, seed, 5) * 256);

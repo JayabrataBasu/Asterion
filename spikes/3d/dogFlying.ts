@@ -12,7 +12,7 @@ import { DogFx } from './dogFx';
 import { newHudState, paintHud } from './dogHud';
 import type { DogFrame } from './dogLayer';
 import { fillSwarm, newMarkState, paintMarks } from './dogMarks';
-import { angleS, noseOf } from './dogMath';
+import { angleS, noseOf, normS, qLookS } from './dogMath';
 import { createAi } from './dogAi';
 import { DogSim } from './dogSim';
 import { placeDogStart } from './dogStart';
@@ -20,11 +20,15 @@ import { type AimSteer, aimDirection, aimSteer, newAimSteer, resetAimSteer } fro
 import { ROOM, newView } from './dogTypes';
 import { WREN } from '../../src/sim/ships';
 import type { Input, ShipState } from './flight';
-import { type Quat, type Vec3, qRotate, v3 } from './math';
+import { type Ground, makeGround } from './gameGround';
+import { type Quat, type Vec3, addScaled, cross, dot, qIdentity, qRotate, scale, v3 } from './math';
 import { CANNONS } from './meshes';
 import type { Planet } from './planet';
 import { FOV_Y, type Frame3 } from './render';
 
+/** A restart puts the ship no nearer to the ground than this. Under `dive` over it, a nose steeper down than
+ *  `steep` (the cosine to straight up) is levelled too. */
+export const HOME = Object.freeze({ clear: 150, dive: 600, steep: -0.3 });
 /** The edge flash: per second, as the player's hit flash fades (DOG.hitFlashDecay); below `off` it is gone. */
 export const EDGE = Object.freeze({ decay: DOG.hitFlashDecay, off: 0.02 });
 /** The gun light, at the middle of the four cannons: full while the newest bolt is younger than `hold` seconds (so
@@ -78,8 +82,8 @@ export const DOG_LEGEND = `What you see
 
 /** Puts the help and the legend into `pre`, the legend's symbol column in fixed-width boxes: its glyphs come from a
  *  fallback font of another width, which would push the descriptions out of line. */
-export function writeDogHelp(pre: HTMLElement): void {
-  pre.textContent = `${DOG_HELP}\n\n`;
+export function writeDogHelp(pre: HTMLElement, help: string = DOG_HELP): void {
+  pre.textContent = `${help}\n\n`;
   for (const line of DOG_LEGEND.split('\n')) {
     if (!line.startsWith('  ')) { pre.append(`${line}\n`); continue; }
     const sym = document.createElement('span');
@@ -100,25 +104,27 @@ export class DogFlight {
   readonly canvas = new CellCanvas();
   readonly proj = new Projector();
   readonly dog: DogFrame;
-  readonly steer: AimSteer | null;
+  steer: AimSteer | null;
   /** The fight's sound; null with ?sound=0. Its context is made by unlock() on the first fly click. */
-  readonly audio: DogAudio | null;
+  audio: DogAudio | null;
   /** Up and back of the chase camera, and its lag limit (null: today's). */
-  readonly camOffset: Vec3; readonly camLag: number | null;
+  camOffset: Vec3; camLag: number | null;
   private readonly marks = newMarkState();
   private readonly hud = newHudState();
-  private readonly fx: DogFx;
+  private fx: DogFx;
   /** When the last B was pressed while alive (seconds of the page clock). */
   private bAt = -Infinity;
   /** Edge flash: the hit it shows, when it started, the last hit seen. */
   private edgeAt = -Infinity; private edgeShield = false; private seenHit = -Infinity;
   private readonly edgeFrom = v3();
 
-  constructor(readonly planet: Planet, readonly params: DogParams, private readonly controls: Controls, private readonly dir: Vec3) {
-    this.sim = new DogSim(planet, createAi(planet), params.seed, { foes: params.foes, assist: params.assist });
+  /** `ground`: the world's solid things; absent, the planet alone. */
+  constructor(readonly planet: Planet, public params: DogParams, private readonly controls: Controls, private readonly dir: Vec3,
+    private readonly ground: Ground = makeGround({ planet })) {
+    this.sim = new DogSim(planet, createAi(planet, {}, ground), params.seed, { foes: params.foes, assist: params.assist, ground });
     this.fx = new DogFx(params.seed, params.blast);
     this.steer = params.steer === 'aim' ? newAimSteer() : null;
-    this.camOffset = params.cam === 'far' ? v3(0, DOG.camFarUp, DOG.camFarBack) : v3(0, DOG.camUp, DOG.camBack);
+    this.camOffset = camOffsetOf(params);
     this.camLag = params.lag;
     this.audio = params.sound ? new DogAudio(this.proj) : null;
     const swarm = newSwarm({ ships: ROOM.enemies, bolts: 0, particles: 0 });
@@ -132,6 +138,44 @@ export class DogFlight {
   start(ship: ShipState): void {
     placeDogStart(ship, this.planet, this.dir);
     this.sim.reset(ship);
+  }
+
+  /** Starts the fight where the ship is now, out of free flight: cruise off and no faster than the ship's top speed.
+   *  A restart comes back here, but from low down never into the ground (HOME). */
+  engage(ship: ShipState): void {
+    ship.cruising = false;
+    const v = ship.vel, speed = Math.sqrt(dot(v, v));
+    if (speed > WREN.maxSpeed) scale(v, v, WREN.maxSpeed / speed);
+    this.sim.reset(ship);
+    const up = v3(), clear = this.ground.clearance(ship.pos, up);
+    const nose = noseOf(v3(), ship.q), low = clear < HOME.clear;
+    if (!low && !(clear < HOME.dive && dot(nose, up) < HOME.steep)) return;
+    const pos = addScaled(v3(), ship.pos, up, Math.max(0, HOME.clear - clear));
+    const ahead = addScaled(v3(), nose, up, -dot(nose, up));
+    if (dot(ahead, ahead) < 1e-6) cross(ahead, up, Math.abs(up.x) < 0.9 ? v3(1, 0, 0) : v3(0, 1, 0));
+    normS(ahead, ahead);
+    const q = qIdentity();
+    qLookS(q, ahead, up);
+    this.sim.setHome(pos, q, scale(v3(), ahead, Math.max(DOG.startSpeed, Math.sqrt(dot(v, v)))));
+  }
+
+  /** Other options while the fight runs. The number of enemies stays until the next fight. A new sound object still
+   *  needs unlock() from a click or key. */
+  setParams(next: DogParams): void {
+    const old = this.params;
+    this.params = { ...next, foes: old.foes, seed: old.seed };
+    if (next.steer !== old.steer) { this.steer = next.steer === 'aim' ? newAimSteer() : null; this.controls.neutral(); }
+    this.camOffset = camOffsetOf(next); this.camLag = next.lag;
+    if (next.blast !== old.blast) this.fx = new DogFx(old.seed, next.blast);
+    if (next.sound && !this.audio) this.audio = new DogAudio(this.proj);
+    if (!next.sound && this.audio) { this.audio.close(); this.audio = null; }
+    this.sim.assist = next.assist;
+  }
+
+  /** The fight is over: silent, and its keys and trigger no longer count. */
+  close(): void {
+    this.audio?.close();
+    this.controls.endDog();
   }
 
   /** Session Setup.beforeStep: no cruise; while destroyed nothing steers or thrusts; the aim steers the nose. */
@@ -253,6 +297,11 @@ export class DogFlight {
     g[0] = tV.x; g[1] = tV.y; g[2] = tV.z;
     g[3] = age < GUN.hold ? 1 : 1 - (age - GUN.hold) / GUN.fade;
   }
+}
+
+/** Up and back of the chase camera for ?cam=. */
+function camOffsetOf(p: DogParams): Vec3 {
+  return p.cam === 'far' ? v3(0, DOG.camFarUp, DOG.camFarBack) : v3(0, DOG.camUp, DOG.camBack);
 }
 
 /** The dogfight for this page's address, or null outside ?scene=dogfight. */

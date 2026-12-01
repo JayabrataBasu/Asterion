@@ -83,6 +83,15 @@ export class DogAudio {
     this.engOsc.start();
   }
 
+  /** The fight is over: everything stops and the context is closed. unlock() would make a new one. */
+  close(): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    this.ctx = null; this.engineLevel = 0; this.voices = 0; this.wasActive = true;
+    this.engOsc.stop(); this.master.disconnect();
+    void ctx.close?.();
+  }
+
   /** M: sound off or on again. Returns true when now muted. */
   mute(): boolean {
     this.muted = !this.muted;

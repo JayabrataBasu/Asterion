@@ -5,9 +5,10 @@
  *  planet's flight at one of its places (session.ts placeStart). */
 import { ChaseCamera } from './camera';
 import { sceneLine } from './combat';
-import { type Action, Controls, isGameKey, modeLabel } from './controls';
+import { type Action, Controls, modeLabel } from './controls';
 import { DOG_INFO, makeDogFlight, writeDogHelp } from './dogFlying';
 import { easeFlare, newFlare, newSwish, resetSwish, stepSwish } from './flare';
+import { bindInput } from './gameInput';
 import { len } from './math';
 import { type Page, element, params, stabParam } from './page';
 import type { Frame3 } from './render';
@@ -17,7 +18,6 @@ import { sceneStatus } from './status';
 const READOUT_MS = 250;
 /** The reticle circle's radius on screen, as a share of the window's shorter side. */
 const RETICLE_SCREEN = 0.25;
-const REFUSED = 'The browser did not capture the mouse. Click again.\n(Just after Esc it refuses for about a second.)';
 
 export function fly(page: Page): void {
   const { canvas, renderer, planet, info, combat, field, scene } = page;
@@ -51,45 +51,6 @@ export function fly(page: Page): void {
     info.hidden = DOG_INFO.startHidden; // it would cover the lower-right off-screen arrows
   }
 
-  // ---- the mouse, the keys, and everything that pauses
-  const leave = (): void => {
-    if (dog) dog.halt(); else controls.pause(); // silent now: a hidden tab draws no more frames that would do it
-    if (document.pointerLockElement) document.exitPointerLock();
-  };
-  const refused = (): void => { note.textContent = REFUSED; };
-  canvas.addEventListener('click', () => {
-    if (document.pointerLockElement === canvas || page.lost()) return;
-    note.textContent = '';
-    dog?.audio?.unlock(); // the first fly click: browsers allow sound from here on
-    // a promise in current browsers, nothing in some older ones
-    (canvas.requestPointerLock() as Promise<void> | undefined)?.catch(refused);
-  });
-  document.addEventListener('pointerlockchange', () => {
-    if (document.pointerLockElement === canvas) { note.textContent = ''; controls.resume(); }
-    else controls.pause();
-  });
-  document.addEventListener('pointerlockerror', refused);
-  addEventListener('blur', leave);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) leave(); });
-  document.addEventListener('mousemove', e => {
-    if (document.pointerLockElement === canvas) controls.mouseMove(e.movementX, e.movementY);
-  });
-  canvas.addEventListener('contextmenu', e => e.preventDefault());
-  if (dog) {
-    // the trigger and the target button: only presses made while the mouse is captured count (controls.ts)
-    document.addEventListener('mousedown', e => {
-      if (e.button === 1) e.preventDefault(); // no autoscroll
-      if (document.pointerLockElement !== canvas) return;
-      const action = controls.mouseDown(e.button, e.ctrlKey || e.metaKey || e.altKey);
-      if (action) act(action);
-    });
-    document.addEventListener('mouseup', e => controls.mouseUp(e.button));
-    // a release the page never heard of (it happened outside, or during a stall)
-    document.addEventListener('mousemove', e => {
-      if (document.pointerLockElement === canvas && (e.buttons & 1) === 0) controls.mouseUp(0);
-    });
-  }
-
   const act = (a: Action): void => {
     switch (a) {
       case 'level': session.ship.level = !session.ship.level; break;
@@ -107,18 +68,18 @@ export function fly(page: Page): void {
       case 'mode2': frame.stab = 2; break;
       case 'target': dog?.act(a, session.ship, performance.now() / 1000); break;
       case 'mute': dog?.audio?.mute(); break;
+      case 'fight': case 'place': case 'toHome': case 'toRinged': case 'toGas': break; // the joined game's (game.ts)
       default: a satisfies never;
     }
     nextReadout = 0;
   };
-  addEventListener('keydown', e => {
-    if (e.code === 'Escape') { leave(); return; }
-    const modified = e.ctrlKey || e.metaKey || e.altKey;
-    if (!modified && isGameKey(e.code, controls.dogKeys)) e.preventDefault();
-    const action = controls.keyDown(e.code, e.repeat, modified);
-    if (action) act(action);
+  // ---- the mouse, the keys, and everything that pauses
+  bindInput({
+    canvas, note, controls, buttons: !!dog, act,
+    halt: () => { if (dog) dog.halt(); else controls.pause(); },
+    clicked: () => dog?.audio?.unlock(), // the first fly click
+    lost: page.lost,
   });
-  addEventListener('keyup', e => controls.keyUp(e.code));
 
   // ---- the loop
   let prevNow = 0, drawnTime = session.time, ready = false;

@@ -37,6 +37,8 @@ class FakeCtx {
   createBufferSource(): FakeNode { return this.make(); }
   createStereoPanner(): FakeNode { return this.make(); }
   createDynamicsCompressor(): FakeNode { const n = this.make(); return Object.assign(n, { threshold: param(), ratio: param() }); }
+  closed = 0;
+  close(): Promise<void> { this.closed++; return Promise.resolve(); }
   createBuffer(_c: number, n: number): { getChannelData(): Float32Array } { const d = new Float32Array(n); return { getChannelData: () => d }; }
   suspend(): Promise<void> { this.suspends++; this.state = 'suspended'; return Promise.resolve(); }
   resume(): Promise<void> { this.resumes++; this.state = 'running'; return Promise.resolve(); }
@@ -206,5 +208,21 @@ describe('dogfight sound', () => {
     expect(master.gain.target).toBe(0);
     expect(audio.mute()).toBe(false);
     expect(master.gain.target).toBe(AUDIO.volume);
+  });
+});
+
+describe('closing (the end of a fight in the joined game)', () => {
+  it('stops the engine and closes the context; a later unlock makes a new one', () => {
+    const { audio, ctxs, view } = rig();
+    audio.unlock();
+    audio.update(view, 1, true, 1 / 60);
+    audio.close();
+    audio.close();
+    expect(ctxs[0].closed).toBe(1);
+    expect(ctxs[0].nodes.filter(n => n.started > 0).every(n => n.stopped > 0)).toBe(true);
+    expect([audio.live, audio.engineLevel, audio.voices]).toEqual([false, 0, 0]);
+    audio.update(view, 1, true, 1 / 60);
+    audio.unlock();
+    expect(ctxs).toHaveLength(2);
   });
 });

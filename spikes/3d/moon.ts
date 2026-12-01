@@ -42,14 +42,27 @@ export class Moon {
   readonly body: Planet;
   /** The time of the flight's last step: the next one moves the moon on from here. */
   time = 0;
+  /** Seconds the orbit has stood still (hold), and the orbit's time while it does. */
+  private lag = 0;
+  private heldAt: number | null = null;
 
   constructor(readonly planet: Planet, seed: number) {
     this.body = makeMoonBody(seed);
     this.place(0);
   }
 
-  /** Puts the body where it is at time `t`, for collision or for a picture. */
-  place(t: number): void { moonPosition(this.body.center, this.planet, t); }
+  /** Puts the body where it is at flight time `t`, for collision or for a picture. */
+  place(t: number): void { moonPosition(this.body.center, this.planet, this.heldAt ?? t - this.lag); }
+
+  /** Stops the orbit where it is, until release(): for a dogfight, whose enemies and bolts do not ride the moon. */
+  hold(): void { this.heldAt ??= this.time - this.lag; }
+
+  /** Lets the orbit go on from where it stood. */
+  release(): void {
+    if (this.heldAt === null) return;
+    this.lag = this.time - this.heldAt;
+    this.heldAt = null;
+  }
 
   carries(pos: Vec3): boolean { return len(sub(shift, pos, this.body.center)) <= CARRY_RADII * this.body.radius; }
 

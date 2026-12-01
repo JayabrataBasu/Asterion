@@ -1,7 +1,9 @@
 /** Enemy flight and fire for the dogfight (D 4.2, 4.3; research R-C 3): a kinematic raider whose nose is its
  *  direction of travel, a state machine of attack, pass, extend, turn back, evade and break, an attack token pool,
  *  bank before every turn, a guard against collisions, separation, rock avoidance, a floor over the planet, and
- *  bursts that each follow their own charge, led along the player's current turn.
+ *  bursts that each follow their own charge, led along the player's current turn. Given the world's ground
+ *  (gameGround.ts), the floor comes down with a low fight and the enemies stay over the land, the moon and a gas
+ *  giant's crush depth, and out of the ring's rocks.
  *
  *  Deterministic (only w.rng), and nothing allocates in step or spawn. */
 import { FLIGHT, WREN } from '../../src/sim/ships';
@@ -10,6 +12,7 @@ import { DEG, angleS, discDirS, intercept, noseOf, normS, qLookS, rightOf, turnT
 import { type AiWorld, EState, type Enemy, type EnemyAi, ROOM } from './dogTypes';
 import { type Vec3, qRotate, v3 } from './math';
 import { RAIDER } from './meshes';
+import type { Ground } from './gameGround';
 import type { Planet } from './planet';
 
 /** The AI's own numbers (R-C 3 unless noted). Lengths in units, times in seconds, rates in rad/s. */
@@ -54,6 +57,10 @@ export const AI = Object.freeze({
   rockAhead: 1.5, rockClear: 25, rockPush: 2, rockRate: 1.5,
   /** Closer than floor to the planet's surface: climb. */
   floor: 2000, floorPush: 2, floorRate: 1.5,
+  /** With the ground known: the floor is floorUnder under the player when that is lower. Over the ground itself the
+   *  enemies keep soft clear (as low as softLow with the player lower than soft), looking groundAhead seconds along
+   *  their way, and are never let closer than hard. They arrive at least spawnClear over it. */
+  floorUnder: 150, soft: 120, softLow: 60, groundPush: 4, groundRate: 1.5, hard: 25, spawnClear: 200,
   /** Bank atan(speed * rate / 60) up to bankMax at rollRate; the turn rate scales by min(1, bank / wanted * bankLead).
    */
   bankMax: 70 * DEG, rollRate: 4, bankLead: 1.6,
@@ -92,10 +99,13 @@ export interface DogAi extends EnemyAi {
 const N = ROOM.enemies;
 // temporaries
 const P0 = v3(), vP = v3(), nose = v3(), right = v3(), up = v3(), want = v3(), tA = v3(), tB = v3(), tC = v3();
-const pU = v3(), dirW = v3(), shot = v3(), local = v3();
+const pU = v3(), dirW = v3(), shot = v3(), local = v3(), gUp = v3(), gWorst = v3(), gAway = v3(), gAt = v3();
+/** The times ahead (seconds) at which the way is looked at for ground. */
+const GROUND_AHEAD: readonly number[] = [0, 0.5, 1.2, 2.2];
 
-/** The enemy AI. `planet` (optional) gives the floor; `tune` overrides AI numbers (tuning and tests). */
-export function createAi(planet: Planet | null = null, tune: Partial<AiTune> = {}): DogAi {
+/** The enemy AI. `planet` (optional) gives the floor; `tune` overrides AI numbers (tuning and tests); `ground`
+ *  (optional) the world's solid things, which the enemies then keep clear of. */
+export function createAi(planet: Planet | null = null, tune: Partial<AiTune> = {}, ground: Ground | null = null): DogAi {
   const A: AiTune = { ...AI, ...tune };
   const fwd: Vec3[] = Array.from({ length: N }, () => v3(0, 0, -1));
   const eUp: Vec3[] = Array.from({ length: N }, () => v3(0, 1, 0));
@@ -111,6 +121,14 @@ export function createAi(planet: Planet | null = null, tune: Partial<AiTune> = {
   let haveVel = false, velRate = 0, manoeuvre = false, lastStart = -1e9, bursts = 0;
   /** The speed decide() chose. */
   let tgt = 0;
+  /** The floor over the planet's radius, and the clearance wanted over the ground, for where the player is now. */
+  let floorNow = A.floor, softNow = A.soft;
+
+  function floors(P: Vec3): void {
+    if (!ground || !planet) { floorNow = A.floor; return; }
+    floorNow = Math.min(A.floor, altOf(P) - A.floorUnder);
+    softNow = Math.max(A.softLow, Math.min(A.soft, ground.clearance(P, gUp)));
+  }
   /** enter() from outside: state + 1, applied at the next step. */
   const pending = new Int8Array(N);
 
@@ -123,6 +141,7 @@ export function createAi(planet: Planet | null = null, tune: Partial<AiTune> = {
     P0.x = s.prevPos.x; P0.y = s.prevPos.y; P0.z = s.prevPos.z;
     vP.x = s.vel.x; vP.y = s.vel.y; vP.z = s.vel.z;
     noseOf(nose, s.q); rightOf(right, s.q); upOf(up, s.q);
+    floors(P0);
     noseOf(tA, s.prevQ);
     const noseRate = angleS(tA, nose) / dt;
     let strafing = false;
@@ -361,7 +380,24 @@ export function createAi(planet: Planet | null = null, tune: Partial<AiTune> = {
     if (planet) {
       const cx = e.pos.x - planet.center.x, cy = e.pos.y - planet.center.y, cz = e.pos.z - planet.center.z;
       const r = Math.sqrt(cx * cx + cy * cy + cz * cz);
-      if (r - planet.radius < A.floor) { push(cx, cy, cz, A.floorPush); rate = Math.max(rate, A.floorRate); changed = true; }
+      if (r - planet.radius < floorNow) { push(cx, cy, cz, A.floorPush); rate = Math.max(rate, A.floorRate); changed = true; }
+    }
+    if (ground) {
+      // the ground along the way, as flown now
+      let worst = Infinity;
+      for (let k = 0; k < GROUND_AHEAD.length; k++) {
+        const d = sp * GROUND_AHEAD[k];
+        gAt.x = e.pos.x + f.x * d; gAt.y = e.pos.y + f.y * d; gAt.z = e.pos.z + f.z * d;
+        const c = ground.clearance(gAt, gUp);
+        if (c < worst) { worst = c; gWorst.x = gUp.x; gWorst.y = gUp.y; gWorst.z = gUp.z; }
+      }
+      if (worst < softNow) {
+        push(gWorst.x, gWorst.y, gWorst.z, A.groundPush * Math.min(2, 1 - worst / softNow + 0.5));
+        rate = Math.max(rate, A.groundRate); changed = true;
+      }
+      if (ground.rockAhead(e.pos, e.vel, A.rockAhead, gAway)) {
+        push(gAway.x, gAway.y, gAway.z, A.rockPush); rate = Math.max(rate, A.rockRate); changed = true;
+      }
     }
     if (changed) normS(want, want);
 
@@ -387,7 +423,46 @@ export function createAi(planet: Planet | null = null, tune: Partial<AiTune> = {
     speed[i] = sp + (ds > acc ? acc : ds < -dec ? -dec : ds);
     e.vel.x = f.x * speed[i]; e.vel.y = f.y * speed[i]; e.vel.z = f.z * speed[i];
     e.pos.x += e.vel.x * dt; e.pos.y += e.vel.y * dt; e.pos.z += e.vel.z * dt;
+    if (ground) keepOver(i, e);
     pose(i, e);
+  }
+
+  /** The last word: whatever the steering did, an enemy ends no closer to the ground than A.hard (its way then
+   *  bent along it) and not inside a ring rock. */
+  function keepOver(i: number, e: Enemy): void {
+    const c = ground!.clearance(e.pos, gUp);
+    if (c < A.hard) {
+      const lift = A.hard - c, f = fwd[i];
+      e.pos.x += gUp.x * lift; e.pos.y += gUp.y * lift; e.pos.z += gUp.z * lift;
+      const into = f.x * gUp.x + f.y * gUp.y + f.z * gUp.z;
+      if (into < 0) {
+        f.x -= gUp.x * into; f.y -= gUp.y * into; f.z -= gUp.z * into;
+        if (f.x * f.x + f.y * f.y + f.z * f.z < 1e-6) { f.x = gUp.x; f.y = gUp.y; f.z = gUp.z; }
+        normS(f, f);
+        // the reference up square to the new nose
+        const u = eUp[i], ud = u.x * f.x + u.y * f.y + u.z * f.z;
+        u.x -= f.x * ud; u.y -= f.y * ud; u.z -= f.z * ud;
+        if (!(u.x * u.x + u.y * u.y + u.z * u.z > 1e-6)) { u.x = gUp.x - f.x; u.y = gUp.y - f.y; u.z = gUp.z - f.z; }
+        normS(u, u);
+        e.vel.x = f.x * speed[i]; e.vel.y = f.y * speed[i]; e.vel.z = f.z * speed[i];
+      }
+    }
+    ground!.eject(e.pos);
+  }
+
+  /** Lifts an arriving enemy to A.spawnClear over the ground, and then on up until it is not near the player. */
+  function lift(e: Enemy, P: Vec3): void {
+    const c = ground!.clearance(e.pos, gUp);
+    if (c < A.spawnClear) {
+      let up = A.spawnClear - c;
+      for (let k = 0; k < 8; k++) {
+        e.pos.x += gUp.x * up; e.pos.y += gUp.y * up; e.pos.z += gUp.z * up;
+        const x = e.pos.x - P.x, y = e.pos.y - P.y, z = e.pos.z - P.z;
+        if (x * x + y * y + z * z >= DOG.respawnNever * DOG.respawnNever) break;
+        up = DOG.respawnNever / 2;
+      }
+    }
+    ground!.eject(e.pos);
   }
 
   /** e.q from the nose and the banked up. */
@@ -420,11 +495,13 @@ export function createAi(planet: Planet | null = null, tune: Partial<AiTune> = {
         d = w.rng.range(DOG.respawnMin, DOG.respawnMax); o = w.rng.range(A.respawnOffMin, A.respawnOffMax);
         phi = slotAngle(i, w.count) + w.rng.range(-0.4, 0.4); cool[i] = w.rng.range(A.respawnCoolMin, A.respawnCoolMax);
       }
+      floors(s.pos);
       for (let tries = 0; tries < 2; tries++) {
         place(e, s.pos, d, o, phi);
-        if (!planet || altOf(e.pos) > A.floor) break;
+        if ((!planet || altOf(e.pos) > floorNow) && (!ground || ground.clearance(e.pos, gUp) > A.spawnClear)) break;
         phi += Math.PI; // the other side, away from the planet
       }
+      if (ground) lift(e, s.pos);
       e.prevPos.x = e.pos.x; e.prevPos.y = e.pos.y; e.prevPos.z = e.pos.z;
       const f = fwd[i];
       f.x = s.pos.x - e.pos.x; f.y = s.pos.y - e.pos.y; f.z = s.pos.z - e.pos.z; normS(f, f);

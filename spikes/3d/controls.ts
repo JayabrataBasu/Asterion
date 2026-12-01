@@ -14,13 +14,19 @@ export const MODE_NAMES = ['dithered', 'plain', 'held'] as const;
 export function modeLabel(stab: number): string { return `${MODE_NAMES[stab]} (key ${stab + 1}, stab=${stab})`; }
 
 /** Prototype keys, which act when pressed; they also work while paused. */
-export type Action = 'level' | 'mode0' | 'mode1' | 'mode2' | 'restart' | 'readout' | 'target' | 'mute';
+export type Action = 'level' | 'mode0' | 'mode1' | 'mode2' | 'restart' | 'readout' | 'target' | 'mute' | GameAction;
+/** The joined game's own: start or end a dogfight, the next start place, and the jumps. */
+export type GameAction = 'fight' | 'place' | 'toHome' | 'toRinged' | 'toGas';
 
 const ACTIONS = new Map<string, Action>([
   ['KeyH', 'level'], ['Digit1', 'mode0'], ['Digit2', 'mode1'], ['Digit3', 'mode2'], ['KeyB', 'restart'], ['KeyP', 'readout'],
 ]);
 /** The dogfight's own: these, the fire key and the mouse buttons count only while `Controls.dogKeys` is set. */
 const DOG_ACTIONS = new Map<string, Action>([['KeyT', 'target'], ['KeyM', 'mute']]);
+/** The joined game's: these count only while `Controls.gameKeys` is set. */
+const GAME_ACTIONS = new Map<string, Action>([
+  ['KeyF', 'fight'], ['KeyK', 'place'], ['Digit7', 'toHome'], ['Digit8', 'toRinged'], ['Digit9', 'toGas'],
+]);
 /** The trigger, held: the left mouse button or this key. */
 const FIRE_KEY = 'Space', FIRE_BUTTON = 0, TARGET_BUTTON = 1;
 /** The left mouse button's name in the held set (no KeyboardEvent.code is like it). */
@@ -28,15 +34,18 @@ const MOUSE_FIRE = 'Mouse0';
 /** Keys the ship reads (by position on the keyboard, KeyboardEvent.code). Nothing is bound to Ctrl. */
 const FLIGHT_KEYS = new Set(['KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyZ', 'KeyC', 'KeyR', 'KeyG', 'ShiftLeft', 'ShiftRight', 'KeyY']);
 
-/** Whether the page keeps this key from the browser. `dogKeys`: as `Controls.dogKeys`. */
-export function isGameKey(code: string, dogKeys = false): boolean {
-  return FLIGHT_KEYS.has(code) || ACTIONS.has(code) || (dogKeys && (code === FIRE_KEY || DOG_ACTIONS.has(code)));
+/** Whether the page keeps this key from the browser. `dogKeys`, `gameKeys`: as on `Controls`. */
+export function isGameKey(code: string, dogKeys = false, gameKeys = false): boolean {
+  return FLIGHT_KEYS.has(code) || ACTIONS.has(code) || (dogKeys && (code === FIRE_KEY || DOG_ACTIONS.has(code))) ||
+    (gameKeys && GAME_ACTIONS.has(code));
 }
 
 export class Controls {
   paused = true;
   /** Set by the dogfight scene. Off, its keys and the mouse buttons do nothing. */
   dogKeys = false;
+  /** Set by the joined game's page. */
+  gameKeys = false;
   /** The reticle, inside the unit circle: right and nose up are positive. */
   mx = 0; my = 0;
   private readonly held = new Set<string>();
@@ -58,11 +67,18 @@ export class Controls {
   /** Centres the reticle and forgets presses and mouse travel not yet taken. */
   neutral(): void { this.mx = 0; this.my = 0; this.presses = 0; this.travelX = 0; this.travelY = 0; }
 
+  /** The fight is over: its keys stop counting and the trigger is let go. */
+  endDog(): void {
+    this.dogKeys = false;
+    this.held.delete(MOUSE_FIRE); this.held.delete(FIRE_KEY);
+  }
+
   /** `modified`: Ctrl, Alt or Meta is down, so the key belongs to the browser. Auto-repeat is ignored: a key counts
    *  from a press made while flying, so one held across a pause does nothing until pressed again. */
   keyDown(code: string, repeat = false, modified = false): Action | null {
     if (repeat || modified) return null;
-    const action = ACTIONS.get(code) ?? (this.dogKeys ? DOG_ACTIONS.get(code) : undefined);
+    const action = ACTIONS.get(code) ?? (this.dogKeys ? DOG_ACTIONS.get(code) : undefined) ??
+      (this.gameKeys ? GAME_ACTIONS.get(code) : undefined);
     if (action) return action;
     if (this.paused || !(FLIGHT_KEYS.has(code) || (this.dogKeys && code === FIRE_KEY))) return null;
     if (code === 'KeyY') this.presses++;

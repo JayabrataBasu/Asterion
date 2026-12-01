@@ -16,6 +16,7 @@ import {
   newRocks,
 } from './dogTypes';
 import type { ShipState } from './flight';
+import type { Ground } from './gameGround';
 import { type Quat, type Vec3, qIdentity, qRotate, v3 } from './math';
 import { CANNONS, RAIDER } from './meshes';
 import type { Planet } from './planet';
@@ -33,6 +34,8 @@ export interface DogOpts {
   spread?: number;
   /** False: no rocks (for tests). */
   rocks?: boolean;
+  /** The world's solid things (gameGround.ts): bolts end on them and the fight's rocks keep out of them. */
+  ground?: Ground;
 }
 
 // temporaries
@@ -73,7 +76,11 @@ export class DogSim {
 
   private readonly rng: Rng;
   private readonly world: World;
-  private readonly assist: boolean; private readonly spread: number; private readonly useRocks: boolean;
+  /** May be changed while the fight runs. */
+  assist: boolean;
+  private readonly spread: number; private readonly useRocks: boolean; private readonly ground: Ground | null;
+  /** The ship's ring-rock chips as last seen: a new one costs hull. */
+  private chips = 0;
   private nextPair = 0; private pair = 0; private lastDt = DT;
   /** A target taken with cycleTarget is kept until it dies or goes out of range. */
   private manual = false;
@@ -88,6 +95,7 @@ export class DogSim {
   constructor(readonly planet: Planet, private readonly ai: EnemyAi, readonly seed: number, opts: DogOpts) {
     this.count = Math.max(1, Math.min(ROOM.enemies, Math.floor(opts.foes) || 1));
     this.assist = opts.assist; this.spread = opts.spread ?? DOG.spread; this.useRocks = opts.rocks !== false;
+    this.ground = opts.ground ?? null;
     this.rng = new Rng(Math.imul(seed >>> 0, 2654435761) ^ 0x5bd1e995);
     this.world = new World(this.enemies, this.count, new Rng(Math.imul(seed >>> 0, 2246822519) ^ 0x27d4eb2d), this.rocks, this);
   }
@@ -97,9 +105,14 @@ export class DogSim {
   reset(ship: ShipState): void {
     this.started = true; this.t = 0; this.t0 = 0;
     copy3(this.startPos, ship.pos); copyQ(this.startQ, ship.q); copy3(this.startVel, ship.vel);
-    this.rockCache = this.useRocks ? new RockCache(this.seed, this.startPos, this.planet) : null;
+    const g = this.ground;
+    this.rockCache = this.useRocks
+      ? new RockCache(this.seed, this.startPos, this.planet, g ? (x, y, z, r) => g.keepsOut(x, y, z, r) : undefined) : null;
     this.fresh(ship, 0);
   }
+
+  /** Where restart() puts the ship from now on, in place of where reset() found it. */
+  setHome(pos: Vec3, q: Quat, vel: Vec3): void { copy3(this.startPos, pos); copyQ(this.startQ, q); copy3(this.startVel, vel); }
 
   /** Takes the next target (in order of the target score) at the start of the next step. */
   cycleTarget(): void { this.wantCycle = true; }
@@ -131,6 +144,12 @@ export class DogSim {
 
     if (this.rockCache) this.rockCache.fill(this.rocks, ship.pos); else this.rocks.count = 0;
     this.shipRocks(ship, t0);
+    // a ring rock the flight struck hard this step (flight.ts counts it) costs what one of the fight's rocks would
+    if (ship.chips > this.chips) {
+      tB.x = -ship.vel.x; tB.y = -ship.vel.y; tB.z = -ship.vel.z;
+      this.damage(DOG.rockChip, t0, tB, -1, ship.pos.x, ship.pos.y, ship.pos.z, ship.vel.x, ship.vel.y, ship.vel.z);
+    }
+    this.chips = ship.chips;
     if (trigger && this.player.alive && t0 >= this.nextPair - 1e-9) this.firePair(ship, t0, dt);
 
     const n = this.count;
@@ -233,6 +252,7 @@ export class DogSim {
     p.hitFrom.x = 0; p.hitFrom.y = 0; p.hitFrom.z = -1; p.shieldHit = false;
     p.invulnUntil = t + DOG.protect; p.aliveSince = t; p.kills = 0; p.shots = 0; p.hits = 0;
     this.bolts.count = 0;
+    this.chips = ship.chips;
     this.nextPair = t; this.pair = 0; this.manual = false; this.wantCycle = false;
     const a = this.aim;
     a.target = -1; a.range = 0; a.closing = 0; a.hasLead = false; a.converge = DOG.convDefault; copy3(a.lead, ship.pos);
@@ -339,6 +359,10 @@ export class DogSim {
         const mx = tA.x + hx - x, my = tA.y + hy - y, mz = tA.z + hz - z, reach = rr + half;
         if (mx * mx + my * my + mz * mz > reach * reach) continue;
         const s = sweptHit(tA.x - x, tA.y - y, tA.z - z, tB.x - x, tB.y - y, tB.z - z, rr);
+        if (s >= 0 && s < best) { best = s; kind = 3; who = -1; }
+      }
+      if (this.ground) {
+        const s = this.ground.blocks(tA, tB);
         if (s >= 0 && s < best) { best = s; kind = 3; who = -1; }
       }
       if (kind === 0) { moveBolt(b, keep++, i); continue; }

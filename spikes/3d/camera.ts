@@ -36,7 +36,11 @@ export class ChaseCamera {
 
   /** `offset`: up and back in the camera's frame (CHASE when absent). `lag`: the most angle (radians) the camera may
    *  trail the ship's orientation by, null or absent: no limit. */
-  constructor(private readonly offset: Vec3 = CHASE, private readonly lag: number | null = null) {}
+  constructor(private offset: Vec3 = CHASE, private lag: number | null = null) {}
+
+  /** Another offset and lag limit from the next update on (a dogfight starting or ending): no jump of the view's
+   *  turn. Without arguments, today's camera. */
+  configure(offset: Vec3 = CHASE, lag: number | null = null): void { this.offset = offset; this.lag = lag; }
 
   /** Puts the camera straight behind the ship. `moon`: another body to stay above; `ring`: rocks to stay out of. */
   snap(ship: Vec3, shipQ: Quat, planet: Planet, moon?: Planet, ring?: Ring): void {
