@@ -3,8 +3,8 @@
  *  with `overlay`).
  *  - FS_COMPOSITE_DOG: the hit flash comes from the edge toward the shooter (uHitDir), red for hull or blue for
  *    shield (uHitCol, the colour added at full strength).
- *  - FS_RESOLVE_DOG: no `*` star shape and no flare arms (they read as marks; D 5 "Backdrop"), nebulae at half
- *    brightness so that ships and marks come first.
+ *  - FS_RESOLVE_DOG: no `*` star shape and no flare arms (they read as marks; D 5 "Backdrop"), nebulae at a third
+ *    of their brightness and without knots or rims, so that ships and marks come first.
  *  - VS/FS_DOG_GLYPH: the cell canvas's instances; slot 7 carries flags (bit 1 CRISP, bit 2 DARK: backdrop 0.12
  *    instead of 0.65); the occlusion group comes from the instance number (uHide, uOver: see CellCanvas.finish).
  *  - VS_DOG_SHIP, VS_DOG_ENEMY, FS_DOG_SHIP: the player's ship and the raiders; a warm local light near the firing
@@ -34,8 +34,9 @@ export const FS_COMPOSITE_DOG = (() => {
   return t;
 })();
 
-export const FS_RESOLVE_DOG = patch('FS_RESOLVE', patch('FS_RESOLVE', patch('FS_RESOLVE', FS_RESOLVE,
-  '  vec3 col = s.rgb;', '  vec3 col = s.rgb * 0.5;   // nebulae calmer in a fight: ships and marks first'),
+export const FS_RESOLVE_DOG = patch('FS_RESOLVE', patch('FS_RESOLVE', patch('FS_RESOLVE', patch('FS_RESOLVE', FS_RESOLVE,
+  '  vec3 col = s.rgb;', '  vec3 col = s.rgb * 0.35;   // nebulae calmer in a fight: ships and marks first'),
+  '  skyFeat = s.a * 2.0 - 1.0;', '  skyFeat = 0.0;   // no knots or rims: & @ read as busy beside the enemies'),
   'sl < 0.9 ? G_SEMI : G_STAR; }', 'G_SEMI; }   // no star shapes in the dogfight: they read as marks'),
   'else if (armG > 0.0 && hide > 0.5)', 'else if (false)');
 

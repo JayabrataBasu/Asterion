@@ -17,6 +17,7 @@ describe('the 2D game\'s sky', () => {
     expect(FS_RESOLVE).toContain('ivec2(-2)');
     expect(FS_RESOLVE).toContain('ivec2(2)');
     expect(FS_RESOLVE_DOG).not.toContain('else if (armG > 0.0');
-    expect(FS_RESOLVE_DOG).toContain('s.rgb * 0.5');
+    expect(FS_RESOLVE_DOG).toContain('s.rgb * 0.35');
+    expect(FS_RESOLVE_DOG).toContain('skyFeat = 0.0;');
   });
 });

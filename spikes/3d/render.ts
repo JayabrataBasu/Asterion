@@ -196,7 +196,8 @@ export class Renderer3 {
   private uDown: Loc; private uUp: Loc; private uComp: Loc; private uGlyphs: Loc; private uHalo: Loc;
   private vaoEmpty: WebGLVertexArrayObject;
   /** The slow sky (FS_SKY_BAKE), drawn once per star system seed. */
-  private readonly pSkyBake: WebGLProgram; private skyTex: WebGLTexture | null = null; private starKTex: WebGLTexture | null = null; private skySeed = NaN;
+  private readonly pSkyBake: WebGLProgram; private skyTex: WebGLTexture | null = null; private starKTex: WebGLTexture | null = null; private skySeed = NaN; private skyFace = 6; private skyFbo: WebGLFramebuffer | null = null;
+  private uSkyFace: WebGLUniformLocation | null = null;
   private tilePos: WebGLBuffer; private tileNrm: WebGLBuffer; private tileMat: WebGLBuffer; private tileMorph: WebGLBuffer;
   /** The default planet's terrain programs (not compiled for the dogfight or a world scene). */
   private readonly pTerrain: WebGLProgram | null = null; private readonly pResolveT: WebGLProgram | null = null;
@@ -483,8 +484,9 @@ export class Renderer3 {
     gl.deleteFramebuffer(fbo); gl.deleteProgram(prog);
     return tex;
   }
-  /** Draws the slow sky for star system `seed` into the sky cube map (made on first use): six draws, once. */
-  private bakeSky(seed: number): void {
+  /** Draws one face of the slow sky for star system `seed` into the sky cube map (made on first use): one face a
+   *  frame while the planet loads, so that no single frame carries the whole bake (see settled). */
+  private bakeSky(seed: number, i: number): void {
     const gl = this.gl, n = S.SKY_N, prog = this.checked(this.pSkyBake);
     const cube = (format: number): WebGLTexture => {
       const t = gl.createTexture()!;
@@ -496,21 +498,20 @@ export class Renderer3 {
     };
     this.skyTex ??= cube(this.hdr ? gl.RGBA16F : gl.RGBA8);
     this.starKTex ??= cube(gl.R8);
-    const fbo = gl.createFramebuffer()!;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(0, 0, n, n);
+    this.skyFbo ??= gl.createFramebuffer()!;   // kept: the faces are drawn on six frames, which make no objects
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.skyFbo); gl.viewport(0, 0, n, n);
     gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
     gl.useProgram(prog); gl.bindVertexArray(this.vaoEmpty);
-    const uFace = gl.getUniformLocation(prog, 'uFace');
-    // the palette's hue turns with the seed (the golden ratio spreads neighbouring seeds apart); seed 1 is magenta-blue
-    gl.uniform4f(gl.getUniformLocation(prog, 'uStyle'), (0.85 + (seed - 1) * 0.618034) % 1, (seed * 0.37) % 1, 1, 0.5);
-    for (let i = 0; i < 6; i++) {
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_CUBE_MAP_POSITIVE_X + i, this.skyTex, 0);
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_CUBE_MAP_POSITIVE_X + i, this.starKTex, 0);
-      gl.uniform1i(uFace, i);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (i === 0) { // a program keeps its uniforms: set once for the six faces
+      this.uSkyFace = gl.getUniformLocation(prog, 'uFace');
+      gl.uniform1i(gl.getUniformLocation(prog, 'uFields'), S.SKY_FIELDS);
+      // the palette's hue turns with the seed (the golden ratio spreads neighbouring seeds apart); seed 1 is magenta-blue
+      gl.uniform4f(gl.getUniformLocation(prog, 'uStyle'), (0.85 + (seed - 1) * 0.618034) % 1, (seed * 0.37) % 1, 1, 0.5);
     }
-    gl.deleteFramebuffer(fbo);
-    this.skySeed = seed;
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_CUBE_MAP_POSITIVE_X + i, this.skyTex, 0);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_CUBE_MAP_POSITIVE_X + i, this.starKTex, 0);
+    gl.uniform1i(this.uSkyFace, i);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
   private free(t: Target | null): void { if (t) { this.gl.deleteTexture(t.tex); this.gl.deleteFramebuffer(t.fbo); } }
 
@@ -769,6 +770,7 @@ export class Renderer3 {
   /** True once every wanted tile is drawn at its own detail and nothing is being built. */
   get settled(): boolean {
     const scene = this.scene;
+    if (this.skyFace < 6) return false;   // the sky is still being drawn
     if (scene && !scene.settled) return false;
     if (scene && !scene.planetTiles) return true;
     return this.wantedKeys.length > 0 && this.stats.pending === 0 && this.wantedKeys.every(k => this.cache.has(k));
@@ -934,7 +936,8 @@ export class Renderer3 {
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
     const hold = this.stepHistory(f);
     this.bandNow = 1 - this.bandNow;
-    if (this.skySeed !== p.seed) this.bakeSky(p.seed);
+    if (this.skySeed !== p.seed) { this.skySeed = p.seed; this.skyFace = 0; }
+    if (this.skyFace < 6) this.bakeSky(p.seed, this.skyFace++);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.resolveFbo[this.bandNow]); gl.viewport(0, 0, cols, rows);
     const own = scene?.resolve;
     gl.useProgram(own ? own.program : dog ? this.pResolveDog : terrain ? this.pResolveT : this.pResolve);
