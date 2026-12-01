@@ -14,7 +14,7 @@ export const MAX_STEPS = 5;
 const SLACK = 1e-9;
 
 /** Places `ship` at rest START_ALT over the ground toward the unit direction `dir`, nose to the planet's centre. */
-function placeAtStart(ship: ShipState, planet: Planet, dir: Vec3): void {
+export function placeAtStart(ship: ShipState, planet: Planet, dir: Vec3): void {
   addScaled(ship.pos, planet.center, dir, surfaceRadius(planet, dir) + START_ALT);
   // up: the planet's axis seen square to the line of sight (any other axis where that vanishes)
   const axis = Math.abs(dir.y) < 0.9 ? v3(0, 1, 0) : v3(1, 0, 0);

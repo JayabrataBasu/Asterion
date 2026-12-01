@@ -210,9 +210,9 @@ function moonScene(world: World, moon: Moon): Scene {
   // the sunward side of the moon's outward direction
   const square = norm(v3(), addScaled(v3(), L, ORBIT_START, -dot(L, ORBIT_START)));
   const startOff = norm(v3(), addScaled(v3(), scale(v3(), ORBIT_START, Math.cos(START_OFF * DEG)), square, Math.sin(START_OFF * DEG)));
-  /** Looking at the moon from `radii` moon radii off it, toward `off`. */
-  const toward = (time: number, off: Vec3, radii: number): PathPose => {
-    const m = centre(time), pos = add(v3(), m, scale(v3(), off, radii * body.radius));
+  /** Looking at the moon, which stands at `m`, from `radii` moon radii off it, toward `off`. */
+  const toward = (m: Vec3, off: Vec3, radii: number): PathPose => {
+    const pos = add(v3(), m, scale(v3(), off, radii * body.radius));
     return lookPose(pos, scale(v3(), off, -1), ORBIT_NORMAL, 0, 0, 'approach');
   };
   /** The planet's direction from the moon, as an angle from the zenith, over the sunward side. */
@@ -241,13 +241,13 @@ function moonScene(world: World, moon: Moon): Scene {
     world, focus: tr.focus, near: { moon },
     pose: t => on(centre(t), t),
     view(name, time) {
-      if (name === 'far') return toward(time, startOff, 7);
-      if (name === 'mid') return toward(time, startOff, 2.6);
+      if (name === 'far') return toward(centre(time), startOff, 7);
+      if (name === 'mid') return toward(centre(time), startOff, 2.6);
       if (name === 'close') return on(centre(time), 36);
       if (name === 'near') return on(centre(time), 24);
       if (name === 'behind') return behind(time);
       if (name === 'front') { // from beyond the moon, which stands before the planet
-        return toward(time, norm(v3(), addScaled(v3(), ORBIT_START, ORBIT_NORMAL, 0.2)), 4);
+        return toward(centre(time), norm(v3(), addScaled(v3(), ORBIT_START, ORBIT_NORMAL, 0.2)), 4);
       }
       if (name === 'ground') {
         const { up, ahead } = underPlanet(time, 86);
@@ -257,8 +257,8 @@ function moonScene(world: World, moon: Moon): Scene {
       return null;
     },
     start(ship) {
-      moon.place(moon.time);
-      const at = toward(moon.time, startOff, START_AT);
+      moon.place(moon.time); // the moon's own place: after a fight its orbit runs behind the clock (moon.ts hold)
+      const at = toward(body.center, startOff, START_AT);
       Object.assign(ship.pos, at.shipPos); Object.assign(ship.prevPos, at.shipPos);
       Object.assign(ship.q, at.shipQ); Object.assign(ship.prevQ, at.shipQ);
       ship.alt = START_AT * body.radius - surfaceRadius(body, startOff);

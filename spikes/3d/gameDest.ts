@@ -1,0 +1,71 @@
+/** The joined game's destinations and the places a flight can start at each. What a destination is made of comes
+ *  from world.ts and scene.ts, so it behaves as its old standalone page (?scene=moon|ring|gas) did. */
+import { placeDogStart } from './dogStart';
+import type { ShipState } from './flight';
+import type { Vec3 } from './math';
+import { pathFocus } from './path';
+import { type Scene, makeScene } from './scene';
+import { placeAtStart, placeStart } from './session';
+import { type World, makeWorld } from './world';
+
+export const DEST_IDS = ['home', 'ringed', 'gas'] as const;
+export type DestId = typeof DEST_IDS[number];
+
+export type StartId = 'orbit' | 'chain' | 'valley' | 'coast' | 'moon' | 'ring' | 'arrive' | 'space';
+
+export interface DestInfo {
+  name: string;
+  /** The key that jumps there (shown in the help). */
+  key: string;
+  /** The first is where a jump arrives. */
+  starts: readonly StartId[];
+}
+
+export const DESTS: Readonly<Record<DestId, DestInfo>> = {
+  home: { name: 'Home planet and its moon', key: '7', starts: ['orbit', 'chain', 'valley', 'coast', 'moon', 'space'] },
+  ringed: { name: 'Ringed planet', key: '8', starts: ['ring', 'orbit', 'chain', 'valley', 'coast', 'space'] },
+  gas: { name: 'Gas giant', key: '9', starts: ['arrive', 'space'] },
+};
+
+export const START_LABELS: Readonly<Record<StartId, string>> = {
+  orbit: 'from orbit', chain: 'over a mountain chain', valley: 'at a valley mouth', coast: 'at a coast',
+  moon: 'at the moon', ring: 'at the ring', arrive: 'above the clouds', space: 'open space (planet in view)',
+};
+
+export function parseDest(v: string | null | undefined): DestId {
+  return (DEST_IDS as readonly string[]).includes(v ?? '') ? v as DestId : 'home';
+}
+/** A start of `dest`; anything it does not have: its first. */
+export function parseStartId(dest: DestId, v: string | null | undefined): StartId {
+  const starts = DESTS[dest].starts;
+  return (starts as readonly string[]).includes(v ?? '') ? v as StartId : starts[0];
+}
+
+/** One visit to a destination: its own world (the moon's clock starts over). */
+export interface Destination {
+  readonly id: DestId;
+  readonly world: World;
+  readonly scene: Scene;
+  /** The renderer's rocks sit round this direction from the planet, and the open-space start is over it. */
+  readonly focus: Vec3;
+}
+
+export function makeDestination(id: DestId): Destination {
+  const world = id === 'home' ? makeWorld('moon', 1) : id === 'ringed' ? makeWorld('ring', 2) : makeWorld('gas');
+  const scene = makeScene(world);
+  // a planet with land: as the default planet's flight and dogfight have it; the gas giant: its scene's
+  const focus = world.planet.kind ? scene.focus : pathFocus(world.planet);
+  return { id, world, scene, focus };
+}
+
+/** Puts a ship (new, or about to be overwritten) at a start of the destination. */
+export function placeShip(d: Destination, ship: ShipState, start: StartId): void {
+  const planet = d.world.planet;
+  switch (start) {
+    case 'orbit': case 'chain': case 'valley': case 'coast': placeStart(ship, planet, start); break;
+    case 'moon': case 'ring': d.scene.start!(ship); break;
+    case 'arrive': placeAtStart(ship, planet, d.scene.focus); break;
+    case 'space': placeDogStart(ship, planet, d.focus); break;
+    default: start satisfies never;
+  }
+}
