@@ -35,7 +35,7 @@ import {
   TILE_N, type TileId, type TileMesh, buildTile, faceDir, finestDepth, morphRange, resolveDrawList, selectTiles, tileIndices,
   tileKey,
 } from './tiles';
-import { TERRAIN_FOG, reliefGain } from './terrain/look';
+import { BIOME_ID, TERRAIN_FOG, reliefGain } from './terrain/look';
 import { SUN_DIR, sunLevel } from './terrain/sun';
 import { FrameTimer, type QueryApi, shownGpuMs } from './timing';
 import { type FarFrame, FarLayer, type TerrainProg, FS_FAR, VS_FAR } from './farLayer';
@@ -386,7 +386,7 @@ export class Renderer3 {
     };
 
     this.far = new FarLayer({ gl, sync: this.sync, prog: this.kit.prog, locs: this.kit.locs });
-    this.farTerrain = { program: this.pTerrain, u: this.uTerrain, noise: this.noiseTex };
+    this.farTerrain = { program: this.pTerrain, u: this.uTerrain, noise: this.noiseTex, biome: id => this.setBiome(id) };
     // a far gas giant or moon is drawn by its own world's layer (FS_GAS, FS_MOON), the camera put in that world's
     // coordinates (MoonLayer moves its moon on as when near)
     this.far.own = {
@@ -580,6 +580,15 @@ export class Renderer3 {
     if (gl.getProgramParameter(p, gl.LINK_STATUS)) return p;
     for (const sh of shaders) if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error('shader: ' + gl.getShaderInfoLog(sh));
     throw new Error('link: ' + gl.getProgramInfoLog(p));
+  }
+  /** FS_TERRAIN's uBiome: its location asked for the first time a world other than Terran is drawn, and set only when
+   *  it changes (a program keeps its uniforms), so a Terran world's calls are as before. The program must be in use. */
+  private biomeLoc: WebGLUniformLocation | null | undefined; private biomeNow = 0;
+  private setBiome(id: number): void {
+    if (id === this.biomeNow) return;
+    if (this.biomeLoc === undefined) this.biomeLoc = this.gl.getUniformLocation(this.pTerrain, 'uBiome');
+    this.gl.uniform1i(this.biomeLoc, id);
+    this.biomeNow = id;
   }
   private locs(p: WebGLProgram, names: string[]): Loc {
     this.checked(p);
@@ -920,6 +929,7 @@ export class Renderer3 {
           let w = region % this.workers.length;
           if (this.inFlight[w] >= this.inFlight[least] + 2) w = least;
           const msg: TileRequest = { seed: p.seed, radius2d: p.radius / SCALE.radiusK, scale: { ...SCALE }, id };
+          if (p.biome) msg.biome = p.biome;
           // the page's layout goes with each worker's first request, so no worker builds its own
           if (!this.layoutSent[w]) { if (!this.workersOwnLayout) msg.layout = sharedLayout(p); this.layoutSent[w] = true; }
           this.workers[w].postMessage(msg);
@@ -1051,6 +1061,7 @@ export class Renderer3 {
       gl.uniformMatrix4fv(u.uVP, false, this.vp);
       gl.uniform3f(u.uPlanet, this.planetRel.x, this.planetRel.y, this.planetRel.z);
       gl.uniform1f(u.uR, p.radius); gl.uniform1f(u.uFC, fc); gl.uniform1f(u.uCellK, cellK); gl.uniform1f(u.uRelief, p.relief);
+      this.setBiome(BIOME_ID[p.biome ?? 'terran']);
       gl.uniform1f(u.uGain, reliefGain(len(this.planetRel) - p.radius));
       gl.activeTexture(gl.TEXTURE10); gl.bindTexture(gl.TEXTURE_3D, this.noiseTex); gl.uniform1i(u.uNoise, 10);
       // the ship's shadow on the ground (FS_TERRAIN): where it is and which way its wings and nose point

@@ -11,6 +11,12 @@ import { MAX_SLOPE } from './sample';
 export const SURFACE_SLOPE = MAX_SLOPE * Math.SQRT2;
 /** Distance to the surface is at least the height above it divided by this. */
 export const SLOPE_K = Math.sqrt(1 + SURFACE_SLOPE * SURFACE_SLOPE);
+/** SLOPE_K of a planet's own land: a desert's mesas and dunes are steeper than MAX_SLOPE allows (sample.ts
+ *  reliefSlope); every other land keeps SLOPE_K. */
+export function slopeKOf(p: Planet): number {
+  const s = layoutOf(p).maxSlope;
+  return s === MAX_SLOPE ? SLOPE_K : Math.sqrt(1 + 2 * s * s);
+}
 
 // Vertex cache: direct-mapped on the low 6 bits of each grid index (a 64 x 64 window of the finest grid).
 const BITS = 6, MASK = (1 << BITS) - 1, SLOTS = 1 << (2 * BITS);

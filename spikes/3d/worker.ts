@@ -1,6 +1,6 @@
 /** Builds tiles off the main thread: one TileRequest in, one TileReply out, its buffers transferred. */
 import { makeMoonBody } from './moon';
-import { type Planet, adoptLayout, makePlanet } from './planet';
+import { type Biome, type Planet, adoptLayout, makePlanet } from './planet';
 import type { Layout } from './terrain/layout';
 import { SCALE } from './scale';
 import { type TileId, type TileMesh, buildTile } from './tiles';
@@ -8,7 +8,7 @@ import { type TileId, type TileMesh, buildTile } from './tiles';
 /** `scale` is the page's SCALE: a worker cannot see the page's URL overrides, and the mesh must agree with collision.
  *  The planet is centred on the origin. */
 export interface TileRequest {
-  seed: number; radius2d: number; scale: typeof SCALE; id: TileId; kind?: 'moon';
+  seed: number; radius2d: number; scale: typeof SCALE; id: TileId; kind?: 'moon'; biome?: Biome;
   /** The page's layout (sharedLayout), on a worker's first request for a planet: adopted, not rebuilt. */
   layout?: Layout;
 }
@@ -18,11 +18,11 @@ export type TileReply = TileMesh & { buildMs: number };
 let planet: Planet | undefined, madeFrom = '';
 
 self.onmessage = (e: MessageEvent<TileRequest>) => {
-  const { seed, radius2d, scale, id, kind, layout } = e.data;
-  const from = JSON.stringify([seed, radius2d, scale, kind]);
+  const { seed, radius2d, scale, id, kind, layout, biome } = e.data;
+  const from = JSON.stringify([seed, radius2d, scale, kind, biome]);
   if (!planet || from !== madeFrom) {
     Object.assign(SCALE, scale);
-    planet = kind === 'moon' ? makeMoonBody(seed) : makePlanet(seed, radius2d);
+    planet = kind === 'moon' ? makeMoonBody(seed) : makePlanet(seed, radius2d, biome);
     madeFrom = from;
   }
   if (layout && planet.layout !== layout) adoptLayout(planet, layout);

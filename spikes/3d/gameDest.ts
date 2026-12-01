@@ -6,6 +6,7 @@ import type { Vec3 } from './math';
 import { pathFocus } from './path';
 import { type Scene, makeScene } from './scene';
 import { placeAtStart, placeStart } from './session';
+import type { Biome } from './planet';
 import { type World, makeWorld } from './world';
 
 export const DEST_IDS = ['home', 'ringed', 'gas', 'ice', 'desert', 'lava'] as const;
@@ -17,11 +18,13 @@ export interface DestInfo {
   name: string;
   /** The first is where a jump arrives. */
   starts: readonly StartId[];
+  /** Its own words for some starts (else START_LABELS). */
+  labels?: Readonly<Partial<Record<StartId, string>>>;
 }
 
 const LAND_STARTS: readonly StartId[] = ['orbit', 'chain', 'valley', 'coast', 'space'];
-/** Ice, desert and lava have no looks of their own yet, and their names say so. */
-const plain = (name: string): DestInfo => ({ name: `${name} (plain land for now)`, starts: LAND_STARTS });
+/** Ice, desert and lava: their planet's biome, the land starts of a Terran world. */
+const BIOMES: Readonly<Partial<Record<DestId, Biome>>> = { ice: 'ice', desert: 'desert', lava: 'lava' };
 /** The seeds of the destinations' planets (a gas giant takes none). */
 export const DEST_SEEDS: Readonly<Record<DestId, number>> = { home: 1, ringed: 2, gas: 1, ice: 3, desert: 4, lava: 5 };
 
@@ -29,15 +32,20 @@ export const DESTS: Readonly<Record<DestId, DestInfo>> = {
   home: { name: 'Home planet and its moon', starts: ['orbit', 'chain', 'valley', 'coast', 'moon', 'space'] },
   ringed: { name: 'Ringed planet', starts: ['ring', 'orbit', 'chain', 'valley', 'coast', 'space'] },
   gas: { name: 'Gas giant', starts: ['arrive', 'space'] },
-  ice: plain('HELIX IV ice'),
-  desert: plain('HELIX V desert'),
-  lava: plain('HELIX VI lava'),
+  ice: { name: 'Ice world', starts: LAND_STARTS, labels: { chain: 'over a glacier chain', valley: 'at a glacier valley', coast: 'at a frozen sea' } },
+  desert: { name: 'Desert world', starts: LAND_STARTS, labels: { chain: 'over the mesas', valley: 'at a canyon mouth', coast: 'at a dry sea shore' } },
+  lava: { name: 'Lava world', starts: LAND_STARTS, labels: { chain: 'over an ash range', valley: 'at a lava river', coast: 'at a lava sea' } },
 };
 
 export const START_LABELS: Readonly<Record<StartId, string>> = {
   orbit: 'from orbit', chain: 'over a mountain chain', valley: 'at a valley mouth', coast: 'at a coast',
   moon: 'at the moon', ring: 'at the ring', arrive: 'above the clouds', space: 'open space (planet in view)',
 };
+
+/** How a start of `dest` is named in the menus. */
+export function startLabel(dest: DestId, start: StartId): string {
+  return DESTS[dest].labels?.[start] ?? START_LABELS[start];
+}
 
 export function parseDest(v: string | null | undefined): DestId {
   return (DEST_IDS as readonly string[]).includes(v ?? '') ? v as DestId : 'home';
@@ -59,7 +67,7 @@ export interface Destination {
 
 export function makeDestWorld(id: DestId): World {
   if (id === 'gas') return makeWorld('gas');
-  return makeWorld(id === 'home' ? 'moon' : id === 'ringed' ? 'ring' : null, DEST_SEEDS[id]);
+  return makeWorld(id === 'home' ? 'moon' : id === 'ringed' ? 'ring' : null, DEST_SEEDS[id], BIOMES[id]);
 }
 
 export function makeDestination(id: DestId): Destination { return destinationOf(id, makeDestWorld(id)); }

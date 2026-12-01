@@ -150,6 +150,36 @@ const Q_L = 3600, Q_LO = 0.42, Q_HI = 0.66, HC_LO = 30, HC_HI = 150, HC_L = 2600
 const S_COAST = 11, S_WARP = 21, S_R1 = 31, S_FOOT = 37, S_MID = 41, S_FINE = 45, S_PLAIN = 51, S_PLAT = 55, S_Q = 57,
   S_HC = 59, S_LAKE = 61, S_LAT = 65, S_ISL = 67;
 
+// ---- relief of the other kinds of world (T9) ---------------------------------------------------------------------
+/** How a kind of world shapes its land on top of the planned geography: how much of it is land, whether it holds water,
+ *  and a desert's mesas (heights terraced into benches and cliffs) and dunes (ridges across the low ground). The
+ *  Terran row (layout.ts RELIEF) adds nothing: today's land. */
+export interface Relief {
+  /** The land share is share + spread x a seeded fraction (Terran: 0.33 + 0.08). */
+  share: number; spread: number;
+  /** No water at all: seas, lakes and rivers are dry basins and canyons. */
+  dry: boolean;
+  /** Mesas: the terrace's depth, 0 (none) to below 1, and its step in standard height units. */
+  mesa: number; mesaStep: number;
+  /** Dunes: their height in standard units (0: none). */
+  dune: number;
+}
+/** Dunes: crest spacing, the warp that bends their crests (amount, wavelength), the height below which they lie and
+ *  the height over which they fade out above it (standard units). */
+export const DUNE_L = 150, DUNE_WARP = 260, DUNE_WARP_L = 1300, DUNE_TOP = 40, DUNE_FADE = 140;
+const S_DUNE = 71;
+/** Heights terraced: flat benches at every `step` (slope x (1 - a)), cliffs between (x (1 + a)). Monotonic for a < 1. */
+export function mesaOf(g: number, a: number, step: number): number {
+  const t = g / step;
+  return step * (t - a * Math.sin(2 * Math.PI * t) / (2 * Math.PI));
+}
+/** Dune ridges at the unit direction: 0 in the troughs, 1 on the crests, across a fixed wind, bent by noise. */
+export function duneAt(seed: number, x: number, y: number, z: number): number {
+  const w = DUNE_WARP * noise(x * RS / DUNE_WARP_L, y * RS / DUNE_WARP_L, z * RS / DUNE_WARP_L, seed * 97 + S_DUNE);
+  const s = ((0.8 * x + 0.6 * z) * RS + w) / DUNE_L;
+  return 0.5 - 0.5 * Math.cos(2 * Math.PI * s);
+}
+
 // ---- the slope bound ----------------------------------------------------------------------------------------------
 /** A Hermite cubic whose end tangents are central differences of evenly spaced values changes at most this much faster
  *  than the steepest of the straight pieces next to it. */
@@ -198,6 +228,13 @@ const FINE_SLOPE = sumL(FINE, 2) + FINE_AMP * (MASK_SLOPE + GATE_SLOPE + 1.5 / F
  *  the soft cap has slope <= 1, and chord-for-arc distances overstate slope by under 1%. */
 export const MAX_SLOPE = Math.max(COAST_SLOPE, Math.max(BASE_SLOPE, CARVE_SLOPE) + FINE_SLOPE) * 1.01;
 /** The parts, for the report. */
+/** The slope bound of land shaped by `r`: MAX_SLOPE for Terran land; the terrace steepens by at most 1 + mesa, the dunes
+ *  add their own slope and the fade's (dune height x its rate x the land's slope). */
+export function reliefSlope(r: Relief): number {
+  if (r.mesa <= 0 && r.dune <= 0) return MAX_SLOPE;
+  const land = MAX_SLOPE * (1 + Math.max(0, r.mesa));
+  return land + r.dune * (Math.PI / DUNE_L * (1 + nl(DUNE_WARP, DUNE_WARP_L)) * 1.01 + 1.5 / DUNE_FADE * land);
+}
 export const SLOPE_PARTS = { CF_L, COAST_SLOPE, PLAIN_INLAND, PLAIN_SLOPE, PLAT_SLOPE, CHAIN_SLOPE, FOOT_SLOPE, BASE_SLOPE, CARVE_SLOPE, FINE_SLOPE };
 
 // ---- index lookup -------------------------------------------------------------------------------------------------
@@ -470,7 +507,10 @@ export function sampleTerrain(l: Layout, dir: Vec3, out: Ground): Ground {
     g = (carve < g ? carve : g) - (hh > 0 ? hh * hh / (4 * SMIN) : 0);
   }
   if (mask > 0 && near > 0) g += mask * sm(near / FADE) * octaves(FINE, true, l.seed * 97 + S_FINE, x, y, z);
+  const rl = l.relief;
+  if (rl.mesa > 0) g = mesaOf(g, rl.mesa, rl.mesaStep);
+  if (rl.dune > 0 && g < DUNE_TOP + DUNE_FADE) g += rl.dune * duneAt(l.seed, x, y, z) * (1 - sm((g - DUNE_TOP) / DUNE_FADE));
   if (g > CAP_KNEE) g = CAP_KNEE + (CEIL - CAP_KNEE) * Math.tanh((g - CAP_KNEE) / (CEIL - CAP_KNEE));
-  out.ground = g * l.hk; out.water = water * l.hk;
+  out.ground = g * l.hk; out.water = rl.dry ? -Infinity : water * l.hk;
   return out;
 }

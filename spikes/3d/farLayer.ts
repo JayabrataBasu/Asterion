@@ -17,7 +17,7 @@ import { type Planet, adoptLayout, layoutOf } from './planet';
 import { BANDS, INNER_RADII, OUTER_RADII } from './ring';
 import { SCALE } from './scale';
 import { beyondHorizon } from './cull';
-import { reliefGain } from './terrain/look';
+import { BIOME_ID, reliefGain } from './terrain/look';
 import { TILE_N, type TileMesh, buildTile, morphRange, tileIndices } from './tiles';
 import type { LocalSystem } from './system';
 import { FAR_LOOK, type FarKind, GAS_MAT } from './bodyLook';
@@ -199,7 +199,11 @@ export interface FarFrame {
   vp: Float32Array; camPos: Vec3; camQ: Quat; time: number; fc: number; cellK: number;
 }
 /** The renderer's terrain program (FS_TERRAIN) and its locations, for the land bodies' root tiles. */
-export interface TerrainProg { program: WebGLProgram; u: Loc; noise: WebGLTexture | null }
+export interface TerrainProg {
+  program: WebGLProgram; u: Loc; noise: WebGLTexture | null;
+  /** Sets uBiome (BIOME_ID) of the program in use, only when it changes. */
+  biome(id: number): void;
+}
 
 const VERTS = (TILE_N + 1) ** 2 + 4 * TILE_N;
 const NO_SUN_FADE = 0;
@@ -311,7 +315,7 @@ export class FarLayer {
     if (!sys || p.kind) return null;
     for (let i = 0; i < sys.bodies.length; i++) {
       const w = sys.world(i).planet;
-      if (w.seed === p.seed && w.radius === p.radius && !w.kind) return this.states[i].roots;
+      if (w.seed === p.seed && w.radius === p.radius && !w.kind && w.biome === p.biome) return this.states[i].roots;
     }
     return null;
   }
@@ -328,7 +332,7 @@ export class FarLayer {
       this.stats.workerMs += performance.now() - t0;
       return;
     }
-    const msg: FarRequest = { body: i, seed: p.seed, radius2d: p.radius / SCALE.radiusK, scale: { ...SCALE }, roots, layout };
+    const msg: FarRequest = { body: i, seed: p.seed, radius2d: p.radius / SCALE.radiusK, scale: { ...SCALE }, roots, layout, biome: p.biome };
     this.worker!.postMessage(msg);
   }
 
@@ -391,6 +395,7 @@ export class FarLayer {
       const c = d.centre;
       gl.uniform3f(u.uPlanet, c.x, c.y, c.z);
       gl.uniform1f(u.uR, p.radius); gl.uniform1f(u.uRelief, p.relief);
+      terrain.biome(BIOME_ID[p.biome ?? 'terran']);
       gl.uniform1f(u.uGain, reliefGain(d.dist - p.radius));
       const mr = morphRange(p, 0);
       gl.uniform2f(u.uMorphR, mr[0], mr[1]);

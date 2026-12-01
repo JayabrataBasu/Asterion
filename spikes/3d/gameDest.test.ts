@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DT } from '../../src/sim/sim';
 import { Controls } from './controls';
 import { SHIP_R } from './flight';
-import { DESTS, DEST_IDS, makeDestination, parseDest, parseStartId, placeShip } from './gameDest';
+import { DESTS, DEST_IDS, START_LABELS, makeDestWorld, makeDestination, parseDest, parseStartId, placeShip, startLabel } from './gameDest';
 import { makeSystem } from './system';
 import { len, scale, sub, v3 } from './math';
 import { CARRY_RADII } from './moon';
@@ -134,12 +134,19 @@ describe('destinations', () => {
 });
 
 describe('the destinations and the system', () => {
-  it('are the same six bodies: the first three keep their names, the others say they are plain land', () => {
+  it('are the same six bodies: the first three keep their names, the others are named for their kind', () => {
     const { bodies } = makeSystem();
     expect(bodies.map(b => b.id)).toEqual([...DEST_IDS]);
     expect(DEST_IDS.slice(0, 3).map(id => DESTS[id].name))
       .toEqual(['Home planet and its moon', 'Ringed planet', 'Gas giant']);
-    for (const b of bodies.slice(3)) expect(DESTS[b.id].name).toBe(`${b.name} ${b.id} (plain land for now)`);
+    expect(bodies.slice(3).map(b => DESTS[b.id].name)).toEqual(['Ice world', 'Desert world', 'Lava world']);
+    for (const b of bodies.slice(3)) {
+      expect(DESTS[b.id].starts).toEqual(DESTS.home.starts.filter(s => s !== 'moon'));
+      expect(makeDestWorld(b.id).planet.biome).toBe(b.kind);
+      for (const s of DESTS[b.id].starts) expect(startLabel(b.id, s)).not.toMatch(/undefined|plain/);
+    }
+    expect(startLabel('home', 'coast')).toBe(START_LABELS.coast);
+    expect(startLabel('desert', 'coast')).not.toBe(START_LABELS.coast);
     expect(DEST_IDS.map(parseDest)).toEqual([...DEST_IDS]);
   });
 });

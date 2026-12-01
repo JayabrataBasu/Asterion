@@ -1,7 +1,7 @@
 /** Cube-sphere quadtree: which tiles to show from where, and their meshes, built from the planet's height function.
  *  A face's u runs along its right axis and v along its up axis, both -1..1; tile (ix, iy) counts along them. */
 import { type Vec3, add, addScaled, cross, len, norm, scale, sub, v3 } from './math';
-import { type Planet, groundWater, material, rawSurfaceRadius, surfaceRadius } from './planet';
+import { type Planet, groundWater, isDry, material, rawSurfaceRadius, surfaceRadius } from './planet';
 import { TILE_N, faceDir, finestDepth } from './terrain/cube';
 import { sunFieldOf, sunLevel, sunVisibility } from './terrain/sun';
 
@@ -71,7 +71,7 @@ function info(p: Planet, t: TileId): number {
 export function splitReach(p: Planet, t: TileId, split = 2.2, spanK = SPAN_K): number {
   const reach = split * p.radius * Math.PI / 2 / 2 ** t.depth;
   if (p.kind) return reach;
-  const shape = `${p.seed}|${p.radius}`;
+  const shape = `${p.seed}|${p.radius}|${p.biome ?? ''}`;
   if (shape !== infoFor) { infoFor = shape; tileInfo.clear(); tileSpan.clear(); }
   info(p, t);
   return reach + spanK * tileSpan.get(tileKey(t))!;
@@ -236,7 +236,7 @@ const ga = v3(), gb = v3(), gc = v3(), gd = v3(), gdir = v3(), gw2 = { ground: 0
 function surfacePoint(out: Vec3, p: Planet, face: number, u: number, v: number): Vec3 {
   faceDir(gdir, face, u, v);
   groundWater(p, gdir, gw2);
-  return scale(out, gdir, p.radius + Math.max(0, gw2.ground, gw2.water));
+  return scale(out, gdir, p.radius + (isDry(p) ? gw2.ground : Math.max(0, gw2.ground, gw2.water)));
 }
 /** Grid vertex (i, j) of the tile being built, or a point one finest step outside it, into `out`. */
 function finePoint(out: Vec3, p: Planet, id: TileId, i: number, j: number): Vec3 {
@@ -298,7 +298,8 @@ export function buildTile(p: Planet, id: TileId): TileMesh {
   /* Skirt: a wall from the border straight down to one radius for all tiles. No surface, of any depth, goes lower
    * than the sag of the widest cell (a root's, pi / (2 TILE_N) radians) below sea level, and neighbours share the
    * vertical plane of their common edge, so the wall of the higher one closes any step. 1 unit spare for rounding. */
-  const foot = p.radius * Math.cos(Math.PI / (4 * TILE_N)) - 1 - (p.kind === 'moon' ? p.relief : 0); // craters go below
+  const sunk = p.kind === 'moon' || isDry(p);   // craters, a desert's dry sea floors: ground below the radius
+  const foot = p.radius * Math.cos(Math.PI / (4 * TILE_N)) - 1 - (sunk ? p.relief : 0);
 
   const finest = !p.kind && id.depth === finestDepth(p);
   for (let i = 0; i <= TILE_N; i++) { gU[i] = coord(id.depth, id.ix, i); gV[i] = coord(id.depth, id.iy, i); }
@@ -308,7 +309,7 @@ export function buildTile(p: Planet, id: TileId): TileMesh {
       faceDir(dir, id.face, coord(id.depth, id.ix, i), coord(id.depth, id.iy, j));
       // a vertex is max(ground, water): the sea, lakes and rivers are drawn (and hit, terrain/surface.ts) at their level
       groundWater(p, dir, gw);
-      const h = gw.ground, w = p.kind ? 0 : gw.water, dry = p.kind === 'moon', wet = !dry && (h <= 0 || h < w);
+      const h = gw.ground, w = p.kind ? 0 : gw.water, dry = sunk, wet = !dry && (h <= 0 || h < w);
       const r = p.radius + (dry ? h : Math.max(0, h, w));
       put(pos, k, sub(at, scale(at, dir, r), middle));
       if (wet) put(nrm, k, dir);

@@ -9,9 +9,9 @@ import {
 } from './math';
 import type { Moon } from './moon';
 import type { Ring } from './ring';
-import { type Planet, altitude, atmoDensity } from './planet';
+import { type Planet, altitude, atmoDensity, isDry } from './planet';
 import { SCALE } from './scale';
-import { SLOPE_K, surfaceAt } from './terrain/surface';
+import { slopeKOf, surfaceAt } from './terrain/surface';
 
 export const SHIP_R = 5;
 /** Over the default planet the nose (the hull reaches 16 forward) is a second sphere, NOSE_R round, NOSE_AT ahead. */
@@ -132,13 +132,15 @@ function accelerate(s: ShipState, input: Input, planet: Planet, boosting: boolea
  *  default planet `ground` is the outward normal of the mesh triangle under the ship, `clear` the ship's distance
  *  square to that triangle's plane (height x normal.up: on a wall of slope 7 a height of 5 is 0.7 from the rock),
  *  and `noseClear` / `noseGround` the same for the nose sphere's centre. */
-let overPlanet = 0, overMoon = Infinity, clear = Infinity, overNose = Infinity, noseClear = Infinity;
+/** overDatum: the height cruise goes by; over a desert's dry sea floors it is the height over sea level. */
+let overPlanet = 0, overDatum = 0, overMoon = Infinity, clear = Infinity, overNose = Infinity, noseClear = Infinity;
 const ground = v3(), noseGround = v3(), nosePt = v3(), noseUp = v3();
 function sense(s: ShipState, planet: Planet, near?: Surroundings): void {
-  if (planet.kind) { overPlanet = altitude(planet, s.pos); clear = overPlanet; overNose = noseClear = Infinity; }
+  if (planet.kind) { overPlanet = overDatum = altitude(planet, s.pos); clear = overPlanet; overNose = noseClear = Infinity; }
   else {
     const d = len(sub(radial, s.pos, planet.center));
     overPlanet = d > 0 ? d - surfaceAt(planet, scale(radial, radial, 1 / d), ground) : -planet.radius;
+    overDatum = isDry(planet) ? Math.min(overPlanet, d - planet.radius) : overPlanet;
     clear = overPlanet * dot(ground, radial);
     addScaled(nosePt, s.pos, qRotate(noseUp, s.q, NOSE), NOSE_AT);
     const e = len(sub(noseUp, nosePt, planet.center));
@@ -156,7 +158,7 @@ function reach(planet: Planet): number {
   const moon = overMoon === Infinity ? Infinity : Math.max(WALK_STEP, overMoon - WALK_BELOW);
   const land = planet.kind
     ? Math.max(WALK_STEP, overPlanet - WALK_BELOW)
-    : Math.max(LAND_STEP, overPlanet - WALK_BELOW, Math.min(overPlanet, overNose) / SLOPE_K);
+    : Math.max(LAND_STEP, overPlanet - WALK_BELOW, Math.min(overPlanet, overNose) / slopeKOf(planet));
   return Math.min(land, moon);
 }
 
@@ -241,7 +243,7 @@ function strike(s: ShipState, ring: Ring): void {
 }
 
 function dropOutOfCruise(s: ShipState, planet: Planet, near?: Surroundings): void {
-  if (overPlanet - cruiseDatum(planet) < cruiseExit(planet)) s.cruising = false;
+  if (overDatum - cruiseDatum(planet) < cruiseExit(planet)) s.cruising = false;
   if (near?.moon && overMoon < cruiseExit(near.moon.body)) s.cruising = false;
 }
 
@@ -270,7 +272,7 @@ export function stepShip(s: ShipState, input: Input, planet: Planet, dt = DT, ne
 
   if (s.cruising) {
     // the nearer body sets the pace
-    const above = Math.min(overPlanet - cruiseDatum(planet) - planet.atmo, overMoon - (near?.moon?.body.atmo ?? 0));
+    const above = Math.min(overDatum - cruiseDatum(planet) - planet.atmo, overMoon - (near?.moon?.body.atmo ?? 0));
     scale(s.vel, fwd, clamp(above * SCALE.cruiseGain, WREN.maxSpeed, SCALE.cruiseMax));
   } else accelerate(s, input, planet, boosting, dt);
 

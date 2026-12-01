@@ -3,7 +3,7 @@
  *  gamePage.ts gives it what the game is at (`MenuView`) and carries out the commands it gives back. */
 import type { DogParams } from './dogConfig';
 import { DOG_LEGEND } from './dogFlying';
-import { DESTS, DEST_IDS, type DestId, START_LABELS, type StartId, parseDest, parseStartId } from './gameDest';
+import { DESTS, DEST_IDS, type DestId, type StartId, parseDest, parseStartId, startLabel } from './gameDest';
 import { CHOICES, type Choice, choiceOf, withChoice } from './gameOptions';
 import { type Chart, type MapLayout, type MapResult, clickMap, layoutMap, pressMap } from './systemMap';
 import {
@@ -119,7 +119,7 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
         BLANK,
         { kind: 'choice', id: 'dest', label: 'Where', value: pick.dest, values: DEST_IDS.map(id => [id, DESTS[id].name] as const) },
         { kind: 'choice', id: 'start', label: 'Start (free flight)', value: pick.start,
-          values: DESTS[pick.dest].starts.map(id => [id, START_LABELS[id]] as const) },
+          values: DESTS[pick.dest].starts.map(id => [id, startLabel(pick.dest, id)] as const) },
         BLANK,
         action('options', 'Options'),
         action('help', 'Controls'),
@@ -150,7 +150,7 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
         ...DEST_IDS.flatMap(dest => [
           text(DESTS[dest].name),
           ...DESTS[dest].starts.map(start => action(`go:${dest}:${start}`,
-            `  ${START_LABELS[start]}${dest === here.dest && start === here.start ? ' (here)' : ''}`)),
+            `  ${startLabel(dest, start)}${dest === here.dest && start === here.start ? ' (here)' : ''}`)),
           BLANK,
         ]),
         BACK,

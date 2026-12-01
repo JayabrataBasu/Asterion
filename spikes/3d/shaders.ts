@@ -2,7 +2,7 @@
  *  read-back. Everything is drawn relative to the camera; every geometry shader writes logarithmic depth,
  *  log2(1 + w) * uFC with w the view depth, so that near ships and far planets sort in one buffer. */
 import { FS_ASCII, NOISE } from '../../src/gfx/shaders';
-import { AO_K, AO_STEP, BAND_EDGES, FAMILIES, LIGHT_SCALE, SKY_TAIL, SKY_TAIL_H, SKY_TOP, TIER_FOG, TIER_HOLD, TMAT, familyChars } from './terrain/look';
+import { AO_K, AO_STEP, BAND_EDGES, BIOME_ID, FAMILIES, LIGHT_SCALE, SKY_TAIL, SKY_TAIL_H, SKY_TOP, TIER_FOG, TIER_HOLD, TMAT, familyChars } from './terrain/look';
 import { SUN } from './terrain/sun';
 import { AIR_BODIES } from './bodyLook';
 
@@ -573,13 +573,14 @@ export const FS_ASCII3 = (() => {
 // ------------------------------------------------------------------ the default planet's terrain (stage 2)
 
 const f1 = (x: number): string => x.toFixed(4);
-/** Family character slots, [(material * 2 + tier) * 5 + band] for materials 0..7 and tiers near, far; materials with
- *  no family of their own (0 sky, 5 hull) use grass. Then haze at [80 + band]. */
+export { BIOME_ID };
+/** Family character slots, [(material * 2 + tier) * 5 + band] for materials 0..15 and tiers near, far; materials with
+ *  no family of their own (0 sky, 5 hull, 8 and 9 the gas giant's) use grass. Then haze at [160 + band]. */
 const FAM_SLOTS = (() => {
   const byId: Record<number, keyof typeof TMAT> = {};
   for (const [k, v] of Object.entries(TMAT)) byId[v] = k as keyof typeof TMAT;
   const out: number[] = [];
-  for (let m = 0; m < 8; m++) {
+  for (let m = 0; m < 16; m++) {
     const f = FAMILIES[byId[m] ?? 'grass'];
     for (const s of [f.near, f.far]) for (const c of s) out.push(GLYPHS3.indexOf(c));
   }
@@ -642,6 +643,7 @@ uniform vec4 uShipS;              // the ship relative to the camera; w 0: no sh
 uniform vec3 uShipR, uShipF;      // its right and back axes
 uniform vec4 uEngine;             // the engines' glow: its centre relative to the camera; w its strength (0: none),
                                   // below 0 while boosting (the blue flame)
+uniform int uBiome;   // the kind of world (BIOME_ID): 0 Terran, 1 ice, 2 desert, 3 lava
 const vec3 ENGINE_C = vec3(1.0, 0.50, 0.14), BOOST_C = vec3(0.22, 0.55, 1.0);   // as the flame: warm, blue in a boost
 layout(location = 0) out vec4 oC;
 layout(location = 1) out vec4 oN;
@@ -688,7 +690,52 @@ void main(){
   float tex = 1.0;
   if (fine > 0.0) tex += fine * 0.30 * (tn3(wp * 0.11 + 9.0) - 0.5);   // only near the camera
   vec3 alb; float spec = 0.0; int mat;
-  if (vMat == 1) {                                      // water: deep blue, sky in it at grazing angles, sun glint
+  vec3 emit = vec3(0.0);                                // light of its own (lava), whatever the sun
+  if (uBiome == ${BIOME_ID.ice}) {                          // ice: frozen seas, blue glacier ice, snow, dark rock
+    float slope = 1.0 - dot(nd, vRad);
+    if (vMat == 1) {                                    // sea ice: floes split by dark leads, glare
+      mat = ${TMAT.floe};
+      float floe = tn3(wp * 0.006 + 3.0);
+      float lead = 1.0 - smoothstep(0.02, 0.06, abs(tn3(wp * 0.02 + 5.0) - 0.5));
+      alb = mix(vec3(0.62, 0.80, 0.94), vec3(0.86, 0.93, 1.0), floe) * (1.0 - 0.5 * lead);
+      spec = pow(max(dot(n, normalize(L + view)), 0.0), 40.0) * 0.6;
+      tex = 0.9 + 0.2 * floe - 0.35 * lead;
+    } else {
+      float rockW = smoothstep(0.10, 0.16, slope + e * 0.05);
+      float glacier = (1.0 - smoothstep(0.03, 0.07, slope)) * (1.0 - smoothstep(60.0, 160.0, vH / hs + e * 80.0));
+      vec3 ice = mix(vec3(0.50, 0.72, 0.92), vec3(0.68, 0.84, 0.98), n2);
+      vec3 rock = mix(vec3(0.28, 0.30, 0.37), vec3(0.40, 0.42, 0.50), nz);
+      alb = mix(mix(vec3(0.90, 0.93, 0.98), ice, glacier), rock, rockW);
+      mat = rockW > 0.5 ? 4 : glacier > 0.5 ? ${TMAT.floe} : 3;
+    }
+  } else if (uBiome == ${BIOME_ID.desert}) {                // desert: sand and dunes, banded red mesas and canyon walls, salt pans
+    float slope = 1.0 - dot(nd, vRad);
+    float cliff = smoothstep(0.07, 0.12, slope + e * 0.03);
+    float strata = 0.5 + 0.5 * sin(vH * 0.35 + e * 6.0);
+    vec3 sand = mix(vec3(0.84, 0.58, 0.32), vec3(0.95, 0.76, 0.48), n2);
+    vec3 red = mix(vec3(0.58, 0.26, 0.15), vec3(0.76, 0.42, 0.24), strata) * (0.9 + 0.2 * nz);
+    float pan = 1.0 - smoothstep(-60.0, -25.0, vH / hs + e * 30.0);   // the dry sea floors
+    alb = mix(sand, vec3(0.92, 0.88, 0.78), pan);
+    alb = mix(alb, red, cliff);
+    mat = cliff > 0.5 ? ${TMAT.mesa} : pan > 0.5 ? ${TMAT.dry} : ${TMAT.sand};
+  } else if (uBiome == ${BIOME_ID.lava}) {                  // lava: molten seas and rivers under a cracked crust, ash, black rock
+    float slope = 1.0 - dot(nd, vRad);
+    if (vMat == 1) {
+      mat = ${TMAT.lava};
+      float flow = tn3(wp * 0.012 + vec3(0.0, 0.0, uTime * 0.05));
+      float crack = 1.0 - smoothstep(0.03, 0.13, abs(tn3(wp * 0.035 + vec3(uTime * 0.03, 0.0, 0.0)) - 0.5));
+      float heat = clamp(0.3 + 0.9 * crack + 0.5 * (flow - 0.5), 0.0, 1.3);
+      alb = vec3(0.10, 0.06, 0.05);
+      emit = mix(vec3(0.50, 0.07, 0.02), vec3(1.30, 0.58, 0.14), clamp(heat, 0.0, 1.0)) * heat;
+    } else {
+      float rockW = smoothstep(0.07, 0.12, slope + e * 0.04);
+      vec3 ash = mix(vec3(0.30, 0.28, 0.27), vec3(0.46, 0.43, 0.41), n2);
+      vec3 basalt = mix(vec3(0.11, 0.10, 0.10), vec3(0.21, 0.18, 0.17), nz);
+      alb = mix(ash, basalt, rockW);
+      emit = vec3(0.40, 0.08, 0.02) * (1.0 - smoothstep(2.0, 14.0, vH / hs + e * 6.0));   // the banks' heat, by the sea
+      mat = rockW > 0.5 ? 4 : ${TMAT.ash};
+    }
+  } else if (vMat == 1) {                               // water: deep blue, sky in it at grazing angles, sun glint
     mat = 1;
     // ripples drifting slowly with the wind (a few units a second), and long swells: they give the water a size
     float swell = sin(dot(wp, vec3(0.37, 0.21, 0.29)) + uTime * 0.6) * 0.5;
@@ -775,10 +822,10 @@ void main(){
     light += e * (0.35 + 0.65 * max(dot(n, normalize(de)), 0.0));
     glow = e * ENGINE_HAZE;   // and a share whatever the ground's own colour: on grass the light alone does not show
   }
-  vec3 c = alb * light + vec3(spec * sun * day) + glow;
+  vec3 c = alb * light + vec3(spec * sun * day) + glow + emit;
   oC = vec4(c, float(mat) / 255.0);
   float lb = dot(SUN_C, vec3(0.2126, 0.7152, 0.0722)) * max(dot(n0, L), 0.0) * sun * day + dot(SKY_C, vec3(0.2126, 0.7152, 0.0722)) * 0.5 * (0.62 + 0.38 * dot(n0, vRad)) * day;
-  float v = lb * tex * (1.0 + 0.8 * mottle);   // bands from the light without the fake relief (it flickers in characters)
+  float v = lb * tex * (1.0 + 0.8 * mottle) + 1.5 * dot(emit, vec3(0.2126, 0.7152, 0.0722));   // bands from the light without the fake relief (it flickers in characters); lava's own light too
   oN = vec4(clamp(v / ${f1(LIGHT_SCALE)}, 0.0, 1.0), kind / 255.0, dir2);
   gl_FragDepth = logDepth(vW);
 }`;
@@ -877,7 +924,7 @@ const float AO_K = ${f1(AO_K)}, AO_STEP = ${f1(AO_STEP)};   // crevice darkening
 const float CREST = 0.12;   // an inner ridge outline: the depth this convex across a line at both reaches (item 5)
 const float BLANK = 1.0;                       // character 255: backdrop only (FS_ASCII3)
 const vec3 ZEN = vec3(0.12, 0.30, 0.80), HOR = vec3(0.62, 0.76, 1.0), HAZE_C = vec3(0.60, 0.70, 0.88);
-const int FAMG[85] = int[85](${FAM_SLOTS.join(', ')});
+const int FAMG[165] = int[165](${FAM_SLOTS.join(', ')});
 
 // ---- effects (section C): sun shafts, lens flare, the cloud layer, speed streaks
 uniform highp sampler3D uNoise;   // FS_TERRAIN's noise lattice
@@ -1095,7 +1142,7 @@ float terrainGlyph(int mat, float fog, float v, ivec2 cell, float edge){
     }
   }
   oState = vec4(float(1 + mat * 3 + tier) / 255.0, float(b) / 255.0, edge, 0.0);
-  return uG[tier == 2 ? FAMG[80 + b] : FAMG[(mat * 2 + tier) * 5 + b]];
+  return uG[tier == 2 ? FAMG[160 + b] : FAMG[(mat * 2 + tier) * 5 + b]];
 }
 
 void main(){
@@ -1114,7 +1161,7 @@ void main(){
     W[y * 4 + x] = d >= 1.0 ? -1.0 : viewDepth(d);
   }
   vec3 csum = vec3(0.0); int n = 0; float lsum = 0.0;
-  int mcount[10] = int[10](0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+  int mcount[16] = int[16](0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
   int nk[3] = int[3](0, 0, 0), nEdge = 0; vec2 kdir[3] = vec2[3](vec2(0.0), vec2(0.0), vec2(0.0));
   vec2 cov = vec2(0.0), sk = vec2(0.0); float wsum = 0.0;
   for (int y = 0; y < 4; y++) for (int x = 0; x < 2; x++) {
@@ -1128,7 +1175,7 @@ void main(){
     if (kd == 3) { nEdge++; kd = 1; }   // a gully's edge: counts toward keeping a gully character, not starting one
     nk[kd]++; kdir[kd] += nl.ba * 2.0 - 1.0;
     csum += c.rgb; n++; cov += sp; wsum += w;
-    mcount[clamp(int(c.a * 255.0 + 0.5), 0, 9)]++;
+    mcount[clamp(int(c.a * 255.0 + 0.5), 0, 15)]++;
   }
 
   float fxDepth = 1e9;                                          // section C: the ground's distance, or none
@@ -1191,7 +1238,7 @@ void main(){
   float lum = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
 
   int mat = 2;
-  for (int i = 1; i <= 7; i++) if (mcount[i] > mcount[mat]) mat = i;
+  for (int i = 1; i <= 15; i++) if (i != 8 && i != 9 && mcount[i] > mcount[mat]) mat = i;
 
   // edges: part sky, or a step in depth whose near side is in this cell (held at half the step once shown)
   float was = uHold > 0.0 ? texelFetch(uPrev, cell, 0).b : 0.0;
@@ -1224,7 +1271,7 @@ void main(){
   // is outlined along the other way, so spurs stand out in front of the slopes behind them
   // (the last frame's outline kept while its line stays over a third of CREST); oState.a keeps the character
   int crestI = -1;
-  if (dot(edge, edge) <= 1e-4 && fog < ${f1(TIER_FOG[0])} && (mat == 4 || mat == 3) && !gas) {   // rock and snow
+  if (dot(edge, edge) <= 1e-4 && fog < ${f1(TIER_FOG[0])} && (mat == 4 || mat == 3 || mat == 12) && !gas) {   // rock, snow and mesa rock
     int ps = uHold > 0.0 ? int(texelFetch(uPrev, cell, 0).a * 255.0 + 0.5) - 1 : -1;   // | - \ / are slots 2 0 3 1
     int pi = was > 0.5 ? (ps == 2 ? 0 : ps == 0 ? 1 : ps == 3 ? 2 : ps == 1 ? 3 : -1) : -1;
     if (pi >= 0 && cv[pi] > CREST * 0.25) crestI = pi;

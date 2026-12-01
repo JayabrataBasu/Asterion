@@ -14,9 +14,9 @@ type RGB = readonly [number, number, number];
  *  from (terrain/look.ts TMAT; 8 and 9: the gas giant's zones and belts, GAS_MAT). */
 export const FAR_LOOK: Record<FarKind, { col: RGB; mat: number }> = {
   terran: { col: [0.30, 0.45, 0.42], mat: 2 },
-  ice: { col: [0.30, 0.45, 0.42], mat: 2 },
-  desert: { col: [0.30, 0.45, 0.42], mat: 2 },
-  lava: { col: [0.30, 0.45, 0.42], mat: 2 },
+  ice: { col: [0.80, 0.88, 0.96], mat: 3 },
+  desert: { col: [0.84, 0.58, 0.34], mat: 11 },
+  lava: { col: [0.26, 0.12, 0.07], mat: 13 },
   gas: { col: [0.86, 0.68, 0.46], mat: 8 },
   moon: { col: [0.42, 0.41, 0.39], mat: 4 },
 };
@@ -34,9 +34,9 @@ export interface AirLook {
 }
 export const BODY_AIR: Record<BodyKind, AirLook> = {
   terran: { style: AIR_STYLE.land, zen: [0.12, 0.30, 0.80], hor: [0.62, 0.76, 1.0], haze: [0.60, 0.70, 0.88] },
-  ice: { style: AIR_STYLE.land, zen: [0.12, 0.30, 0.80], hor: [0.62, 0.76, 1.0], haze: [0.60, 0.70, 0.88] },
-  desert: { style: AIR_STYLE.land, zen: [0.12, 0.30, 0.80], hor: [0.62, 0.76, 1.0], haze: [0.60, 0.70, 0.88] },
-  lava: { style: AIR_STYLE.land, zen: [0.12, 0.30, 0.80], hor: [0.62, 0.76, 1.0], haze: [0.60, 0.70, 0.88] },
+  ice: { style: AIR_STYLE.land, zen: [0.16, 0.40, 0.86], hor: [0.80, 0.92, 1.0], haze: [0.78, 0.87, 0.96] },
+  desert: { style: AIR_STYLE.land, zen: [0.26, 0.38, 0.70], hor: [0.94, 0.78, 0.58], haze: [0.88, 0.70, 0.50] },
+  lava: { style: AIR_STYLE.land, zen: [0.16, 0.08, 0.08], hor: [0.64, 0.30, 0.16], haze: [0.46, 0.26, 0.18] },
   gas: { style: AIR_STYLE.gas, zen: [0.92, 0.66, 0.42], hor: [0.92, 0.66, 0.42], haze: [0.92, 0.66, 0.42] },
 };
 

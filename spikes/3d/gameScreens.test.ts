@@ -477,7 +477,9 @@ describe('the other bodies in the menu', () => {
     const t = setup('pause');
     t.enter('places');
     for (const id of DEST_IDS) expect(t.ids()).toContain(`go:${id}:${DESTS[id].starts[0]}`);
-    expect(t.words()).toContain('HELIX VI lava (plain land for now)');
+    expect(t.words()).toContain('Lava world');
+    expect(t.words()).toContain('at a lava river');
+    expect(t.words()).not.toContain('plain land');
     expect(t.words()).not.toContain('undefined');
   });
   it('tells of T in the controls', () => {

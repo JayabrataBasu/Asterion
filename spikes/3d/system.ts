@@ -15,7 +15,8 @@ export const SYSTEM_SEED = 1;
 /** The bodies are the game's destinations (gameDest.ts), in the same order. */
 export const BODY_IDS = DEST_IDS;
 export type BodyId = DestId;
-export type Biome = 'ice' | 'desert' | 'lava';
+import type { Biome } from './planet';
+export type { Biome };
 export type BodyKind = 'terran' | 'gas' | Biome;
 
 export interface Body {
@@ -25,7 +26,7 @@ export interface Body {
   /** The short kind label that goes with the name. */
   readonly label: string;
   readonly kind: BodyKind;
-  /** Ice, desert and lava: until they have looks of their own, plain land worlds. */
+  /** Ice, desert and lava: their planet's biome (planet.ts), its land, water and look. */
   readonly biome?: Biome;
   readonly ring: boolean;
   readonly seed: number;

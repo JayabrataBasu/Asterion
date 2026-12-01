@@ -9,9 +9,22 @@ import {
   BANK, CAP_DN, CHAIN_HW_MIN, CONT_L, CREST_GRADE, CREST_PER_HW, COAST_AMP, E0_GRADE, FLOOR_GRADE, FOOT_L1, FOOT_OUT, G_CHAIN,
   G_CONT, G_FOOT, G_LAKE, G_RIVER, G_VALLEY, GRID, GROUPS, GULLY_GRADE, VALLEY_WG, LAT_MAX, RAMP, RING, RING_FALL, RING_W, RS, SHELF,
   SMAX_GRADE, STRIDE, WALL_K, WALL_MAX, WARP_AMP, WIDTH_GRADE, BASE_MAX, CEIL, baseAt, bodyBound, sampleTerrain, cellOf, coastNoise,
-  contField, contRaw, contSeg, faceToDir, footSeg, warpOf,
+  contField, contRaw, contSeg, faceToDir, footSeg, warpOf, type Relief, reliefSlope,
 } from './sample';
 import { SUN } from './sun';
+
+export type { Relief };
+/** The kinds of world other than Terran whose land is planned here (T9). */
+export type Biome = 'ice' | 'desert' | 'lava';
+/** Each kind's relief (sample.ts Relief). Terran is today's land exactly. Ice keeps its seas (frozen, drawn so) and has
+ *  a little more land; the desert is mostly land, dry, with mesas and dunes; lava keeps its seas, lakes and rivers
+ *  (molten, drawn so) and about half land. */
+export const RELIEF: Readonly<Record<'terran' | Biome, Readonly<Relief>>> = {
+  terran: { share: 0.33, spread: 0.08, dry: false, mesa: 0, mesaStep: 1, dune: 0 },
+  ice: { share: 0.42, spread: 0.08, dry: false, mesa: 0, mesaStep: 1, dune: 0 },
+  desert: { share: 0.62, spread: 0.08, dry: true, mesa: 0.82, mesaStep: 46, dune: 9 },
+  lava: { share: 0.48, spread: 0.08, dry: false, mesa: 0, mesaStep: 1, dune: 0 },
+};
 
 /** A line on the planet from head to mouth: unit points, full width and level (true units) at each point. */
 export interface Line { pts: Float32Array; width: Float32Array; level: Float32Array }
@@ -38,6 +51,8 @@ export interface Layout {
   gullies: Line[];
   /** Segment table (sample.ts STRIDE), its index, the continent field's floor and offset. */
   seg: Float64Array; index: Index; contFloor: number; delta: number;
+  /** How the land is shaped (RELIEF), and the bound on its slope that follows (sample.ts reliefSlope). */
+  relief: Readonly<Relief>; maxSlope: number;
   /** Build time in milliseconds (performance.now where present). */
   buildMs: number;
   /** Build time by phase, milliseconds. */
@@ -321,12 +336,13 @@ const ptOf = (line: Line, i: number): P3 => ({ x: line.pts[3 * i], y: line.pts[3
 const CREST_TOP = 460;
 const CONT_STEP = 700, CHAIN_STEP = 120, VALLEY_STEP = 50, FOOT_EVERY = 4;
 
-export function makeLayout(seed: number, radius: number): Layout {
+export function makeLayout(seed: number, radius: number, relief: Readonly<Relief> = RELIEF.terran): Layout {
   const t0 = typeof performance === 'undefined' ? 0 : performance.now();
   const r = rngOf(seed), k = radius / RS, hk = Math.min(k, 1);
   const L: Layout = {
     seed, radius, k, hk, continents: [], chains: [], spurs: [], valleys: [], rivers: [], lakes: [], gullies: [],
     seg: new Float64Array(0), index: { start: [], items: [], ub: [] }, contFloor: SHELF + COAST_AMP, delta: 0, buildMs: 0, phases: {},
+    relief, maxSlope: reliefSlope(relief),
   };
   const segs = new Segs();
   const now = (): number => typeof performance === 'undefined' ? 0 : performance.now();
@@ -350,7 +366,7 @@ export function makeLayout(seed: number, radius: number): Layout {
   contSegs(L.contFloor);
   setGroup(L, segs, G_CONT);
   phase('contIndex');
-  const share = 0.33 + 0.08 * r(), N = 2500, cfs = new Float64Array(N);
+  const share = relief.share + relief.spread * r(), N = 2500, cfs = new Float64Array(N);
   for (let i = 0; i < N; i++) {
     const y = 1 - 2 * (i + 0.5) / N, q = Math.sqrt(1 - y * y), a = i * Math.PI * (3 - Math.sqrt(5));
     const x = q * Math.cos(a), z = q * Math.sin(a);

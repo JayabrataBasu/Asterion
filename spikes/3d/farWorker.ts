@@ -2,14 +2,14 @@
  *  asked, finds its focus and hands the layout itself over (its buffers transferred: the worker forgets it). */
 import type { Vec3 } from './math';
 import { pathFocus } from './path';
-import { type Planet, adoptLayout, makePlanet } from './planet';
+import { type Biome, type Planet, adoptLayout, makePlanet, reliefOf } from './planet';
 import { SCALE } from './scale';
 import { type Layout, makeLayout } from './terrain/layout';
 import { type TileMesh, buildTile } from './tiles';
 
 export interface FarRequest {
   body: number; seed: number; radius2d: number; scale: typeof SCALE;
-  roots: boolean; layout: boolean;
+  roots: boolean; layout: boolean; biome?: Biome;
 }
 /** `focus` comes with the layout (path.ts pathFocus: a restart and a fight need it, and it is too slow for a frame). */
 export interface FarReply { body: number; roots?: TileMesh[]; layout?: Layout; focus?: Vec3; ms: number }
@@ -25,13 +25,13 @@ export function buffersOf(o: unknown, out = new Set<ArrayBuffer>()): Set<ArrayBu
 }
 
 self.onmessage = (e: MessageEvent<FarRequest>) => {
-  const { body, seed, radius2d, scale, roots, layout } = e.data;
+  const { body, seed, radius2d, scale, roots, layout, biome } = e.data;
   const t0 = performance.now();
   Object.assign(SCALE, scale);
   let p = planets.get(body);
   if (!p) {
-    p = makePlanet(seed, radius2d);
-    adoptLayout(p, makeLayout(p.seed, p.radius));   // not through layoutOf's cache: this one may be handed over
+    p = makePlanet(seed, radius2d, biome);
+    adoptLayout(p, makeLayout(p.seed, p.radius, reliefOf(p)));   // not through layoutOf's cache: this one may be handed over
     planets.set(body, p);
   }
   const reply: FarReply = { body, ms: 0 };

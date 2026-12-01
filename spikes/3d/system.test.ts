@@ -89,12 +89,13 @@ describe('the bodies\' worlds', () => {
         : id === 'ringed' ? ['ring', 'orbit', 'chain', 'valley', 'coast', 'space'] : ['arrive', 'space']);
     }
   });
-  it('are, for ice, desert and lava, plain land worlds with their own seeds', () => {
+  it('are, for ice, desert and lava, land worlds of their own biome and seed', () => {
     const seeds = new Set<number>();
     for (const id of ['ice', 'desert', 'lava'] as const) {
       const w = system.world(system.index(id));
       expect(w.scene).toBeNull();
       expect(w.planet.kind).toBeUndefined();
+      expect(w.planet.biome).toBe(id);
       expect(w.moon ?? w.ring).toBeUndefined();
       seeds.add(w.planet.seed);
     }

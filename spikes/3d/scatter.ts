@@ -43,7 +43,7 @@ export function scatterCell(p: Planet, face: number, n: number, iu: number, iv: 
   const hv = heightAt(p, side).h;
   const slope = Math.hypot(hu - h, hv - h) / 3;
   const woods = noise(d.x * p.radius * 0.02, d.y * p.radius * 0.02, d.z * p.radius * 0.02, seed);
-  const tree = slope < 0.5 && h > 10 * hs && h < 160 * hs && woods > 0.42 && roll < 0.55 * Math.min(1, (woods - 0.42) * 3.5);
+  const tree = !p.biome && slope < 0.5 && h > 10 * hs && h < 160 * hs && woods > 0.42 && roll < 0.55 * Math.min(1, (woods - 0.42) * 3.5);
   if (!tree && roll > 0.15 + 0.3 * Math.min(1, slope)) return null; // boulders: more on steep ground
   const size = tree ? 7 + 8 * r(3) : 3 + 7 * r(3) * r(4);
   // upright: local +Y along the ground's up, a random turn about it (trees); boulders any way round

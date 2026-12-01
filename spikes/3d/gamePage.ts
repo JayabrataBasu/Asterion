@@ -6,7 +6,7 @@ import { type Action, Controls, modeLabel } from './controls';
 import { DOG_INFO } from './dogFlying';
 import { CHOICES, load, reloadWhenRestored, remember } from './gameOptions';
 import { Cover, Game } from './game';
-import { DESTS, type DestId, START_LABELS, type StartId, parseDest } from './gameDest';
+import { DESTS, type DestId, type StartId, parseDest, startLabel } from './gameDest';
 import { bindInput } from './gameInput';
 import { makeGameRenderer } from './gameRenderer';
 import { type Command, Menu, type Place } from './gameScreens';
@@ -90,7 +90,7 @@ function play(): void {
     controls.neutral();
     cover.show(to, performance.now());
     const start = to.start ?? DESTS[to.dest].starts[0];
-    show(`${DESTS[to.dest].name}\n${START_LABELS[start]}`);
+    show(`${DESTS[to.dest].name}\n${startLabel(to.dest, start)}`);
   }
 
   /** The map key in flight (in a menu, the menu has it): the flight stands as in a pause, the mouse is freed, and
@@ -235,7 +235,7 @@ function play(): void {
       `altitude ${s.alt.toFixed(0)}   speed ${len(s.vel).toFixed(0)}   boost ${Math.max(0, s.boostE).toFixed(0)}\n` +
       `mode ${modeLabel(game.frame.stab)}   level ${s.level ? 'on' : 'off'}\n` +
       `cruise ${s.cruising ? 'ON' : 'off'}${controls.paused ? '   PAUSED' : ''}   P hides this\n` +
-      `${DESTS[game.flight.body.id].name}, ${START_LABELS[game.start]}\n` +
+      `${DESTS[game.flight.body.id].name}, ${startLabel(game.flight.body.id, game.start)}\n` +
       'Tab map   T target   F dogfight   Esc: menu' +
       (status.line ? '\n' + status.line : '') +
       (renderer.profile ? '\npasses ms: ' + renderer.passNames.map((n, i) => `${n} ${renderer.passMs[i].toFixed(2)}`).join('  ') : '');

@@ -4,7 +4,7 @@ import { v3 } from './math';
 import { Moon } from './moon';
 import { Ring } from './ring';
 import { SUN } from './shaders';
-import { type Planet, makePlanet } from './planet';
+import { type Biome, type Planet, makePlanet } from './planet';
 
 export type SceneName = 'gas' | 'moon' | 'ring';
 const NAMES: readonly string[] = ['gas', 'moon', 'ring'] satisfies SceneName[];
@@ -21,9 +21,9 @@ export interface World {
   ring?: Ring;
 }
 
-export function makeWorld(scene: SceneName | null, seed = 1): World {
+export function makeWorld(scene: SceneName | null, seed = 1, biome?: Biome): World {
   if (scene === 'gas') return { scene, planet: { ...makePlanet(seed, GAS_RADIUS2D), relief: 0, kind: 'gas' } };
-  const planet = makePlanet(seed);
+  const planet = makePlanet(seed, undefined, biome);
   if (scene === 'moon') return { scene, planet, moon: new Moon(planet, seed) };
   if (scene === 'ring') return { scene, planet, ring: new Ring(planet, v3(...SUN)) };
   return { scene, planet };

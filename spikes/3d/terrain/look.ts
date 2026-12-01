@@ -41,8 +41,19 @@ export const TIER_FOG = [0.3, 0.6] as const;
 /** The margin of fog by which a cell's tier is held. */
 export const TIER_HOLD = 0.04;
 
-/** Material ids the world pass writes (planet.ts Mat 1..4, and two that exist only in the shader). */
-export const TMAT = { water: 1, grass: 2, snow: 3, rock: 4, beach: 6, dry: 7 } as const;
+/** Material ids the world pass writes (planet.ts Mat 1..4, and two that exist only in the shader), then those of ice,
+ *  desert and lava worlds (T9), past the gas giant's 8 and 9 (bodyLook.ts GAS_MAT). Below 16 (FS_RESOLVE_T counts
+ *  16). */
+export const TMAT = {
+  water: 1, grass: 2, snow: 3, rock: 4, beach: 6, dry: 7,
+  floe: 10, sand: 11, mesa: 12, lava: 13, ash: 14,
+} as const;
+/** The terrain program's uBiome for each kind of land world (FS_TERRAIN). */
+export const BIOME_ID = { terran: 0, ice: 1, desert: 2, lava: 3 } as const;
+/** The materials only a kind's ground writes (besides snow, rock and dry, which ice, lava and desert share). */
+export const BIOME_MATS: Readonly<Record<'ice' | 'desert' | 'lava', readonly number[]>> = {
+  ice: [TMAT.floe], desert: [TMAT.sand, TMAT.mesa], lava: [TMAT.lava, TMAT.ash],
+};
 export type Family = keyof typeof TMAT | 'haze';
 
 /** Characters by band, sparse to dense, from printable ASCII only (every font has them: no missing-glyph boxes), none
@@ -54,6 +65,11 @@ export const FAMILIES: Record<Family, { near: string; far: string }> = {
   dry: { near: ".:+x%", far: "..:+x" },
   rock: { near: ":;+x%", far: "::;+x" },   // no & : lit faces read lighter, less of a solid block
   snow: { near: ".':*#", far: "..':*" },
+  floe: { near: "`'^*#", far: "``'^*" },   // sea ice and glacier ice: ticks and carets, glare dense
+  sand: { near: ".`~^=", far: "..`~^" },   // dunes: soft waves
+  mesa: { near: ":;=x#", far: "::;=x" },   // layered red rock
+  lava: { near: ",~*%@", far: ",,~*%" },   // molten: crust to white heat
+  ash: { near: ".`:;+", far: "..`:;" },
   haze: { near: ",,::;", far: ",,::;" },
 };
 
