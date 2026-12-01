@@ -131,6 +131,8 @@ const G = `
  *  passes its edge by that much, within the same family (mode 2); that frame's families and bands come in through
  *  uPrev, and this frame's go out through oState: family / 255 in red (see FAM_*, 0 = not banded), band / 255 in
  *  green. A cell showing an edge character keeps the state of the band underneath. */
+/** How much a dogfight frame dims the nebulae (uFight). */
+export const FIGHT_DIM = 0.5;
 export const FS_RESOLVE = `#version 300 es
 precision highp float; precision highp int;
 uniform sampler2D uCol; uniform sampler2D uDep;
@@ -145,6 +147,7 @@ uniform sampler2D uPrev;     // last frame's oState
 uniform float uDither, uHold;
 uniform samplerCube uStarK;   // star clumps, drawn with uSky
 uniform samplerCube uSky;   // the slow sky, drawn once (FS_SKY_BAKE): nebulae and the Milky Way; a = knot - rim, as a * 0.5 + 0.5
+uniform float uFight;   // 1 in a dogfight frame: a calmer sky, so that ships and marks come first
 layout(location = 0) out vec4 o;
 layout(location = 1) out vec4 oState;
 ${NOISE}
@@ -156,6 +159,7 @@ const float STAR_N = 60.0;     // star direction cells per unit of cube face
 const vec3 GAL_N = vec3(-0.7479, 0.0000, 0.6638);   // the galaxy's pole
 const vec3 GAL_C = vec3(-0.1280, 0.9812, -0.1442);   // toward its core, in its plane
 const float EDGE_JUMP = 0.04;    // depth step, as a share of distance, that makes an edge
+const float FIGHT_DIM = ${FIGHT_DIM.toFixed(4)};   // how much a fight dims the nebulae
 
 float viewDepth(float d){ return exp2(d / uFC) - 1.0; }
 
@@ -255,7 +259,7 @@ void star(vec2 gc, vec3 face, int axis, ivec2 cell, bool near, inout vec3 stars,
 }
 
 /** A star's character by brightness: . , : ; and * for the brightest. */
-float starGlyph(float sl){ return sl < 0.07 ? G_DOT : sl < 0.14 ? G_COMMA : sl < 0.26 ? G_COLON : sl < 0.9 ? G_SEMI : G_STAR; }
+float starGlyph(float sl){ return sl < 0.07 ? G_DOT : sl < 0.14 ? G_COMMA : sl < 0.26 ? G_COLON : sl < 0.9 || uFight > 0.5 ? G_SEMI : G_STAR; }   // no * in a fight: it reads as a mark
 
 /** A nebula's (or the Milky Way's) character: g its luminance as seen, f the knot (> 0) or lit rim (< 0) there.
  *  1.0 (character 255) leaves the faint parts as backdrop colour only; 0 hands the sun's glow to the ramp. The tier
@@ -302,9 +306,10 @@ vec3 sky(vec3 d, ivec2 cell, float hide, out vec3 stars){
     }
   }
   // nebulae and the Milky Way, from the cube map
+  if (uFight > 0.5) armG = 0.0;                               // no flare arms in a fight: they read as marks
   vec4 s = textureLod(uSky, d, 0.0);
-  vec3 col = s.rgb;
-  skyFeat = s.a * 2.0 - 1.0;
+  vec3 col = s.rgb * (1.0 - FIGHT_DIM * uFight);              // nebulae calmer in a fight
+  skyFeat = uFight > 0.5 ? 0.0 : s.a * 2.0 - 1.0;            // and without knots or rims (& @ read as busy beside enemies)
   skyGlow = dot(col, vec3(0.2126, 0.7152, 0.0722));
   // sun, with a wide soft halo
   float sa = acos(clamp(dot(d, L), -1.0, 1.0));

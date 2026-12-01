@@ -4,13 +4,13 @@ import { VS_FULLSCREEN } from '../../src/gfx/shaders';
 import { rockMesh } from './meshes';
 import { KINDS, type Ring } from './ring';
 import { BUCKETS, CAPACITY, LODS, RockField } from './rockField';
-import { type LayerKit, type Loc, RESOLVE_UNIFORMS, type SceneFrame, type SceneLayer } from './sceneLayer';
+import { type LayerKit, type Loc, type SceneFrame, type SceneLayer, T_RESOLVE_UNIFORMS } from './sceneLayer';
 import { FS_RESOLVE_RING, FS_RING_ROCK, VS_RING_ROCK } from './sceneShaders';
 
 /** Icosahedron splits of each level of detail, finest first: 320, 80 and 20 triangles. */
 const SPLITS = [2, 1, 0];
 const DENSITY_TEXELS = 1024;
-const UNIT = 9; // a texture unit nothing else uses
+const UNIT = 13; // a texture unit nothing else uses (9 is the terrain resolve's uNrm)
 
 export class RingLayer implements SceneLayer {
   readonly planetTiles = true;
@@ -21,13 +21,14 @@ export class RingLayer implements SceneLayer {
   private readonly instances: WebGLBuffer;
   private readonly vaos: WebGLVertexArrayObject[] = []; private readonly verts: number[] = [];
   private readonly density: WebGLTexture;
+  private readonly buffers: WebGLBuffer[] = [];
 
   constructor(private readonly kit: LayerKit, private readonly ring: Ring) {
     const gl = kit.gl;
     this.program = kit.prog(VS_RING_ROCK, FS_RING_ROCK);
     this.u = kit.locs(this.program, ['uVP', 'uFC', 'uCellK', 'uR', 'uRelief', 'uCentre']);
     const resolve = kit.prog(VS_FULLSCREEN, FS_RESOLVE_RING);
-    this.resolve = { program: resolve, u: kit.locs(resolve, [...RESOLVE_UNIFORMS, 'uDens', 'uRingN', 'uRingIn', 'uRingOut', 'uCellK']) };
+    this.resolve = { program: resolve, u: kit.locs(resolve, [...T_RESOLVE_UNIFORMS, 'uDens', 'uRingN', 'uRingIn', 'uRingOut', 'uCellK']) };
 
     // a rock's mesh is scaled so that its farthest vertex lies on its collision ball
     const scales = new Float32Array(KINDS);
@@ -47,6 +48,7 @@ export class RingLayer implements SceneLayer {
       gl.bindVertexArray(vao);
       for (const [loc, data] of [[0, mesh.pos], [1, mesh.nrm], [2, mesh.col]] as const) {
         const b = gl.createBuffer()!; gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+        this.buffers.push(b);
         gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 3, gl.FLOAT, false, 0, 0);
       }
       gl.bindBuffer(gl.ARRAY_BUFFER, this.instances);
@@ -71,6 +73,13 @@ export class RingLayer implements SceneLayer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.activeTexture(gl.TEXTURE0);
+  }
+
+  dispose(): void {
+    const gl = this.kit.gl;
+    for (const v of this.vaos) gl.deleteVertexArray(v);
+    for (const b of [...this.buffers, this.instances]) gl.deleteBuffer(b);
+    gl.deleteTexture(this.density);
   }
 
   draw(f: SceneFrame): number {

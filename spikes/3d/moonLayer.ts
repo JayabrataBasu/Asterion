@@ -30,7 +30,7 @@ export class MoonLayer implements SceneLayer {
   /** The body as the tiles see it: centred on the origin. */
   private readonly at: Planet;
   private readonly program: WebGLProgram; private readonly u: Loc;
-  private readonly pos: WebGLBuffer; private readonly nrm: WebGLBuffer; private readonly mat: WebGLBuffer;
+  private readonly pos: WebGLBuffer; private readonly nrm: WebGLBuffer; private readonly mat: WebGLBuffer; private readonly ibo: WebGLBuffer;
   private readonly vaos: WebGLVertexArrayObject[] = [];
   private readonly nIdx: number;
   private readonly cache = new Map<number, Tile>();
@@ -51,7 +51,7 @@ export class MoonLayer implements SceneLayer {
     this.program = kit.prog(VS_TILE, FS_MOON);
     this.u = kit.locs(this.program, ['uVP', 'uOff', 'uPlanet', 'uR', 'uFC', 'uSpacing', 'uCellK', 'uRelief']);
     const idx = tileIndices(); this.nIdx = idx.length;
-    const ibo = gl.createBuffer()!;
+    const ibo = this.ibo = gl.createBuffer()!;
     const buffer = (bytes: number): WebGLBuffer => {
       const b = gl.createBuffer()!; gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, bytes, gl.DYNAMIC_DRAW);
       return b;
@@ -197,4 +197,13 @@ export class MoonLayer implements SceneLayer {
   }
 
   resolveUniforms(): void {}
+
+  dispose(): void {
+    const gl = this.kit.gl;
+    for (const w of this.workers) w.terminate();
+    this.workers.length = 0;
+    for (const v of this.vaos) gl.deleteVertexArray(v);
+    for (const b of [this.pos, this.nrm, this.mat, this.ibo]) gl.deleteBuffer(b);
+    this.cache.clear();
+  }
 }

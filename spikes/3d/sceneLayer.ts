@@ -43,9 +43,13 @@ export interface SceneLayer {
   resolveUniforms(f: SceneFrame): void;
   /** Meshes still being built, and whether the picture shows all it should. */
   readonly pending: number; readonly settled: boolean;
+  /** Frees what the layer made (its programs stay with the renderer, which shares them between worlds). */
+  dispose(): void;
 }
 
-export const RESOLVE_UNIFORMS = ['uCol', 'uDep', 'uCells', 'uCamRot', 'uTan', 'uEye', 'uR', 'uAtmo', 'uTime', 'uSunK', 'uG', 'uFC', 'uDebug', 'uPrev', 'uDither', 'uHold', 'uSky', 'uStarK'];
+export const RESOLVE_UNIFORMS = ['uCol', 'uDep', 'uCells', 'uCamRot', 'uTan', 'uEye', 'uR', 'uAtmo', 'uTime', 'uSunK', 'uG', 'uFC', 'uDebug', 'uPrev', 'uDither', 'uHold', 'uSky', 'uStarK', 'uFight'];
+/** FS_RESOLVE_T's, and those of a scene resolve made from it. */
+export const T_RESOLVE_UNIFORMS = [...RESOLVE_UNIFORMS, 'uNrm', 'uFogK'];
 
 const X = v3(1, 0, 0), Y = v3(0, 1, 0), Z = v3(0, 0, 1);
 
@@ -76,6 +80,8 @@ class GasLayer implements SceneLayer {
     this.resolve = { program: resolve, u: kit.locs(resolve, [...RESOLVE_UNIFORMS, 'uDeep']) };
     this.vao = kit.gl.createVertexArray()!;
   }
+
+  dispose(): void { this.kit.gl.deleteVertexArray(this.vao); }
 
   draw(f: SceneFrame): number {
     const gl = this.kit.gl, u = this.u, p = f.planet;
