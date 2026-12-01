@@ -1174,8 +1174,8 @@ export class Renderer3 {
     this.worldDrawn = true;
   }
 
-  /** Section C's uniforms of the terrain resolve: the sun's place on screen for shafts and lens flare (in the air, by
-   *  day; the flare not in a fight, where its ghosts would read as marks), the cloud layer, and the speed streaks from
+  /** Section C's uniforms of the terrain resolve: the sun's place on screen for shafts (in the air, by day) and lens
+   *  flare (by day, or in vacuum; not in a fight, where its ghosts would read as marks), the cloud layer, and the speed streaks from
    *  the camera's own motion between frames. */
   private effectUniforms(u: Loc, f: Frame3, p: Planet, tanY: number, aspect: number, cellK: number, fight: boolean): void {
     const gl = this.gl;
@@ -1189,7 +1189,8 @@ export class Renderer3 {
     if (v.z < 0) {
       const x = v.x / -v.z / (tanY * aspect), y = v.y / -v.z / tanY, on = Math.max(Math.abs(x), Math.abs(y)) < 1.6 ? 1 : 0;
       const seen = Math.max(Math.abs(x), Math.abs(y)) < 1 ? 1 : 0;
-      gl.uniform4f(u.uSunS, x, y, SHAFTS * air * day * on, fight ? 0 : FLARE * day * seen);
+      // the flare needs daylight only in the air: in vacuum a sun in view flares over the night side too
+      gl.uniform4f(u.uSunS, x, y, SHAFTS * air * day * on, fight ? 0 : FLARE * (1 - air * (1 - day)) * seen);
     } else gl.uniform4f(u.uSunS, 0, 0, 0, 0);
     gl.uniform4f(u.uCloud, p.relief * CLOUD_BASE, p.relief * CLOUD_TOP, CLOUD_COVER, p.atmo > 0 ? 1 : 0);
     // speed from the camera's motion between frames (a jump or a still frame: none)
