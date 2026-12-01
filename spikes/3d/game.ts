@@ -16,13 +16,11 @@ import type { FlightSession } from './session';
 import { type SceneStatus, sceneStatus } from './status';
 import { type LocalSystem, makeSystem } from './system';
 import { SystemFlight } from './systemFlight';
-import { type Clear, newTarget, nextTarget, paintTarget, reached, settleTarget } from './target';
-import { type Layout, paintPanel } from './uiPanel';
+import { type Chart, chartOf } from './systemMap';
+import { type Clear, newTarget, nextTarget, paintTarget, reached, setTarget, settleTarget } from './target';
+import { type Painted, paintPanel } from './uiPanel';
 
 const TAN_Y = Math.tan(FOV_Y / 2);
-
-/** The actions that jump. */
-const JUMPS: Partial<Record<Action, DestId>> = { toHome: 'home', toRinged: 'ringed', toGas: 'gas' };
 
 export class Game {
   /** The flight among the system's bodies: one for the whole game. */
@@ -31,11 +29,12 @@ export class Game {
   dog: DogFlight | null = null;
   /** True while a jump covers the picture: the flight stands still. */
   holding = false;
-  /** A menu panel to paint over the picture (gameScreens.ts), laid out for the renderer's grid; null without. */
-  panel: Layout | null = null;
+  /** A menu panel or the system map to paint over the picture (gameScreens.ts), laid out for the renderer's grid;
+   *  null without. */
+  panel: Painted | null = null;
   /** True behind the title screen: the flight stands and the view sways round the ship. */
   title = false;
-  /** The body headed for in free flight (T). */
+  /** The body headed for in free flight (T, or the system map). */
   readonly target = newTarget();
   /** The cells at the bottom left the page's figures cover: the target's marker keeps out of them. */
   readonly clear: Clear = { cols: 0, rows: 0 };
@@ -167,17 +166,27 @@ export class Game {
         break;
       case 'mute': this.dog?.audio?.mute(); break;
       case 'fight': this.toggleFight(); break;
-      // the page's own: the readout, and the jumps (jumpFor)
-      case 'readout': case 'place': case 'toHome': case 'toRinged': case 'toGas': break;
+      // the page's own: the readout, the next start (jumpFor) and the map
+      case 'readout': case 'place': case 'map': break;
       default: a satisfies never;
     }
   }
 
   /** Where a key jumps to; null for any other key. */
-  jumpFor(a: Action): { dest: DestId; start?: StartId } | null {
-    if (a === 'place') return { dest: this.flight.body.id, start: this.nextStart() };
-    const dest = JUMPS[a];
-    return dest ? { dest } : null;
+  jumpFor(a: Action): { dest: DestId; start: StartId } | null {
+    return a === 'place' ? { dest: this.flight.body.id, start: this.nextStart() } : null;
+  }
+
+  /** What the system map shows now. */
+  chart(): Chart { return chartOf(this.flight, this.target.index); }
+
+  /** Sets the course from the system map, paused as the flight then is: the target T uses. False for a body already
+   *  reached. */
+  setCourse(i: number): boolean {
+    const { active, body } = this.flight;
+    if (!setTarget(this.target, i, reached(body.radius, this.session.ship.pos) ? active : -1)) return false;
+    void this.renderer.prepare(i);
+    return true;
   }
 
   /** One frame, `seconds` after the last, for a picture of the renderer's size. */

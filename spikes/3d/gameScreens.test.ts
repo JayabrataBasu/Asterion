@@ -5,16 +5,21 @@ import { parseDog } from './dogConfig';
 import { DESTS, DEST_IDS, START_LABELS } from './gameDest';
 import { bindInput } from './gameInput';
 import { CHOICES, choiceOf } from './gameOptions';
-import { type Command, ESC_GUARD_MS, Menu, type MenuView, type Screen, panelOf } from './gameScreens';
+import { type Command, ESC_GUARD_MS, Menu, type MenuView, type PanelScreen, panelOf } from './gameScreens';
+import { makeSystem } from './system';
+import { SystemFlight } from './systemFlight';
+import { chartOf } from './systemMap';
 
-const SCREENS: readonly Screen[] = ['title', 'pause', 'places', 'options', 'help'];
+const SCREENS: readonly PanelScreen[] = ['title', 'pause', 'places', 'options', 'help'];
 const LATE = ESC_GUARD_MS + 1;
+const FLIGHT = new SystemFlight(makeSystem(), 'home', 'valley');
+const chart = () => chartOf(FLIGHT, -1);
 
 /** A menu over a view the test changes as the page would. */
 function setup(root: 'title' | 'pause' = 'title') {
   const view: MenuView = {
     here: { dest: 'home', start: 'orbit' }, pick: { dest: 'home', start: 'orbit' },
-    options: parseDog(new URLSearchParams('scene=dogfight'))!, fighting: false, refused: false,
+    options: parseDog(new URLSearchParams('scene=dogfight'))!, fighting: false, refused: false, chart,
   };
   const menu = new Menu(() => view, root, 0);
   const at = () => menu.layout(160, 45);
@@ -104,7 +109,7 @@ describe('the title screen', () => {
 describe('the pause screen', () => {
   it('in free flight offers resuming, a fight, a restart, jumps, options, controls and the title', () => {
     const t = setup('pause');
-    expect(t.ids()).toEqual(['resume', 'fight', 'restart', 'places', 'options', 'help', 'menu']);
+    expect(t.ids()).toEqual(['resume', 'fight', 'restart', 'map', 'places', 'options', 'help', 'menu']);
     expect(t.words()).toContain(`${DESTS.home.name}: free flight`);
     expect(t.words()).toContain('Start a dogfight here (F)');
     expect(t.enter('fight')).toEqual({ type: 'fight' });
@@ -242,10 +247,137 @@ describe('the mouse on the menu', () => {
   });
 });
 
+describe('the system map', () => {
+  const map = (t: ReturnType<typeof setup>) => t.menu.map(160, 45);
+  /** A key on the map. */
+  const on = (t: ReturnType<typeof setup>, code: string, repeat = false) => {
+    map(t);
+    return t.menu.key(code, repeat, false, false, LATE);
+  };
+
+  it('opens from the pause screen by its row and by Tab, and both Esc and Tab go back there', () => {
+    for (const close of ['Escape', 'Tab']) {
+      const t = setup('pause');
+      expect(t.enter('map')).toBeNull();
+      expect(t.menu.screen).toBe('map');
+      expect(on(t, close)).toEqual({ taken: true, command: null });
+      expect(t.menu.screen).toBe('pause');
+      expect(t.at().state.sel).toBe('map');
+      expect(on(t, 'Tab')).toEqual({ taken: true, command: null });
+      expect(t.menu.screen).toBe('map');
+    }
+  });
+
+  it('opened from flight, closes back into it', () => {
+    for (const close of ['Escape', 'Tab']) {
+      const t = setup('pause');
+      t.menu.openMap(0);
+      expect(t.menu.screen).toBe('map');
+      // at once, too: the guard of the pause screen's Esc is not the map's
+      expect(t.menu.key(close, false, false, false, 1)).toEqual({ taken: true, command: { type: 'resume' } });
+      expect(t.menu.screen).toBe('pause');
+      // the next opening from the pause screen stays paused
+      t.menu.key('Tab', false, false, false, LATE);
+      expect(on(t, close).command).toBeNull();
+    }
+  });
+
+  it('a held Tab does not open and close it again and again', () => {
+    const t = setup('pause');
+    t.menu.openMap(0);
+    expect(on(t, 'Tab', true)).toEqual({ taken: true, command: null });
+    expect(t.menu.screen).toBe('map');
+  });
+
+  it('keeps from the flight the keys that would change it under the map', () => {
+    const t = setup('pause');
+    t.menu.openMap(0);
+    for (const code of ['KeyF', 'KeyB', 'KeyK']) {
+      expect(on(t, code), code).toEqual({ taken: true, command: null });
+      expect(t.menu.key(code, false, true, false, LATE).taken, code).toBe(false); // Ctrl+F stays the browser's
+    }
+    expect(on(t, 'F5').taken).toBe(false);
+  });
+
+  it('starts at the course, else where the ship is; arrows or WASD choose and Enter sets the course', () => {
+    const t = setup('pause');
+    t.menu.openMap(0);
+    expect(map(t).selected).toBe(0);
+    expect(on(t, 'Enter').command).toBeNull(); // here
+    on(t, 'ArrowDown');
+    expect(map(t).selected).toBe(1);
+    on(t, 'KeyA', true); // a letter held on does not run
+    expect(map(t).selected).toBe(1);
+    on(t, 'KeyA');
+    expect(map(t).selected).toBe(2);
+    expect(on(t, 'Enter').command).toEqual({ type: 'course', body: 2 });
+    expect(t.menu.screen).toBe('map');
+    t.view.chart = () => chartOf(FLIGHT, 4);
+    t.menu.openMap(0);
+    expect(map(t).selected).toBe(4);
+    expect(map(t).chart.course).toBe(4);
+  });
+
+  it('takes the mouse: a click selects, another sets the course, hovering and the wheel do nothing', () => {
+    const t = setup('pause');
+    t.menu.openMap(0);
+    const { x, y } = map(t).bodies[3];
+    t.menu.hover(x, y); t.menu.wheel(1);
+    expect(map(t).selected).toBe(0);
+    expect(t.menu.click(x, y)).toEqual({ taken: true, command: null });
+    expect(map(t).selected).toBe(3);
+    expect(t.menu.click(x, y)).toEqual({ taken: true, command: { type: 'course', body: 3 } });
+    expect(t.menu.click(0, 0)).toEqual({ taken: true, command: null });
+    expect(t.menu.screen).toBe('map');
+  });
+
+  it('is laid out anew only after a change, and is what the page paints', () => {
+    const t = setup('pause');
+    expect(t.menu.picture(160, 45)).toBe(t.menu.layout(160, 45));
+    t.menu.openMap(0);
+    const a = t.menu.picture(160, 45);
+    expect(t.menu.picture(160, 45)).toBe(a);
+    expect(t.menu.map(160, 45)).toBe(a);
+    expect(t.menu.picture(80, 22)).not.toBe(a);
+    t.menu.invalidate();
+    expect(t.menu.picture(160, 45)).not.toBe(a);
+  });
+
+  it('is not opened in a fight, which the pause screen says, nor from the title or another screen', () => {
+    const t = setup('pause');
+    t.view.fighting = true; t.menu.invalidate();
+    expect(t.ids()).not.toContain('map');
+    expect(t.words()).toContain('No system map in a dogfight');
+    expect(on(t, 'Tab')).toEqual({ taken: true, command: null });
+    expect(t.menu.screen).toBe('pause');
+    const title = setup();
+    expect(title.menu.key('Tab', false, false, false, LATE).command).toBeNull();
+    expect(title.menu.screen).toBe('title');
+    const options = setup('pause');
+    options.enter('options');
+    expect(options.menu.key('Tab', false, false, false, LATE)).toEqual({ taken: true, command: null });
+    expect(options.menu.screen).toBe('options');
+    // Alt+Tab and Ctrl+Tab stay the browser's
+    expect(options.menu.key('Tab', false, true, false, LATE).taken).toBe(false);
+  });
+
+  it('is named in the controls, which no longer name keys that jump', () => {
+    for (const [root, fighting] of [['title', false], ['pause', false]] as const) {
+      const t = setup(root);
+      t.view.fighting = fighting; t.enter('help');
+      expect(t.words()).toContain('Tab     system map');
+      expect(t.words()).not.toContain('7 8 9');
+    }
+    const t = setup('pause');
+    t.enter('places');
+    expect(t.words()).not.toMatch(/\(key \d\)/);
+  });
+});
+
 describe('every screen', () => {
   const view = (fighting: boolean): MenuView => ({
     here: { dest: 'home', start: 'orbit' }, pick: { dest: 'home', start: 'space' },
-    options: parseDog(new URLSearchParams('scene=dogfight'))!, fighting, refused: true,
+    options: parseDog(new URLSearchParams('scene=dogfight'))!, fighting, refused: true, chart,
   });
 
   it('uses only characters the atlas has', () => {
@@ -316,7 +448,7 @@ describe('the page input with a menu', () => {
   it('gives the menu clicks and keys first: nothing it takes reaches the game', () => {
     const p = page(true);
     p.canvas.dispatchEvent(new Event('click'));
-    p.down('Digit7');
+    p.down('KeyK');
     expect(p.log).toMatchObject({ clicks: 1, captures: 0, actions: [] });
     p.down('KeyF'); // one the menu leaves
     expect(p.log.actions).toEqual(['fight']);
@@ -325,8 +457,8 @@ describe('the page input with a menu', () => {
   it('passes on what the menu does not take', () => {
     const p = page(false);
     p.canvas.dispatchEvent(new Event('click'));
-    p.down('Digit7');
-    expect(p.log).toMatchObject({ clicks: 1, captures: 1, actions: ['toHome'] });
+    p.down('KeyK');
+    expect(p.log).toMatchObject({ clicks: 1, captures: 1, actions: ['place'] });
   });
 
   it('pauses on Esc and tells the menu whether the mouse was held', () => {

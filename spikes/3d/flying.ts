@@ -68,7 +68,7 @@ export function fly(page: Page): void {
       case 'mode2': frame.stab = 2; break;
       case 'target': dog?.act(a, session.ship, performance.now() / 1000); break;
       case 'mute': dog?.audio?.mute(); break;
-      case 'fight': case 'place': case 'toHome': case 'toRinged': case 'toGas': break; // the joined game's (game.ts)
+      case 'fight': case 'place': case 'map': break; // the joined game's (game.ts)
       default: a satisfies never;
     }
     nextReadout = 0;

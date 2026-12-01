@@ -17,6 +17,8 @@ import { makeSystem } from './system';
 import { cellAt } from './uiPanel';
 
 const READOUT_MS = 250;
+/** How long the screen says that a dogfight has no system map. */
+const NO_MAP_MS = 2500;
 /** The reticle circle's radius on screen, as a share of the window's shorter side. */
 const RETICLE_SCREEN = 0.25;
 
@@ -50,6 +52,7 @@ function play(): void {
   let refused = false;
   const menu = new Menu(() => ({
     here: { dest: game.flight.body.id, start: game.start }, pick, options, fighting: !!game.dog, refused,
+    chart: () => game.chart(),
   }), titled ? 'title' : 'pause', performance.now());
 
   const cover = new Cover<Jump>();
@@ -90,8 +93,21 @@ function play(): void {
     show(`${DESTS[to.dest].name}\n${START_LABELS[start]}`);
   }
 
+  /** The map key in flight (in a menu, the menu has it): the flight stands as in a pause, the mouse is freed, and
+   *  the map is up. Not in a fight. */
+  let noMapUntil = 0;
+  function openMap(): void {
+    if (controls.paused) return;
+    if (game.dog) { noMapUntil = performance.now() + NO_MAP_MS; nextReadout = 0; return; }
+    game.halt();
+    if (document.pointerLockElement) document.exitPointerLock();
+    sync(); // the pause is seen to here, so that it does not open the pause screen over the map
+    menu.openMap(performance.now());
+  }
+
   function act(a: Action): void {
     if (game.title || (cover.up && a !== 'readout')) return; // one thing at a time
+    if (a === 'map') { openMap(); return; }
     const to = game.jumpFor(a);
     if (to) { jump(to); return; }
     if (a === 'readout') {
@@ -129,6 +145,7 @@ function play(): void {
         capture(); // within the key or click: flying as soon as the cover lifts
         break;
       case 'jump': jump({ dest: command.dest, start: command.start }); break;
+      case 'course': game.setCourse(command.body); break;
       case 'fight': act('fight'); break;
       case 'restart': act('restart'); break;
       case 'title':
@@ -207,7 +224,8 @@ function play(): void {
     }
     const st = renderer.stats, s = game.session.ship, status = game.status(), dog = game.dog;
     if (warn.textContent !== status.warning) warn.textContent = status.warning;
-    const over = dog && !dog.alive ? 'B: fight again    F: back to free flight' : '';
+    const over = !dog ? '' : !dog.alive ? 'B: fight again    F: back to free flight'
+      : now < noMapUntil ? 'No system map in a dogfight (F ends it)' : '';
     if (hint.textContent !== over) hint.textContent = over;
     const gpu = !renderer.hasTimer ? 'n/a' : st.gpuMs > 0 ? `${st.gpuMs.toFixed(2)} ms` : '--';
     if (dog) { info.textContent = dog.infoText(figures, `graphics ${gpu}`, controls.paused); return; }
@@ -218,7 +236,7 @@ function play(): void {
       `mode ${modeLabel(game.frame.stab)}   level ${s.level ? 'on' : 'off'}\n` +
       `cruise ${s.cruising ? 'ON' : 'off'}${controls.paused ? '   PAUSED' : ''}   P hides this\n` +
       `${DESTS[game.flight.body.id].name}, ${START_LABELS[game.start]}\n` +
-      'T target   F dogfight   Esc: menu' +
+      'Tab map   T target   F dogfight   Esc: menu' +
       (status.line ? '\n' + status.line : '') +
       (renderer.profile ? '\npasses ms: ' + renderer.passNames.map((n, i) => `${n} ${renderer.passMs[i].toFixed(2)}`).join('  ') : '');
   }
@@ -247,7 +265,7 @@ function play(): void {
     }
     sync();
     game.holding = cover.up;
-    game.panel = menuUp() ? menu.layout(renderer.cols, renderer.rows) : null;
+    game.panel = menuUp() ? menu.picture(renderer.cols, renderer.rows) : null;
     game.tick(seconds);
     // flown to another body: the address, the menu and the remembered choice follow (a fight has ended with it)
     if (game.flight.switches !== switches) {

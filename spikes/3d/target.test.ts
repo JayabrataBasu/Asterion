@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CellCanvas, Projector } from './dogCells';
 import { qAxisAngle, qIdentity, v3 } from './math';
-import { REACH, closestToNose, newTarget, nextTarget, paintTarget, reached, settleTarget } from './target';
+import { REACH, closestToNose, newTarget, nextTarget, paintTarget, reached, setTarget, settleTarget } from './target';
 
 /** Four bodies seen from the first: the active one below the ship, one ahead (-Z), one to the right, one behind. */
 const rel = [v3(0, 0, 0), v3(0, 0, -300000), v3(300000, 0, -1000), v3(0, 0, 300000)];
@@ -59,6 +59,28 @@ describe('choosing a target', () => {
   it('is reached within a share of the radius over the surface', () => {
     expect(reached(radius[0], v3(0, radius[0] * (1 + REACH) - 1, 0))).toBe(true);
     expect(reached(radius[0], v3(0, radius[0] * (1 + REACH) + 1, 0))).toBe(false);
+  });
+});
+
+describe('a course set on the map', () => {
+  it('is the target T uses: the round of presses starts at it and ends with none', () => {
+    const rel = [v3(0, 0, -100), v3(100, 0, 0), v3(0, 0, 100)], t = newTarget();
+    expect(setTarget(t, 1, -1)).toBe(true);
+    expect(t).toEqual({ index: 1, first: 1 });
+    const seen: number[] = [];
+    for (let i = 0; i < 3; i++) { nextTarget(t, rel, v3(), qIdentity(), -1); seen.push(t.index); }
+    expect(seen).toEqual([2, 0, -1]);
+    setTarget(t, 2, -1); setTarget(t, 0, -1);
+    expect(t).toEqual({ index: 0, first: 0 });
+    settleTarget(t, 0, true);
+    expect(t.index).toBe(-1);
+  });
+
+  it('is not set to a body already reached, which leaves the course as it was', () => {
+    const t = newTarget();
+    setTarget(t, 2, 0);
+    expect(setTarget(t, 0, 0)).toBe(false);
+    expect(t).toEqual({ index: 2, first: 2 });
   });
 });
 

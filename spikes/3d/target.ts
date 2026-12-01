@@ -45,6 +45,14 @@ export function nextTarget(t: Target, rel: readonly Readonly<Vec3>[], pos: Reado
   t.index = t.first = -1;
 }
 
+/** A course set on the system map: body `i` is the target, and the round of T presses starts at it. False, and
+ *  nothing changes, for a body already reached (`done`, -1: none). */
+export function setTarget(t: Target, i: number, done: number): boolean {
+  if (i === done) return false;
+  t.index = t.first = i;
+  return true;
+}
+
 /** Drops the target once it is the active body and `there` (reached). */
 export function settleTarget(t: Target, active: number, there: boolean): void {
   if (there && t.index === active) t.index = t.first = -1;

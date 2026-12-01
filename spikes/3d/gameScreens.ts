@@ -1,16 +1,19 @@
 /** The joined game's menu (blueprint A13): the title, the pause screen, the jumps, the options and the controls as
- *  character panels (uiPanel.ts), and what keys and the mouse do on them. Pure: gamePage.ts gives it what the game
- *  is at (`MenuView`) and carries out the commands it gives back. */
+ *  character panels (uiPanel.ts) and the system map (systemMap.ts), and what keys and the mouse do on them. Pure:
+ *  gamePage.ts gives it what the game is at (`MenuView`) and carries out the commands it gives back. */
 import type { DogParams } from './dogConfig';
 import { DOG_LEGEND } from './dogFlying';
 import { DESTS, DEST_IDS, type DestId, START_LABELS, type StartId, parseDest, parseStartId } from './gameDest';
 import { CHOICES, type Choice, choiceOf, withChoice } from './gameOptions';
+import { type Chart, type MapLayout, type MapResult, clickMap, layoutMap, pressMap } from './systemMap';
 import {
-  type Layout, type Panel, type PanelEvent, type PanelState, type Row, click, hitAt, hover, keyOf, layoutPanel,
-  newState, press, wheel,
+  type Layout, type Painted, type Panel, type PanelEvent, type PanelState, type Row, click, hitAt, hover, keyOf,
+  layoutPanel, newState, press, wheel,
 } from './uiPanel';
 
-export type Screen = 'title' | 'pause' | 'places' | 'options' | 'help';
+/** The screens that are panels of rows. */
+export type PanelScreen = 'title' | 'pause' | 'places' | 'options' | 'help';
+export type Screen = PanelScreen | 'map';
 /** The screen under the others: the title, or the pause screen of a flight. */
 export type Root = 'title' | 'pause';
 
@@ -25,6 +28,8 @@ export interface MenuView {
   fighting: boolean;
   /** The browser refused the last request for the mouse. */
   refused: boolean;
+  /** What the system map shows: asked for only while it is laid out. */
+  chart(): Chart;
 }
 
 export type Command =
@@ -34,10 +39,15 @@ export type Command =
   | { type: 'pick'; dest: DestId; start: StartId }
   | { type: 'resume' } | { type: 'fight' } | { type: 'restart' } | { type: 'title' }
   | { type: 'jump'; dest: DestId; start: StartId }
+  /** The system map's: head for this body. */
+  | { type: 'course'; body: number }
   | { type: 'options'; options: DogParams };
 
 /** Whether the menu used a key or click (then it must not reach the game), and what it asks for. */
 export interface Taken { taken: boolean; command: Command | null }
+
+/** The game's keys that would change the flight: under the map they do nothing (no fight starts behind it). */
+const NOT_UNDER_MAP: ReadonlySet<string> = new Set(['KeyF', 'KeyB', 'KeyK']);
 
 /** The pause screen ignores Esc this long after it opens: the Esc that freed the mouse may still arrive. */
 export const ESC_GUARD_MS = 400;
@@ -52,10 +62,10 @@ H       level horizon on / off (acts inside the atmosphere)
 P       show / hide the figures
 Esc     free the mouse and pause
 
-7 8 9   jump: home planet, ringed planet, gas giant
 K       next start place here`;
 
-const FREE_KEYS = `T       choose a body to fly to: first the one nearest the nose,
+const FREE_KEYS = `Tab     system map: choose a body there and set the course
+T       choose a body to fly to: first the one nearest the nose,
         then round the others, then none
 F       start a dogfight here
 B       back to the start place
@@ -97,7 +107,7 @@ const BACK = action('back', 'Back');
 const MOVE = 'Arrows or WASD move   Enter select';
 
 /** A screen as it now reads. `root`: what is under it (the controls differ). */
-export function panelOf(screen: Screen, view: MenuView, root: Root = 'pause'): Panel {
+export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause'): Panel {
   const { here, pick, options, fighting } = view;
   switch (screen) {
     case 'title': return {
@@ -126,6 +136,7 @@ export function panelOf(screen: Screen, view: MenuView, root: Root = 'pause'): P
         action('fight', fighting ? 'End the dogfight (F)' : 'Start a dogfight here (F)'),
         // paused, a fight cannot restart (dogFlying.ts act)
         fighting ? text('Restart a fight with B while flying.') : action('restart', 'Restart at this place (B)'),
+        fighting ? text('No system map in a dogfight.') : action('map', 'System map (Tab)'),
         action('places', 'Jump to a place'),
         action('options', 'Options'),
         action('help', 'Controls'),
@@ -137,7 +148,7 @@ export function panelOf(screen: Screen, view: MenuView, root: Root = 'pause'): P
       title: 'JUMP TO',
       rows: [
         ...DEST_IDS.flatMap(dest => [
-          text(DESTS[dest].key ? `${DESTS[dest].name} (key ${DESTS[dest].key})` : DESTS[dest].name),
+          text(DESTS[dest].name),
           ...DESTS[dest].starts.map(start => action(`go:${dest}:${start}`,
             `  ${START_LABELS[start]}${dest === here.dest && start === here.start ? ' (here)' : ''}`)),
           BLANK,
@@ -167,10 +178,14 @@ export function panelOf(screen: Screen, view: MenuView, root: Root = 'pause'): P
 /** The screens open, the root first, and what keys and the mouse do on the top one. */
 export class Menu {
   private stack: { screen: Screen; state: PanelState }[] = [];
+  /** The top screen as laid out: a panel, or the map. */
   private shown: Layout | null = null;
+  private chart: MapLayout | null = null;
   private cols = 80;
   private rows = 24;
   private openedAt = 0;
+  /** The map was opened from flight: closing it flies again. */
+  private fromFlight = false;
 
   constructor(private readonly view: () => MenuView, root: Root, now: number) { this.open(root, now); }
 
@@ -185,44 +200,99 @@ export class Menu {
     this.invalidate();
   }
 
-  /** What the screens read from has changed. */
-  invalidate(): void { this.shown = null; }
+  /** The system map straight from flight (just paused), over the pause screen. */
+  openMap(now: number): void {
+    this.open('pause', now);
+    this.showMap(true);
+  }
 
-  /** The top screen for a grid of this size: made anew only after a change. */
+  /** What the screens read from has changed. */
+  invalidate(): void { this.shown = null; this.chart = null; }
+
+  /** What to paint: the top screen for a grid of this size, made anew only after a change. */
+  picture(cols = this.cols, rows = this.rows): Painted {
+    return this.screen === 'map' ? this.map(cols, rows) : this.layout(cols, rows);
+  }
+
+  /** The top screen, which is a panel, for a grid of this size: made anew only after a change. */
   layout(cols = this.cols, rows = this.rows): Layout {
-    if (!this.shown || cols !== this.cols || rows !== this.rows) {
-      this.cols = cols; this.rows = rows;
+    this.sized(cols, rows);
+    if (!this.shown) {
       const top = this.top;
-      this.shown = layoutPanel(panelOf(top.screen, this.view(), this.root), top.state, cols, rows);
+      this.shown = layoutPanel(panelOf(top.screen as PanelScreen, this.view(), this.root), top.state, cols, rows);
       top.state = this.shown.state;
     }
     return this.shown;
   }
 
+  /** The top screen, which is the map, likewise. Its state's `sel` is the selected body's index. */
+  map(cols = this.cols, rows = this.rows): MapLayout {
+    this.sized(cols, rows);
+    return this.chart ??= layoutMap(this.view().chart(), Number(this.top.state.sel), cols, rows);
+  }
+
+  private sized(cols: number, rows: number): void {
+    if (cols === this.cols && rows === this.rows) return;
+    this.cols = cols; this.rows = rows;
+    this.invalidate();
+  }
+
   /** A key (KeyboardEvent.code). `modified`: Ctrl, Alt or Meta is down. `locked`: the mouse was captured. */
   key(code: string, repeat: boolean, modified: boolean, locked: boolean, now: number): Taken {
-    const key = modified ? null : keyOf(code);
-    if (!key) return { taken: false, command: null };
     const taken = (command: Command | null = null): Taken => ({ taken: true, command });
+    // the map key: opens it from the pause screen of a free flight and closes it; never moves the browser's focus
+    if (code === 'Tab' && !modified) {
+      if (repeat) return taken();
+      if (this.screen === 'map') return taken(this.closeMap());
+      if (this.screen === 'pause' && !this.view().fighting) this.showMap(false);
+      return taken();
+    }
+    const key = modified ? null : keyOf(code);
+    if (!key) return { taken: !modified && this.screen === 'map' && NOT_UNDER_MAP.has(code), command: null };
     // held down, only the arrows run on: a letter held for thrust when the flight paused must not
     if (repeat && (key === 'enter' || key === 'back' || !code.startsWith('Arrow'))) return taken();
+    if (this.screen === 'map') return taken(this.takeMap(pressMap(this.map(), key)));
     if (key === 'back' && this.stack.length === 1 && (locked || now - this.openedAt < ESC_GUARD_MS)) return taken();
     const { state, event } = press(this.layout(), key);
     return taken(this.take(state, event));
   }
 
-  /** The mouse over a cell. */
-  hover(col: number, row: number): void { this.move(hover(this.layout(), col, row)); }
+  /** The mouse over a cell. On the map it chooses nothing: a click does. */
+  hover(col: number, row: number): void { if (this.screen !== 'map') this.move(hover(this.layout(), col, row)); }
 
-  wheel(dir: -1 | 1): void { this.move(wheel(this.layout(), dir)); }
+  wheel(dir: -1 | 1): void { if (this.screen !== 'map') this.move(wheel(this.layout(), dir)); }
 
   /** A click at a cell. Not taken: one on the picture beside the pause screen, which is a click to fly. */
   click(col: number, row: number): Taken {
+    if (this.screen === 'map') return { taken: true, command: this.takeMap(clickMap(this.map(), col, row)) };
     const layout = this.layout(), { x, y, w, h } = layout.box;
     const inside = (col >= x && col < x + w && row >= y && row < y + h) || !!hitAt(layout, col, row);
     if (!inside) return { taken: !(this.stack.length === 1 && this.root === 'pause'), command: null };
     const { state, event } = click(layout, col, row);
     return { taken: true, command: this.take(state, event) };
+  }
+
+  private showMap(fromFlight: boolean): void {
+    const { course, you } = this.view().chart();
+    this.fromFlight = fromFlight;
+    this.stack.push({ screen: 'map', state: newState(String(course >= 0 ? course : you.at)) });
+    this.invalidate();
+  }
+
+  private closeMap(): Command | null {
+    this.stack.pop();
+    this.invalidate();
+    return this.fromFlight ? { type: 'resume' } : null;
+  }
+
+  /** What a key or click did on the map. */
+  private takeMap({ selected, event }: MapResult): Command | null {
+    if (event === 'back') return this.closeMap();
+    const sel = String(selected);
+    if (sel !== this.top.state.sel) { this.top.state = newState(sel); this.invalidate(); }
+    if (event !== 'course') return null;
+    this.invalidate(); // the course on it changes
+    return { type: 'course', body: selected };
   }
 
   private move(state: PanelState): void {
@@ -258,6 +328,7 @@ export class Menu {
       case 'dogfight': return { type: 'launch', dest: view.pick.dest, start: 'space', fight: true };
       case 'resume': case 'fight': case 'restart': return { type: id };
       case 'menu': return { type: 'title' };
+      case 'map': this.showMap(false); return null;
       case 'options': case 'help': case 'places': {
         const sel = id === 'places' ? `go:${view.here.dest}:${view.here.start}` : '';
         this.stack.push({ screen: id, state: newState(sel) });

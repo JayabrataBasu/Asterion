@@ -163,6 +163,30 @@ describe('the game in the star system', () => {
     expect(g.target.index).toBe(held);
   });
 
+  it('sets a course from the map while the flight stands: the same target T uses', () => {
+    const { g, log, controls, run } = game('home', 'space');
+    controls.resume(); run(0.1);
+    controls.pause();
+    const time = g.session.time, at = { ...g.session.ship.pos };
+    expect(g.setCourse(2)).toBe(true);
+    expect(g.target.index).toBe(2);
+    expect(log.prepared.at(-1)).toBe(2);
+    expect(g.chart().course).toBe(2);
+    run(1);
+    expect(g.session.time).toBe(time);
+    expect(g.session.ship.pos).toEqual(at);
+    controls.resume(); g.act('target', 0);
+    expect(g.target.index).toBe(3);
+  });
+
+  it('sets no course to the body already reached', () => {
+    const { g, controls, run } = game('home', 'valley');
+    controls.resume(); run(0.1);
+    expect(g.chart().bodies[0].here).toBe(true);
+    expect(g.setCourse(0)).toBe(false);
+    expect(g.target.index).toBe(-1);
+  });
+
   it('marks the target in free flight only, never behind the title, a menu or a cover', () => {
     const { g, log, controls, run } = game('home', 'space');
     controls.resume(); run(0.1);
@@ -202,8 +226,7 @@ describe('the joined game', () => {
     controls.resume();
     g.act('level', 0); g.act('mode0', 0);
     for (const dest of ['ringed', 'gas', 'home'] as const) {
-      const to = g.jumpFor(dest === 'home' ? 'toHome' : dest === 'ringed' ? 'toRinged' : 'toGas')!;
-      g.jump(to.dest, to.start);
+      g.jump(dest);
       expect(g.dest.id).toBe(dest);
       expect(g.start).toBe(DESTS[dest].starts[0]);
       expect(log.worlds.at(-1)).toBe(g.dest.world);
@@ -380,10 +403,11 @@ describe('the joined game', () => {
 describe('the game keys', () => {
   it('count only in the joined game', () => {
     const c = new Controls();
-    for (const k of ['KeyF', 'KeyK', 'Digit7', 'Digit8', 'Digit9', 'KeyT']) { expect(c.keyDown(k)).toBeNull(); expect(isGameKey(k)).toBe(false); }
+    for (const k of ['KeyF', 'KeyK', 'Tab', 'KeyT']) { expect(c.keyDown(k)).toBeNull(); expect(isGameKey(k)).toBe(false); }
     c.gameKeys = true;
-    expect(['KeyF', 'KeyK', 'Digit7', 'Digit8', 'Digit9', 'KeyT'].map(k => c.keyDown(k)))
-      .toEqual(['fight', 'place', 'toHome', 'toRinged', 'toGas', 'target']);
+    expect(['KeyF', 'KeyK', 'Tab', 'KeyT'].map(k => c.keyDown(k))).toEqual(['fight', 'place', 'map', 'target']);
+    // no key jumps to another body
+    for (const k of ['Digit7', 'Digit8', 'Digit9']) { expect(c.keyDown(k)).toBeNull(); expect(isGameKey(k, true, true)).toBe(false); }
     expect(isGameKey('KeyF', false, true)).toBe(true);
     expect(c.keyDown('KeyF', true)).toBeNull();
     expect(c.keyDown('KeyF', false, true)).toBeNull(); // Ctrl+F stays the browser's

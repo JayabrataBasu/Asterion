@@ -15,8 +15,6 @@ export type StartId = 'orbit' | 'chain' | 'valley' | 'coast' | 'moon' | 'ring' |
 
 export interface DestInfo {
   name: string;
-  /** The key that jumps there (shown in the help), where it has one. */
-  key?: string;
   /** The first is where a jump arrives. */
   starts: readonly StartId[];
 }
@@ -28,9 +26,9 @@ const plain = (name: string): DestInfo => ({ name: `${name} (plain land for now)
 export const DEST_SEEDS: Readonly<Record<DestId, number>> = { home: 1, ringed: 2, gas: 1, ice: 3, desert: 4, lava: 5 };
 
 export const DESTS: Readonly<Record<DestId, DestInfo>> = {
-  home: { name: 'Home planet and its moon', key: '7', starts: ['orbit', 'chain', 'valley', 'coast', 'moon', 'space'] },
-  ringed: { name: 'Ringed planet', key: '8', starts: ['ring', 'orbit', 'chain', 'valley', 'coast', 'space'] },
-  gas: { name: 'Gas giant', key: '9', starts: ['arrive', 'space'] },
+  home: { name: 'Home planet and its moon', starts: ['orbit', 'chain', 'valley', 'coast', 'moon', 'space'] },
+  ringed: { name: 'Ringed planet', starts: ['ring', 'orbit', 'chain', 'valley', 'coast', 'space'] },
+  gas: { name: 'Gas giant', starts: ['arrive', 'space'] },
   ice: plain('HELIX IV ice'),
   desert: plain('HELIX V desert'),
   lava: plain('HELIX VI lava'),
