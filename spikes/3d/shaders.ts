@@ -598,6 +598,9 @@ void main(){
   o = vec4(hash13(k - step(${f1(NOISE_N / 2)}, k) * ${f1(NOISE_N)}), 0.0, 0.0, 1.0);
 }`;
 
+/** The engines' glow on the ground: half gone ENGINE_R * 0.64 along the ground from its centre, and with the height
+ *  it halves at ENGINE_H. */
+export const ENGINE_R = 90, ENGINE_H = 150, ENGINE_HAZE = 0.15;
 /** Tiles of the default planet: VS_TILE plus the morph toward the parent's surface (aMorph) by a factor from the
  *  vertex's own distance to the camera over its depth's range (uMorphR, tiles.ts morphRange), so neighbours draw a
  *  shared vertex alike, and the sun visibility in the material byte's high bits (terrain/sun.ts). uSunFade (1 on the
@@ -635,8 +638,9 @@ uniform float uSpacing, uCellK, uRelief, uR, uGain, uTime;
 uniform highp sampler3D uNoise;   // NOISE_N^3 lattice of hash13 (FS_NOISE3), wrapping
 uniform vec4 uShipS;              // the ship relative to the camera; w 0: no ship
 uniform vec3 uShipR, uShipF;      // its right and back axes
-uniform vec4 uEngine;             // the engines' glow relative to the camera; w its strength (0: none)
-const vec3 ENGINE_C = vec3(1.0, 0.55, 0.22);   // warm, as the flame
+uniform vec4 uEngine;             // the engines' glow: its centre relative to the camera; w its strength (0: none),
+                                  // below 0 while boosting (the blue flame)
+const vec3 ENGINE_C = vec3(1.0, 0.50, 0.14), BOOST_C = vec3(0.22, 0.55, 1.0);   // as the flame: warm, blue in a boost
 layout(location = 0) out vec4 oC;
 layout(location = 1) out vec4 oN;
 ${LOGDEPTH}
@@ -649,6 +653,7 @@ float tn3(vec3 p){
 const vec3 L = vec3(${SUN.join(', ')});
 const vec3 SUN_C = vec3(1.18, 0.98, 0.72), SKY_C = vec3(0.40, 0.54, 0.90), NIGHT_C = vec3(0.02, 0.025, 0.04);   // warm sun, cool shade
 const vec3 BOUNCE_C = vec3(0.55, 0.45, 0.30);
+const float ENGINE_HAZE = ${f1(ENGINE_HAZE)};
 /** 0..1, how much of the ship's shadow falls here: the ship's offset from the sun ray through this point, in its
  *  own frame, against a body (8 across, 18 long) and wings (26 across, 6 deep); soft edges, fading out 300..600 away. */
 float shipShadow(){
@@ -759,11 +764,16 @@ void main(){
   float fill = max(dot(n, normalize(vRad * 0.7 - lt)), 0.0);   // shaded slopes keep their relief
   float bounce = 0.3 * (1.0 - dot(n, vRad));              // warm light thrown up from the sunlit ground onto walls
   vec3 light = SUN_C * (diff * sun * day) + (SKY_C * (0.55 * skyl + 0.12 * fill) + BOUNCE_C * bounce) * day + NIGHT_C;
-  if (uEngine.w > 0.0) {   // the engines light the ground under and behind the ship (colour only: no band change)
+  vec3 glow = vec3(0.0);
+  if (uEngine.w != 0.0) {   // the engines light the ground round the ship (colour only: no band change)
     vec3 de = uEngine.xyz - vRel;
-    light += ENGINE_C * uEngine.w * exp(-dot(de, de) / 1600.0) * (0.35 + 0.65 * max(dot(n, normalize(de)), 0.0));
+    float h = dot(de, vRad), g2 = max(dot(de, de) - h * h, 0.0);   // the ship's height over this ground, and the way along it
+    float fall = 1.0 / ((1.0 + g2 / ${f1(ENGINE_R * ENGINE_R)}) * (1.0 + g2 / ${f1(ENGINE_R * ENGINE_R)}) * (1.0 + h * h / ${f1(ENGINE_H * ENGINE_H)}));
+    vec3 e = (uEngine.w < 0.0 ? BOOST_C : ENGINE_C) * abs(uEngine.w) * fall;
+    light += e * (0.35 + 0.65 * max(dot(n, normalize(de)), 0.0));
+    glow = e * ENGINE_HAZE;   // and a share whatever the ground's own colour: on grass the light alone does not show
   }
-  vec3 c = alb * light + vec3(spec * sun * day);
+  vec3 c = alb * light + vec3(spec * sun * day) + glow;
   oC = vec4(c, float(mat) / 255.0);
   float lb = dot(SUN_C, vec3(0.2126, 0.7152, 0.0722)) * max(dot(n0, L), 0.0) * sun * day + dot(SKY_C, vec3(0.2126, 0.7152, 0.0722)) * 0.5 * (0.62 + 0.38 * dot(n0, vRad)) * day;
   float v = lb * tex * (1.0 + 0.8 * mottle);   // bands from the light without the fake relief (it flickers in characters)

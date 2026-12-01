@@ -85,7 +85,7 @@ const DOG_OVER = 0.5;
  *  streaks come in while boosting, and else (cruise). */
 /** Colour fringing of the composite, times the setting (was 3: red-blue fringes muddied the characters). */
 const CHROMA_K = 1.2;
-const ENGINE_LIGHT = 1.4, SHAFTS = 1, FLARE = 1;
+const ENGINE_LIGHT = 1.4, ENGINE_AHEAD = 25, SHAFTS = 1, FLARE = 1;
 const CLOUD_BASE = 1.35, CLOUD_TOP = 1.75, CLOUD_COVER = 0.42;
 const STREAK_SPEED = [160, 380] as const, STREAK_CRUISE = [2500, 6000] as const;
 const smoothstep = (a: number, b: number, x: number): number => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -911,9 +911,10 @@ export class Renderer3 {
         qRotate(this.axX, f.ship.q, v3x); qRotate(this.axZ, f.ship.q, v3z);
         gl.uniform4f(u.uShipS, this.rel.x, this.rel.y, this.rel.z, 1);
         gl.uniform3f(u.uShipR, this.axX.x, this.axX.y, this.axX.z); gl.uniform3f(u.uShipF, this.axZ.x, this.axZ.y, this.axZ.z);
-        // the engines' glow on the ground: at the engine exits, by the flame's level (boost brighter)
-        const fl = f.ship.flare, k = fl ? fl.level * (fl.boost ? ENGINE_LIGHT * 1.6 : ENGINE_LIGHT) : 0;
-        gl.uniform4f(u.uEngine, this.rel.x + this.axZ.x * ENGINE_BACK, this.rel.y + this.axZ.y * ENGINE_BACK, this.rel.z + this.axZ.z * ENGINE_BACK, k);
+        // the engines' glow on the ground, by the flame's level (boost brighter): centred a little ahead of the ship,
+        // so that from the chase view it shows round the ship and not only under it
+        const fl = f.ship.flare, k = fl ? fl.level * (fl.boost ? -ENGINE_LIGHT * 1.15 : ENGINE_LIGHT) : 0;
+        gl.uniform4f(u.uEngine, this.rel.x - this.axZ.x * ENGINE_AHEAD, this.rel.y - this.axZ.y * ENGINE_AHEAD, this.rel.z - this.axZ.z * ENGINE_AHEAD, k);
       } else { gl.uniform4f(u.uShipS, 0, 0, 0, 0); gl.uniform4f(u.uEngine, 0, 0, 0, 0); }
       gl.uniform1f(u.uTime, f.time);
     }
