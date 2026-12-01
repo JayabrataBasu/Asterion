@@ -50,8 +50,14 @@ export interface Destination {
   readonly focus: Vec3;
 }
 
-export function makeDestination(id: DestId): Destination {
-  const world = id === 'home' ? makeWorld('moon', 1) : id === 'ringed' ? makeWorld('ring', 2) : makeWorld('gas');
+export function makeDestWorld(id: DestId): World {
+  return id === 'home' ? makeWorld('moon', 1) : id === 'ringed' ? makeWorld('ring', 2) : makeWorld('gas');
+}
+
+export function makeDestination(id: DestId): Destination { return destinationOf(id, makeDestWorld(id)); }
+
+/** The destination round a world made by makeDestWorld, for a caller that keeps its worlds. */
+export function destinationOf(id: DestId, world: World): Destination {
   const scene = makeScene(world);
   // a planet with land: as the default planet's flight and dogfight have it; the gas giant: its scene's
   const focus = world.planet.kind ? scene.focus : pathFocus(world.planet);
@@ -59,7 +65,7 @@ export function makeDestination(id: DestId): Destination {
 }
 
 /** Puts a ship (new, or about to be overwritten) at a start of the destination. */
-export function placeShip(d: Destination, ship: ShipState, start: StartId): void {
+export function placeShip(d: Pick<Destination, 'world' | 'scene' | 'focus'>, ship: ShipState, start: StartId): void {
   const planet = d.world.planet;
   switch (start) {
     case 'orbit': case 'chain': case 'valley': case 'coast': placeStart(ship, planet, start); break;
