@@ -285,13 +285,14 @@ export class Renderer3 {
   /** Timer queries each graphics timer may have in flight. */
   private readonly timerDepth: number;
 
-  /** `swarm`: the most other ships, bolts and particles a frame will bring (none: no swarm is drawn). `world`: the
+  /** `swarm`: the most other ships, bolts and particles a frame will bring (none: no swarm is drawn). `meanwhile`:
+   *  processor work to do while the first programs compile. `world`: the
    *  world scene, if the page shows one (as setWorld right away). `timers`: timer queries in flight (default 6; a run
    *  without a frame limit needs more, or most frames go untimed). `dog`: room for the dogfight (Frame3.dog and
    *  .overlay; never with a swarm). `overlay`: room for Frame3.overlay alone. `game`: the joined game's renderer,
    *  room for both (a frame's dog and overlay are optional). */
   constructor(readonly canvas: HTMLCanvasElement,
-    opts: { sync: boolean; swarm?: Capacity | null; world?: World | null; timers?: number; dog?: boolean; overlay?: boolean; game?: boolean }) {
+    opts: { sync: boolean; swarm?: Capacity | null; world?: World | null; timers?: number; dog?: boolean; overlay?: boolean; game?: boolean; meanwhile?: () => void }) {
     if (opts.game) opts = { ...opts, dog: true, overlay: true };
     if (opts.dog && opts.swarm) throw new Error('a dogfight renderer has no swarm');
     this.sync = opts.sync;
@@ -311,6 +312,9 @@ export class Renderer3 {
     this.pTerrain = this.prog(S.VS_TERRAIN, S.FS_TERRAIN);
     this.pResolveT = this.prog(VS_FULLSCREEN, S.FS_RESOLVE_T);
     this.pRockT = this.prog(S.VS_ROCK, S.FS_ROCK_T);
+    // The graphics process compiles the programs above while the page does other work: the first question about one
+    // of them (locs) waits for it.
+    if (opts.meanwhile) { gl.flush(); opts.meanwhile(); }
     const world = ['uVP', 'uOff', 'uPlanet', 'uR', 'uFC', 'uSpacing', 'uCellK', 'uRelief'];
     this.uShip = this.locs(this.pShip, SHIP_UNIFORMS);
     this.uMatch = this.locs(this.pMatch, ['uSpr', 'uSig', 'uCand', 'uNC', 'uFill']);

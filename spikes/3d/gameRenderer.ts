@@ -9,7 +9,11 @@ export type GameRenderer = Pick<Renderer3,
   // `rockDir` is set before.
   'setWorld'>;
 
-export interface GameRendererOptions { sync: boolean; timers: number }
+export interface GameRendererOptions {
+  sync: boolean; timers: number;
+  /** Run once during construction, while the first shader programs compile. */
+  meanwhile?: () => void;
+}
 
 export function makeGameRenderer(canvas: HTMLCanvasElement, options: GameRendererOptions): GameRenderer {
   return new Renderer3(canvas, { ...options, game: true });

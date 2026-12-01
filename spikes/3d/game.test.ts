@@ -5,7 +5,7 @@ import { Controls, isGameKey } from './controls';
 import { type DogParams, parseDog } from './dogConfig';
 import { EState } from './dogTypes';
 import { Cover, Game } from './game';
-import { DESTS, DEST_IDS, placeShip } from './gameDest';
+import { DESTS, DEST_IDS, makeDestination, placeShip } from './gameDest';
 import type { GameRenderer } from './gameRenderer';
 import { len, sub, v3 } from './math';
 import type { Frame3 } from './render';
@@ -30,6 +30,23 @@ function game(dest: 'home' | 'ringed' | 'gas' = 'home', start: string | null = n
   const run = (seconds: number) => { for (let i = 0; i < Math.round(seconds * 60); i++) g.tick(DT); };
   return { g, log, controls, run };
 }
+
+describe('a destination built beforehand', () => {
+  it('is flown as it is, and a jump away builds the next one', () => {
+    const ready = makeDestination('home'), { renderer, log } = fake();
+    const g = new Game(renderer, new Controls(), options(), 'home', null, new URLSearchParams(), ready);
+    expect(g.dest).toBe(ready);
+    expect(log.worlds).toEqual([ready.world]);
+    g.jump('gas'); g.jump('home');
+    expect(g.dest).not.toBe(ready);
+    expect(g.dest.id).toBe('home');
+  });
+  it('is not used for another destination', () => {
+    const ready = makeDestination('gas'), { renderer } = fake();
+    const g = new Game(renderer, new Controls(), options(), 'home', null, new URLSearchParams(), ready);
+    expect(g.dest.id).toBe('home');
+  });
+});
 
 describe('the joined game', () => {
   it('draws the destination it starts at, in free flight', () => {

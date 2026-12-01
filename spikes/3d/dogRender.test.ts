@@ -148,6 +148,17 @@ describe('dogfight renderer (stub context)', () => {
     expect(() => plain.render(dogScene().frame(plain, true))).toThrow(/without room/);
   });
 
+  it('runs `meanwhile` with the first programs issued, before it waits on any of them', () => {
+    const s = glStub();
+    let at: string[] = [];
+    new Renderer3(stubCanvas(s), { sync: true, game: true, meanwhile: () => { at = s.log.slice(); } });
+    const count = (log: string[], name: string) => log.filter(l => l.startsWith(name)).length;
+    expect(count(at, 'linkProgram')).toBeGreaterThanOrEqual(11);
+    expect(count(at, 'getProgramParameter') + count(at, 'getUniformLocation')).toBe(0);
+    expect(at.at(-1)).toMatch(/^flush/); // sent to the graphics process, so that it compiles during the wait
+    expect(count(s.log, 'getProgramParameter')).toBeGreaterThan(0);
+  });
+
   it('attaches its own ship-depth texture at each resize', () => {
     const { s, r, i } = dogRenderer();
     const fbo = s.id(i.sprT.fbo), tex1 = s.id(i.dogLayer.shipDepth);

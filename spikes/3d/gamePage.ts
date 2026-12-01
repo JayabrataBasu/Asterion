@@ -5,7 +5,9 @@ import { type Action, Controls, modeLabel } from './controls';
 import { DOG_INFO, writeDogHelp } from './dogFlying';
 import { CHOICES, load, remember } from './gameOptions';
 import { Cover, Game } from './game';
-import { DESTS, DEST_IDS, type DestId, START_LABELS, type StartId, parseDest } from './gameDest';
+import {
+  DESTS, DEST_IDS, type DestId, type Destination, START_LABELS, type StartId, makeDestination, parseDest,
+} from './gameDest';
 import { optionForm, reloadWhenRestored } from './gameForm';
 import { bindInput } from './gameInput';
 import { makeGameRenderer } from './gameRenderer';
@@ -51,13 +53,18 @@ function play(): void {
   const reticle = element('reticle'), centre = element('centre'), fade = element('fade'), where = element('where');
   reloadWhenRestored(window, () => location.reload()); // the address holds the place and the fight
   const saved = load(params);
-  const renderer = makeGameRenderer(canvas, { sync: params.get('sync') === '1', timers: intParam('timers', 6, 600, 6) });
+  const first = parseDest(saved.dest);
+  let built: Destination | undefined;
+  const renderer = makeGameRenderer(canvas, {
+    sync: params.get('sync') === '1', timers: intParam('timers', 6, 600, 6),
+    meanwhile: () => { built = makeDestination(first); }, // the place's world, built while the shaders compile
+  });
   renderer.debug = intParam('dbg', 0, 1, 0);
   renderer.profile = params.get('profile') === '1'; // graphics time per pass
   const { fit, lost } = watchScreen(canvas, renderer);
   fit();
   const controls = new Controls();
-  const game = new Game(renderer, controls, saved.options, parseDest(saved.dest), saved.start, params);
+  const game = new Game(renderer, controls, saved.options, first, saved.start, params, built);
   if (params.get('fight') === '1') game.startFight();
 
   const cover = new Cover<Jump>();

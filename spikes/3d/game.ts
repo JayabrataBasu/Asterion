@@ -31,9 +31,9 @@ export class Game {
   private drawnTime = 0;
 
   constructor(private readonly renderer: GameRenderer, private readonly controls: Controls, private options: DogParams,
-    dest: DestId, start?: string | null, private readonly params = new URLSearchParams()) {
+    dest: DestId, start?: string | null, private readonly params = new URLSearchParams(), ready?: Destination) {
     controls.gameKeys = true;
-    this.arrive(dest, parseStartId(dest, start));
+    this.arrive(dest, parseStartId(dest, start), ready?.id === dest ? ready : undefined);
   }
 
   /** Goes to a destination's start (its first, unless one of its own is named). A running fight ends. The same
@@ -151,8 +151,8 @@ export class Game {
     this.snap();
   }
 
-  private arrive(id: DestId, start: StartId): void {
-    const dest = this.dest = makeDestination(id);
+  private arrive(id: DestId, start: StartId, ready?: Destination): void {
+    const dest = this.dest = ready ?? makeDestination(id);
     const { planet, moon, ring } = dest.world;
     this.start = start;
     const renderer = this.renderer;
