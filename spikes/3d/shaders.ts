@@ -310,6 +310,7 @@ float nebGlyph(float g, float other, ivec2 cell){
 }
 
 float skyGlow;   // the galaxy's and nebulae's luminance from the last sky()
+bool sunWash;    // the last sky(): in the vacuum corona round the sun's disc, a smooth glow without nebula characters
 vec3 sky(vec3 d, ivec2 cell, float hide, out vec3 stars){
   // stars: one candidate per direction cell of the cube, each shown in exactly the character cell it falls in
   vec3 ad = abs(d);
@@ -342,7 +343,10 @@ vec3 sky(vec3 d, ivec2 cell, float hide, out vec3 stars){
   skyGlow = dot(col, vec3(0.2126, 0.7152, 0.0722));
   // sun, with a wide soft halo
   float sa = acos(clamp(dot(d, L), -1.0, 1.0));
-  col += vec3(1.0, 0.9, 0.7) * (exp(-sa * sa / 0.0004) * 8.0 + exp(-sa / 0.05) * 0.4 + exp(-sa / 0.18) * 0.1) * uSunK;
+  // without air to spread it (hide near 1) a corona, which the overexposure and the bloom take
+  float corona = (exp(-sa / 0.02) * 5.0 + exp(-sa / 0.08) * 0.6) * smoothstep(0.5, 0.9, hide);
+  col += vec3(1.0, 0.9, 0.7) * (exp(-sa * sa / 0.0004) * 8.0 + exp(-sa / 0.05) * 0.4 + exp(-sa / 0.18) * 0.1 + corona) * uSunK;
+  sunWash = corona * uSunK > 0.2 && sa > 0.028;
   return col;
 }
 
@@ -385,6 +389,7 @@ void main(){
     rgb = rgb * hide + air;
     float sl = dot(stars, vec3(0.2126, 0.7152, 0.0722));
     float glyph = nebGlyph(skyGlow * hide, dot(rgb, vec3(0.2126, 0.7152, 0.0722)) - skyGlow * hide, cell);   // Milky Way, nebulae
+    if (sunWash) { glyph = 1.0; rgb *= 1.7; }   // explicit blank; 1.7: as bright as on a terrain (BG_TERRAIN / BG_EXPLICIT)
     // stars and flare arms: 1 + character marks a point of light, whose backdrop FS_ASCII3 takes from beside it
     if (starShown(sl, cell)) { glyph = 1.0 + starHeld(sl, cell); rgb += stars * 1.5; }
     else if (armG > 0.0 && hide > 0.5) { glyph = 1.0 + armG; rgb += armC * hide; }
@@ -975,6 +980,7 @@ void main(){
     rgb = rgb * hide + air + vec3(1.0, 0.9, 0.7) * disc * (1.0 - hide);
     float sl = dot(stars, vec3(0.2126, 0.7152, 0.0722));
     float glyph = nebGlyph(skyGlow * hide, dot(rgb, vec3(0.2126, 0.7152, 0.0722)) - skyGlow * hide, cell);   // Milky Way, nebulae
+    if (sunWash) glyph = 1.0;                                  // explicit blank: backdrop only
     // stars and flare arms: 1 + character marks a point of light, whose backdrop FS_ASCII3 takes from beside it
     if (starShown(sl, cell)) { glyph = 1.0 + starHeld(sl, cell); rgb += stars * 1.5; }
     else if (armG > 0.0 && hide > 0.5) { glyph = 1.0 + armG; rgb += armC * hide; }
