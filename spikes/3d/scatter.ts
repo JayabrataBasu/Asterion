@@ -9,7 +9,7 @@ import type { Ground } from './terrain/sample';
 import { faceDir, faceOf, faceUV } from './terrain/cube';
 
 /** Lattice step (units), and how far (units) boulders and trees are kept. */
-export const SCATTER_CELL = 24, BOULDER_RANGE = 200, TREE_RANGE = 380;
+export const SCATTER_CELL = 24, BOULDER_RANGE = 260, TREE_RANGE = 480;
 /** New cells worked out per frame at most (each costs three height samples). */
 export const SCATTER_PER_FRAME = 60;
 /** No scenery above this camera altitude: it would be under a cell. */
@@ -43,9 +43,9 @@ export function scatterCell(p: Planet, face: number, n: number, iu: number, iv: 
   const hv = heightAt(p, side).h;
   const slope = Math.hypot(hu - h, hv - h) / 3;
   const woods = noise(d.x * p.radius * 0.02, d.y * p.radius * 0.02, d.z * p.radius * 0.02, seed);
-  const tree = slope < 0.5 && h > 10 * hs && h < 160 * hs && woods > 0.5 && roll < 0.55 * (woods - 0.5) * 4;
-  if (!tree && roll > 0.12 + 0.25 * Math.min(1, slope)) return null; // boulders: more on steep ground
-  const size = tree ? 6 + 6 * r(3) : 1.2 + 2.8 * r(3) * r(4);
+  const tree = slope < 0.5 && h > 10 * hs && h < 160 * hs && woods > 0.42 && roll < 0.55 * Math.min(1, (woods - 0.42) * 3.5);
+  if (!tree && roll > 0.15 + 0.3 * Math.min(1, slope)) return null; // boulders: more on steep ground
+  const size = tree ? 7 + 8 * r(3) : 3 + 7 * r(3) * r(4);
   // upright: local +Y along the ground's up, a random turn about it (trees); boulders any way round
   const radius = p.radius + Math.max(h, w) - (tree ? 0.5 : size * 0.35);
   const pos = v3(p.center.x + d.x * radius, p.center.y + d.y * radius, p.center.z + d.z * radius);

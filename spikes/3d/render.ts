@@ -69,7 +69,7 @@ const ROCKS = 150, ROCK_KINDS = 4;
 /** Ground scenery instances a kind at most (scatter.ts). */
 const SCENERY_MAX = 300;
 /** Ground scenery is drawn only while its width is at least this many cells. */
-const SCENERY_MIN_CELLS = 1.2;
+const SCENERY_MIN_CELLS = 2.0;
 const UPLOADS_PER_FRAME = 12;
 const BLOOM_LEVELS = 5;
 const ZERO4 = new Float32Array(4), ONE1 = new Float32Array([1]);
@@ -510,7 +510,7 @@ export class Renderer3 {
       return t;
     };
     this.skyTex ??= cube(this.hdr ? gl.RGBA16F : gl.RGBA8);
-    this.starKTex ??= cube(gl.R8);
+    this.starKTex ??= cube(gl.RG8);   // r star clumps, g the sky's grain
     this.skyFbo ??= gl.createFramebuffer()!;   // kept: the faces are drawn on six frames, which make no objects
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.skyFbo); gl.viewport(0, 0, n, n);
     gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);

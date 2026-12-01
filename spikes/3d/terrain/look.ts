@@ -52,7 +52,7 @@ export const FAMILIES: Record<Family, { near: string; far: string }> = {
   beach: { near: ".,:;%", far: "..,:;" },
   grass: { near: ".,\";%", far: "..,\";" },
   dry: { near: ".:+x%", far: "..:+x" },
-  rock: { near: ":;%#&", far: "::;%#" },
+  rock: { near: ":;+x%", far: "::;+x" },   // no & : lit faces read lighter, less of a solid block
   snow: { near: ".':*#", far: "..':*" },
   haze: { near: ",,::;", far: ",,::;" },
 };
