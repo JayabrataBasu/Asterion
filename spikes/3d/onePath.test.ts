@@ -127,6 +127,21 @@ describe('one drawing path', () => {
     }
   });
 
+  it('draws the cloud layer over a land world with air, never over lava', () => {
+    const { s, r, i } = game(), system = makeSystem();
+    const clouds = (id: Parameters<typeof system.index>[0]): number => {
+      const w = system.world(system.index(id));
+      r.setWorld(w);
+      s.log.length = 0;
+      r.render(frame(w, false));
+      const l = s.log.find(x => x.startsWith(`uniform4f(${s.id(i.uResolveT.uCloud)}, `))!;
+      return Number(l.slice(0, -1).split(', ')[4]);
+    };
+    expect(clouds('home')).toBe(1);
+    expect(clouds('lava')).toBe(0);
+    expect(clouds('ice')).toBe(1);
+  });
+
   it('effects: the lens flare shows facing the sun by day, never in a fight; no speed streaks for a still frame', () => {
     const { s, r, i } = game();
     const home = makeWorld('moon', 1), p = home.planet;

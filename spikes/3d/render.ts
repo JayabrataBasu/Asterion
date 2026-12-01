@@ -1363,7 +1363,8 @@ export class Renderer3 {
       // a gas giant's world: the flare only (in vacuum, as every world's), no shafts or streaks in its air
       gl.uniform4f(u.uSunS, x, y, p.kind ? 0 : SHAFTS * air * day * on, fight ? 0 : FLARE * (1 - air * (1 - day)) * seen);
     } else gl.uniform4f(u.uSunS, 0, 0, 0, 0);
-    gl.uniform4f(u.uCloud, p.relief * CLOUD_BASE, p.relief * CLOUD_TOP, CLOUD_COVER, p.atmo > 0 && !p.kind ? 1 : 0);
+    const cloudy = p.atmo > 0 && !p.kind && p.biome !== 'lava';   // white cloud reads wrong over lava
+    gl.uniform4f(u.uCloud, p.relief * CLOUD_BASE, p.relief * CLOUD_TOP, CLOUD_COVER, cloudy ? 1 : 0);
     // speed from the camera's motion between frames (a jump or a still frame: none)
     const dt = f.time - this.lastTime;
     if (dt > 0 && dt < 0.1) {
