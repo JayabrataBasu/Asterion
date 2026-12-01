@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ASTERION 3D</title>
+<link rel="icon" href="data:,">
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden}
+  canvas{display:block;width:100vw;height:100vh}
+  [hidden]{display:none !important}
+  pre{margin:0;font-family:monospace}
+  #info{position:fixed;left:6px;bottom:6px;padding:4px 6px;font-size:11px;line-height:1.25;color:#7f7;background:#000a;
+        pointer-events:none;white-space:pre;z-index:2}
+  #reticle,#centre{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);font:bold 22px/1 monospace;
+        pointer-events:none;user-select:none;z-index:1;text-shadow:0 0 3px #000,0 0 3px #000}
+  #reticle{color:#ffd75f}
+  #centre{color:#9ab}
+  .panel{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);max-width:96vw;max-height:94vh;overflow:auto;
+        padding:14px 18px;color:#cfe;background:#000d;border:1px solid #575;z-index:3}
+  #help{pointer-events:none;font-size:14px;line-height:1.4}
+  #note{color:#fb6;white-space:pre-wrap}
+  #report{font-size:13px;line-height:1.4;user-select:text}
+  #reportHint{margin-top:10px;color:#ffd75f;white-space:pre-wrap}
+  /* at the top, so that a finished report stays readable under it */
+  #warn{position:fixed;left:50%;top:18%;transform:translateX(-50%);font:bold 20px monospace;color:#ff6a4a;white-space:pre;
+        text-shadow:0 0 4px #000,0 0 4px #000;pointer-events:none;z-index:2}
+  #warn:empty{display:none}
+  #lost{top:8px;transform:translateX(-50%);z-index:4;font:15px/1.4 monospace;color:#fb6;white-space:pre}
+  #help{width:min(46em,96vw);box-sizing:border-box;font:14px/1.4 monospace}
+  #help h2{margin:0 0 8px;font-size:17px;color:#ffd75f}
+  #help div.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 8px}
+  #help button,#help select{font:13px monospace;background:#000;color:#cfe;border:1px solid #575;padding:3px 7px}
+  #help button{cursor:pointer}
+  #help button:hover,#help button:focus-visible{border-color:#ffd75f}
+  #help button.now{color:#000;background:#9c9}
+  #help #resume{color:#000;background:#ffd75f;border:0;font-weight:bold}
+  #help summary{cursor:pointer;margin:0 0 6px}
+  #options{display:grid;grid-template-columns:repeat(auto-fill,minmax(19em,1fr));gap:5px 14px;margin:0 0 8px}
+  #keys{font-size:13px;color:#9ab;white-space:pre-wrap}
+  #hint{position:fixed;left:50%;bottom:9%;transform:translateX(-50%);font:bold 17px monospace;color:#ffd75f;
+        white-space:pre;text-shadow:0 0 4px #000,0 0 4px #000;pointer-events:none;z-index:2}
+  #hint:empty{display:none}
+  /* over a jump: black with the place's name, under the pause screen */
+  #fade{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#000;color:#ffd75f;
+        font:20px/1.8 monospace;white-space:pre;text-align:center;opacity:0;transition:opacity .25s;pointer-events:none;
+        z-index:2}
+  #fade.on{opacity:1;transition-duration:.1s}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<pre id="info"></pre>
+<div id="warn" role="status"></div>
+<div id="hint" role="status"></div>
+<div id="centre" hidden>&middot;</div>
+<div id="reticle" hidden>+</div>
+<div id="fade" role="status"></div>
+<div id="help" class="panel" hidden>
+  <h2 id="where"></h2>
+  <div class="row" id="actions"><button type="button" id="resume">Fly (or click the picture)</button></div>
+  <div class="row" id="jumps">Jump to </div>
+  <div class="row" id="places"></div>
+  <details><summary>Dogfight options (remembered)</summary><div id="options"></div></details>
+  <pre id="keys"></pre>
+  <pre id="note"></pre>
+</div>
+<div id="lost" class="panel" role="alert" hidden></div>
+<script type="module" src="./gamePage.ts"></script>
+</body>
+</html>

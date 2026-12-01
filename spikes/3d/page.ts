@@ -29,19 +29,8 @@ export interface Page {
   lost(): boolean;
 }
 
-/** `room`: room in the renderer for a swarm other than the URL's (the occlusion check places its own). `layer`: the
- *  renderer's dogfight options (render.ts `dog`, `overlay`); with `dog` there is no combat load test. */
-export function openPage(sync: boolean, room?: Capacity, layer?: { dog?: boolean; overlay?: boolean }): Page {
-  const canvas = element<HTMLCanvasElement>('c'), info = element<HTMLPreElement>('info');
-  const combat = layer?.dog ? null : parseCombat(params);
-  // the occlusion check places its own objects round the default planet
-  const world = makeWorld(room ? null : parseWorldScene(params));
-  const timers = intParam('timers', 6, 600, 6);
-  const renderer = new Renderer3(canvas, { sync, swarm: room ?? combat, world: world.scene ? world : null, timers, ...layer });
-  renderer.debug = intParam('dbg', 0, 1, 0);
-  renderer.profile = params.get('profile') === '1'; // graphics time per pass
-  const gl = renderer.gl, dbg = gl.getExtension('WEBGL_debug_renderer_info');
-  const gpuName = String(gl.getParameter(dbg ? dbg.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+/** How a page follows its window and its graphics context. */
+export function watchScreen(canvas: HTMLCanvasElement, renderer: Pick<Renderer3, 'resize' | 'gl'>): Pick<Page, 'fit' | 'lost'> {
   let dpr = 0, cssW = 0, cssH = 0;
   const fit = (): boolean => {
     if (window.devicePixelRatio === dpr && innerWidth === cssW && innerHeight === cssH) return false;
@@ -55,7 +44,23 @@ export function openPage(sync: boolean, room?: Capacity, layer?: { dog?: boolean
     if (document.pointerLockElement) document.exitPointerLock();
   });
   // the context says it is lost before the event arrives: a frame in between must not run either
-  const lost = (): boolean => told() || gl.isContextLost();
+  return { fit, lost: () => told() || renderer.gl.isContextLost() };
+}
+
+/** `room`: room in the renderer for a swarm other than the URL's (the occlusion check places its own). `layer`: the
+ *  renderer's dogfight options (render.ts `dog`, `overlay`); with `dog` there is no combat load test. */
+export function openPage(sync: boolean, room?: Capacity, layer?: { dog?: boolean; overlay?: boolean }): Page {
+  const canvas = element<HTMLCanvasElement>('c'), info = element<HTMLPreElement>('info');
+  const combat = layer?.dog ? null : parseCombat(params);
+  // the occlusion check places its own objects round the default planet
+  const world = makeWorld(room ? null : parseWorldScene(params));
+  const timers = intParam('timers', 6, 600, 6);
+  const renderer = new Renderer3(canvas, { sync, swarm: room ?? combat, world: world.scene ? world : null, timers, ...layer });
+  renderer.debug = intParam('dbg', 0, 1, 0);
+  renderer.profile = params.get('profile') === '1'; // graphics time per pass
+  const gl = renderer.gl, dbg = gl.getExtension('WEBGL_debug_renderer_info');
+  const gpuName = String(gl.getParameter(dbg ? dbg.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+  const { fit, lost } = watchScreen(canvas, renderer);
   const field = combat ? new CombatField(combat) : null;
   let scene: Scene | undefined; // made when first asked for: the default planet's path takes a while to find
   return {

@@ -7,85 +7,34 @@
 <link rel="icon" href="data:,">
 <style>
   html,body{margin:0;min-height:100%;background:#000;color:#cfe;font:15px/1.5 monospace}
-  main{max-width:34em;margin:0 auto;padding:6vh 16px}
+  main{max-width:34em;margin:0 auto;padding:4vh 16px}
   h1{color:#ffd75f;letter-spacing:.3em}
   fieldset{border:1px solid #575;margin:0 0 10px;padding:6px 12px}
   label{margin-right:18px;cursor:pointer}
+  label.option{display:block}
   select,button{font:inherit;background:#000;color:#cfe;border:1px solid #575;padding:2px 6px}
   button{cursor:pointer}
-  #fly,#land{display:block;width:100%;margin:18px 0 12px;padding:10px;font-size:22px;color:#000;background:#ffd75f;border:0}
+  #fly,#fight{display:block;width:100%;margin:12px 0;padding:10px;font-size:22px;color:#000;background:#ffd75f;border:0}
+  #fight{background:#ff8f5f}
   pre{color:#9ab;white-space:pre-wrap;font-size:13px}
 </style>
 </head>
 <body>
 <main>
 <h1>ASTERION</h1>
-<form id="menu" action="index.html">
-  <button id="fly">PLAY DOGFIGHT</button>
-  <input type="hidden" name="scene" value="dogfight">
-  <fieldset><legend>Steering</legend>
-    <label><input type="radio" name="steer" value="rate" checked> mouse turns the ship</label>
-    <label><input type="radio" name="steer" value="aim"> ship follows your aim</label>
-  </fieldset>
-  <fieldset><legend>Camera</legend>
-    <label><input type="radio" name="cam" value="near" checked> near</label>
-    <label><input type="radio" name="cam" value="far"> higher and farther</label>
-    <br><label><input type="checkbox" name="lag" value="0.12"> keep the camera close behind in turns</label>
-  </fieldset>
-  <fieldset><legend>Instruments</legend>
-    <label><input type="radio" name="hud" value="min" checked> simple</label>
-    <label><input type="radio" name="hud" value="full"> detailed</label>
-  </fieldset>
-  <fieldset><legend>Difficulty</legend>
-    <label>enemies <select name="foes">
-      <option>1</option><option>2</option><option>3</option><option>4</option><option>5</option>
-      <option selected>6</option><option>7</option><option>8</option></select></label>
-    <label>aim assist <select name="assist"><option value="1" selected>on</option><option value="0">off</option></select></label>
-  </fieldset>
-  <fieldset><legend>Explosions</legend>
-    <label><input type="radio" name="blast" value="ramp" checked> characters</label>
-    <label><input type="radio" name="blast" value="block"> blocks</label>
-  </fieldset>
-  <fieldset><legend>Sound</legend>
-    <label><input type="radio" name="sound" value="1" checked> on</label>
-    <label><input type="radio" name="sound" value="0"> off</label>
-  </fieldset>
-</form>
-<form id="planet" action="index.html">
-  <button id="land">FLY THE PLANET</button>
-  <fieldset><legend>Start</legend>
-    <label><input type="radio" name="start" value="orbit" checked> from orbit</label>
-    <label><input type="radio" name="start" value="chain"> over a mountain chain</label>
-    <br><label><input type="radio" name="start" value="valley"> at a valley mouth</label>
-    <label><input type="radio" name="start" value="coast"> at a coast</label>
-  </fieldset>
-</form>
-<p><button id="free">Free flight (no enemies)</button></p>
-<pre>First click captures the mouse.  Esc pauses and shows help.
+<fieldset id="dests"><legend>Where</legend></fieldset>
+<fieldset id="starts"><legend>Start (free flight)</legend></fieldset>
+<button type="button" id="fly">FLY</button>
+<button type="button" id="fight">PLAY DOGFIGHT</button>
+<fieldset id="options"><legend>Dogfight options</legend></fieldset>
+<pre>First click captures the mouse.  Esc pauses and shows help,
+the jumps, the start places and these options.
+In the game: F start / end a dogfight.   7 8 9 jump to a place.
+K next start place.    Thrust and brake: W / S.   Boost: Shift.
 Fire: left mouse or Space.        Next target: T or middle click.
-Thrust and brake: W / S.          Roll: A / D.        Boost: Shift.
-Restart: B twice (once if destroyed).   Frame figures: P.
-Sound off / on while flying: M.
-Back to this menu: the browser's Back button.</pre>
+Restart: B (in a fight: twice, once if destroyed).
+Frame figures: P.       Sound off / on in a fight: M.</pre>
 </main>
-<script>
-  // Remembers the last choices; each form itself builds the address.
-  const forms = [document.getElementById('menu'), document.getElementById('planet')], KEY = 'asterion3d.menu';
-  const fields = forms.flatMap(m => [...m.querySelectorAll('input:not([type=hidden]),select')]);
-  const id = f => f.type === 'radio' ? f.name + '=' + f.value : f.name;
-  try {
-    const saved = JSON.parse(localStorage.getItem(KEY) || '{}');
-    for (const f of fields) {
-      if (!(id(f) in saved)) continue;
-      if (f.type === 'radio' || f.type === 'checkbox') f.checked = saved[id(f)]; else f.value = saved[id(f)];
-    }
-  } catch { /* no storage: defaults */ }
-  for (const m of forms) m.addEventListener('submit', () => {
-    const now = {};
-    for (const f of fields) now[id(f)] = f.type === 'radio' || f.type === 'checkbox' ? f.checked : f.value;
-    try { localStorage.setItem(KEY, JSON.stringify(now)); } catch { /* ignore */ }
-  });
-  document.getElementById('free').addEventListener('click', () => location.assign('index.html'));
-</script>
+<script type="module" src="./gameMenu.ts"></script>
 </body>
 </html>
