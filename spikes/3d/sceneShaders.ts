@@ -281,5 +281,5 @@ export const FS_RESOLVE_RING = swap(swap(swap(swap(FS_RESOLVE_T,
   'vec3 g = fam == FAM_HAZE ? vec3(G_COMMA, G_COLON, G_SEMI) :',
   'vec3 g = fam == 249 ? vec3(G_DOT, G_DASH, G_EQ) : fam == FAM_HAZE ? vec3(G_COMMA, G_COLON, G_SEMI) :'),
   '\nvoid main(){', swap(RING_HAZE, '#define FAM_RING 6', '#define FAM_RING 249') + '\nvoid main(){'),
-  '    o = vec4(rgb, glyph);\n    return;', '    overRing(rgb, glyph, dir, 1e9, cell, air);\n    o = vec4(rgb, glyph);\n    return;'),
-  '  o = vec4(rgb, glyph);\n}', '  overRing(rgb, glyph, dir, w * vlen, cell, vec3(0.0));\n  o = vec4(rgb, glyph);\n}');
+  '    o = vec4(rgb, glyph);\n  } else {', '    overRing(rgb, glyph, dir, 1e9, cell, air);\n    o = vec4(rgb, glyph);\n  } else {'),
+  '  o = vec4(rgb, glyph);\n  fxDepth', '  overRing(rgb, glyph, dir, w * vlen, cell, vec3(0.0));\n  o = vec4(rgb, glyph);\n  fxDepth');

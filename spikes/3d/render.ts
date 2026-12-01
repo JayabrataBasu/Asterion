@@ -33,7 +33,7 @@ import {
   tileKey,
 } from './tiles';
 import { TERRAIN_FOG, reliefGain } from './terrain/look';
-import { sunLevel } from './terrain/sun';
+import { SUN_DIR, sunLevel } from './terrain/sun';
 import { FrameTimer, type QueryApi, shownGpuMs } from './timing';
 import type { TileReply, TileRequest } from './worker';
 import type { World } from './world';
@@ -69,7 +69,7 @@ const ROCKS = 150, ROCK_KINDS = 4;
 /** Ground scenery instances a kind at most (scatter.ts). */
 const SCENERY_MAX = 300;
 /** Ground scenery is drawn only while its width is at least this many cells. */
-const SCENERY_MIN_CELLS = 1.2;
+const SCENERY_MIN_CELLS = 2.0;
 const UPLOADS_PER_FRAME = 12;
 const BLOOM_LEVELS = 5;
 const ZERO4 = new Float32Array(4), ONE1 = new Float32Array([1]);
@@ -80,6 +80,15 @@ const HOLD = 0.05;
 /** How far bright world cells (the sun, the brightest stars) overexpose in a dogfight frame, of free flight's: the
  *  sun keeps its bloom, while ships, marks and explosions (drawn as sprites and cells, never overexposed) stay clear. */
 const DOG_OVER = 0.5;
+/** Section C: the engines' glow on the ground at full flame; sun shafts' and the lens flare's strength; the cloud
+ *  layer's base and top (shares of the planet's relief) and coverage; the speeds (units a second) over which speed
+ *  streaks come in while boosting, and else (cruise). */
+/** Colour fringing of the composite, times the setting (was 3: red-blue fringes muddied the characters). */
+const CHROMA_K = 1.2;
+const ENGINE_LIGHT = 1.4, SHAFTS = 1, FLARE = 1;
+const CLOUD_BASE = 1.35, CLOUD_TOP = 1.75, CLOUD_COVER = 0.42;
+const STREAK_SPEED = [160, 380] as const, STREAK_CRUISE = [2500, 6000] as const;
+const smoothstep = (a: number, b: number, x: number): number => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 /** The default planet's terrain in plain and dithered mode: this share of HOLD. */
 export const PLAIN_HOLD_K = 0.25;
 /** Resolve glyph table: index order matches the G_* defines in shaders.ts. */
@@ -311,7 +320,7 @@ export class Renderer3 {
     this.uComp = this.locs(this.pComp, COMP_UNIFORMS);
     this.uGlyphs = this.locs(this.pGlyphs, ['uScene', 'uMA', 'uRamp', 'uExposure']);
     this.uHalo = this.locs(this.pHalo, ['uMA', 'uCells']);
-    this.uTerrain = this.locs(this.pTerrain, [...world, 'uGain', 'uMorphR', 'uSunFade', 'uNoise', 'uShipS', 'uShipR', 'uShipF', 'uTime']);
+    this.uTerrain = this.locs(this.pTerrain, [...world, 'uGain', 'uMorphR', 'uSunFade', 'uNoise', 'uShipS', 'uShipR', 'uShipF', 'uTime', 'uEngine']);
     this.uResolveT = this.locs(this.pResolveT, T_RESOLVE_UNIFORMS);
     this.uRockT = this.locs(this.pRockT, world);
     this.vaoEmpty = gl.createVertexArray()!;
@@ -510,7 +519,7 @@ export class Renderer3 {
       return t;
     };
     this.skyTex ??= cube(this.hdr ? gl.RGBA16F : gl.RGBA8);
-    this.starKTex ??= cube(gl.R8);
+    this.starKTex ??= cube(gl.RG8);   // r star clumps, g the sky's grain
     this.skyFbo ??= gl.createFramebuffer()!;   // kept: the faces are drawn on six frames, which make no objects
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.skyFbo); gl.viewport(0, 0, n, n);
     gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
@@ -902,7 +911,10 @@ export class Renderer3 {
         qRotate(this.axX, f.ship.q, v3x); qRotate(this.axZ, f.ship.q, v3z);
         gl.uniform4f(u.uShipS, this.rel.x, this.rel.y, this.rel.z, 1);
         gl.uniform3f(u.uShipR, this.axX.x, this.axX.y, this.axX.z); gl.uniform3f(u.uShipF, this.axZ.x, this.axZ.y, this.axZ.z);
-      } else gl.uniform4f(u.uShipS, 0, 0, 0, 0);
+        // the engines' glow on the ground: at the engine exits, by the flame's level (boost brighter)
+        const fl = f.ship.flare, k = fl ? fl.level * (fl.boost ? ENGINE_LIGHT * 1.6 : ENGINE_LIGHT) : 0;
+        gl.uniform4f(u.uEngine, this.rel.x + this.axZ.x * ENGINE_BACK, this.rel.y + this.axZ.y * ENGINE_BACK, this.rel.z + this.axZ.z * ENGINE_BACK, k);
+      } else { gl.uniform4f(u.uShipS, 0, 0, 0, 0); gl.uniform4f(u.uEngine, 0, 0, 0, 0); }
       gl.uniform1f(u.uTime, f.time);
     }
     let tiles = 0;
@@ -975,6 +987,7 @@ export class Renderer3 {
     if (terrain) {
       gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, this.worldNrm);
       gl.uniform1i(u.uNrm, 9); gl.uniform1f(u.uFogK, TERRAIN_FOG);
+      this.effectUniforms(u, f, p, tanY, aspect, cellK, !!dog);
     }
     gl.activeTexture(gl.TEXTURE11); gl.bindTexture(gl.TEXTURE_CUBE_MAP, this.skyTex);
     gl.activeTexture(gl.TEXTURE12); gl.bindTexture(gl.TEXTURE_CUBE_MAP, this.starKTex);
@@ -1142,7 +1155,7 @@ export class Renderer3 {
     gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.bloom[0].tex);
     gl.uniform1i(c.uScene, 0); gl.uniform1i(c.uBloom, 3);
     gl.uniform2f(c.uCanvas, this.W, this.H); gl.uniform1f(c.uTime, f.time);
-    gl.uniform1f(c.uBloomK, bloomOn ? st.bloom * 0.55 : 0); gl.uniform1f(c.uChroma, st.chroma * 3.0); gl.uniform1f(c.uCurve, st.curve);
+    gl.uniform1f(c.uBloomK, bloomOn ? st.bloom * 0.55 : 0); gl.uniform1f(c.uChroma, st.chroma * CHROMA_K); gl.uniform1f(c.uCurve, st.curve);
     gl.uniform1f(c.uScan, st.scan); gl.uniform1f(c.uVig, st.vig); gl.uniform1f(c.uFlash, 0); gl.uniform1f(c.uHit, 0);
     gl.uniform1f(c.uGrain, st.grain); gl.uniform4fv(c.uWarp, WARP_NONE);
     if (dog) {
@@ -1159,6 +1172,39 @@ export class Renderer3 {
     this.stats.tiles = tiles; this.stats.tris = tris;
     this.worldDrawn = true;
   }
+
+  /** Section C's uniforms of the terrain resolve: the sun's place on screen for shafts and lens flare (in the air, by
+   *  day; the flare not in a fight, where its ghosts would read as marks), the cloud layer, and the speed streaks from
+   *  the camera's own motion between frames. */
+  private effectUniforms(u: Loc, f: Frame3, p: Planet, tanY: number, aspect: number, cellK: number, fight: boolean): void {
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE10); gl.bindTexture(gl.TEXTURE_3D, this.noiseTex); gl.uniform1i(u.uNoise, 10);
+    gl.uniform1f(u.uCellK2, cellK); gl.uniform3i(u.uFxN, 10, 4, 3);
+    const alt = len(this.planetRel) - p.radius;
+    const air = 1 - smoothstep(p.atmo * 0.6, p.atmo * 4, alt);
+    const up = scale(this.tmp, this.planetRel, -1 / len(this.planetRel));
+    const day = smoothstep(-0.05, 0.15, up.x * SUN_DIR.x + up.y * SUN_DIR.y + up.z * SUN_DIR.z);
+    const v = qRotate(this.view, this.invQ, SUN_DIR);
+    if (v.z < 0) {
+      const x = v.x / -v.z / (tanY * aspect), y = v.y / -v.z / tanY, on = Math.max(Math.abs(x), Math.abs(y)) < 1.6 ? 1 : 0;
+      const seen = Math.max(Math.abs(x), Math.abs(y)) < 1 ? 1 : 0;
+      gl.uniform4f(u.uSunS, x, y, SHAFTS * air * day * on, fight ? 0 : FLARE * day * seen);
+    } else gl.uniform4f(u.uSunS, 0, 0, 0, 0);
+    gl.uniform4f(u.uCloud, p.relief * CLOUD_BASE, p.relief * CLOUD_TOP, CLOUD_COVER, p.atmo > 0 ? 1 : 0);
+    // speed from the camera's motion between frames (a jump or a still frame: none)
+    const dt = f.time - this.lastTime;
+    if (dt > 0 && dt < 0.1) {
+      sub(this.motion, f.camPos, this.lastCam);
+      const sp = len(this.motion) / dt;
+      this.speed += (sp - this.speed) * 0.2;
+      const m = qRotate(this.view, this.invQ, this.motion), k = (f.ship?.flare?.boost ? smoothstep(STREAK_SPEED[0], STREAK_SPEED[1], this.speed)
+        : smoothstep(STREAK_CRUISE[0], STREAK_CRUISE[1], this.speed)) * (fight ? 0.6 : 1) * air;   // in the air: wind
+      if (m.z < -1e-6 && k > 0) gl.uniform4f(u.uStreak, m.x / -m.z / (tanY * aspect), m.y / -m.z / tanY, k, f.time);
+      else gl.uniform4f(u.uStreak, 0, 0, 0, 0);
+    } else { if (dt !== 0) this.speed = 0; gl.uniform4f(u.uStreak, 0, 0, 0, 0); }
+    this.lastCam.x = f.camPos.x; this.lastCam.y = f.camPos.y; this.lastCam.z = f.camPos.z; this.lastTime = f.time;
+  }
+  private readonly lastCam = v3(); private lastTime = -1; private speed = 0; private readonly motion = v3();
 
   /** The next frame starts without band history: for a jump the frames themselves may not show. */
   resetHistory(): void { this.hist = null; }

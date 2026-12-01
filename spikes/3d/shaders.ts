@@ -98,7 +98,7 @@ void main(){
 export const SKY_CHARS = ['≈', '≡', '@'] as const;   // nebula: mid veil, lit rim, bright knot
 export const GLYPHS3: readonly string[] = (() => {
   const t = ['-', '/', '|', '\\', '~', '=', ':', '%', '#', '.', "'", '*', ',', ';'];
-  for (const c of [...familyChars(), ...SKY_CHARS]) if (!t.includes(c)) t.push(c);
+  for (const c of [...familyChars(), '&', ...SKY_CHARS]) if (!t.includes(c)) t.push(c);   // & the knots' edge
   if (t.length > 32) throw new Error('GLYPHS3: more than uG holds');
   return t;
 })();
@@ -260,25 +260,53 @@ void star(vec2 gc, vec3 face, int axis, ivec2 cell, bool near, inout vec3 stars,
 
 /** A star's character by brightness: . , : ; and * for the brightest. */
 float starGlyph(float sl){ return sl < 0.07 ? G_DOT : sl < 0.14 ? G_COMMA : sl < 0.26 ? G_COLON : sl < 0.9 || uFight > 0.5 ? G_SEMI : G_STAR; }   // no * in a fight: it reads as a mark
+/** starGlyph's class (0 . to 4 *), held like a band while the star dims or brightens through the air: state family
+ *  FAM_STAR, class in g. */
+#define FAM_STAR 251
+int starClass(float sl){ return sl < 0.07 ? 0 : sl < 0.14 ? 1 : sl < 0.26 ? 2 : sl < 0.9 ? 3 : 4; }
+/** Whether a star shows: past 0.02, or past 0.02 less the hold if it showed last frame (it fades through the air). */
+bool starShown(float sl, ivec2 cell){
+  bool was = uHold > 0.0 && int(texelFetch(uPrev, cell, 0).r * 255.0 + 0.5) == FAM_STAR;
+  return sl > (was ? 0.02 * (1.0 - uHold * 6.0) : 0.02);
+}
+float starHeld(float sl, ivec2 cell){
+  int c = starClass(sl);
+  if (uHold > 0.0) {
+    vec2 prev = texelFetch(uPrev, cell, 0).rg * 255.0;
+    float k = uHold * 4.0;
+    if (int(prev.r + 0.5) == FAM_STAR) c = clamp(int(prev.g + 0.5), starClass(sl * (1.0 - k)), starClass(sl * (1.0 + k)));
+  }
+  oState = vec4(float(FAM_STAR) / 255.0, float(c) / 255.0, 0.0, 1.0);
+  return c == 0 ? G_DOT : c == 1 ? G_COMMA : c == 2 ? G_COLON : c == 3 || uFight > 0.5 ? G_SEMI : G_STAR;
+}
 
 /** A nebula's (or the Milky Way's) character: g its luminance as seen, f the knot (> 0) or lit rim (< 0) there.
  *  1.0 (character 255) leaves the faint parts as backdrop colour only; 0 hands the sun's glow to the ramp. The tier
  *  of g is held like a band (state family FAM_SKY): it moves only once g passes a tier's edge by uHold * 4 of itself. */
 float skyFeat;
+float skyGrain;   // a fine direction-anchored field (FS_SKY_BAKE, uStarK.g), about two cells across: varies the characters
 #define FAM_SKY 250   // apart from the terrain's state families (1 + material * 3 + tier)
 int skyTier(float g){ return g < 0.004 ? 0 : g < 0.05 ? 1 : g < 0.085 ? 2 : g < 0.15 ? 3 : 4; }
+/** Knot and rim classes in order of skyFeat: 0 rim, 1 none, 2 & (knot edge), 3 @ (knot). */
+int featClass(float f){ return f < -0.6 ? 0 : f < 0.3 ? 1 : f < 0.6 ? 2 : 3; }
+int grainClass(float g){ return g < 0.33 ? 0 : g < 0.66 ? 1 : 2; }
 float nebGlyph(float g, float other, ivec2 cell){
   if (other > 0.2) return 0.0;
-  int t = skyTier(g);
+  int t = skyTier(g), fc = g > 0.05 ? featClass(skyFeat) : 1, gc = grainClass(skyGrain);
   if (uHold > 0.0) {
-    vec2 prev = texelFetch(uPrev, cell, 0).rg * 255.0;
-    float k = uHold * 4.0;
-    if (int(prev.r + 0.5) == FAM_SKY) t = clamp(int(prev.g + 0.5), skyTier(g * (1.0 - k)), skyTier(g * (1.0 + k)));
+    vec3 prev = texelFetch(uPrev, cell, 0).rgb * 255.0;
+    float k = uHold * 6.0;
+    if (int(prev.r + 0.5) == FAM_SKY) {
+      t = clamp(int(prev.g + 0.5), skyTier(g * (1.0 - k)), skyTier(g * (1.0 + k)));
+      if (g > 0.05) fc = clamp(int(prev.b + 0.5), featClass(skyFeat - uHold * 2.0), featClass(skyFeat + uHold * 2.0));   // held as the tier
+      gc = clamp(int(texelFetch(uPrev, cell, 0).a * 255.0 + 0.5) - 200, grainClass(skyGrain - uHold * 2.0), grainClass(skyGrain + uHold * 2.0));
+    }
   }
-  oState = vec4(float(FAM_SKY) / 255.0, float(t) / 255.0, 0.0, 1.0);
-  if (skyFeat > 0.3 && g > 0.05) return skyFeat > 0.6 ? G_KNOT : G_AMP;
-  if (skyFeat < -0.6 && g > 0.05) return G_RIM;
-  return t == 0 ? 0.0 : t == 1 ? 1.0 : t == 2 ? G_TILDE : t == 3 ? G_VEIL : G_PCT;
+  oState = vec4(float(FAM_SKY) / 255.0, float(t) / 255.0, float(fc) / 255.0, float(gc + 200) / 255.0);   // a: 200 + grain class, apart from the terrain's slope slots
+  if (fc != 1) return fc == 3 ? G_KNOT : fc == 2 ? G_AMP : G_RIM;
+  // the grain breaks wide even tiers into patches of neighbouring characters, so no area is one character
+  return t == 0 ? 0.0 : t == 1 ? 1.0 : t == 2 ? (gc == 0 ? 1.0 : G_TILDE)
+    : t == 3 ? (gc == 2 ? G_TILDE : gc == 0 ? G_EQ : G_VEIL) : (gc == 2 ? G_VEIL : G_PCT);   // the grain's class held as the tier
 }
 
 float skyGlow;   // the galaxy's and nebulae's luminance from the last sky()
@@ -308,6 +336,7 @@ vec3 sky(vec3 d, ivec2 cell, float hide, out vec3 stars){
   // nebulae and the Milky Way, from the cube map
   if (uFight > 0.5) armG = 0.0;                               // no flare arms in a fight: they read as marks
   vec4 s = textureLod(uSky, d, 0.0);
+  skyGrain = textureLod(uStarK, d, 0.0).g;
   vec3 col = s.rgb * (1.0 - FIGHT_DIM * uFight);              // nebulae calmer in a fight
   skyFeat = uFight > 0.5 ? 0.0 : s.a * 2.0 - 1.0;            // and without knots or rims (& @ read as busy beside enemies)
   skyGlow = dot(col, vec3(0.2126, 0.7152, 0.0722));
@@ -357,7 +386,7 @@ void main(){
     float sl = dot(stars, vec3(0.2126, 0.7152, 0.0722));
     float glyph = nebGlyph(skyGlow * hide, dot(rgb, vec3(0.2126, 0.7152, 0.0722)) - skyGlow * hide, cell);   // Milky Way, nebulae
     // stars and flare arms: 1 + character marks a point of light, whose backdrop FS_ASCII3 takes from beside it
-    if (sl > 0.02) { glyph = 1.0 + starGlyph(sl); rgb += stars * 1.5; }
+    if (starShown(sl, cell)) { glyph = 1.0 + starHeld(sl, cell); rgb += stars * 1.5; }
     else if (armG > 0.0 && hide > 0.5) { glyph = 1.0 + armG; rgb += armC * hide; }
     if (a > 0.8) glyph = banded(FAM_HAZE, dot(rgb, vec3(0.2126, 0.7152, 0.0722)), cell);   // dense haze
     o = vec4(rgb, glyph);
@@ -591,6 +620,8 @@ uniform float uSpacing, uCellK, uRelief, uR, uGain, uTime;
 uniform highp sampler3D uNoise;   // NOISE_N^3 lattice of hash13 (FS_NOISE3), wrapping
 uniform vec4 uShipS;              // the ship relative to the camera; w 0: no ship
 uniform vec3 uShipR, uShipF;      // its right and back axes
+uniform vec4 uEngine;             // the engines' glow relative to the camera; w its strength (0: none)
+const vec3 ENGINE_C = vec3(1.0, 0.55, 0.22);   // warm, as the flame
 layout(location = 0) out vec4 oC;
 layout(location = 1) out vec4 oN;
 ${LOGDEPTH}
@@ -611,10 +642,13 @@ float shipShadow(){
   float t = dot(o, L);
   if (t <= 0.0) return 0.0;
   vec3 q = o - L * t;
-  vec2 e = vec2(dot(q, uShipR), dot(q, uShipF));
-  float body = 1.0 - smoothstep(0.7, 1.0, length(e / vec2(4.0, 9.0)));
-  float wing = (1.0 - smoothstep(10.0, 13.0, abs(e.x))) * (1.0 - smoothstep(1.5, 3.0, abs(e.y - 2.0)));
-  return max(body, wing) * (1.0 - smoothstep(300.0, 600.0, t));
+  // the farther the ground, the wider and softer the shadow (a broad penumbra, wider than the sun's own), so that
+  // from the chase view it shows round the ship instead of only under it
+  float spread = 1.0 + t * 0.006;
+  vec2 e = vec2(dot(q, uShipR), dot(q, uShipF)) / spread;
+  float body = 1.0 - smoothstep(0.55, 1.0 + 0.3 * spread, length(e / vec2(4.0, 9.0)));
+  float wing = (1.0 - smoothstep(10.0, 13.0 + 2.0 * spread, abs(e.x))) * (1.0 - smoothstep(1.5, 3.0 + spread, abs(e.y - 2.0)));
+  return max(body, wing) * (1.0 - smoothstep(400.0, 900.0, t)) / sqrt(spread);
 }
 void main(){
   float cell = max(vW * uCellK, 1e-3);
@@ -692,7 +726,7 @@ void main(){
     n = normalize(abs(det) * n - sg);
     gully = (1.0 - smoothstep(0.0, 0.35, gl)) * steep; // crevice: less sky light (item 3 adds the valleys)
     vec2 scr = vec2(0.0);                                   // kind 1: gully floor, 2: strata step
-    if (steep > 0.5 && gl < 0.16) { scr = vec2(dot(F, r1), dot(F, r2)); kind = 1.0; }          // down the gully on screen
+    if (steep > 0.5 && gl < 0.16) { scr = vec2(dot(F, r1), dot(F, r2)); kind = gl < 0.1 ? 1.0 : 3.0; }   // down the gully on screen (3: its edge)
     else if (steep > 0.5 && sfr < 0.25) { vec3 C = cross(nd, F); scr = vec2(dot(C, r1), dot(C, r2)); kind = 2.0; }   // along the strata
     if (kind > 0.0) { float a = atan(scr.y, scr.x); dir2 = vec2(cos(2.0 * a), sin(2.0 * a)) * 0.5 + 0.5; }
   }
@@ -710,6 +744,10 @@ void main(){
   float fill = max(dot(n, normalize(vRad * 0.7 - lt)), 0.0);   // shaded slopes keep their relief
   float bounce = 0.3 * (1.0 - dot(n, vRad));              // warm light thrown up from the sunlit ground onto walls
   vec3 light = SUN_C * (diff * sun * day) + (SKY_C * (0.55 * skyl + 0.12 * fill) + BOUNCE_C * bounce) * day + NIGHT_C;
+  if (uEngine.w > 0.0) {   // the engines light the ground under and behind the ship (colour only: no band change)
+    vec3 de = uEngine.xyz - vRel;
+    light += ENGINE_C * uEngine.w * exp(-dot(de, de) / 1600.0) * (0.35 + 0.65 * max(dot(n, normalize(de)), 0.0));
+  }
   vec3 c = alb * light + vec3(spec * sun * day);
   oC = vec4(c, float(mat) / 255.0);
   float lb = dot(SUN_C, vec3(0.2126, 0.7152, 0.0722)) * max(dot(n0, L), 0.0) * sun * day + dot(SKY_C, vec3(0.2126, 0.7152, 0.0722)) * 0.5 * (0.62 + 0.38 * dot(n0, vRad)) * day;
@@ -732,6 +770,103 @@ const float CREST = 0.12;   // an inner ridge outline: the depth this convex acr
 const float BLANK = 1.0;                       // character 255: backdrop only (FS_ASCII3)
 const vec3 ZEN = vec3(0.12, 0.30, 0.80), HOR = vec3(0.62, 0.76, 1.0), HAZE_C = vec3(0.60, 0.70, 0.88);
 const int FAMG[85] = int[85](${FAM_SLOTS.join(', ')});
+
+// ---- effects (section C): sun shafts, lens flare, the cloud layer, speed streaks
+uniform highp sampler3D uNoise;   // FS_TERRAIN's noise lattice
+uniform vec4 uSunS;     // the sun: xy where it is on screen (NDC), z shafts' strength, w lens flare's (0: off)
+uniform vec4 uCloud;    // the cloud layer: x base, y top (above uR), z coverage, w 1 if drawn
+uniform vec4 uStreak;   // speed streaks: xy where the flight points on screen (NDC), z strength (0: off), w time
+uniform float uCellK2;  // a cell's width per unit of distance
+uniform ivec3 uFxN;     // loop counts: shaft steps 10, cloud samples 4, ghosts 3 (uniforms: the loops stay rolled, compiling fast)
+float cn3(vec3 p){
+  vec3 i = floor(p), f = fract(p);
+  return texture(uNoise, (i + f * f * (3.0 - 2.0 * f) + 0.5) * ${(1 / NOISE_N).toFixed(7)}).r;
+}
+/** Shafts: how much of the screen between this cell and the sun is open sky (10 depth samples on the way), fading
+ *  with the distance to the sun: light through gaps between peaks, dark lanes behind them. */
+float sunShaft(vec2 ndc){
+  vec2 to = uSunS.xy - ndc;
+  float d = length(to * vec2(uTan.x / uTan.y, 1.0));
+  vec2 lim = vec2(uCells * ivec2(2, 4));
+  float open = 0.0;
+  for (int i = 1; i <= uFxN.x; i++) {
+    vec2 p = ndc + to * (float(i) / 10.0) * min(1.0, 0.6 / max(d, 1e-3));
+    ivec2 sp = ivec2((p * 0.5 + 0.5) * lim);
+    bool off = sp.x < 0 || sp.y < 0 || float(sp.x) >= lim.x || float(sp.y) >= lim.y;
+    open += off || texelFetch(uDep, sp, 0).r >= 1.0 ? 1.0 : 0.0;
+  }
+  return open / 10.0 * exp(-d * 2.2) * uSunS.z;
+}
+/** Lens flare: three ghosts on the line from the sun through the middle of the screen, while the sun is unhidden. */
+vec3 lensFlare(vec2 ndc, out float rim){
+  rim = 0.0;
+  vec3 c = vec3(0.0);
+  ivec2 sp = ivec2((uSunS.xy * 0.5 + 0.5) * vec2(uCells * ivec2(2, 4)));
+  if (texelFetch(uDep, sp, 0).r < 1.0) return c;   // the sun behind the ground or a ship: no flare
+  for (int i = 0; i < uFxN.z; i++) {
+    float k = i == 0 ? -0.35 : i == 1 ? -0.7 : -1.15, r = i == 0 ? 0.05 : i == 1 ? 0.09 : 0.15;
+    float d = length((ndc - uSunS.xy * k) * vec2(uTan.x / uTan.y, 1.0));
+    float ring = smoothstep(r - 0.025, r, d) * (1.0 - smoothstep(r, r + 0.012, d));
+    vec3 tint = i == 0 ? vec3(0.45, 0.6, 1.0) : i == 1 ? vec3(0.4, 1.0, 0.6) : vec3(1.0, 0.55, 0.35);
+    c += tint * ((1.0 - smoothstep(0.0, r, d)) * 0.10 + ring * 0.22);
+    rim = max(rim, ring);
+  }
+  return c * uSunS.w;
+}
+/** The cloud layer along o + d t, t < tmax: the first piece of the ray inside the shell, four samples of a two-octave
+ *  coverage field (the fine octave only while larger than a cell); returns the cover, its lit colour in col. */
+float clouds(vec3 o, vec3 d, float tmax, out vec3 col){
+  col = vec3(0.0);
+  if (uCloud.w < 0.5) return 0.0;
+  float r0 = uR + uCloud.x, r1 = uR + uCloud.y, b = dot(o, d), oo = dot(o, o);
+  float d1 = b * b - (oo - r1 * r1);
+  if (d1 <= 0.0) return 0.0;
+  float a = max(0.0, -b - sqrt(d1)), e = -b + sqrt(d1);
+  float d0 = b * b - (oo - r0 * r0);
+  if (d0 > 0.0) {
+    float i0 = -b - sqrt(d0), i1 = -b + sqrt(d0);
+    if (oo < r0 * r0) a = max(a, i1);          // from below: out through the base
+    else if (i0 > a) e = min(e, i0);            // from above or within: down to the base
+  }
+  e = min(e, tmax);
+  if (e <= a) return 0.0;
+  float ds = (e - a) / 4.0, tau = 0.0, lit = 0.0;
+  for (int i = 0; i < uFxN.y; i++) {
+    float t = a + (float(i) + 0.5) * ds;
+    vec3 p = o + d * t;
+    float r = length(p), h = (r - r0) / (r1 - r0);
+    float fine = 1.0 - smoothstep(0.5, 1.0, t * uCellK2 / 40.0);
+    float n = cn3(p * 0.0021) * 0.7 + mix(0.5, cn3(p * 0.0083 + 5.0), fine) * 0.3;
+    float dens = smoothstep(1.0 - uCloud.z, 1.0 - uCloud.z + 0.18, n) * smoothstep(0.0, 0.3, h) * (1.0 - smoothstep(0.6, 1.0, h));
+    float dt = dens * ds / 60.0;
+    lit += exp(-tau) * (1.0 - exp(-dt)) * (0.55 + 0.45 * h) * smoothstep(-0.15, 0.2, dot(p / r, L));
+    tau += dt;
+  }
+  float cover = 1.0 - exp(-tau);
+  col = vec3(1.0, 0.97, 0.92) * 1.3 * lit / max(cover, 1e-4) + vec3(0.18, 0.22, 0.30);
+  return cover * (1.0 - smoothstep(120.0, 300.0, a * uCellK2));   // gone before a cell is wider than the coarse octave's features (they would shimmer)
+}
+/** All of them over a finished cell (skyCell: a sky cell); depth: the view distance of the ground, or 1e9. */
+void effects(inout vec3 rgb, inout float glyph, vec3 dir, float depth, ivec2 cell, vec2 ndc, bool skyCell){
+  vec3 cc; float cover = clouds(uEye, dir, depth, cc);
+  if (cover > 0.0) {
+    rgb = mix(rgb, cc, cover);
+    // its characters past 0.35 of cover, kept down to 0.2 once shown (state family FAM_HAZE)
+    bool was = uHold > 0.0 && int(texelFetch(uPrev, cell, 0).r * 255.0 + 0.5) == FAM_HAZE;
+    if (cover > (was ? 0.2 : 0.35)) glyph = banded(FAM_HAZE, dot(rgb, vec3(0.2126, 0.7152, 0.0722)) * 0.6, cell);
+  }
+  if (uSunS.z > 0.0) rgb += vec3(1.0, 0.86, 0.62) * 0.30 * sunShaft(ndc);
+  if (uSunS.w > 0.0) { float rim; rgb += lensFlare(ndc, rim); if (skyCell && rim > 0.6 && glyph == BLANK) glyph = G_DOT; }
+  if (uStreak.z > 0.0) {
+    vec2 q = (ndc - uStreak.xy) * vec2(uTan.x / uTan.y, 1.0);
+    float r = length(q), lane = floor((atan(q.y, q.x) + 3.14159265) / 6.2831853 * 140.0), h = hash13(vec3(lane, 3.1, 7.7));
+    if (h < 0.06 + 0.2 * uStreak.z && r > 0.25) {   // the faster, the more lanes carry a streak
+      float ph = fract(h * 53.0 + uStreak.w * (0.35 + h * 1.2) - r * 0.9);
+      float k = smoothstep(0.0, 0.03, ph) * (1.0 - smoothstep(0.16, 0.24, ph)) * smoothstep(0.25, 0.55, r);
+      if (k > 0.5) { glyph = edgeGlyph(q / r); rgb += vec3(0.55, 0.65, 0.8) * (0.15 + 0.3 * uStreak.z) * k; }
+    }
+  }
+}
 int band5(float v){ return v < ${f1(BAND_EDGES[0] / LIGHT_SCALE)} ? 0 : v < ${f1(BAND_EDGES[1] / LIGHT_SCALE)} ? 1 : v < ${f1(BAND_EDGES[2] / LIGHT_SCALE)} ? 2 : v < ${f1(BAND_EDGES[3] / LIGHT_SCALE)} ? 3 : 4; }
 int tierOf(float fog){ return fog < ${f1(TIER_FOG[0])} ? 0 : fog < ${f1(TIER_FOG[1])} ? 1 : 2; }
 
@@ -801,7 +936,7 @@ void main(){
   }
   vec3 csum = vec3(0.0); int n = 0; float lsum = 0.0;
   int mcount[8] = int[8](0, 0, 0, 0, 0, 0, 0, 0);
-  int nk[3] = int[3](0, 0, 0); vec2 kdir[3] = vec2[3](vec2(0.0), vec2(0.0), vec2(0.0));
+  int nk[3] = int[3](0, 0, 0), nEdge = 0; vec2 kdir[3] = vec2[3](vec2(0.0), vec2(0.0), vec2(0.0));
   vec2 cov = vec2(0.0), sk = vec2(0.0); float wsum = 0.0;
   for (int y = 0; y < 4; y++) for (int x = 0; x < 2; x++) {
     float w = W[(y + 1) * 4 + x + 1];
@@ -810,12 +945,14 @@ void main(){
     vec4 c = texelFetch(uCol, base + ivec2(x, y), 0);
     vec4 nl = texelFetch(uNrm, base + ivec2(x, y), 0);
     lsum += nl.r;
-    int kd = clamp(int(nl.g * 255.0 + 0.5), 0, 2);
+    int kd = clamp(int(nl.g * 255.0 + 0.5), 0, 3);
+    if (kd == 3) { nEdge++; kd = 1; }   // a gully's edge: counts toward keeping a gully character, not starting one
     nk[kd]++; kdir[kd] += nl.ba * 2.0 - 1.0;
     csum += c.rgb; n++; cov += sp; wsum += w;
     mcount[clamp(int(c.a * 255.0 + 0.5), 0, 7)]++;
   }
 
+  float fxDepth = 1e9;                                          // section C: the ground's distance, or none
   if (n == 0) {                                                // sky
     float opt, lit = scatterSky(uEye, dir, opt);
     float a; vec3 air = daySky(dir, lit, opt, a);
@@ -829,7 +966,7 @@ void main(){
     float sl = dot(stars, vec3(0.2126, 0.7152, 0.0722));
     float glyph = nebGlyph(skyGlow * hide, dot(rgb, vec3(0.2126, 0.7152, 0.0722)) - skyGlow * hide, cell);   // Milky Way, nebulae
     // stars and flare arms: 1 + character marks a point of light, whose backdrop FS_ASCII3 takes from beside it
-    if (sl > 0.02) { glyph = 1.0 + starGlyph(sl); rgb += stars * 1.5; }
+    if (starShown(sl, cell)) { glyph = 1.0 + starHeld(sl, cell); rgb += stars * 1.5; }
     else if (armG > 0.0 && hide > 0.5) { glyph = 1.0 + armG; rgb += armC * hide; }
     if (a > 0.03 && disc < 0.3 && sl <= 0.03) {              // day sky: backdrop, thin haze characters low down
       glyph = BLANK;
@@ -837,8 +974,7 @@ void main(){
       if (haze > 0.7) glyph = haze > 0.85 ? G_COMMA : G_DOT;
     }
     o = vec4(rgb, glyph);
-    return;
-  }
+  } else {   // ground
 
   vec3 rgb = csum / float(n);
   float v = lsum / float(n);
@@ -853,14 +989,14 @@ void main(){
   float cv[4] = float[4](0.0, 0.0, 0.0, 0.0);                  // convexity across each line (item 5)
   if (n == 8) {
     float ic = 1.0 / max(w, 1e-3), ao = 0.0;
-    for (int r = 0; r < 2; r++) for (int i = 0; i < 4; i++) {
-      ivec2 o = (i == 0 ? ivec2(1, 0) : i == 1 ? ivec2(0, 1) : i == 2 ? ivec2(1, 1) : ivec2(1, -1)) * (r == 0 ? ivec2(4, 8) : ivec2(10, 20));
+    for (int r = 0; r < 3; r++) for (int i = 0; i < 4; i++) {   // reaches of about 2, 5 and 12 cells (the last: valley floors)
+      ivec2 o = (i == 0 ? ivec2(1, 0) : i == 1 ? ivec2(0, 1) : i == 2 ? ivec2(1, 1) : ivec2(1, -1)) * (r == 0 ? ivec2(4, 8) : r == 1 ? ivec2(10, 20) : ivec2(24, 48));
       ivec2 c0 = base + ivec2(1, 2);
       float da = texelFetch(uDep, clamp(c0 + o, ivec2(0), lim), 0).r, db = texelFetch(uDep, clamp(c0 - o, ivec2(0), lim), 0).r;
       if (da >= 1.0 || db >= 1.0) continue;
       float m = 0.5 / max(viewDepth(da), 1e-3) + 0.5 / max(viewDepth(db), 1e-3);
-      ao += min((m - ic) / ic, AO_STEP);
-      cv[i] = r == 0 ? (ic - m) / ic : min(cv[i], (ic - m) / ic * 0.5);   // convex at both reaches: no lone mesh crease
+      ao += min((m - ic) / ic, AO_STEP) * (r == 2 ? 0.7 : 1.0);
+      if (r < 2) cv[i] = r == 0 ? (ic - m) / ic : min(cv[i], (ic - m) / ic * 0.5);   // convex at both reaches: no lone mesh crease
     }
     rgb *= 1.0 - AO_K * smoothstep(0.0, 0.35, ao) * (1.0 - fog);
   }
@@ -916,19 +1052,20 @@ void main(){
 
   float glyph = 0.0;                                            // night: the plain ramp, which is blank this dark
   if (lum >= 0.02) glyph = terrainGlyph(mat, fog, v, cell, isEdge ? 1.0 : 0.0);
-  // slope characters (FS_TERRAIN oN.gba): if at least 4 of the 8 samples are on a gully floor or a strata step (1
-  // if the cell showed one last frame), their mean screen direction picks | / \ - (gullies) or | / \ = (strata), the
+  // slope characters (FS_TERRAIN oN.gba): if at least 5 of the 8 samples are on a gully floor's core or a strata
+  // step (2, the gully's edges counting, if the cell showed one last frame: thin gullies that do not flicker), their mean screen direction picks | / \ - (gullies) or | / \ = (strata), the
   // last frame's character kept within 0.14 radians past its edge; oState.a keeps it for the next frame
   int kind = nk[1] >= 2 || nk[1] >= nk[2] ? 1 : 2;
+  int core = nk[1] - nEdge;   // gully floor samples without the edges
   int sprev = uHold > 0.0 ? int(texelFetch(uPrev, cell, 0).a * 255.0 + 0.5) - 1 : -1;
   bool held = sprev >= 0 && sprev < 6;
-  if (lum >= 0.02 && fog < ${f1(TIER_FOG[0])} && nk[kind] >= (held ? 1 : 4)) {
+  if (lum >= 0.02 && fog < ${f1(TIER_FOG[0])} && (held ? nk[kind] >= 1 : (kind == 1 ? core : nk[kind]) >= 6)) {
     float a = atan(kdir[kind].y, kdir[kind].x) * 0.5;          // -pi/2..pi/2, 0 along the screen's x
     if (a < 0.0) a += 3.14159265;
     float pa = sprev == 1 ? 0.7854 : sprev == 2 ? 1.5708 : sprev == 3 ? 2.3562 : 0.0;   // the last frame's centre
     float da = abs(a - pa); da = min(da, 3.14159265 - da);
     int s = (a < 0.3927 || a > 2.7489) ? (kind == 1 ? 0 : 5) : a < 1.1781 ? 1 : a < 1.9635 ? 2 : 3;
-    if (held && da < 0.3927 + 0.14) s = sprev == 0 || sprev == 5 ? (kind == 1 ? 0 : 5) : sprev;
+    if (held && da < 0.3927 + 0.14) s = sprev;   // the kind held too: - and = do not swap
     glyph = uG[s]; oState.a = float(s + 1) / 255.0;
   }
   if (isEdge) {
@@ -937,6 +1074,12 @@ void main(){
     if (crestI >= 0) oState.a = float(crestI == 0 ? 3 : crestI == 1 ? 1 : crestI == 2 ? 4 : 2) / 255.0;
   }
   o = vec4(rgb, glyph);
+  fxDepth = w * vlen;
+  }   // ground
+  // section C over either: written once, so that the compiler inlines it once
+  vec3 fxRgb = o.rgb; float fxGlyph = o.a;
+  effects(fxRgb, fxGlyph, dir, fxDepth, cell, ndc, n == 0);
+  o = vec4(fxRgb, fxGlyph);
 }`;
 
 /** The default planet's floating rocks: FS_WORLD with sky light on their shaded side (a dark rock on a day sky read
@@ -970,11 +1113,12 @@ ${NOISE}
 const vec3 GAL_N = vec3(-0.7479, 0.0000, 0.6638), GAL_C = vec3(-0.1280, 0.9812, -0.1442);
 const vec3 L = vec3(${SUN.join(', ')});
 // the noise fields: w (the warp), n, region, h2, h3, lane, rid, knot, clouds, glane, wisps
-const float FA[11] = float[11](1.0, 1.55, 0.0, 0.35, 0.30, 2.6, 2.3, 3.4, 0.0, 0.0, 3.2);
+const float FA[11] = float[11](1.0, 1.55, 0.0, 0.35, 0.30, 2.6, 2.3, 3.4, 0.0, 0.0, 4.5);
 const float FB[11] = float[11](0.0, 0.0, 1.1, 0.0, 0.0, 0.0, 0.0, 0.0, 4.0, 8.0, 0.0);
 const float FC[11] = float[11](0.0, 2.5, 0.0, 0.0, 0.0, 1.5, 1.2, 2.0, 0.0, 0.0, 2.5);
 const float FE[11] = float[11](0.0, 11.3, 40.0, -30.0, 50.0, 90.0, 40.0, 70.0, 2.0, 13.0, 20.0);
 const float FS[11] = float[11](0.0, 0.0, 5.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+const float FK[11] = float[11](0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.5);
 vec3 hueRgb(float h){ return clamp(abs(fract(h + vec3(0.0, 0.6667, 0.3333)) * 6.0 - 3.0) - 1.0, 0.0, 1.0); }
 float galBand(vec3 d){
   float b = dot(d, GAL_N), core = max(dot(d, GAL_C), 0.0);
@@ -989,7 +1133,8 @@ void main(){
   // every noise field is fbm3(q * FA + d * FB + w * FC + FE + seed * FS), w being field 0: one fbm3 in a loop that
   // the compilers keep rolled (uFields), as fourteen inlined copies took about half a second to compile
   float F[11]; F[0] = 0.0;
-  for (int i = 0; i < uFields; i++) F[i] = fbm3(q * FA[i] + d * FB[i] + F[0] * FC[i] + FE[i] + uStyle.y * FS[i]);
+  // FK stretches a field across the galaxy's plane (its features then run along it: the wisps are streaks)
+  for (int i = 0; i < uFields; i++) F[i] = fbm3((q + GAL_N * dot(q, GAL_N) * FK[i]) * FA[i] + d * FB[i] + F[0] * FC[i] + FE[i] + uStyle.y * FS[i]);
   float w = F[0], n = F[1];
   float band = galBand(d);
   float region = smoothstep(0.36, 0.6, F[2]);                                       // where the nebulae are
@@ -1003,7 +1148,7 @@ void main(){
   float lane = smoothstep(0.50, 0.66, F[5]);
   float rim = lane * (1.0 - lane) * 4.0; rim *= rim;                               // dust lanes lit along their edges
   float rid = 1.0 - abs(F[6] * 2.0 - 1.0); rid *= rid; rid *= rid;
-  float knot = smoothstep(0.58, 0.80, F[7]); knot *= knot;
+  float knot = smoothstep(0.53, 0.76, F[7]); knot *= knot;   // more knots than the 2D game's few
   vec3 res = col * (pow(dens, 1.6) * 0.72 + core * 0.42) * (1.0 - 0.9 * lane * (0.5 + uStyle.w));
   res += hot * core * core * 0.45 + hot * rim * dens * 0.35;
   res += hueRgb(uStyle.x + 0.12) * knot * dens * 1.05;
@@ -1019,5 +1164,5 @@ void main(){
   res *= 1.0 - 0.8 * glane * band;
   res *= 0.65 + 0.7 * smoothstep(0.38, 0.62, F[10]);   // wisps: brighter and dimmer streaks
   o = vec4(res * 0.5, feat * 0.5 + 0.5);
-  oK = vec4(smoothstep(0.3, 0.72, vn3(d * 9.0 + 5.0)), 0.0, 0.0, 1.0);
+  oK = vec4(smoothstep(0.3, 0.72, vn3(d * 9.0 + 5.0)), vn3(d * 70.0 + 11.0), 0.0, 1.0);
 }`;
