@@ -8,6 +8,8 @@
 import { CRISP, type CellCanvas, DARK, NEVER_HIDDEN, Pri, type Rgb, Role, SOLID } from './dogCells';
 import { ROOM } from './dogTypes';
 
+export type { Rgb };
+
 /** One row. `text` cannot be selected: a heading, help (line breaks kept) or, empty, a blank line. The others have
  *  ids, unique in their panel. */
 export type Row =
@@ -37,17 +39,18 @@ export interface Hit extends Box { readonly id: string; readonly part: 'row' | '
 /** A string to paint from (x, y) rightward. */
 export interface Run { readonly x: number; readonly y: number; readonly text: string; readonly rgb: Rgb }
 
-export interface Layout {
+/** What `paintPanel` draws: a box and the strings in it. The system map (systemMap.ts) is one too. */
+export interface Painted { readonly box: Box; readonly runs: readonly Run[] }
+
+export interface Layout extends Painted {
   readonly panel: Panel;
   readonly cols: number; readonly rows: number;
-  readonly box: Box;
   /** The state as laid out: `sel` is a row that exists, `top` is in range. */
   readonly state: PanelState;
   /** Body lines in all, and how many of them show. */
   readonly lines: number; readonly view: number;
   /** The body lines `from` .. `to` - 1 of each selectable row. */
   readonly spans: readonly { readonly id: string; readonly from: number; readonly to: number }[];
-  readonly runs: readonly Run[];
   /** Arrows come before the row they are on. */
   readonly hits: readonly Hit[];
 }
@@ -226,7 +229,7 @@ const FLAGS = NEVER_HIDDEN | CRISP | DARK | SOLID;
 
 /** Writes the panel over whatever the canvas holds (begun at the layout's size): its characters, then an empty dark
  *  cell everywhere else in the box. Makes nothing. */
-export function paintPanel(canvas: CellCanvas, layout: Layout): void {
+export function paintPanel(canvas: CellCanvas, layout: Painted): void {
   const { runs, box } = layout, up = canvas.rows - 1;
   for (let i = 0; i < runs.length; i++) {
     const r = runs[i];
