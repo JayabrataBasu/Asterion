@@ -1,7 +1,7 @@
 /** The dogfight's character cells: one canvas the painters (marks, instruments, effects, dust, trails) all write
  *  into, keeping per cell the entry that should show, and a projector from the world to cells. Nothing here touches
  *  the graphics chip; `finish` hands the renderer instances in combatDraw.ts's GLYPH_FLOATS layout:
- *  column, row from the bottom, view depth, atlas glyph index, r, g, b (times k), and flags & (CRISP | DARK).
+ *  column, row from the bottom, view depth, atlas glyph index, r, g, b (times k), and flags & (CRISP | DARK | INK).
  *  All arrays are made once (the per-cell ones again only when the screen grows); nothing allocates per frame. */
 import { CHARSET, gi } from '../../src/gfx/atlas';
 import { GLYPH_FLOATS } from './combatDraw';
@@ -10,8 +10,9 @@ import { type Quat, type Vec3, qIdentity, v3 } from './math';
 
 export const enum Pri { Dust = 1, Trail, Hull, EnemyTracer, MineTracer, EnemyHead, MineHead, Blast, Hud }
 export const enum Role { None, Mine, Enemy, EnemyFire, Hud, Hit, Dust, Trail, Blast, Smoke, Flare }
-/** CRISP and DARK (near-black backdrop) go to the shader in slot 7 as bits 1 and 2; the others only choose the group. */
-export const CRISP = 1, DARK = 2, NOT_BY_SHIP = 4, NEVER_HIDDEN = 8;
+/** CRISP, DARK (near-black backdrop) and INK (over a bright sky or ground: dark ink of its colour and no backdrop
+ *  shading, FS_DOG_GLYPH) go to the shader in slot 7 as bits 1, 2 and 16; the others only choose the group. */
+export const CRISP = 1, DARK = 2, NOT_BY_SHIP = 4, NEVER_HIDDEN = 8, INK = 16;
 export type Rgb = readonly [number, number, number];
 
 /** One colour per role (D 5). Above 1 glows through the bloom. */
@@ -238,7 +239,7 @@ export class CellCanvas {
     const o = n * GLYPH_FLOATS;
     d[o] = col; d[o + 1] = row; d[o + 2] = this.depth[e]; d[o + 3] = this.glyph[e];
     d[o + 4] = this.rgb[e * 3]; d[o + 5] = this.rgb[e * 3 + 1]; d[o + 6] = this.rgb[e * 3 + 2];
-    d[o + 7] = this.flag[e] & (CRISP | DARK);
+    d[o + 7] = this.flag[e] & (CRISP | DARK | INK);
     return n + 1;
   }
 }

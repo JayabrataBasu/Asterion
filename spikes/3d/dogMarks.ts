@@ -6,7 +6,7 @@ import { DT } from '../../src/sim/sim';
 import type { Swarm } from './combat';
 import { boltGlyph } from './combatDraw';
 import { DOG } from './dogConfig';
-import { COLOUR, CRISP, type CellCanvas, DARK, NOT_BY_SHIP, Pri, type Projector, type Rgb, Role } from './dogCells';
+import { COLOUR, CRISP, type CellCanvas, DARK, INK, NOT_BY_SHIP, Pri, type Projector, type Rgb, Role } from './dogCells';
 import { inQuiet, newQuiet, setQuiet } from './dogHud';
 import { EState, type DogView, ROOM } from './dogTypes';
 import { type Quat, type Vec3, v3 } from './math';
@@ -161,10 +161,10 @@ function paintBolts(canvas: CellCanvas, proj: Projector, view: DogView): void {
     if (view.boltMine[i] === 1) {
       const flags = NOT_BY_SHIP;
       if (age < MARK.joinAge) {
-        if (cells > 1) streak(canvas, ph.x, ph.y, pt.x, pt.y, cells, 1, ph.depth, pt.depth, 1, 0.6, null, 1, Pri.MineTracer, Role.Mine, COLOUR.mine, flags);
+        if (cells > 1) streak(canvas, ph.x, ph.y, pt.x, pt.y, cells, 1, ph.depth, pt.depth, 1, 0.6, null, 1, Pri.MineTracer, Role.Mine, COLOUR.mine, flags | INK);
         if (age < MARK.mineFlashAge && cells > 1) canvas.put(ph.x + pt.x, ph.y + pt.y, '✦', Pri.MineHead, Role.Mine, COLOUR.muzzle, 1, pt.depth, flags | CRISP);
       } else {
-        streak(canvas, ph.x, ph.y, pt.x, pt.y, cells, 1, ph.depth, pt.depth, 1, MARK.tailK, null, 1, Pri.MineTracer, Role.Mine, COLOUR.mine, flags);
+        streak(canvas, ph.x, ph.y, pt.x, pt.y, cells, 1, ph.depth, pt.depth, 1, MARK.tailK, null, 1, Pri.MineTracer, Role.Mine, COLOUR.mine, flags | INK);
       }
       canvas.put(ph.x, ph.y, '●', Pri.MineHead, Role.Mine, COLOUR.mineHead, 1, ph.depth, flags | CRISP | DARK);
     } else {
@@ -174,7 +174,7 @@ function paintBolts(canvas: CellCanvas, proj: Projector, view: DogView): void {
         + (cam.y - view.boltHead[i * 3 + 1]) * (bv[i * 3 + 1] - view.shipVel.y)
         + (cam.z - view.boltHead[i * 3 + 2]) * (bv[i * 3 + 2] - view.shipVel.z);
       const short = rawCells < MARK.incomingCells;
-      streak(canvas, ph.x, ph.y, pt.x, pt.y, cells, 2, ph.depth, pt.depth, 0.8, MARK.tailK, '·', 2, Pri.EnemyTracer, Role.EnemyFire, COLOUR.enemyFire, 0);
+      streak(canvas, ph.x, ph.y, pt.x, pt.y, cells, 2, ph.depth, pt.depth, 0.8, MARK.tailK, '·', 2, Pri.EnemyTracer, Role.EnemyFire, COLOUR.enemyFire, INK);
       canvas.put(ph.x, ph.y, short && toCam > 0 ? '◉' : 'o', Pri.EnemyHead, Role.EnemyFire, COLOUR.enemyFire, 1, ph.depth, CRISP | DARK);
       const who = view.boltOwner[i];
       if (age < MARK.enemyFlashAge && who >= 0 && who < ROOM.enemies) {
@@ -198,13 +198,13 @@ function paintEnemies(canvas: CellCanvas, proj: Projector, view: DogView, state:
       const f = Math.min(1, Math.max(0, e.flash)), h = COLOUR.enemyHull, w = COLOUR.hit;
       mix[0] = h[0] + (w[0] - h[0]) * f; mix[1] = h[1] + (w[1] - h[1]) * f; mix[2] = h[2] + (w[2] - h[2]) * f;
       const x = Math.floor(pc.x), d = pc.depth - RAIDER.radius;
-      canvas.put(x - 1, pc.y, '[', Pri.Hull, Role.Enemy, mix, 1, d, 0);
-      canvas.put(x + 1, pc.y, ']', Pri.Hull, Role.Enemy, mix, 1, d, 0);
+      canvas.put(x - 1, pc.y, '[', Pri.Hull, Role.Enemy, mix, 1, d, INK);
+      canvas.put(x + 1, pc.y, ']', Pri.Hull, Role.Enemy, mix, 1, d, INK);
       const facing = noseOn && (!engineOn || pn.depth < pe.depth - MARK.facingDepth);
       const away = engineOn && (!noseOn || pe.depth < pn.depth - MARK.facingDepth);
       if (facing) canvas.put(x, pc.y, '□', Pri.Hull, Role.Enemy, noseRgb, 1, d, CRISP);
       else if (away) canvas.put(x, pc.y, '▪', Pri.Hull, Role.Enemy, COLOUR.engineLight, 1, d, CRISP);
-      else canvas.put(x, pc.y, '◆', Pri.Hull, Role.Enemy, e.charge > 0 ? COLOUR.enemyFire : mix, 1, d, 0);
+      else canvas.put(x, pc.y, '◆', Pri.Hull, Role.Enemy, e.charge > 0 ? COLOUR.enemyFire : mix, 1, d, INK);
       continue;
     }
     if (noseOn) canvas.put(pn.x, pn.y, '□', Pri.Hull, Role.Enemy, noseRgb, 1, pn.depth - RAIDER.radius, CRISP);

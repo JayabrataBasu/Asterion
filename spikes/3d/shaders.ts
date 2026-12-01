@@ -515,6 +515,12 @@ void main(){
  *     is an explicit blank: backdrop only (the default planet's day sky).
  *  2. The ship's halo comes from FS_HALO (one value per cell) instead of 35 fetches per pixel: about 3.5 ms of
  *     graphics time at 1920x1080 on Iris Xe. */
+/** A cell's backdrop counts as bright (a day sky, lit ground) from BRIGHT_LO to BRIGHT_HI of its linear luminance:
+ *  there the ships' dark halo and backing lighten (FS_ASCII3) and the dogfight's marks turn to ink (FS_DOG_GLYPH).
+ *  Space and its nebulae stay below. Over a bright backdrop a ship cell's backing is SHIP_BACK of uBgK's (0.04 in
+ *  the dark) and the halo takes HALO_BRIGHT of the light away (0.95 in
+ *  the dark); between a ship cell's strokes the bloom comes back, so the cell is no box in the sky's glow. */
+export const BRIGHT_LO = 0.2, BRIGHT_HI = 0.5, SHIP_BACK = 0.45, HALO_BRIGHT = 0.45;
 /** Backdrop of explicit cells as a share of uBgK: other scenes, and the default planet's terrain and day sky. */
 export const BG_EXPLICIT = 0.65, BG_TERRAIN = 1.1;
 export const FS_ASCII3 = (() => {
@@ -550,6 +556,10 @@ export const FS_ASCII3 = (() => {
     for (int dy = -2; dy <= 2; dy++) for (int dx = -3; dx <= 3; dx++) {
       if (texelFetch(uMA, clamp(cell + ivec2(dx, dy), ivec2(0), uCells - 1), 0).a > 0.0) h = max(h, 1.0 - length(vec2(float(dx), float(dy) * 2.0)) / 4.5);
     }`, '    float h = texelFetch(uHalo, cell, 0).r;           // see FS_HALO');
+  const hi = `smoothstep(${BRIGHT_LO.toFixed(2)}, ${BRIGHT_HI.toFixed(2)}, dot(s.rgb, vec3(0.2126, 0.7152, 0.0722)))`;
+  t = swap(t, '(s.a > 0.0 ? 0.04 : 1.0)', `(s.a > 0.0 ? mix(0.04, ${SHIP_BACK.toFixed(2)}, ${hi}) : 1.0)`);
+  t = swap(t, '(1.0 - 0.95 * min(1.0, h))', `(1.0 - mix(0.95, ${HALO_BRIGHT.toFixed(2)}, ${hi}) * min(1.0, h))`);
+  t = swap(t, 'ma.a > 0.0 ? 0.0 : 1.0);', `ma.a > 0.0 ? 0.7 * (1.0 - cov) * ${hi} : 1.0);`);
   return swap(t, 'out vec4 o;', 'out vec4 o;\nuniform sampler2D uHalo;\nuniform float uBgX;   // backdrop of explicit cells: BG_EXPLICIT, or BG_TERRAIN on the default planet\nuniform float uOver;   // 1: bright cells overexpose (0 in the dogfight, whose explosions and flashes stay as they were)');
 })();
 

@@ -3,7 +3,7 @@
  *  arcs round the cross toward whoever is shooting at you (R-R B5; steady, no flashing: D 5 allows no pulse above
  *  3 Hz), the hit marker, shield and hull bars, kills and time alive, and the death text. `full` adds ranges on
  *  every arrow and hull pips on the target. Pure painter over a DogView; no allocation per frame. */
-import { COLOUR, CRISP, type CellCanvas, DARK, NEVER_HIDDEN, Pri, type Projector, type Rgb, Role } from './dogCells';
+import { COLOUR, CRISP, type CellCanvas, DARK, INK, NEVER_HIDDEN, Pri, type Projector, type Rgb, Role } from './dogCells';
 import { DOG } from './dogConfig';
 import { DEG, noseOf } from './dogMath';
 import { DogEv, type DogView, EState, ROOM, evSlot } from './dogTypes';
@@ -58,6 +58,8 @@ export function underFire(view: DogView, state: HudState, i: number): boolean {
 }
 
 const FLAGS = NEVER_HIDDEN | CRISP | DARK;
+/** The aiming marks: thin lines, which over a bright sky read as dark ink and not as light on a dark box. */
+const AIM = FLAGS | INK;
 const pa = { x: 0, y: 0, depth: 0 }, pb = { x: 0, y: 0, depth: 0 }, pc = { x: 0, y: 0, depth: 0 };
 const ac = { x: 0, y: 0 };
 const tw = { x: 0, y: 0, behind: false };
@@ -110,14 +112,14 @@ export function paintHud(canvas: CellCanvas, proj: Projector, view: DogView, sta
   if (target >= 0 && aim.hasLead && view.player.alive && proj.project(aim.lead, pa)) {
     const solid = hasCross && Math.abs(Math.floor(pa.x) - cx) <= HUD.solidCells && Math.abs(Math.floor(pa.y) - cy) <= HUD.solidCells
       && aim.range < HUD.solidRange;
-    canvas.put(pa.x, pa.y, solid ? '◆' : '◇', Pri.Hud, Role.Hud, solid ? COLOUR.hudSel : COLOUR.hud, 1, 0, FLAGS);
+    canvas.put(pa.x, pa.y, solid ? '◆' : '◇', Pri.Hud, Role.Hud, solid ? COLOUR.hudSel : COLOUR.hud, 1, 0, AIM);
   }
   if (hasCross && view.player.alive) {
     const g = DOG.crossGapCols, r = DOG.crossGapRows;
-    canvas.put(cx - g, cy, '─', Pri.Hud, Role.Hud, COLOUR.hud, 1, 0, FLAGS);
-    canvas.put(cx + g, cy, '─', Pri.Hud, Role.Hud, COLOUR.hud, 1, 0, FLAGS);
-    canvas.put(cx, cy + r, '│', Pri.Hud, Role.Hud, COLOUR.hud, 1, 0, FLAGS);
-    canvas.put(cx, cy - r, '│', Pri.Hud, Role.Hud, COLOUR.hud, 1, 0, FLAGS);
+    canvas.put(cx - g, cy, '─', Pri.Hud, Role.Hud, COLOUR.hud, 1, 0, AIM);
+    canvas.put(cx + g, cy, '─', Pri.Hud, Role.Hud, COLOUR.hud, 1, 0, AIM);
+    canvas.put(cx, cy + r, '│', Pri.Hud, Role.Hud, COLOUR.hud, 1, 0, AIM);
+    canvas.put(cx, cy - r, '│', Pri.Hud, Role.Hud, COLOUR.hud, 1, 0, AIM);
     if (view.time < state.hitUntil) {
       for (let k = 0; k < 4; k++) canvas.put(cx + (k & 1 ? 1 : -1), cy + (k & 2 ? 1 : -1), '×', Pri.Hud, Role.Hit, COLOUR.hit, 1, 0, FLAGS);
     }
@@ -233,7 +235,7 @@ function brackets(canvas: CellCanvas, proj: Projector, x: number, y: number, dep
   const cx = Math.floor(x), cy = Math.floor(y);
   const rgb: Rgb = warm ? COLOUR.enemyFire : isTarget ? COLOUR.hudSel : COLOUR.hud;
   const k = isTarget || warm ? 1 : HUD.otherK;
-  const flags = isTarget ? FLAGS : CRISP, d = isTarget ? 0 : depth - RAIDER.radius;
+  const flags = isTarget ? AIM : CRISP | INK, d = isTarget ? 0 : depth - RAIDER.radius;
   canvas.put(cx - hw, cy + hh, '┌', Pri.Hud, Role.Hud, rgb, k, d, flags);
   canvas.put(cx + hw, cy + hh, '┐', Pri.Hud, Role.Hud, rgb, k, d, flags);
   canvas.put(cx - hw, cy - hh, '└', Pri.Hud, Role.Hud, rgb, k, d, flags);

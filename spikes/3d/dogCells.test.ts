@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { CHARSET, FILL_CHARS, MATCH_CHARS, RAMPS, gi } from '../../src/gfx/atlas';
 import { newSwarm } from './combat';
 import { GLYPH_FLOATS, SwarmList } from './combatDraw';
-import { CELL_INSTANCES, COLOUR, CRISP, CellCanvas, DARK, NEVER_HIDDEN, NOT_BY_SHIP, Pri, Projector, RESERVED, Role } from './dogCells';
+import { CELL_INSTANCES, COLOUR, CRISP, CellCanvas, DARK, INK, NEVER_HIDDEN, NOT_BY_SHIP, Pri, Projector, RESERVED, Role } from './dogCells';
 import { ROOM } from './dogTypes';
 import { qAxisAngle, qIdentity, qMul, qRotate, v3 } from './math';
 import { GLYPHS3 } from './render';
@@ -70,6 +70,11 @@ describe('CellCanvas: priority, depth and fallback', () => {
     const f = c.finish();
     expect([f.hideable, f.overShip, f.free]).toEqual([1, 1, 1]);
     expect(instances(c).map(g => [g[2], g[4]])).toEqual([['▪', CRISP], ['●', DARK], ['│', CRISP | DARK]]);
+  });
+  it('puts INK in slot 7 with CRISP and DARK', () => {
+    const c = canvas();
+    c.put(0, 0, '│', Pri.Hud, Role.Hud, W, 1, 0, NEVER_HIDDEN | CRISP | DARK | INK);
+    expect(instances(c).map(g => g[4])).toEqual([CRISP | DARK | INK]);
   });
   it('multiplies the colour by k and writes the atlas index', () => {
     const c = canvas();

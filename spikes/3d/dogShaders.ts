@@ -7,13 +7,14 @@
  *  star shape and no flare arms, which read as marks, D 5 "Backdrop"; nebulae dimmed by FIGHT_DIM, without knots or
  *  rims), so a dogfight draws the same terrain and sky as free flight at any destination.
  *  - VS/FS_DOG_GLYPH: the cell canvas's instances; slot 7 carries flags (bit 1 CRISP, bit 2 DARK: backdrop 0.12
- *    instead of 0.65); the occlusion group comes from the instance number (uHide, uOver: see CellCanvas.finish).
+ *    instead of 0.65, bit 16 INK); the occlusion group comes from the instance number (uHide, uOver: see
+ *    CellCanvas.finish). Over a bright backdrop DARK shades less and INK marks are drawn dark, without a box.
  *  - VS_DOG_SHIP, VS_DOG_ENEMY, FS_DOG_SHIP: the player's ship and the raiders; a warm local light near the firing
  *    cannon (uGun: camera-relative position, strength) and the enemies' white hit flash (uFlash per instance). */
 import { FS_COMPOSITE } from '../../src/gfx/shaders';
 import { FS_SWARM_GLYPH, VS_SWARM_GLYPH, VS_SWARM_SHIP } from './combatShaders';
 import { ROOM } from './dogTypes';
-import { FS_SHIP, VS_SHIP } from './shaders';
+import { BRIGHT_HI, BRIGHT_LO, FS_SHIP, VS_SHIP } from './shaders';
 
 /** Replaces `from` (which must be there) by `to`. */
 export function patch(name: string, text: string, from: string, to: string): string {
@@ -43,11 +44,31 @@ export const VS_DOG_GLYPH = (() => {
   return patch('VS_SWARM_GLYPH', t, '    if (seen) {', '    if (seen && occ == 1) {');
 })();
 
+/** Ink's strength: the mark's colour, deepened (squared), at this linear level. */
+export const INK_K = 0.14;
+/** The backdrop luminance past which an INK mark is dark: below it the bright mark on its shadow reads better. */
+export const INK_AT = 0.65;
+
 export const FS_DOG_GLYPH = (() => {
   let t = patch('FS_SWARM_GLYPH', FS_SWARM_GLYPH, '  vec3 bg = texelFetch(uScene, fCell, 0).rgb * uBgK * 0.65;',
-    '  int fl = int(fCol.a + 0.5);\n  vec3 bg = texelFetch(uScene, fCell, 0).rgb * uBgK * ((fl & 2) != 0 ? 0.12 : 0.65);');
-  t = patch('FS_SWARM_GLYPH', t, '  o = vec4(mix(bg, fCol.rgb, cov), 1.0 - fCol.a);', '  o = vec4(mix(bg, fCol.rgb, cov), (fl & 1) != 0 ? 0.0 : 1.0);');
-  return t;
+    `  int fl = int(fCol.a + 0.5);
+  vec3 under = texelFetch(uScene, fCell, 0).rgb;
+  float lu = dot(under, vec3(0.2126, 0.7152, 0.0722)), hi = smoothstep(${BRIGHT_LO.toFixed(2)}, ${BRIGHT_HI.toFixed(2)}, lu);   // a bright sky or ground
+  bool ink = (fl & 16) != 0 && lu > ${INK_AT.toFixed(2)};
+  // DARK: near black in space, a shadow over the bright; other crisp lights get a faint one there
+  vec3 bg = under * uBgK * (ink ? 0.65 : (fl & 2) != 0 ? mix(0.12, 0.22, hi) : (fl & 1) != 0 ? mix(0.65, 0.45, hi) : 0.65);
+  vec3 fg = fCol.rgb;
+  if (ink) {   // bold (the strokes are a pixel wide: one more to each side and above), faded tails fainter
+    float m = max(max(fg.r, fg.g), max(fg.b, 1e-4));
+    cov = max(cov, texelFetch(uAtlas, ap - ivec2(min(loc.x, 1), 0), 0).a);
+    cov = max(cov, texelFetch(uAtlas, ap + ivec2(min(uCellPx.x - 1 - loc.x, 1), 0), 0).a);
+    cov = max(cov, texelFetch(uAtlas, ap + ivec2(0, min(loc.y, 1)), 0).a) * clamp(m * 1.5, 0.45, 1.0);
+    vec3 h = fg / m;
+    fg = h * h * h * ${INK_K.toFixed(3)};
+  }`);
+  // bloom stays off a crisp cell in the dark; on a bright sky only off its strokes (off the whole cell, the missing
+  // glow drew a box round it), and likewise off ink
+  return patch('FS_SWARM_GLYPH', t, '  o = vec4(mix(bg, fCol.rgb, cov), 1.0 - fCol.a);', '  o = vec4(mix(bg, fg, cov), (fl & 1) != 0 ? hi * (1.0 - cov) : ink ? 1.0 - cov : 1.0);');
 })();
 
 export const VS_DOG_SHIP = (() => {

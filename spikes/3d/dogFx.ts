@@ -5,7 +5,7 @@
  *  0.8 s, a ring of 48 samples; in the quiet block round the cross, dogHud QUIET, only a far target's newest 0.2 s). Read from the view's events by cursor under the contract's rules. Deterministic:
  *  everything random is a hash of the seed and the event's number. Nothing allocates per frame. */
 import { DT } from '../../src/sim/sim';
-import { COLOUR, CRISP, type CellCanvas, Pri, type Projector, type Rgb, Role } from './dogCells';
+import { COLOUR, CRISP, type CellCanvas, INK, Pri, type Projector, type Rgb, Role } from './dogCells';
 import { DOG } from './dogConfig';
 import { inQuiet, newQuiet, setQuiet } from './dogHud';
 import { raiderCols } from './dogMarks';
@@ -312,6 +312,6 @@ function segment(canvas: CellCanvas, a: { x: number; y: number; depth: number },
     const k = 1 - age / DOG.enemyTrail;
     if (k <= 0) return;
     if (age >= keep && inQuiet(quiet, a.x + dx * s, a.y + dy * s)) continue;
-    canvas.put(a.x + dx * s, a.y + dy * s, age < 0.15 ? '•' : '·', Pri.Trail, Role.Trail, COLOUR.enemyTrail, k, a.depth + (b.depth - a.depth) * s, 0);
+    canvas.put(a.x + dx * s, a.y + dy * s, age < 0.15 ? '•' : '·', Pri.Trail, Role.Trail, COLOUR.enemyTrail, k, a.depth + (b.depth - a.depth) * s, INK);
   }
 }
