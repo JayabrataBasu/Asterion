@@ -12,6 +12,7 @@ import { LIGHT_SCALE } from './terrain/look';
 import { SUN } from './terrain/sun';
 import { terrainFailed } from './lost';
 import { type Quat, type Vec3, add, len, qRotate, v3 } from './math';
+import { adoptFocus, pathFocus } from './path';
 import { type Planet, adoptLayout, layoutOf } from './planet';
 import { BANDS, INNER_RADII, OUTER_RADII } from './ring';
 import { SCALE } from './scale';
@@ -284,21 +285,21 @@ export class FarLayer {
     for (let i = 0; i < system.bodies.length; i++) if (system.bodies[i].kind !== 'gas') this.ask(i, true, false);
   }
 
-  /** Body i's world ready for a change to it: its layout built (off the main thread) and adopted by its planet, and
-   *  its roots ready. Resolves at once for a gas giant or a body made ready before. */
+  /** Body i's world ready for a change to it: its layout and focus built (off the main thread) and adopted by its
+   *  planet, and its roots ready. Resolves at once for a gas giant or a body made ready before. */
   prepare(i: number): Promise<void> {
     const sys = this.system;
     if (!sys) return Promise.resolve();
     const st = this.states[i], p = sys.world(i).planet;
-    if (p.kind || (p.layout && st.roots)) return Promise.resolve();
-    return new Promise(done => { st.waiters.push(done); this.ask(i, !st.roots, !p.layout); });
+    if (this.ready(i)) return Promise.resolve();
+    return new Promise(done => { st.waiters.push(done); this.ask(i, !st.roots, !p.layout || !p.focus); });
   }
   /** Whether body i is ready (prepare has nothing left to do). */
   ready(i: number): boolean {
     const sys = this.system;
     if (!sys) return true;
     const p = sys.world(i).planet;
-    return !!p.kind || (!!p.layout && !!this.states[i].roots);
+    return !!p.kind || (!!p.layout && !!p.focus && !!this.states[i].roots);
   }
 
   /** Whether every land body's roots are built (until then those bodies are drawn as spheres of their kind). */
@@ -328,7 +329,7 @@ export class FarLayer {
     if (this.kit.sync) {   // tools without workers: here and now
       const t0 = performance.now();
       if (layout || roots) layoutOf(p);
-      this.take({ body: i, ms: 0, roots: roots ? [0, 1, 2, 3, 4, 5].map(face => buildTile(p, { face, depth: 0, ix: 0, iy: 0 })) : undefined });
+      this.take({ body: i, ms: 0, focus: layout ? pathFocus(p) : undefined, roots: roots ? [0, 1, 2, 3, 4, 5].map(face => buildTile(p, { face, depth: 0, ix: 0, iy: 0 })) : undefined });
       this.stats.workerMs += performance.now() - t0;
       return;
     }
@@ -354,6 +355,7 @@ export class FarLayer {
     }
     const p = sys.world(r.body).planet;
     if (r.layout && !p.layout) { adoptLayout(p, r.layout); this.stats.layouts++; }
+    if (r.focus && !p.focus) adoptFocus(p, r.focus);
     if (this.ready(r.body)) for (const w of st.waiters.splice(0)) w();
   }
 

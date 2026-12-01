@@ -117,7 +117,7 @@ function track(p: Planet): Track {
   const key = [p.seed, p.radius, p.relief].join('|');
   if (cached?.key === key) return cached;
   const data = new Float64Array(SAMPLES * 6);
-  const start = findStart(p);
+  const start = pathFocus(p);
   const first = (LOW_START - T_MIN) * HZ;
   const s = v3(), f = v3();
   const store = (i: number): void => { data.set([s.x, s.y, s.z, f.x, f.y, f.z], i * 6); };
@@ -180,8 +180,16 @@ function profile(p: Planet, t: number, phase: number): { alt: number; pitch: num
 
 // ------------------------------------------------------------------ public
 
-/** The ground direction under the start of the low flight: where scenery goes. */
-export function pathFocus(p: Planet): Vec3 { return { ...track(p).start }; }
+/** The ground direction under the start of the low flight: where scenery goes. Found once for a planet (40-180 ms)
+ *  and kept on it, or found elsewhere (adoptFocus). */
+export function pathFocus(p: Planet): Vec3 {
+  if (!p.focus) adoptFocus(p, findStart(p));
+  return { ...p.focus! };
+}
+/** Gives a planet its focus found elsewhere (the far worker). Not enumerable, as the layout. */
+export function adoptFocus(p: Planet, focus: Vec3): void {
+  Object.defineProperty(p, 'focus', { value: { ...focus }, enumerable: false, writable: true, configurable: true });
+}
 
 /** Ship, and the camera straight behind it, `t` seconds along the path (clamped to it). Returns new objects. */
 export function pose(t: number, p: Planet): PathPose {

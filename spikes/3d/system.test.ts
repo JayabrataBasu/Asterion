@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { Galaxy, STAR_NAME, STAR_TINT } from '../../src/sim/galaxy';
 import { makeDestination } from './gameDest';
+import { adoptFocus, pathFocus, pose } from './path';
+import { makePlanet } from './planet';
 import { addScaled, dot, len, sub, v3 } from './math';
 import type { Planet } from './planet';
 import { SCALE } from './scale';
@@ -98,5 +100,19 @@ describe('the bodies\' worlds', () => {
     }
     expect(seeds.size).toBe(3);
     expect(seeds.has(1) || seeds.has(2)).toBe(false);
+  });
+});
+
+describe('a body\'s focus', () => {
+  it('is found once and kept, or taken as found elsewhere, and is not part of the planet\'s value', () => {
+    const p = makePlanet(3);
+    adoptFocus(p, v3(0, 1, 0));
+    expect(pathFocus(p)).toEqual(v3(0, 1, 0));   // nothing searched for
+    expect(Object.keys(p)).not.toContain('focus');
+    const q = makePlanet(3), first = pathFocus(q);
+    expect(q.focus).toEqual(first);
+    first.x += 1;   // a copy: the kept one does not change
+    expect(pathFocus(q)).not.toEqual(first);
+    expect(pose(30, q).shipPos).toEqual(pose(30, makePlanet(3)).shipPos);
   });
 });

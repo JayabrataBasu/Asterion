@@ -1,5 +1,7 @@
 /** The far layer's worker (farLayer.ts): builds a body's layout off the main thread, then its six root tiles and, when
- *  asked, hands the layout itself over (its buffers transferred: the worker forgets it). */
+ *  asked, finds its focus and hands the layout itself over (its buffers transferred: the worker forgets it). */
+import type { Vec3 } from './math';
+import { pathFocus } from './path';
 import { type Planet, adoptLayout, makePlanet } from './planet';
 import { SCALE } from './scale';
 import { type Layout, makeLayout } from './terrain/layout';
@@ -9,7 +11,8 @@ export interface FarRequest {
   body: number; seed: number; radius2d: number; scale: typeof SCALE;
   roots: boolean; layout: boolean;
 }
-export interface FarReply { body: number; roots?: TileMesh[]; layout?: Layout; ms: number }
+/** `focus` comes with the layout (path.ts pathFocus: a restart and a fight need it, and it is too slow for a frame). */
+export interface FarReply { body: number; roots?: TileMesh[]; layout?: Layout; focus?: Vec3; ms: number }
 
 const planets = new Map<number, Planet>();
 
@@ -42,6 +45,7 @@ self.onmessage = (e: MessageEvent<FarRequest>) => {
     }
   }
   if (layout) {
+    reply.focus = pathFocus(p);   // before the layout's buffers leave
     reply.layout = p.layout!;
     buffersOf(reply.layout, transfer);
     planets.delete(body);

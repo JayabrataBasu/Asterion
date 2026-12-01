@@ -20,6 +20,8 @@ export interface Planet {
   /** The default planet's geography, built on first use (layoutOf) and kept, not enumerable: planets still compare
    *  and copy as plain values. */
   layout?: Layout;
+  /** The default planet's scenery focus (path.ts pathFocus), kept the same way. */
+  focus?: Vec3;
 }
 
 const ICE_Y = 0.86;
