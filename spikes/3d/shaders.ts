@@ -293,7 +293,7 @@ vec3 sky(vec3 d, ivec2 cell, float hide, out vec3 stars){
     vec3 ex = d + uCamRot[0] * (2.0 * uTan.x / float(uCells.x)), ey = d + uCamRot[1] * (2.0 * uTan.y / float(uCells.y));
     vec2 cx = abs((axis == 0 ? ex.yz : axis == 1 ? ex.xz : ex.xy) / abs(ex[axis]) - uv);
     vec2 cy = abs((axis == 0 ? ey.yz : axis == 1 ? ey.xz : ey.xy) / abs(ey[axis]) - uv);
-    vec2 rn = (cx + cy) * 0.6, rw = (cx * 2.5 + cy * 1.5) * 1.1;
+    vec2 rn = (cx + cy) * 0.6, rw = max(cx * 2.5 + cy * 0.5, cx * 0.5 + cy * 1.5) * 1.1;   // the arms' cross
     ivec2 nlo = ivec2(floor((uv - rn) * STAR_N) - gc), nhi = ivec2(floor((uv + rn) * STAR_N) - gc);
     ivec2 lo = max(ivec2(floor((uv - rw) * STAR_N) - gc), ivec2(-2)), hi = min(ivec2(floor((uv + rw) * STAR_N) - gc), ivec2(2));
     for (int j = lo.y; j <= hi.y; j++) for (int i = lo.x; i <= hi.x; i++) {
