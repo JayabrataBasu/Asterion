@@ -148,6 +148,7 @@ uniform float uDither, uHold;
 uniform samplerCube uStarK;   // star clumps, drawn with uSky
 uniform samplerCube uSky;   // the slow sky, drawn once (FS_SKY_BAKE): nebulae and the Milky Way; a = knot - rim, as a * 0.5 + 0.5
 uniform float uFight;   // 1 in a dogfight frame: a calmer sky, so that ships and marks come first
+uniform vec3 uTint;     // the star's tint of its light (STAR_TINT): white for HELIX
 layout(location = 0) out vec4 o;
 layout(location = 1) out vec4 oState;
 ${NOISE}
@@ -345,7 +346,7 @@ vec3 sky(vec3 d, ivec2 cell, float hide, out vec3 stars){
   float sa = acos(clamp(dot(d, L), -1.0, 1.0));
   // without air to spread it (hide near 1) a corona, which the overexposure and the bloom take
   float corona = (exp(-sa / 0.02) * 5.0 + exp(-sa / 0.08) * 0.6) * smoothstep(0.5, 0.9, hide);
-  col += vec3(1.0, 0.9, 0.7) * (exp(-sa * sa / 0.0004) * 8.0 + exp(-sa / 0.05) * 0.4 + exp(-sa / 0.18) * 0.1 + corona) * uSunK;
+  col += uTint * vec3(1.0, 0.9, 0.7) * (exp(-sa * sa / 0.0004) * 8.0 + exp(-sa / 0.05) * 0.4 + exp(-sa / 0.18) * 0.1 + corona) * uSunK;
   sunWash = corona * uSunK > 0.2 && sa > 0.028;
   return col;
 }
@@ -386,7 +387,7 @@ void main(){
     float hide = exp(-lit * 25.0 - opt * 2.0);                 // a sunlit sky hides the stars
     vec3 stars, rgb = sky(dir, cell, hide, stars);
     stars *= hide;
-    rgb = rgb * hide + air;
+    rgb = rgb * hide + air * uTint;
     float sl = dot(stars, vec3(0.2126, 0.7152, 0.0722));
     float glyph = nebGlyph(skyGlow * hide, dot(rgb, vec3(0.2126, 0.7152, 0.0722)) - skyGlow * hide, cell);   // Milky Way, nebulae
     if (sunWash) { glyph = 1.0; rgb *= 1.7; }   // explicit blank; 1.7: as bright as on a terrain (BG_TERRAIN / BG_EXPLICIT)
@@ -398,7 +399,7 @@ void main(){
     return;
   }
 
-  vec3 rgb = csum / float(n);
+  vec3 rgb = csum / float(n) * uTint;
   float w = wsum / float(n);
   float opt, lit = scatter(uEye, dir, w * vlen, opt);
   float fog = 1.0 - exp(-opt * 2.0);
@@ -987,7 +988,7 @@ void main(){
     float sa = acos(clamp(sd, -1.0, 1.0));
     float disc = exp(-sa * sa / 0.0004) * 8.0 * uSunK;         // the sun itself shows by day as well
     stars *= hide;
-    rgb = rgb * hide + air + vec3(1.0, 0.9, 0.7) * disc * (1.0 - hide);
+    rgb = rgb * hide + (air + vec3(1.0, 0.9, 0.7) * disc * (1.0 - hide)) * uTint;
     float sl = dot(stars, vec3(0.2126, 0.7152, 0.0722));
     float glyph = nebGlyph(skyGlow * hide, dot(rgb, vec3(0.2126, 0.7152, 0.0722)) - skyGlow * hide, cell);   // Milky Way, nebulae
     if (sunWash) glyph = 1.0;                                  // explicit blank: backdrop only
@@ -1002,7 +1003,7 @@ void main(){
     o = vec4(rgb, glyph);
   } else {   // ground
 
-  vec3 rgb = csum / float(n);
+  vec3 rgb = csum / float(n) * uTint;
   float v = lsum / float(n);
   float w = wsum / float(n);
   float opt, lit = scatter(uEye, dir, w * vlen, opt);
@@ -1026,7 +1027,7 @@ void main(){
     }
     rgb *= 1.0 - AO_K * smoothstep(0.0, 0.35, ao) * (1.0 - fog);
   }
-  rgb = mix(rgb, HAZE_C * (lit / max(opt, 1e-6)) * 0.85, fog);
+  rgb = mix(rgb, HAZE_C * uTint * (lit / max(opt, 1e-6)) * 0.85, fog);
   if (n < 8) {                                                  // part sky: its colour in the backdrop too
     float so, sa, sl = scatterSky(uEye, dir, so);
     rgb = mix(daySky(dir, sl, so, sa), rgb, float(n) / 8.0);

@@ -1,0 +1,51 @@
+/** The far layer's worker (farLayer.ts): builds a body's layout off the main thread, then its six root tiles and, when
+ *  asked, hands the layout itself over (its buffers transferred: the worker forgets it). */
+import { type Planet, adoptLayout, makePlanet } from './planet';
+import { SCALE } from './scale';
+import { type Layout, makeLayout } from './terrain/layout';
+import { type TileMesh, buildTile } from './tiles';
+
+export interface FarRequest {
+  body: number; seed: number; radius2d: number; scale: typeof SCALE;
+  roots: boolean; layout: boolean;
+}
+export interface FarReply { body: number; roots?: TileMesh[]; layout?: Layout; ms: number }
+
+const planets = new Map<number, Planet>();
+
+/** Every ArrayBuffer under `o`, once each. */
+export function buffersOf(o: unknown, out = new Set<ArrayBuffer>()): Set<ArrayBuffer> {
+  if (ArrayBuffer.isView(o)) out.add(o.buffer as ArrayBuffer);
+  else if (Array.isArray(o)) for (const v of o) buffersOf(v, out);
+  else if (o && typeof o === 'object') for (const v of Object.values(o)) buffersOf(v, out);
+  return out;
+}
+
+self.onmessage = (e: MessageEvent<FarRequest>) => {
+  const { body, seed, radius2d, scale, roots, layout } = e.data;
+  const t0 = performance.now();
+  Object.assign(SCALE, scale);
+  let p = planets.get(body);
+  if (!p) {
+    p = makePlanet(seed, radius2d);
+    adoptLayout(p, makeLayout(p.seed, p.radius));   // not through layoutOf's cache: this one may be handed over
+    planets.set(body, p);
+  }
+  const reply: FarReply = { body, ms: 0 };
+  const transfer = new Set<ArrayBuffer>();
+  if (roots) {
+    reply.roots = [];
+    for (let face = 0; face < 6; face++) {
+      const m = buildTile(p, { face, depth: 0, ix: 0, iy: 0 });
+      reply.roots.push(m);
+      for (const a of [m.pos, m.nrm, m.mat, m.morph]) transfer.add(a.buffer as ArrayBuffer);
+    }
+  }
+  if (layout) {
+    reply.layout = p.layout!;
+    buffersOf(reply.layout, transfer);
+    planets.delete(body);
+  }
+  reply.ms = performance.now() - t0;
+  self.postMessage(reply, { transfer: [...transfer] });
+};

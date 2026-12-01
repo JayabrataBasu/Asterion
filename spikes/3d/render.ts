@@ -27,7 +27,7 @@ import { ENGINE_BACK, type Mesh, flameMesh, rockMesh, treeMesh, wrenMesh } from 
 import { GroundScatter, TREE } from './scatter';
 import { type Planet, atmoDensity, sharedLayout } from './planet';
 import { SCALE } from './scale';
-import { type LayerKit, type Loc, type SceneFrame, type SceneLayer, T_RESOLVE_UNIFORMS, makeSceneLayer } from './sceneLayer';
+import { type LayerKit, type Loc, type SceneFrame, type SceneLayer, T_RESOLVE_UNIFORMS, makeSceneLayer, prewarmScene } from './sceneLayer';
 import * as S from './shaders';
 import {
   TILE_N, type TileId, type TileMesh, buildTile, faceDir, finestDepth, morphRange, resolveDrawList, selectTiles, tileIndices,
@@ -36,6 +36,8 @@ import {
 import { TERRAIN_FOG, reliefGain } from './terrain/look';
 import { SUN_DIR, sunLevel } from './terrain/sun';
 import { FrameTimer, type QueryApi, shownGpuMs } from './timing';
+import { type FarFrame, FarLayer, type TerrainProg } from './farLayer';
+import type { LocalSystem } from './system';
 import type { TileReply, TileRequest } from './worker';
 import type { World } from './world';
 
@@ -143,6 +145,14 @@ export interface HistoryKey { stab: number; time: number; planet: string; tiles:
 /** Whether the bands of the frame `prev` may hold those of the frame `now` (`prev` null: there is none). A still view
  *  whose tiles changed shows new content at the same place, so it starts again; in flight tiles change all the time,
  *  and the view moving is already what the hysteresis is there for. */
+/** A change of active body (render: changeWorld): the last frame's key as if it had been drawn in the new body's
+ *  coordinates (`shift`, BodyChange.shift) of `planet`, so that the next frame may hold its bands. */
+export function carryHistory(prev: HistoryKey | null, shift: Readonly<Vec3>, planet: string): void {
+  if (!prev) return;
+  prev.view[0] += shift.x; prev.view[1] += shift.y; prev.view[2] += shift.z;
+  prev.planet = planet;
+}
+
 export function keepsHistory(prev: HistoryKey | null, now: HistoryKey): boolean {
   if (!prev || prev.stab !== now.stab || prev.planet !== now.planet) return false;
   const dt = now.time - prev.time;
@@ -207,6 +217,19 @@ export class Renderer3 {
   /** Programs of the world layers by source, so that switching world compiles nothing twice. */
   private readonly layerProgs = new Map<string, WebGLProgram>();
   private readonly kit: LayerKit;
+  /** The other bodies of the star system (setSystem), where they are from the active one, and the active one. */
+  private readonly far: FarLayer;
+  private readonly farTerrain: TerrainProg;
+  private readonly farFrame = {} as FarFrame;
+  private system: LocalSystem | null = null;
+  private farRel: readonly Vec3[] = []; private active = -1;
+  /** The star's tint of the light. */
+  private readonly tint = new Float32Array([1, 1, 1]);
+  /** A change of active body waiting for the next frame's history step: the shift it moved by. */
+  private carry: Vec3 | null = null;
+  /** Set at a change of body: tile workers build the new planet's layout themselves (sending the page's would copy
+   *  megabytes on the main thread). */
+  private workersOwnLayout = false;
 
   private readonly sync: boolean;
   private hdr = false;
@@ -358,6 +381,9 @@ export class Renderer3 {
       },
     };
 
+    this.far = new FarLayer({ gl, sync: this.sync, prog: this.kit.prog, locs: this.kit.locs });
+    this.farTerrain = { program: this.pTerrain, u: this.uTerrain, noise: this.noiseTex };
+
     // planet tiles: one big buffer per attribute, one slot per cached tile, one VAO per slot (all made here, once)
     const idx = tileIndices(); this.nIdx = idx.length;
     const ibo = gl.createBuffer()!;
@@ -409,12 +435,66 @@ export class Renderer3 {
    *  the stability history over; settled is false until a frame of the new world is drawn. Frame3.planet must then
    *  be world.planet. */
   setWorld(world: World): void {
-    this.scene?.dispose();
-    this.scene = makeSceneLayer(world, this.kit);
+    this.useLayer(world);
     this.releaseTiles();
     this.scatter = null; this.rocksFor = '';
     this.hist = null; this.worldDrawn = false;
+    this.carry = null; this.workersOwnLayout = false;
   }
+
+  /** The star system the worlds belong to (null: none, as before): its sky seed is the sky's, its star's tint the
+   *  light's, and its bodies other than the active one are drawn far (farLayer.ts). `rel`: every body's centre from
+   *  the active one (SystemFlight.rel), read at each frame; `active`: the active body's index. The programs of every
+   *  world of the system are compiled here, so a change of body compiles none. Call before the first frame. */
+  setSystem(system: LocalSystem | null, rel: readonly Vec3[] = [], active = -1): void {
+    this.system = system; this.farRel = rel; this.active = active;
+    this.far.setSystem(system);
+    const t = system ? system.tint : [1, 1, 1];
+    this.tint[0] = t[0]; this.tint[1] = t[1]; this.tint[2] = t[2];
+    for (const l of this.layers.values()) if (l !== this.scene) l?.dispose();
+    this.layers.clear();
+    if (this.scene && this.sceneWorld) this.layers.set(this.sceneWorld, this.scene);
+    // every world's layer made now (a moon's holds megabytes of buffers), and kept: a change of body makes none
+    if (system) for (let i = 0; i < system.bodies.length; i++) {
+      const w = system.world(i);
+      prewarmScene(w, this.kit);
+      if (!this.layers.has(w)) this.layers.set(w, makeSceneLayer(w, this.kit));
+    }
+  }
+  /** The system's worlds' layers, kept (setSystem). */
+  private readonly layers = new Map<World, SceneLayer | null>();
+  private sceneWorld: World | null = null;
+  /** Makes `world`'s layer the scene: the kept one of a system world, else a new one; the old is freed unless kept. */
+  private useLayer(world: World): void {
+    if (this.scene && ![...this.layers.values()].includes(this.scene)) this.scene.dispose();
+    this.scene = this.layers.has(world) ? this.layers.get(world)! : makeSceneLayer(world, this.kit);
+    this.sceneWorld = world;
+  }
+
+  /** The active body changes to `active` (SystemFlight's onSwitch, after the flight has moved over): its world takes
+   *  the old one's place without a cover, a blank frame or a new sky; the stability history and the streaks' last
+   *  camera move by `shift` (BodyChange.shift) instead of starting over. The old body is drawn far at once; the new
+   *  one's ground starts from its root tiles, built ahead (prepare), and refines as tiles arrive. settled is false
+   *  until it has. Frame3.planet must then be world.planet. */
+  changeWorld(world: World, active: number, shift: Readonly<Vec3>): void {
+    this.useLayer(world);
+    this.releaseTiles();
+    this.scatter = null; this.rocksFor = '';
+    this.worldDrawn = false;
+    this.active = active;
+    this.carry = this.carry ? add(this.carry, this.carry, shift) : v3(shift.x, shift.y, shift.z);
+    this.lastCam.x += shift.x; this.lastCam.y += shift.y; this.lastCam.z += shift.z;
+    this.workersOwnLayout = true;
+  }
+
+  /** Makes body `i` of the system ready for a change to it, off the main thread: its layout (which the flight and the
+   *  tile selection read) adopted by its planet, and its root tiles built. Without it, the change builds the layout
+   *  on the main thread (80-190 ms). */
+  prepare(i: number): Promise<void> { return this.far.prepare(i); }
+  /** Whether body `i` is ready for a change (prepare has nothing left to do). */
+  prepared(i: number): boolean { return this.far.ready(i); }
+  /** The far layer's counts: root tiles and layouts taken, worker milliseconds, bodies drawn last frame. */
+  get farStats(): { roots: number; layouts: number; workerMs: number; drawn: number } { return this.far.stats; }
 
   // ------------------------------------------------------------------ setup helpers
   /** Compiles and links without waiting: the status is read when the program is first used (locs, checked), so
@@ -664,7 +744,11 @@ export class Renderer3 {
   private setPlanet(p: Planet): void {
     this.releaseTiles();
     this.planet = p;
-    for (let face = 0; face < 6; face++) this.insert(this.buildHere({ face, depth: 0, ix: 0, iy: 0 }), { face, depth: 0, ix: 0, iy: 0 });
+    const roots = this.far.rootsOf(p);   // built ahead for a body of the system: nothing to build here
+    for (let face = 0; face < 6; face++) {
+      const id = { face, depth: 0, ix: 0, iy: 0 };
+      this.insert(roots ? roots[face] : this.buildHere(id), id);
+    }
   }
 
   private buildHere(id: TileId): TileMesh {
@@ -778,7 +862,7 @@ export class Renderer3 {
           if (this.inFlight[w] >= this.inFlight[least] + 2) w = least;
           const msg: TileRequest = { seed: p.seed, radius2d: p.radius / SCALE.radiusK, scale: { ...SCALE }, id };
           // the page's layout goes with each worker's first request, so no worker builds its own
-          if (!this.layoutSent[w]) { msg.layout = sharedLayout(p); this.layoutSent[w] = true; }
+          if (!this.layoutSent[w]) { if (!this.workersOwnLayout) msg.layout = sharedLayout(p); this.layoutSent[w] = true; }
           this.workers[w].postMessage(msg);
           this.inFlight[w]++; busy++;
           this.pendingKeys.add(k); this.pendingIds.set(k, id);
@@ -806,6 +890,7 @@ export class Renderer3 {
     const scene = this.scene;
     if (!this.worldDrawn) return false;
     if (this.skyFace < 6) return false;   // the sky is still being drawn
+    if (this.system && !this.far.rootsReady) return false;   // the far bodies' own ground
     if (scene && !scene.settled) return false;
     if (scene && !scene.planetTiles) return true;
     return this.wantedKeys.length > 0 && this.stats.pending === 0 && this.wantedKeys.every(k => this.cache.has(k));
@@ -973,14 +1058,20 @@ export class Renderer3 {
       tris += scene.draw(this.sceneFrame(f, tanY, aspect, fc, cellK));
       this.stats.pending = (scene.planetTiles ? this.stats.pending : 0) + scene.pending;
     }
+    if (this.system) {   // the other bodies of the system
+      const ff = this.farFrame;
+      ff.vp = this.vp; ff.camPos = f.camPos; ff.camQ = f.camQ; ff.time = f.time; ff.fc = fc; ff.cellK = cellK;
+      tris += this.far.draw(ff, this.farRel, this.active, this.farTerrain);
+    }
 
     // ---- pass 2: resolve, one pixel per cell
     this.mark(1);
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
     const hold = this.stepHistory(f);
     this.bandNow = 1 - this.bandNow;
-    if (this.skySeed !== p.seed) { this.skySeed = p.seed; this.skyFace = 0; }
-    if (this.skyFace < 6) this.bakeSky(p.seed, this.skyFace++);
+    const skySeed = this.system ? this.system.skySeed : p.seed;   // a system's sky is the same from all its bodies
+    if (this.skySeed !== skySeed) { this.skySeed = skySeed; this.skyFace = 0; }
+    if (this.skyFace < 6) this.bakeSky(skySeed, this.skyFace++);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.resolveFbo[this.bandNow]); gl.viewport(0, 0, cols, rows);
     const own = scene?.resolve;
     if (!own && !terrain) throw new Error('a world without terrain brings its own resolve');
@@ -1012,6 +1103,7 @@ export class Renderer3 {
     gl.uniform1f(u.uR, p.radius); gl.uniform1f(u.uAtmo, p.atmo); gl.uniform1f(u.uTime, f.time);
     gl.uniform1f(u.uSunK, st.sun); gl.uniform1fv(u.uG, this.G); gl.uniform1f(u.uFC, fc); gl.uniform1i(u.uDebug, this.debug);
     gl.uniform1f(u.uFight, dog ? 1 : 0);
+    gl.uniform3fv(u.uTint, this.tint);
     if (own) scene!.resolveUniforms(this.sceneFrame(f, tanY, aspect, fc, cellK));
     for (let rep = 0; rep < this.repeat; rep++) gl.drawArrays(gl.TRIANGLES, 0, 3);
 
@@ -1218,6 +1310,7 @@ export class Renderer3 {
 
   /** Whether this frame may hold the last one's bands, and remembers this frame for the next. */
   private stepHistory(f: Frame3): boolean {
+    if (this.carry) { carryHistory(this.hist, this.carry, this.planetKey); this.carry = null; }
     const now = this.keys[this.hist === this.keys[0] ? 1 : 0], v = now.view, p = f.camPos, q = f.camQ;
     now.stab = f.stab; now.time = f.time; now.planet = this.planetKey; now.tiles = this.listVersion;
     v[0] = p.x; v[1] = p.y; v[2] = p.z; v[3] = q.x; v[4] = q.y; v[5] = q.z; v[6] = q.w;

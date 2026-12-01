@@ -4,7 +4,8 @@ import { VS_FULLSCREEN } from '../../src/gfx/shaders';
 import { FLOOR_K, cloudAltitude } from './gas';
 import { type Quat, type Vec3, copy, qRotate, sub, v3 } from './math';
 import type { Planet } from './planet';
-import { FS_GAS, FS_RESOLVE_GAS } from './sceneShaders';
+import { FS_GAS, FS_MOON, FS_RESOLVE_GAS, FS_RESOLVE_RING, FS_RING_ROCK, VS_RING_ROCK } from './sceneShaders';
+import { VS_TILE } from './shaders';
 import type { World } from './world';
 import { MoonLayer } from './moonLayer';
 import { RingLayer } from './ringLayer';
@@ -47,7 +48,7 @@ export interface SceneLayer {
   dispose(): void;
 }
 
-export const RESOLVE_UNIFORMS = ['uCol', 'uDep', 'uCells', 'uCamRot', 'uTan', 'uEye', 'uR', 'uAtmo', 'uTime', 'uSunK', 'uG', 'uFC', 'uDebug', 'uPrev', 'uDither', 'uHold', 'uSky', 'uStarK', 'uFight'];
+export const RESOLVE_UNIFORMS = ['uCol', 'uDep', 'uCells', 'uCamRot', 'uTan', 'uEye', 'uR', 'uAtmo', 'uTime', 'uSunK', 'uG', 'uFC', 'uDebug', 'uPrev', 'uDither', 'uHold', 'uSky', 'uStarK', 'uFight', 'uTint'];
 /** FS_RESOLVE_T's, and those of a scene resolve made from it. */
 export const T_RESOLVE_UNIFORMS = [...RESOLVE_UNIFORMS, 'uNrm', 'uFogK', 'uNoise', 'uSunS', 'uCloud', 'uStreak', 'uCellK2', 'uFxN'];
 
@@ -105,6 +106,13 @@ class GasLayer implements SceneLayer {
     const deep = -cloudAltitude(f.planet, f.camPos) / (FLOOR_K * f.planet.radius);
     this.kit.gl.uniform1f(this.resolve.u.uDeep, Math.min(1, Math.max(0, deep)));
   }
+}
+
+/** Compiles the programs a world's layer will use (the renderer keeps them), so that making it later compiles none. */
+export function prewarmScene(world: World, kit: LayerKit): void {
+  if (world.moon) kit.prog(VS_TILE, FS_MOON);
+  else if (world.ring) { kit.prog(VS_RING_ROCK, FS_RING_ROCK); kit.prog(VS_FULLSCREEN, FS_RESOLVE_RING); }
+  else if (world.scene === 'gas') { kit.prog(VS_FULLSCREEN, FS_GAS); kit.prog(VS_FULLSCREEN, FS_RESOLVE_GAS); }
 }
 
 export function makeSceneLayer(world: World, kit: LayerKit): SceneLayer | null {
