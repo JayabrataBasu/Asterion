@@ -8,8 +8,8 @@ import { GLYPH_FLOATS } from './combatDraw';
 import { ROOM } from './dogTypes';
 import { type Quat, type Vec3, qIdentity, v3 } from './math';
 
-export const enum Pri { Dust = 1, Trail, Hull, EnemyTracer, MineTracer, EnemyHead, MineHead, Blast, Hud }
-export const enum Role { None, Mine, Enemy, EnemyFire, Hud, Hit, Dust, Trail, Blast, Smoke, Flare }
+export const enum Pri { Dust = 1, Trail, Hull, EnemyTracer, MineTracer, EnemyHead, MineHead, Blast, Hud, Panel }
+export const enum Role { None, Mine, Enemy, EnemyFire, Hud, Hit, Dust, Trail, Blast, Smoke, Flare, Panel }
 /** CRISP, DARK (near-black backdrop) and INK (over a bright sky or ground: dark ink of its colour and no backdrop
  *  shading, FS_DOG_GLYPH) go to the shader in slot 7 as bits 1, 2 and 16; the others only choose the group. */
 export const CRISP = 1, DARK = 2, NOT_BY_SHIP = 4, NEVER_HIDDEN = 8, INK = 16;
