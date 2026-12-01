@@ -65,10 +65,10 @@ export const FAMILIES: Record<Family, { near: string; far: string }> = {
   dry: { near: ".:+x%", far: "..:+x" },
   rock: { near: ":;+x%", far: "::;+x" },   // no & : lit faces read lighter, less of a solid block
   snow: { near: ".':*#", far: "..':*" },
-  floe: { near: "`'^*#", far: "``'^*" },   // sea ice and glacier ice: ticks and carets, glare dense
+  floe: { near: "`'^+#", far: "``'^+" },   // sea ice and glacier ice: ticks and carets, glare dense
   sand: { near: ".`~^=", far: "..`~^" },   // dunes: soft waves
   mesa: { near: ":;=x#", far: "::;=x" },   // layered red rock
-  lava: { near: ",~*%@", far: ",,~*%" },   // molten: crust to white heat
+  lava: { near: ",~=%#", far: ",,~=%" },   // molten: crust to white heat (no * or @: they read as marks in a fight)
   ash: { near: ".`:;+", far: "..`:;" },
   haze: { near: ",,::;", far: ",,::;" },
 };

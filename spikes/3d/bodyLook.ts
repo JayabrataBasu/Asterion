@@ -35,7 +35,7 @@ export interface AirLook {
 export const BODY_AIR: Record<BodyKind, AirLook> = {
   terran: { style: AIR_STYLE.land, zen: [0.12, 0.30, 0.80], hor: [0.62, 0.76, 1.0], haze: [0.60, 0.70, 0.88] },
   ice: { style: AIR_STYLE.land, zen: [0.16, 0.40, 0.86], hor: [0.80, 0.92, 1.0], haze: [0.78, 0.87, 0.96] },
-  desert: { style: AIR_STYLE.land, zen: [0.26, 0.38, 0.70], hor: [0.94, 0.78, 0.58], haze: [0.88, 0.70, 0.50] },
+  desert: { style: AIR_STYLE.land, zen: [0.36, 0.42, 0.62], hor: [0.94, 0.78, 0.58], haze: [0.88, 0.70, 0.50] },
   lava: { style: AIR_STYLE.land, zen: [0.16, 0.08, 0.08], hor: [0.64, 0.30, 0.16], haze: [0.46, 0.26, 0.18] },
   gas: { style: AIR_STYLE.gas, zen: [0.92, 0.66, 0.42], hor: [0.92, 0.66, 0.42], haze: [0.92, 0.66, 0.42] },
 };

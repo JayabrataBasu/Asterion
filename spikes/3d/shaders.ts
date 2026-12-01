@@ -697,11 +697,11 @@ void main(){
       mat = ${TMAT.floe};
       float floe = tn3(wp * 0.006 + 3.0);
       float lead = 1.0 - smoothstep(0.02, 0.06, abs(tn3(wp * 0.02 + 5.0) - 0.5));
-      alb = mix(vec3(0.62, 0.80, 0.94), vec3(0.86, 0.93, 1.0), floe) * (1.0 - 0.5 * lead);
+      alb = mix(vec3(0.40, 0.58, 0.80), vec3(0.62, 0.78, 0.93), floe) * (1.0 - 0.5 * lead);   // bluer than the snow on land
       spec = pow(max(dot(n, normalize(L + view)), 0.0), 40.0) * 0.6;
       tex = 0.9 + 0.2 * floe - 0.35 * lead;
     } else {
-      float rockW = smoothstep(0.10, 0.16, slope + e * 0.05);
+      float rockW = smoothstep(0.18, 0.26, slope + e * 0.05);   // snow holds on all but the steepest walls
       float glacier = (1.0 - smoothstep(0.03, 0.07, slope)) * (1.0 - smoothstep(60.0, 160.0, vH / hs + e * 80.0));
       vec3 ice = mix(vec3(0.50, 0.72, 0.92), vec3(0.68, 0.84, 0.98), n2);
       vec3 rock = mix(vec3(0.28, 0.30, 0.37), vec3(0.40, 0.42, 0.50), nz);
@@ -733,7 +733,13 @@ void main(){
       vec3 basalt = mix(vec3(0.11, 0.10, 0.10), vec3(0.21, 0.18, 0.17), nz);
       alb = mix(ash, basalt, rockW);
       emit = vec3(0.40, 0.08, 0.02) * (1.0 - smoothstep(2.0, 14.0, vH / hs + e * 6.0));   // the banks' heat, by the sea
-      mat = rockW > 0.5 ? 4 : ${TMAT.ash};
+      // flows across the lower land: winding bands a few cells wide on gentle ground, painted on it (hit as it is drawn)
+      float vein = (1.0 - smoothstep(0.035, 0.06, abs(tn3(wp * 0.002 + 11.0) - 0.5))) * (1.0 - smoothstep(0.05, 0.10, slope))
+        * (1.0 - smoothstep(150.0, 220.0, vH / hs));
+      float heat = vein * (0.7 + 0.6 * tn3(wp * 0.03 + vec3(0.0, uTime * 0.05, 0.0)));
+      alb = mix(alb, vec3(0.10, 0.06, 0.05), vein);
+      emit += mix(vec3(0.50, 0.07, 0.02), vec3(1.30, 0.58, 0.14), clamp(heat, 0.0, 1.0)) * heat;
+      mat = vein > 0.5 ? ${TMAT.lava} : rockW > 0.5 ? 4 : ${TMAT.ash};
     }
   } else if (vMat == 1) {                               // water: deep blue, sky in it at grazing angles, sun glint
     mat = 1;
