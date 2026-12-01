@@ -184,6 +184,59 @@ describe('enemies keep above the ground', () => {
   });
 });
 
+/** An idle player held still at the valley start (about 70 over the floor), or as high again over open space, his
+ *  hull kept full, in fights of `seconds` with each seed: hits taken, the times of the first hits, and the least
+ *  clearance of any live enemy. */
+function idle(high: boolean, seeds: readonly number[], seconds: number) {
+  let hits = 0, least = Infinity, clear = 0;
+  const firsts: number[] = [], up = v3();
+  for (const seed of seeds) {
+    const d = makeDestination('home'), controls = new Controls(), p = d.world.planet, at = v3();
+    let dog: DogFlight | null = null;
+    const s = new FlightSession(p, d.focus, {
+      near: d.scene.near, start: ship => {
+        placeShip(d, ship, 'valley');
+        if (high) addScaled(ship.pos, p.center, norm(v3(), sub(v3(), ship.pos, p.center)), p.radius + 4000);
+        ship.vel = v3(); ship.prevPos = { ...ship.pos }; Object.assign(at, ship.pos);
+      },
+      beforeStep: (ship, i) => dog?.beforeStep(ship, i), afterStep: (ship, i, dt) => dog?.afterStep(ship, i, dt),
+    });
+    d.world.moon?.hold();
+    const ground = makeGround(d.world);
+    dog = new DogFlight(p, { seed, assist: true, steer: 'rate', cam: 'near', lag: null, hud: 'min', foes: DOG.foesMax, sound: false, blast: 'ramp' },
+      controls, d.focus, ground);
+    dog.engage(s.ship);
+    controls.resume();
+    clear = ground.clearance(s.ship.pos, up);
+    const player = dog.sim.player;
+    let last = player.lastHitAt, first = Infinity;
+    for (let k = 1; k <= seconds * 60; k++) {
+      s.advance(DT, controls);
+      if (player.lastHitAt !== last) { hits++; last = player.lastHitAt; first = Math.min(first, k * DT); }
+      player.hull = DOG.hull; player.shield = DOG.shield;
+      s.ship.pos = { ...at }; s.ship.prevPos = { ...at }; s.ship.vel = v3();
+      for (let i = 0; i < dog.sim.count; i++) {
+        const e = dog.sim.enemies[i];
+        if (e.state !== EState.Dead) least = Math.min(least, ground.clearance(e.pos, up));
+      }
+    }
+    firsts.push(first);
+  }
+  return { perMin: hits / seeds.length / seconds * 60, firsts, least, clear };
+}
+
+describe('an idle player low in a valley', () => {
+  it('is hit soon, nearly as often as in open space and no more often, and no enemy goes under the ground', () => {
+    const seeds = [1, 2, 3, 4], valley = idle(false, seeds, 60), open = idle(true, seeds, 60);
+    expect(valley.clear).toBeLessThan(AI.soft);
+    expect(open.clear).toBeGreaterThan(AI.floor);
+    for (const t of valley.firsts) expect(t).toBeLessThan(8);
+    expect(valley.perMin).toBeLessThanOrEqual(open.perMin);
+    expect(valley.perMin).toBeGreaterThan(0.85 * open.perMin);
+    expect(valley.least).toBeGreaterThanOrEqual(AI.hard - 1e-6);
+  });
+});
+
 describe('a fight started where the ship is', () => {
   it('starts from there, out of cruise and no faster than the ship flies, and restarts there', () => {
     const d = makeDestination('home'), controls = new Controls();

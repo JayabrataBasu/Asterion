@@ -59,8 +59,10 @@ export const AI = Object.freeze({
   floor: 2000, floorPush: 2, floorRate: 1.5,
   /** With the ground known: the floor is floorUnder under the player when that is lower. Over the ground itself the
    *  enemies keep soft clear (as low as softLow with the player lower than soft), looking groundAhead seconds along
-   *  their way, and are never let closer than hard. They arrive at least spawnClear over it. */
-  floorUnder: 150, soft: 120, softLow: 60, groundPush: 4, groundRate: 1.5, hard: 25, spawnClear: 200,
+   *  their way (in a run no further than attackReach past the player), and are never let closer than hard. They arrive at least spawnClear over it. With the player lower than
+   *  soft, the setup slots that would lie under him are mirrored up (else a valley fight loses about a third of its
+   *  hits: the enemies grind along the ground to slots in it, see artifacts/m0/T2-report.md). */
+  floorUnder: 150, soft: 120, softLow: 60, attackReach: 30, groundPush: 4, groundRate: 1.5, hard: 25, spawnClear: 200,
   /** Bank atan(speed * rate / 60) up to bankMax at rollRate; the turn rate scales by min(1, bank / wanted * bankLead).
    */
   bankMax: 70 * DEG, rollRate: 4, bankLead: 1.6,
@@ -123,11 +125,15 @@ export function createAi(planet: Planet | null = null, tune: Partial<AiTune> = {
   let tgt = 0;
   /** The floor over the planet's radius, and the clearance wanted over the ground, for where the player is now. */
   let floorNow = A.floor, softNow = A.soft;
+  /** The player's clearance over the ground (Infinity without it), and the way out from the ground there. */
+  let pClear = Infinity;
+  const pOut = v3();
 
   function floors(P: Vec3): void {
-    if (!ground || !planet) { floorNow = A.floor; return; }
+    if (!ground || !planet) { floorNow = A.floor; pClear = Infinity; return; }
     floorNow = Math.min(A.floor, altOf(P) - A.floorUnder);
-    softNow = Math.max(A.softLow, Math.min(A.soft, ground.clearance(P, gUp)));
+    pClear = ground.clearance(P, pOut);
+    softNow = Math.max(A.softLow, Math.min(A.soft, pClear));
   }
   /** enter() from outside: state + 1, applied at the next step. */
   const pending = new Int8Array(N);
@@ -281,9 +287,11 @@ export function createAi(planet: Planet | null = null, tune: Partial<AiTune> = {
       case EState.Setup: {
         const phi = slotAngle(i, w.count), half = behind ? A.flankCone : A.setupCone;
         const c = Math.cos(half) * A.setupDist, s = Math.sin(half) * A.setupDist, cp = Math.cos(phi) * s, sp = Math.sin(phi) * s;
-        toward(i, e, P0.x + vP.x * A.setupLead + nose.x * c + right.x * cp + up.x * sp,
-          P0.y + vP.y * A.setupLead + nose.y * c + right.y * cp + up.y * sp,
-          P0.z + vP.z * A.setupLead + nose.z * c + right.z * cp + up.z * sp);
+        let ox = nose.x * c + right.x * cp + up.x * sp, oy = nose.y * c + right.y * cp + up.y * sp, oz = nose.z * c + right.z * cp + up.z * sp;
+        // a player low over the ground: the slots under him are in it, so they are mirrored up out of it
+        const under = ox * pOut.x + oy * pOut.y + oz * pOut.z;
+        if (pClear < A.soft && under < 0) { ox -= 2 * under * pOut.x; oy -= 2 * under * pOut.y; oz -= 2 * under * pOut.z; }
+        toward(i, e, P0.x + vP.x * A.setupLead + ox, P0.y + vP.y * A.setupLead + oy, P0.z + vP.z * A.setupLead + oz);
         if (seen[i] && d < DOG.leash) { target = DOG.cruise; rate = A.rCruise; } else { target = DOG.sprint; rate = A.rSprint; }
         break;
       }
@@ -384,9 +392,12 @@ export function createAi(planet: Planet | null = null, tune: Partial<AiTune> = {
     }
     if (ground) {
       // the ground along the way, as flown now
+      // in a run, only as far as just past the player (the ground beyond him is no reason to pull up); in every other
+      // state the whole way
       let worst = Infinity;
+      const reach = e.state === EState.Attack ? dist[i] + A.attackReach : Infinity;
       for (let k = 0; k < GROUND_AHEAD.length; k++) {
-        const d = sp * GROUND_AHEAD[k];
+        const d = Math.min(reach, sp * GROUND_AHEAD[k]);
         gAt.x = e.pos.x + f.x * d; gAt.y = e.pos.y + f.y * d; gAt.z = e.pos.z + f.z * d;
         const c = ground.clearance(gAt, gUp);
         if (c < worst) { worst = c; gWorst.x = gUp.x; gWorst.y = gUp.y; gWorst.z = gUp.z; }
