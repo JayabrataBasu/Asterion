@@ -7,7 +7,7 @@
  *  star shape and no flare arms, which read as marks, D 5 "Backdrop"; nebulae dimmed by FIGHT_DIM, without knots or
  *  rims), so a dogfight draws the same terrain and sky as free flight at any destination.
  *  - VS/FS_DOG_GLYPH: the cell canvas's instances; slot 7 carries flags (bit 1 CRISP, bit 2 DARK: backdrop 0.12
- *    instead of 0.65, bit 16 INK); the occlusion group comes from the instance number (uHide, uOver: see
+ *    instead of 0.65, bit 16 INK, bit 32 SOLID); the occlusion group comes from the instance number (uHide, uOver: see
  *    CellCanvas.finish). Over a bright backdrop DARK shades less and INK marks are drawn dark, without a box.
  *  - VS_DOG_SHIP, VS_DOG_ENEMY, FS_DOG_SHIP: the player's ship and the raiders; a warm local light near the firing
  *    cannon (uGun: camera-relative position, strength) and the enemies' white hit flash (uFlash per instance). */
@@ -57,6 +57,8 @@ export const FS_DOG_GLYPH = (() => {
   bool ink = (fl & 16) != 0 && lu > ${INK_AT.toFixed(2)};
   // DARK: near black in space, a shadow over the bright; other crisp lights get a faint one there
   vec3 bg = under * uBgK * (ink ? 0.65 : (fl & 2) != 0 ? mix(0.12, 0.22, hi) : (fl & 1) != 0 ? mix(0.65, 0.45, hi) : 0.65);
+  bool solid = (fl & 32) != 0;   // a menu panel: nearly black over anything, and no glow into it
+  if (solid) bg = under * uBgK * 0.04;
   vec3 fg = fCol.rgb;
   if (ink) {   // bold (the strokes are a pixel wide: one more to each side and above), faded tails fainter
     float m = max(max(fg.r, fg.g), max(fg.b, 1e-4));
@@ -68,7 +70,7 @@ export const FS_DOG_GLYPH = (() => {
   }`);
   // bloom stays off a crisp cell in the dark; on a bright sky only off its strokes (off the whole cell, the missing
   // glow drew a box round it), and likewise off ink
-  return patch('FS_SWARM_GLYPH', t, '  o = vec4(mix(bg, fCol.rgb, cov), 1.0 - fCol.a);', '  o = vec4(mix(bg, fg, cov), (fl & 1) != 0 ? hi * (1.0 - cov) : ink ? 1.0 - cov : 1.0);');
+  return patch('FS_SWARM_GLYPH', t, '  o = vec4(mix(bg, fCol.rgb, cov), 1.0 - fCol.a);', '  o = vec4(mix(bg, fg, cov), solid ? 0.0 : (fl & 1) != 0 ? hi * (1.0 - cov) : ink ? 1.0 - cov : 1.0);');
 })();
 
 export const VS_DOG_SHIP = (() => {

@@ -5,7 +5,7 @@
  *  `paintPanel` writes that layout into a CellCanvas above everything else; `press`, `hover`, `click` and `wheel`
  *  take the layout on screen and give the next state. Lay out again when the panel, the state or the grid changes;
  *  painting alone makes nothing, so it can run every frame. */
-import { CRISP, type CellCanvas, DARK, NEVER_HIDDEN, Pri, type Rgb, Role } from './dogCells';
+import { CRISP, type CellCanvas, DARK, NEVER_HIDDEN, Pri, type Rgb, Role, SOLID } from './dogCells';
 import { ROOM } from './dogTypes';
 
 /** One row. `text` cannot be selected: a heading, help (line breaks kept) or, empty, a blank line. The others have
@@ -222,7 +222,7 @@ export function layoutPanel(panel: Panel, state: PanelState, cols: number, rows:
 
 // ------------------------------------------------------------------ painting
 
-const FLAGS = NEVER_HIDDEN | CRISP | DARK;
+const FLAGS = NEVER_HIDDEN | CRISP | DARK | SOLID;
 
 /** Writes the panel over whatever the canvas holds (begun at the layout's size): its characters, then an empty dark
  *  cell everywhere else in the box. Makes nothing. */

@@ -11,8 +11,9 @@ import { type Quat, type Vec3, qIdentity, v3 } from './math';
 export const enum Pri { Dust = 1, Trail, Hull, EnemyTracer, MineTracer, EnemyHead, MineHead, Blast, Hud, Panel }
 export const enum Role { None, Mine, Enemy, EnemyFire, Hud, Hit, Dust, Trail, Blast, Smoke, Flare, Panel }
 /** CRISP, DARK (near-black backdrop) and INK (over a bright sky or ground: dark ink of its colour and no backdrop
- *  shading, FS_DOG_GLYPH) go to the shader in slot 7 as bits 1, 2 and 16; the others only choose the group. */
-export const CRISP = 1, DARK = 2, NOT_BY_SHIP = 4, NEVER_HIDDEN = 8, INK = 16;
+ *  shading, FS_DOG_GLYPH) and SOLID (a menu panel: nearly black over anything) go to the shader in slot 7 as bits 1, 2,
+ *  16 and 32; the others only choose the group. */
+export const CRISP = 1, DARK = 2, NOT_BY_SHIP = 4, NEVER_HIDDEN = 8, INK = 16, SOLID = 32;
 export type Rgb = readonly [number, number, number];
 
 /** One colour per role (D 5). Above 1 glows through the bloom. */
@@ -239,7 +240,7 @@ export class CellCanvas {
     const o = n * GLYPH_FLOATS;
     d[o] = col; d[o + 1] = row; d[o + 2] = this.depth[e]; d[o + 3] = this.glyph[e];
     d[o + 4] = this.rgb[e * 3]; d[o + 5] = this.rgb[e * 3 + 1]; d[o + 6] = this.rgb[e * 3 + 2];
-    d[o + 7] = this.flag[e] & (CRISP | DARK | INK);
+    d[o + 7] = this.flag[e] & (CRISP | DARK | INK | SOLID);
     return n + 1;
   }
 }

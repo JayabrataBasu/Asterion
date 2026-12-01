@@ -3,7 +3,7 @@ import { DT } from '../../src/sim/sim';
 import { GLYPH_FLOATS } from './combatDraw';
 import { createAi } from './dogAi';
 import { BOTS, blankInput } from './dogBots';
-import { CRISP, CellCanvas, DARK, NEVER_HIDDEN, Pri, Projector, Role } from './dogCells';
+import { CRISP, CellCanvas, DARK, NEVER_HIDDEN, Pri, Projector, Role, SOLID } from './dogCells';
 import { DOG } from './dogConfig';
 import { paintDust } from './dogDust';
 import { DogFx } from './dogFx';
@@ -120,7 +120,7 @@ describe('the box', () => {
     paintPanel(c, l);
     expect(missing(c, l)).toBe(0);
     expect(c.count(Role.Panel)).toBe(w * h);
-    expect(c.at(x + 1, 36 - (y + 2))).toMatchObject({ glyph: ' ', flags: NEVER_HIDDEN | CRISP | DARK });
+    expect(c.at(x + 1, 36 - (y + 2))).toMatchObject({ glyph: ' ', flags: NEVER_HIDDEN | CRISP | DARK | SOLID });
     expect(c.at(x - 1, 36 - y)!.glyph).toBe('#'); // outside it the HUD stays
   });
 
