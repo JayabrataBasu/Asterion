@@ -266,7 +266,7 @@ export class Game {
   private arrive(): void {
     const { world, focus } = this.dest, renderer = this.renderer;
     renderer.rockDir = focus;
-    renderer.setWorld(world);
+    renderer.setWorld(world, this.flight.active);
     this.controls.neutral();
     Object.assign(this.origin, this.flight.origin);
     this.ship = {

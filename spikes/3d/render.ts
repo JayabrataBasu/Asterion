@@ -464,8 +464,9 @@ export class Renderer3 {
 
   /** Switches to another world (also right after construction): releases the old world's tiles and layer, starts
    *  the stability history over; settled is false until a frame of the new world is drawn. Frame3.planet must then
-   *  be world.planet. */
-  setWorld(world: World): void {
+   *  be world.planet. `active`: the world's body in the system (setSystem), if there is one. */
+  setWorld(world: World, active = this.active): void {
+    this.active = active;
     this.useLayer(world);
     this.releaseTiles();
     this.scatter = null; this.rocksFor = '';

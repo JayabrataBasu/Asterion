@@ -22,12 +22,15 @@ function fake() {
     worlds: [] as World[], rockDirs: [] as unknown[], frames: 0, resets: 0, last: null as Frame3 | null, dog: false,
     systems: [] as { s: unknown; rel: readonly Vec3[]; active: number }[], prepared: [] as number[],
     changes: [] as { w: World; active: number; shift: Vec3; rockDir: Vec3 }[],
+    /** The body the renderer takes for the active one, as Renderer3 keeps it. */
+    active: -1,
   };
   const renderer = {
     cols: 160, rows: 45, rockDir: v3(),
-    setWorld(w: World) { log.worlds.push(w); log.rockDirs.push({ ...this.rockDir }); },
-    setSystem(s: unknown, rel: readonly Vec3[], active: number) { log.systems.push({ s, rel, active }); },
+    setWorld(w: World, active = log.active) { log.worlds.push(w); log.rockDirs.push({ ...this.rockDir }); log.active = active; },
+    setSystem(s: unknown, rel: readonly Vec3[], active: number) { log.systems.push({ s, rel, active }); log.active = active; },
     changeWorld(w: World, active: number, shift: Vec3) {
+      log.active = active;
       log.changes.push({ w, active, shift: { ...shift }, rockDir: { ...this.rockDir } });
     },
     prepare(i: number) { log.prepared.push(i); return Promise.resolve(); },
@@ -73,6 +76,7 @@ describe('the game in the star system', () => {
     g.jump(id, 'valley');
     expect([g.dest.id, g.start]).toEqual([id, 'valley']);
     expect(log.worlds.at(-1)).toBe(g.dest.world);
+    expect(log.active).toBe(g.system.index(id));
     run(0.2);
     expect(log.last!.planet).toBe(g.dest.world.planet);
     expect(log.changes).toHaveLength(0);
@@ -118,6 +122,27 @@ describe('the game in the star system', () => {
     g.act('restart', 0);
     expect(g.flight.active).toBe(to);
     expect(len(g.session.ship.pos)).toBeLessThan(len(g.flight.rel[0]) / 4);
+  });
+
+  it('keeps the renderer on the active body after a start, jumps, restarts, a fight and a cruise', () => {
+    expect(game('gas').log.active).toBe(makeSystem().index('gas'));
+    const { g, log, controls, run } = nearChange(1);
+    const on = (what: string) => {
+      expect(log.active, what).toBe(g.flight.active);
+      expect(log.worlds.at(-1) === g.flight.world || log.changes.at(-1)?.w === g.flight.world, what).toBe(true);
+    };
+    on('start');
+    controls.keyDown('KeyY'); run(1);
+    expect(g.flight.active).toBe(1);
+    on('cruise');
+    g.act('restart', 0); on('restart after a cruise');
+    g.jump('home'); on('jump after a cruise');
+    expect(g.flight.active).toBe(0);
+    g.startFight(); run(0.2);
+    g.jump('lava'); run(0.2); on('jump in a fight');
+    const place = g.jumpFor('place')!;
+    g.jump(place.dest, place.start); on('next start place');
+    g.jump('gas'); on('jump');
   });
 
   it('ends a fight at a change of body without starting the picture again', () => {

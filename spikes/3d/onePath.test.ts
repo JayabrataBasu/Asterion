@@ -17,6 +17,7 @@ const { Renderer3 } = await import('./render');
 const { makeWorld } = await import('./world');
 const { v3, cross, norm, qFromBasis } = await import('./math');
 const { SUN_DIR } = await import('./terrain/sun');
+const { makeSystem } = await import('./system');
 const { newSwarm } = await import('./combat');
 const { ROOM, newView } = await import('./dogTypes');
 type Frame3 = import('./render').Frame3;
@@ -77,6 +78,22 @@ describe('one drawing path', () => {
           expect(set1f(s, scene.resolve.u.uFight, fight ? 1 : 0)).toBe(true);
         } else expect(used(s, i.pResolveT)).toBe(true);
       }
+    }
+  });
+
+  it('draws far every body but the one a jump went to', () => {
+    const { r, i } = game(), system = makeSystem();
+    const rel = system.bodies.map(b => v3(b.pos.x, b.pos.y, b.pos.z));
+    r.setSystem(system, rel, 0);
+    r.setWorld(system.world(0), 0);
+    const draw = vi.spyOn(i.far, 'draw');
+    for (const to of [2, 4, 0]) {
+      const p = system.bodies[to].pos;
+      system.bodies.forEach((b, k) => Object.assign(rel[k], v3(b.pos.x - p.x, b.pos.y - p.y, b.pos.z - p.z)));
+      r.setWorld(system.world(to), to);
+      r.render(frame(system.world(to), false));
+      expect(draw.mock.lastCall![2], `body ${to}`).toBe(to);
+      expect(i.far.own.has(to), `body ${to} drawn by its own layer too`).toBe(false);
     }
   });
 
