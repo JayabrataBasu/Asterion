@@ -15,7 +15,8 @@ vi.mock('../../src/gfx/atlas', async importOriginal => {
 
 const { Renderer3 } = await import('./render');
 const { makeWorld } = await import('./world');
-const { v3 } = await import('./math');
+const { v3, cross, norm, qFromBasis } = await import('./math');
+const { SUN_DIR } = await import('./terrain/sun');
 const { newSwarm } = await import('./combat');
 const { ROOM, newView } = await import('./dogTypes');
 type Frame3 = import('./render').Frame3;
@@ -107,5 +108,23 @@ describe('one drawing path', () => {
       for (let k = 0; k < 4; k++) r.render(frame(w, k % 2 === 0, 1 + k / 60));
       expect(s.creates(), String(w.scene)).toBe(made);
     }
+  });
+
+  it('effects: the lens flare shows facing the sun by day, never in a fight; no speed streaks for a still frame', () => {
+    const { s, r, i } = game();
+    const home = makeWorld('moon', 1), p = home.planet;
+    r.setWorld(home);
+    const back = v3(-SUN_DIR.x, -SUN_DIR.y, -SUN_DIR.z), right = norm(v3(), cross(v3(), v3(0, 1, 0), back));
+    const camQ = qFromBasis(right, cross(v3(), back, right), back);
+    const camPos = v3(p.center.x + SUN_DIR.x * (p.radius + 900), p.center.y + SUN_DIR.y * (p.radius + 900), p.center.z + SUN_DIR.z * (p.radius + 900));
+    const flare = (fight: boolean): number => {
+      s.log.length = 0;
+      r.render({ ...frame(home, fight), camPos, camQ, ship: null });
+      const l = s.log.find(x => x.startsWith(`uniform4f(${s.id(i.uResolveT.uSunS)}, `))!;
+      return Number(l.slice(0, -1).split(', ')[4]);
+    };
+    expect(flare(false)).toBeGreaterThan(0.5);
+    expect(flare(true)).toBe(0);
+    expect(s.log).toContain(`uniform4f(${s.id(i.uResolveT.uStreak)}, 0, 0, 0, 0)`);
   });
 });

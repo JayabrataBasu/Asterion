@@ -620,6 +620,8 @@ uniform float uSpacing, uCellK, uRelief, uR, uGain, uTime;
 uniform highp sampler3D uNoise;   // NOISE_N^3 lattice of hash13 (FS_NOISE3), wrapping
 uniform vec4 uShipS;              // the ship relative to the camera; w 0: no ship
 uniform vec3 uShipR, uShipF;      // its right and back axes
+uniform vec4 uEngine;             // the engines' glow relative to the camera; w its strength (0: none)
+const vec3 ENGINE_C = vec3(1.0, 0.55, 0.22);   // warm, as the flame
 layout(location = 0) out vec4 oC;
 layout(location = 1) out vec4 oN;
 ${LOGDEPTH}
@@ -742,6 +744,10 @@ void main(){
   float fill = max(dot(n, normalize(vRad * 0.7 - lt)), 0.0);   // shaded slopes keep their relief
   float bounce = 0.3 * (1.0 - dot(n, vRad));              // warm light thrown up from the sunlit ground onto walls
   vec3 light = SUN_C * (diff * sun * day) + (SKY_C * (0.55 * skyl + 0.12 * fill) + BOUNCE_C * bounce) * day + NIGHT_C;
+  if (uEngine.w > 0.0) {   // the engines light the ground under and behind the ship (colour only: no band change)
+    vec3 de = uEngine.xyz - vRel;
+    light += ENGINE_C * uEngine.w * exp(-dot(de, de) / 1600.0) * (0.35 + 0.65 * max(dot(n, normalize(de)), 0.0));
+  }
   vec3 c = alb * light + vec3(spec * sun * day);
   oC = vec4(c, float(mat) / 255.0);
   float lb = dot(SUN_C, vec3(0.2126, 0.7152, 0.0722)) * max(dot(n0, L), 0.0) * sun * day + dot(SKY_C, vec3(0.2126, 0.7152, 0.0722)) * 0.5 * (0.62 + 0.38 * dot(n0, vRad)) * day;
@@ -764,6 +770,102 @@ const float CREST = 0.12;   // an inner ridge outline: the depth this convex acr
 const float BLANK = 1.0;                       // character 255: backdrop only (FS_ASCII3)
 const vec3 ZEN = vec3(0.12, 0.30, 0.80), HOR = vec3(0.62, 0.76, 1.0), HAZE_C = vec3(0.60, 0.70, 0.88);
 const int FAMG[85] = int[85](${FAM_SLOTS.join(', ')});
+
+// ---- effects (section C): sun shafts, lens flare, the cloud layer, speed streaks
+uniform highp sampler3D uNoise;   // FS_TERRAIN's noise lattice
+uniform vec4 uSunS;     // the sun: xy where it is on screen (NDC), z shafts' strength, w lens flare's (0: off)
+uniform vec4 uCloud;    // the cloud layer: x base, y top (above uR), z coverage, w 1 if drawn
+uniform vec4 uStreak;   // speed streaks: xy where the flight points on screen (NDC), z strength (0: off), w time
+uniform float uCellK2;  // a cell's width per unit of distance
+float cn3(vec3 p){
+  vec3 i = floor(p), f = fract(p);
+  return texture(uNoise, (i + f * f * (3.0 - 2.0 * f) + 0.5) * ${(1 / NOISE_N).toFixed(7)}).r;
+}
+/** Shafts: how much of the screen between this cell and the sun is open sky (10 depth samples on the way), fading
+ *  with the distance to the sun: light through gaps between peaks, dark lanes behind them. */
+float sunShaft(vec2 ndc){
+  vec2 to = uSunS.xy - ndc;
+  float d = length(to * vec2(uTan.x / uTan.y, 1.0));
+  vec2 lim = vec2(uCells * ivec2(2, 4));
+  float open = 0.0;
+  for (int i = 1; i <= 10; i++) {
+    vec2 p = ndc + to * (float(i) / 10.0) * min(1.0, 0.6 / max(d, 1e-3));
+    ivec2 sp = ivec2((p * 0.5 + 0.5) * lim);
+    bool off = sp.x < 0 || sp.y < 0 || float(sp.x) >= lim.x || float(sp.y) >= lim.y;
+    open += off || texelFetch(uDep, sp, 0).r >= 1.0 ? 1.0 : 0.0;
+  }
+  return open / 10.0 * exp(-d * 2.2) * uSunS.z;
+}
+/** Lens flare: three ghosts on the line from the sun through the middle of the screen, while the sun is unhidden. */
+vec3 lensFlare(vec2 ndc, out float rim){
+  rim = 0.0;
+  vec3 c = vec3(0.0);
+  ivec2 sp = ivec2((uSunS.xy * 0.5 + 0.5) * vec2(uCells * ivec2(2, 4)));
+  if (texelFetch(uDep, sp, 0).r < 1.0) return c;   // the sun behind the ground or a ship: no flare
+  for (int i = 0; i < 3; i++) {
+    float k = i == 0 ? -0.35 : i == 1 ? -0.7 : -1.15, r = i == 0 ? 0.05 : i == 1 ? 0.09 : 0.15;
+    float d = length((ndc - uSunS.xy * k) * vec2(uTan.x / uTan.y, 1.0));
+    float ring = smoothstep(r - 0.025, r, d) * (1.0 - smoothstep(r, r + 0.012, d));
+    vec3 tint = i == 0 ? vec3(0.45, 0.6, 1.0) : i == 1 ? vec3(0.4, 1.0, 0.6) : vec3(1.0, 0.55, 0.35);
+    c += tint * ((1.0 - smoothstep(0.0, r, d)) * 0.10 + ring * 0.22);
+    rim = max(rim, ring);
+  }
+  return c * uSunS.w;
+}
+/** The cloud layer along o + d t, t < tmax: the first piece of the ray inside the shell, four samples of a two-octave
+ *  coverage field (the fine octave only while larger than a cell); returns the cover, its lit colour in col. */
+float clouds(vec3 o, vec3 d, float tmax, out vec3 col){
+  col = vec3(0.0);
+  if (uCloud.w < 0.5) return 0.0;
+  float r0 = uR + uCloud.x, r1 = uR + uCloud.y, b = dot(o, d), oo = dot(o, o);
+  float d1 = b * b - (oo - r1 * r1);
+  if (d1 <= 0.0) return 0.0;
+  float a = max(0.0, -b - sqrt(d1)), e = -b + sqrt(d1);
+  float d0 = b * b - (oo - r0 * r0);
+  if (d0 > 0.0) {
+    float i0 = -b - sqrt(d0), i1 = -b + sqrt(d0);
+    if (oo < r0 * r0) a = max(a, i1);          // from below: out through the base
+    else if (i0 > a) e = min(e, i0);            // from above or within: down to the base
+  }
+  e = min(e, tmax);
+  if (e <= a) return 0.0;
+  float ds = (e - a) / 4.0, tau = 0.0, lit = 0.0;
+  for (int i = 0; i < 4; i++) {
+    float t = a + (float(i) + 0.5) * ds;
+    vec3 p = o + d * t;
+    float r = length(p), h = (r - r0) / (r1 - r0);
+    float fine = 1.0 - smoothstep(0.5, 1.0, t * uCellK2 / 40.0);
+    float n = cn3(p * 0.0021) * 0.7 + mix(0.5, cn3(p * 0.0083 + 5.0), fine) * 0.3;
+    float dens = smoothstep(1.0 - uCloud.z, 1.0 - uCloud.z + 0.18, n) * smoothstep(0.0, 0.3, h) * (1.0 - smoothstep(0.6, 1.0, h));
+    float dt = dens * ds / 60.0;
+    lit += exp(-tau) * (1.0 - exp(-dt)) * (0.55 + 0.45 * h) * smoothstep(-0.15, 0.2, dot(p / r, L));
+    tau += dt;
+  }
+  float cover = 1.0 - exp(-tau);
+  col = vec3(1.0, 0.97, 0.92) * 1.3 * lit / max(cover, 1e-4) + vec3(0.18, 0.22, 0.30);
+  return cover * (1.0 - smoothstep(120.0, 300.0, a * uCellK2));   // gone before a cell is wider than the coarse octave's features (they would shimmer)
+}
+/** All of them over a finished cell (skyCell: a sky cell); depth: the view distance of the ground, or 1e9. */
+void effects(inout vec3 rgb, inout float glyph, vec3 dir, float depth, ivec2 cell, vec2 ndc, bool skyCell){
+  vec3 cc; float cover = clouds(uEye, dir, depth, cc);
+  if (cover > 0.0) {
+    rgb = mix(rgb, cc, cover);
+    // its characters past 0.35 of cover, kept down to 0.2 once shown (state family FAM_HAZE)
+    bool was = uHold > 0.0 && int(texelFetch(uPrev, cell, 0).r * 255.0 + 0.5) == FAM_HAZE;
+    if (cover > (was ? 0.2 : 0.35)) glyph = banded(FAM_HAZE, dot(rgb, vec3(0.2126, 0.7152, 0.0722)) * 0.6, cell);
+  }
+  if (uSunS.z > 0.0) rgb += vec3(1.0, 0.86, 0.62) * 0.30 * sunShaft(ndc);
+  if (uSunS.w > 0.0) { float rim; rgb += lensFlare(ndc, rim); if (skyCell && rim > 0.6 && glyph == BLANK) glyph = G_DOT; }
+  if (uStreak.z > 0.0) {
+    vec2 q = (ndc - uStreak.xy) * vec2(uTan.x / uTan.y, 1.0);
+    float r = length(q), lane = floor((atan(q.y, q.x) + 3.14159265) / 6.2831853 * 140.0), h = hash13(vec3(lane, 3.1, 7.7));
+    if (h < 0.06 + 0.2 * uStreak.z && r > 0.25) {   // the faster, the more lanes carry a streak
+      float ph = fract(h * 53.0 + uStreak.w * (0.35 + h * 1.2) - r * 0.9);
+      float k = smoothstep(0.0, 0.03, ph) * (1.0 - smoothstep(0.16, 0.24, ph)) * smoothstep(0.25, 0.55, r);
+      if (k > 0.5) { glyph = edgeGlyph(q / r); rgb += vec3(0.55, 0.65, 0.8) * (0.15 + 0.3 * uStreak.z) * k; }
+    }
+  }
+}
 int band5(float v){ return v < ${f1(BAND_EDGES[0] / LIGHT_SCALE)} ? 0 : v < ${f1(BAND_EDGES[1] / LIGHT_SCALE)} ? 1 : v < ${f1(BAND_EDGES[2] / LIGHT_SCALE)} ? 2 : v < ${f1(BAND_EDGES[3] / LIGHT_SCALE)} ? 3 : 4; }
 int tierOf(float fog){ return fog < ${f1(TIER_FOG[0])} ? 0 : fog < ${f1(TIER_FOG[1])} ? 1 : 2; }
 
@@ -869,6 +971,7 @@ void main(){
       float haze = hz * a;
       if (haze > 0.7) glyph = haze > 0.85 ? G_COMMA : G_DOT;
     }
+    effects(rgb, glyph, dir, 1e9, cell, ndc, true);
     o = vec4(rgb, glyph);
     return;
   }
@@ -970,6 +1073,7 @@ void main(){
     rgb = rgb * 1.3 + 0.02;
     if (crestI >= 0) oState.a = float(crestI == 0 ? 3 : crestI == 1 ? 1 : crestI == 2 ? 4 : 2) / 255.0;
   }
+  effects(rgb, glyph, dir, w * vlen, cell, ndc, false);
   o = vec4(rgb, glyph);
 }`;
 
