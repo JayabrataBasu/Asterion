@@ -1,7 +1,8 @@
 /** GLSL for the world scenes. The default planet's shaders are not touched: a scene's resolve pass is a copy of
  *  FS_RESOLVE with a few lines changed, as FS_ASCII3 is of FS_ASCII. */
 import { NOISE } from '../../src/gfx/shaders';
-import { FS_RESOLVE, FS_WORLD, SUN, VS_ROCK } from './shaders';
+import { LIGHT_SCALE } from './terrain/look';
+import { FS_RESOLVE, FS_RESOLVE_T, FS_WORLD, SUN, VS_ROCK } from './shaders';
 
 const LOGDEPTH = `
 uniform float uFC;
@@ -154,9 +155,16 @@ const float HAZE_K = 0.45;`);
 
 // ------------------------------------------------------------------ moon
 
+/** FS_WORLD's out 1 for FS_RESOLVE_T: r = the light that picks the band (LIGHT_SCALE units), no slope character. */
+function terrainOut(text: string, light: string): string {
+  return swap(text, 'oN = vec4(n * 0.5 + 0.5, 1.0);',
+    `oN = vec4(clamp((${light}) / ${LIGHT_SCALE.toFixed(1)}, 0.0, 1.0), 0.0, 0.5, 0.5);`);
+}
+
 /** The moon's ground: FS_WORLD with grey regolith. Albedo follows height (dark floors, pale rims) and patches that
- *  stay on the moon; the hillshade is far less exaggerated, as crater walls are steep already. */
-export const FS_MOON = swap(swap(FS_WORLD,
+ *  stay on the moon; the hillshade is far less exaggerated, as crater walls are steep already. Drawn with the
+ *  planet's terrain resolve (FS_RESOLVE_T): material rock, bands from light and albedo. */
+export const FS_MOON = swap(terrainOut(swap(swap(FS_WORLD,
   'const float RELIEF_GAIN = 6.0;', 'const float RELIEF_GAIN = 3.2;'),
   '  if (vMat == 4) alb = vCol;\n', `  if (vMat != 4) {
     vec3 wp = vRad * uR;                                       // moon-relative point
@@ -171,7 +179,7 @@ export const FS_MOON = swap(swap(FS_WORLD,
     alb = vec3(v) * vec3(1.03, 1.0, 0.94);
   }
   else if (vMat == 4) alb = vCol;
-`);
+`), '1.05 * diff * day * (0.45 + 2.2 * alb.g) + 0.04'), 'oC = vec4(c, float(vMat) / 255.0);', 'oC = vec4(c, 4.0 / 255.0);');
 
 // ------------------------------------------------------------------ rings
 
@@ -182,14 +190,14 @@ export const VS_RING_ROCK = swap(swap(VS_ROCK,
 
 /** Ring rocks: FS_WORLD with facets shown while a rock is large enough on screen, paler stone, and the planet's
  *  shadow. uCentre is the planet's centre relative to the camera. */
-export const FS_RING_ROCK = swap(swap(swap(swap(swap(FS_WORLD,
+export const FS_RING_ROCK = terrainOut(swap(swap(swap(swap(swap(FS_WORLD,
   'vec3 c = alb * (0.02 + 1.05 * diff * day)', 'vec3 c = alb * (0.16 + 1.05 * diff * day)'), // light off the ring around
   'const float RELIEF_GAIN = 6.0;', 'const float RELIEF_GAIN = 1.0;\nflat in float vSize;\nuniform vec3 uCentre;'),
   'float k = smoothstep(0.35, 0.7, uSpacing / cell);', 'float k = smoothstep(0.35, 0.7, vSize * 0.6 / cell);'),
   'if (vMat == 4) alb = vCol;', 'if (vMat == 4) alb = vCol * vec3(1.45, 1.42, 1.35);'),
   'float day = vMat == 4 ? 1.0 : smoothstep(-0.12, 0.12, dot(vRad, L));',
   `vec3 rp = vRel - uCentre; float along = dot(rp, L);
-  float day = along > 0.0 ? 1.0 : smoothstep(uR * 0.99, uR * 1.01, length(rp - L * along));`);
+  float day = along > 0.0 ? 1.0 : smoothstep(uR * 0.99, uR * 1.01, length(rp - L * along));`), '(0.16 + 1.05 * diff * day) * 0.75');
 
 /** The ring's haze, added to the resolve: a thin slab between two cylinders, its density across the width from a
  *  mipmapped texture, so that far bands average instead of sparkling. It is kept at least as thick as a cell is wide
@@ -254,12 +262,12 @@ float ringHaze(vec3 d, float tmax, out vec3 col){
   return cover;
 }
 
-/** Lays the haze over a resolved cell. */
-void overRing(inout vec3 rgb, inout float glyph, vec3 d, float tmax, ivec2 cell){
+/** Lays the haze over a resolved cell; air: the day sky's air in front of it (the ring seen through it). */
+void overRing(inout vec3 rgb, inout float glyph, vec3 d, float tmax, ivec2 cell, vec3 air){
   vec3 col;
   float cover = ringHaze(d, tmax, col);
   if (cover <= 0.0) return;
-  rgb = mix(rgb, col, cover);
+  rgb = mix(rgb, col + air, cover);
   if (cover > 0.3) {
     float lum = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
     glyph = lum >= 0.02 ? banded(FAM_RING, lum, cell) : 0.0;
@@ -267,11 +275,11 @@ void overRing(inout vec3 rgb, inout float glyph, vec3 d, float tmax, ivec2 cell)
 }
 `;
 
-/** The resolve for the ring scene: FS_RESOLVE with the haze laid over sky and surfaces, in its own character
- *  family. */
-export const FS_RESOLVE_RING = swap(swap(swap(swap(FS_RESOLVE,
+/** The resolve for the ring scene: the planet's terrain resolve (FS_RESOLVE_T) with the haze laid over sky and
+ *  surfaces, in its own character family (state family 249, apart from the terrain's). */
+export const FS_RESOLVE_RING = swap(swap(swap(swap(FS_RESOLVE_T,
   'vec3 g = fam == FAM_HAZE ? vec3(G_COMMA, G_COLON, G_SEMI) :',
-  'vec3 g = fam == 6 ? vec3(G_DOT, G_DASH, G_EQ) : fam == FAM_HAZE ? vec3(G_COMMA, G_COLON, G_SEMI) :'),
-  '\nvoid main(){', RING_HAZE + '\nvoid main(){'),
-  '// dense haze\n    o = vec4(rgb, glyph);', '// dense haze\n    overRing(rgb, glyph, dir, 1e9, cell);\n    o = vec4(rgb, glyph);'),
-  '    rgb *= 1.15;\n  }\n', '    rgb *= 1.15;\n  }\n  overRing(rgb, glyph, dir, w * vlen, cell);\n');
+  'vec3 g = fam == 249 ? vec3(G_DOT, G_DASH, G_EQ) : fam == FAM_HAZE ? vec3(G_COMMA, G_COLON, G_SEMI) :'),
+  '\nvoid main(){', swap(RING_HAZE, '#define FAM_RING 6', '#define FAM_RING 249') + '\nvoid main(){'),
+  '    o = vec4(rgb, glyph);\n    return;', '    overRing(rgb, glyph, dir, 1e9, cell, air);\n    o = vec4(rgb, glyph);\n    return;'),
+  '  o = vec4(rgb, glyph);\n}', '  overRing(rgb, glyph, dir, w * vlen, cell, vec3(0.0));\n  o = vec4(rgb, glyph);\n}');

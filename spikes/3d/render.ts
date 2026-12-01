@@ -1,10 +1,14 @@
-/** The 3D ASCII renderer: render passes and the planet tile cache.
+/** The 3D ASCII renderer: render passes and the planet tile cache. One drawing path: every world with a planet of
+ *  terrain (the default one, the moon's and the ring's) draws its ground with the terrain look (FS_TERRAIN,
+ *  FS_RESOLVE_T), scenery and the ship's shadow, under the same sky, sun glow and bloom, with or without a dogfight;
+ *  a world's layer (sceneLayer.ts) adds its own bodies. setWorld switches world at any time.
  *  Pass 1 world geometry at 2x4 samples per cell -> pass 2 per-cell resolve (character choice, sky) -> pass 3 ship
  *  at 4x8 samples per cell -> the 2D game's FS_MATCH, FS_ASCII (a copy with one change: FS_ASCII3), bloom and composite.
  *  A renderer made with room for a swarm (the combat load test, combatLayer.ts) adds other ships to pass 3 and draws
  *  markers, bolts and particles between FS_ASCII and bloom. A renderer made with `dog` (the dogfight, dogLayer.ts) draws
  *  the raiders there instead, its own rocks, and a cell canvas between FS_ASCII and bloom, with patched copies of the
- *  shaders (dogShaders.ts); with `overlay` only the cell canvas. Frames without `dog` or `overlay` draw as before. */
+ *  shaders (dogShaders.ts); with `overlay` only the cell canvas; `game` has room for both. A dogfight frame calms the
+ *  sky through the resolve's uFight. Frames without `dog` or `overlay` draw as before. */
 import { settings } from '../../src/core/config';
 import { FILL_CHARS, MATCH_IDX, MATCH_N, buildAtlas, buildRampLut, gi, type AtlasInfo } from '../../src/gfx/atlas';
 import { FS_BLOOM_DOWN, FS_BLOOM_UP, FS_COMPOSITE, VS_FULLSCREEN } from '../../src/gfx/shaders';
@@ -15,14 +19,14 @@ import { type LayerFrame, SwarmLayer } from './combatLayer';
 import { beyondHorizon, inView } from './cull';
 import type { CellCanvas } from './dogCells';
 import { type DogFrame, DogLayer } from './dogLayer';
-import { FS_COMPOSITE_DOG, FS_DOG_SHIP, FS_RESOLVE_DOG, HIT_HULL, HIT_SHIELD, VS_DOG_SHIP } from './dogShaders';
+import { FS_COMPOSITE_DOG, FS_DOG_SHIP, HIT_HULL, HIT_SHIELD, VS_DOG_SHIP } from './dogShaders';
 import { FLARE_REACH, type Flare, type Swish, bendFlame } from './flare';
 import { type Quat, type Vec3, add, len, qRotate, scale, sub, v3, viewProj } from './math';
 import { ENGINE_BACK, type Mesh, flameMesh, rockMesh, treeMesh, wrenMesh } from './meshes';
 import { GroundScatter, TREE } from './scatter';
 import { type Planet, atmoDensity, sharedLayout } from './planet';
 import { SCALE } from './scale';
-import { type Loc, RESOLVE_UNIFORMS, type SceneFrame, type SceneLayer, makeSceneLayer } from './sceneLayer';
+import { type LayerKit, type Loc, type SceneFrame, type SceneLayer, T_RESOLVE_UNIFORMS, makeSceneLayer } from './sceneLayer';
 import * as S from './shaders';
 import {
   TILE_N, type TileId, type TileMesh, buildTile, faceDir, finestDepth, morphRange, resolveDrawList, selectTiles, tileIndices,
@@ -73,6 +77,9 @@ const ZERO4 = new Float32Array(4), ONE1 = new Float32Array([1]);
 const DITHER = 0.09;
 /** Held mode: how far past a band edge the luminance must be before the cell changes band. */
 const HOLD = 0.05;
+/** How far bright world cells (the sun, the brightest stars) overexpose in a dogfight frame, of free flight's: the
+ *  sun keeps its bloom, while ships, marks and explosions (drawn as sprites and cells, never overexposed) stay clear. */
+const DOG_OVER = 0.5;
 /** The default planet's terrain in plain and dithered mode: this share of HOLD. */
 export const PLAIN_HOLD_K = 0.25;
 /** Resolve glyph table: index order matches the G_* defines in shaders.ts. */
@@ -174,41 +181,45 @@ export class Renderer3 {
   private readonly swarmLayer: SwarmLayer | null;
   /** The dogfight's layer (`dog` or `overlay`), and the programs only `dog` compiles. */
   private readonly dogLayer: DogLayer | null;
-  private readonly pResolveDog: WebGLProgram | null = null; private readonly pCompDog: WebGLProgram | null = null;
+  private readonly pCompDog: WebGLProgram | null = null;
   private readonly pShipDog: WebGLProgram | null = null;
-  private readonly uResolveDog: Loc = {}; private readonly uCompDog: Loc = {}; private readonly uShipDog: Loc = {};
+  private readonly uCompDog: Loc = {}; private readonly uShipDog: Loc = {};
   /** Whether the last frame drew cells (readGlyphs adds them). */
   private cellsShown = false;
   /** Each rock shape's farthest corner: a dogfight rock of radius r is drawn at size r / this. */
   private readonly rockR: number[] = [];
   /** The layer, if the last frame had a swarm. */
   private shown: SwarmLayer | null = null;
-  /** The world scene's own drawing; null for the default planet. */
-  private readonly scene: SceneLayer | null;
+  /** The world's own drawing (setWorld); null for the default planet alone. */
+  private scene: SceneLayer | null = null;
+  /** False from setWorld until a frame of the new world is drawn. */
+  private worldDrawn = true;
+  /** Programs of the world layers by source, so that switching world compiles nothing twice. */
+  private readonly layerProgs = new Map<string, WebGLProgram>();
+  private readonly kit: LayerKit;
 
   private readonly sync: boolean;
   private hdr = false;
-  private pTile: WebGLProgram | null = null; private pRock: WebGLProgram | null = null; private pResolve: WebGLProgram | null = null;
   private pShip: WebGLProgram;
   private pMatch: WebGLProgram; private pAscii: WebGLProgram; private pDown: WebGLProgram; private pUp: WebGLProgram;
   private pComp: WebGLProgram; private pGlyphs: WebGLProgram; private pHalo: WebGLProgram;
-  private uTile: Loc = {}; private uRock: Loc = {}; private uResolve: Loc = {}; private uShip: Loc; private uMatch: Loc; private uAscii: Loc;
+  private uShip: Loc; private uMatch: Loc; private uAscii: Loc;
   private uDown: Loc; private uUp: Loc; private uComp: Loc; private uGlyphs: Loc; private uHalo: Loc;
   private vaoEmpty: WebGLVertexArrayObject;
   /** The slow sky (FS_SKY_BAKE), drawn once per star system seed. */
   private readonly pSkyBake: WebGLProgram; private skyTex: WebGLTexture | null = null; private starKTex: WebGLTexture | null = null; private skySeed = NaN; private skyFace = 6; private skyFbo: WebGLFramebuffer | null = null;
   private uSkyFace: WebGLUniformLocation | null = null;
   private tilePos: WebGLBuffer; private tileNrm: WebGLBuffer; private tileMat: WebGLBuffer; private tileMorph: WebGLBuffer;
-  /** The default planet's terrain programs (not compiled for the dogfight or a world scene). */
-  private readonly pTerrain: WebGLProgram | null = null; private readonly pResolveT: WebGLProgram | null = null;
-  private readonly pRockT: WebGLProgram | null = null;
-  private readonly uTerrain: Loc = {}; private readonly uResolveT: Loc = {}; private readonly uRockT: Loc = {};
+  /** The terrain programs: every planet with terrain, in every world, with or without a dogfight. */
+  private readonly pTerrain: WebGLProgram; private readonly pResolveT: WebGLProgram;
+  private readonly pRockT: WebGLProgram;
+  private readonly uTerrain: Loc; private readonly uResolveT: Loc; private readonly uRockT: Loc;
   private readonly tileVao: WebGLVertexArrayObject[] = [];
   private readonly nIdx: number;
   private readonly rockVao: WebGLVertexArrayObject[] = []; private readonly rockVerts: number[] = [];
   private rockInst: WebGLBuffer; private readonly rockData = new Float32Array(ROCK_KINDS * ROCKS * 8);
   private readonly rockCount = new Int32Array(ROCK_KINDS);
-  private sceneryInst: WebGLBuffer | null = null; private readonly sceneryVao: WebGLVertexArrayObject[] = [];
+  private readonly sceneryInst: WebGLBuffer; private readonly sceneryVao: WebGLVertexArrayObject[] = [];
   private readonly sceneryVerts: number[] = []; private readonly sceneryData = new Float32Array((TREE + 1) * SCENERY_MAX * 8);
   private readonly sceneryCount = new Int32Array(TREE + 1); private scatter: GroundScatter | null = null;
   private shipVao: WebGLVertexArrayObject; private readonly shipVerts: number;
@@ -266,11 +277,13 @@ export class Renderer3 {
   private readonly timerDepth: number;
 
   /** `swarm`: the most other ships, bolts and particles a frame will bring (none: no swarm is drawn). `world`: the
-   *  world scene, if the page shows one. `timers`: timer queries in flight (default 6; a run without a frame limit
-   *  needs more, or most frames go untimed). `dog`: room for the dogfight (Frame3.dog and .overlay; never with a
-   *  swarm). `overlay`: room for Frame3.overlay alone. */
+   *  world scene, if the page shows one (as setWorld right away). `timers`: timer queries in flight (default 6; a run
+   *  without a frame limit needs more, or most frames go untimed). `dog`: room for the dogfight (Frame3.dog and
+   *  .overlay; never with a swarm). `overlay`: room for Frame3.overlay alone. `game`: the joined game's renderer,
+   *  room for both (a frame's dog and overlay are optional). */
   constructor(readonly canvas: HTMLCanvasElement,
-    opts: { sync: boolean; swarm?: Capacity | null; world?: World | null; timers?: number; dog?: boolean; overlay?: boolean }) {
+    opts: { sync: boolean; swarm?: Capacity | null; world?: World | null; timers?: number; dog?: boolean; overlay?: boolean; game?: boolean }) {
+    if (opts.game) opts = { ...opts, dog: true, overlay: true };
     if (opts.dog && opts.swarm) throw new Error('a dogfight renderer has no swarm');
     this.sync = opts.sync;
     this.timerDepth = opts.timers ?? 6;
@@ -281,18 +294,14 @@ export class Renderer3 {
     this.timerExt = gl.getExtension('EXT_disjoint_timer_query_webgl2');
     gl.getExtension('KHR_parallel_shader_compile'); // programs compile side by side where the browser can
 
-    const terrain = !opts.dog && !opts.world;
-    if (!terrain) this.baseWorld(); // the default planet's renderer makes them only if it draws another kind of body
     this.pShip = this.prog(S.VS_SHIP, S.FS_SHIP);
     this.pMatch = this.prog(VS_FULLSCREEN, FS_MATCH); this.pAscii = this.prog(VS_FULLSCREEN, S.FS_ASCII3);
     this.pDown = this.prog(VS_FULLSCREEN, FS_BLOOM_DOWN); this.pUp = this.prog(VS_FULLSCREEN, FS_BLOOM_UP);
     this.pComp = this.prog(VS_FULLSCREEN, FS_COMPOSITE); this.pGlyphs = this.prog(VS_FULLSCREEN, S.FS_GLYPHS);
     this.pHalo = this.prog(VS_FULLSCREEN, S.FS_HALO);
-    if (terrain) {
-      this.pTerrain = this.prog(S.VS_TERRAIN, S.FS_TERRAIN);
-      this.pResolveT = this.prog(VS_FULLSCREEN, S.FS_RESOLVE_T);
-      this.pRockT = this.prog(S.VS_ROCK, S.FS_ROCK_T);
-    }
+    this.pTerrain = this.prog(S.VS_TERRAIN, S.FS_TERRAIN);
+    this.pResolveT = this.prog(VS_FULLSCREEN, S.FS_RESOLVE_T);
+    this.pRockT = this.prog(S.VS_ROCK, S.FS_ROCK_T);
     const world = ['uVP', 'uOff', 'uPlanet', 'uR', 'uFC', 'uSpacing', 'uCellK', 'uRelief'];
     this.uShip = this.locs(this.pShip, SHIP_UNIFORMS);
     this.uMatch = this.locs(this.pMatch, ['uSpr', 'uSig', 'uCand', 'uNC', 'uFill']);
@@ -302,37 +311,38 @@ export class Renderer3 {
     this.uComp = this.locs(this.pComp, COMP_UNIFORMS);
     this.uGlyphs = this.locs(this.pGlyphs, ['uScene', 'uMA', 'uRamp', 'uExposure']);
     this.uHalo = this.locs(this.pHalo, ['uMA', 'uCells']);
-    if (this.pTerrain && this.pResolveT && this.pRockT) {
-      this.uTerrain = this.locs(this.pTerrain, [...world, 'uGain', 'uMorphR', 'uSunFade', 'uNoise', 'uShipS', 'uShipR', 'uShipF', 'uTime']);
-      this.uResolveT = this.locs(this.pResolveT, [...RESOLVE_UNIFORMS, 'uNrm', 'uFogK']);
-      this.uRockT = this.locs(this.pRockT, world);
-    }
+    this.uTerrain = this.locs(this.pTerrain, [...world, 'uGain', 'uMorphR', 'uSunFade', 'uNoise', 'uShipS', 'uShipR', 'uShipF', 'uTime']);
+    this.uResolveT = this.locs(this.pResolveT, T_RESOLVE_UNIFORMS);
+    this.uRockT = this.locs(this.pRockT, world);
     this.vaoEmpty = gl.createVertexArray()!;
     this.pSkyBake = this.prog(VS_FULLSCREEN, S.FS_SKY_BAKE);
-    if (this.pTerrain) this.noiseTex = this.makeNoise();
-    if (this.pTerrain) { // the default planet's ground scenery (scatter.ts): the rock shapes and a tree, instanced
-      this.sceneryInst = this.buffer(this.sceneryData.byteLength);
-      for (let k = 0; k <= TREE; k++) {
-        const m = k === TREE ? treeMesh() : rockMesh(k + 1);
-        this.sceneryVao.push(this.meshVao(m, () => {
-          this.attr(3, this.sceneryInst!, 4, gl.FLOAT, 32, k * SCENERY_MAX * 32, 1);
-          this.attr(4, this.sceneryInst!, 4, gl.FLOAT, 32, k * SCENERY_MAX * 32 + 16, 1);
-        }));
-        this.sceneryVerts.push(m.pos.length / 3);
-      }
+    this.noiseTex = this.makeNoise();
+    // the ground scenery (scatter.ts): the rock shapes and a tree, instanced
+    this.sceneryInst = this.buffer(this.sceneryData.byteLength);
+    for (let k = 0; k <= TREE; k++) {
+      const m = k === TREE ? treeMesh() : rockMesh(k + 1);
+      this.sceneryVao.push(this.meshVao(m, () => {
+        this.attr(3, this.sceneryInst, 4, gl.FLOAT, 32, k * SCENERY_MAX * 32, 1);
+        this.attr(4, this.sceneryInst, 4, gl.FLOAT, 32, k * SCENERY_MAX * 32 + 16, 1);
+      }));
+      this.sceneryVerts.push(m.pos.length / 3);
     }
     this.swarmLayer = opts.swarm ? new SwarmLayer(gl, opts.swarm, (vs, fs) => this.checked(this.prog(vs, fs))) : null;
     this.dogLayer = opts.dog || opts.overlay ? new DogLayer(gl, !!opts.dog, (vs, fs) => this.checked(this.prog(vs, fs))) : null;
     if (opts.dog) {
-      this.pResolveDog = this.prog(VS_FULLSCREEN, FS_RESOLVE_DOG); this.uResolveDog = this.locs(this.pResolveDog, RESOLVE_UNIFORMS);
       this.pCompDog = this.prog(VS_FULLSCREEN, FS_COMPOSITE_DOG);
       this.uCompDog = this.locs(this.pCompDog, [...COMP_UNIFORMS, 'uHitDir', 'uHitCol']);
       this.pShipDog = this.prog(VS_DOG_SHIP, FS_DOG_SHIP); this.uShipDog = this.locs(this.pShipDog, [...SHIP_UNIFORMS, 'uGun']);
     }
-    this.scene = opts.world
-      ? makeSceneLayer(opts.world, {
-        gl, sync: this.sync, requestOrder, evictKeys, prog: (vs, fs) => this.checked(this.prog(vs, fs)), locs: (p, names) => this.locs(p, names),
-      }) : null;
+    this.kit = {
+      gl, sync: this.sync, requestOrder, evictKeys, locs: (p, names) => this.locs(p, names),
+      prog: (vs, fs) => {
+        const key = vs + '\u0000' + fs;
+        let p = this.layerProgs.get(key);
+        if (!p) { p = this.checked(this.prog(vs, fs)); this.layerProgs.set(key, p); }
+        return p;
+      },
+    };
 
     // planet tiles: one big buffer per attribute, one slot per cached tile, one VAO per slot (all made here, once)
     const idx = tileIndices(); this.nIdx = idx.length;
@@ -378,18 +388,21 @@ export class Renderer3 {
     this.atlasTex = this.tex2d(); this.rampTex = this.tex2d(); this.sigTex = this.tex2d();
     this.G.set(GLYPHS3.map(c => gi(c) / 255));
     if (!this.sync) this.startWorkers();
+    if (opts.world) this.setWorld(opts.world);
+  }
+
+  /** Switches to another world (also right after construction): releases the old world's tiles and layer, starts
+   *  the stability history over; settled is false until a frame of the new world is drawn. Frame3.planet must then
+   *  be world.planet. */
+  setWorld(world: World): void {
+    this.scene?.dispose();
+    this.scene = makeSceneLayer(world, this.kit);
+    this.releaseTiles();
+    this.scatter = null; this.rocksFor = '';
+    this.hist = null; this.worldDrawn = false;
   }
 
   // ------------------------------------------------------------------ setup helpers
-  /** The world, rock and resolve programs of every body but the default planet (compiling them takes about 0.3 s). */
-  private baseWorld(): void {
-    if (this.pTile) return;
-    const world = ['uVP', 'uOff', 'uPlanet', 'uR', 'uFC', 'uSpacing', 'uCellK', 'uRelief'];
-    this.pTile = this.prog(S.VS_TILE, S.FS_WORLD); this.pRock = this.prog(S.VS_ROCK, S.FS_WORLD);
-    this.pResolve = this.prog(VS_FULLSCREEN, S.FS_RESOLVE);
-    this.uTile = this.locs(this.pTile, world); this.uRock = this.locs(this.pRock, world);
-    this.uResolve = this.locs(this.pResolve, RESOLVE_UNIFORMS);
-  }
   /** Compiles and links without waiting: the status is read when the program is first used (locs, checked), so
    *  the driver can compile the programs side by side. */
   private prog(vs: string, fs: string): WebGLProgram {
@@ -623,13 +636,20 @@ export class Renderer3 {
     }
   }
 
+  /** Empties the tile cache, drops what is being built (the workers start over) and forgets the planet. */
+  private releaseTiles(): void {
+    for (const t of this.cache.values()) this.freeSlots.push(t.slot);
+    this.cache.clear(); this.pendingKeys.clear(); this.pendingIds.clear(); this.arrived.length = 0; this.queue = [];
+    if (!this.sync && this.planet) this.startWorkers();
+    this.planet = null; this.planetSeen = null; this.planetKey = '';
+    this.wanted = []; this.wantedKeys = []; this.keep.clear(); this.drawList = []; this.dirty = true;
+    this.lastSelect.x = Infinity; this.stats.pending = 0;
+  }
+
   /** Starts over for another planet: empties the cache and builds the six roots here and now. */
   private setPlanet(p: Planet): void {
-    for (const t of this.cache.values()) this.freeSlots.push(t.slot);
-    this.cache.clear(); this.pendingKeys.clear(); this.arrived.length = 0; this.queue = [];
-    if (!this.sync && this.planet) this.startWorkers();
-    this.planet = p; this.wanted = []; this.wantedKeys = []; this.keep.clear(); this.dirty = true;
-    this.lastSelect.x = Infinity;
+    this.releaseTiles();
+    this.planet = p;
     for (let face = 0; face < 6; face++) this.insert(this.buildHere({ face, depth: 0, ix: 0, iy: 0 }), { face, depth: 0, ix: 0, iy: 0 });
   }
 
@@ -687,8 +707,8 @@ export class Renderer3 {
     if (p !== this.planetSeen) { // another planet object: start over only if it describes another planet
       this.planetSeen = p;
       const key = [p.seed, p.radius, p.atmo, p.relief, p.center.x, p.center.y, p.center.z, JSON.stringify(SCALE)].join('|');
-      if (key !== this.planetKey) { this.planetKey = key; this.setPlanet(p); }
-      this.planet = p;
+      if (key !== this.planetKey) { this.setPlanet(p); this.planetKey = key; }
+      this.planet = p; this.planetSeen = p;
     }
     this.camPos.x = f.camPos.x; this.camPos.y = f.camPos.y; this.camPos.z = f.camPos.z;
 
@@ -770,6 +790,7 @@ export class Renderer3 {
   /** True once every wanted tile is drawn at its own detail and nothing is being built. */
   get settled(): boolean {
     const scene = this.scene;
+    if (!this.worldDrawn) return false;
     if (this.skyFace < 6) return false;   // the sky is still being drawn
     if (scene && !scene.settled) return false;
     if (scene && !scene.planetTiles) return true;
@@ -843,7 +864,7 @@ export class Renderer3 {
     this.refreshAtlas();
     const scene = this.scene;
     if (!scene || scene.planetTiles) this.updateTiles(f);
-    if (!scene) this.placeRocks(p); // the default planet's scenery
+    if (!scene && !dog) this.placeRocks(p); // the default planet's floating rocks
 
     const { cols, rows } = this;
     const aspect = cols / (rows * 2), tanY = Math.tan(FOV_Y / 2);
@@ -865,14 +886,14 @@ export class Renderer3 {
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.depthMask(true);
     gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.disable(gl.BLEND);
 
-    const terrain = !scene && !dog && !p.kind && this.pTerrain !== null; // the default planet's own look (stage 2)
-    if (!terrain) this.baseWorld();
-    let u = terrain ? this.uTerrain : this.uTile;
-    gl.useProgram(terrain ? this.pTerrain : this.pTile);
-    gl.uniformMatrix4fv(u.uVP, false, this.vp);
-    gl.uniform3f(u.uPlanet, this.planetRel.x, this.planetRel.y, this.planetRel.z);
-    gl.uniform1f(u.uR, p.radius); gl.uniform1f(u.uFC, fc); gl.uniform1f(u.uCellK, cellK); gl.uniform1f(u.uRelief, p.relief);
+    // a planet with terrain, in any world, with or without a dogfight (the gas giant has no tiles)
+    const terrain = !p.kind && (!scene || scene.planetTiles);
+    let u = this.uTerrain;
     if (terrain) {
+      gl.useProgram(this.pTerrain);
+      gl.uniformMatrix4fv(u.uVP, false, this.vp);
+      gl.uniform3f(u.uPlanet, this.planetRel.x, this.planetRel.y, this.planetRel.z);
+      gl.uniform1f(u.uR, p.radius); gl.uniform1f(u.uFC, fc); gl.uniform1f(u.uCellK, cellK); gl.uniform1f(u.uRelief, p.relief);
       gl.uniform1f(u.uGain, reliefGain(len(this.planetRel) - p.radius));
       gl.activeTexture(gl.TEXTURE10); gl.bindTexture(gl.TEXTURE_3D, this.noiseTex); gl.uniform1i(u.uNoise, 10);
       // the ship's shadow on the ground (FS_TERRAIN): where it is and which way its wings and nose point
@@ -885,7 +906,7 @@ export class Renderer3 {
       gl.uniform1f(u.uTime, f.time);
     }
     let tiles = 0;
-    for (let rep = 0; rep < this.repeat; rep++)
+    if (terrain) for (let rep = 0; rep < this.repeat; rep++)
     for (const t of this.drawList) {
       t.last = this.frameNo;
       sub(this.rel, t.center, f.camPos);
@@ -893,17 +914,16 @@ export class Renderer3 {
       if (!inView(qRotate(this.view, this.invQ, this.rel), t.radius, tanY, aspect, NEAR)) continue;
       gl.uniform3f(u.uOff, this.rel.x, this.rel.y, this.rel.z);
       gl.uniform1f(u.uSpacing, t.spacing);
-      if (terrain) {
-        gl.uniform2f(u.uMorphR, t.morph[0], t.morph[1]); gl.uniform1f(u.uSunFade, t.sunFade ? 1 : 0);
-      }
+      gl.uniform2f(u.uMorphR, t.morph[0], t.morph[1]); gl.uniform1f(u.uSunFade, t.sunFade ? 1 : 0);
       gl.bindVertexArray(this.tileVao[t.slot]);
       gl.drawElements(gl.TRIANGLES, this.nIdx, gl.UNSIGNED_SHORT, 0);
       tiles++;
     }
     let tris = tiles * this.nIdx / 3;
 
-    if (!scene) {
-      // rocks: cull on the processor, then one instanced draw per shape
+    const rocks = !scene || !!dog;
+    if (rocks) {
+      // rocks (the dogfight's, or the default planet's field): cull on the processor, then one instanced draw per shape
       this.rockCount.fill(0);
       if (dog) this.fillDogRocks(dog, f.camPos, tanY, aspect, p);
       else for (const r of this.rocks) {
@@ -916,17 +936,22 @@ export class Renderer3 {
         d[o + 4] = r.q.x; d[o + 5] = r.q.y; d[o + 6] = r.q.z; d[o + 7] = r.q.w;
       }
       gl.bindBuffer(gl.ARRAY_BUFFER, this.rockInst); gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.rockData);
-      if (terrain) { gl.useProgram(this.pRockT); u = this.uRockT; } else { gl.useProgram(this.pRock); u = this.uRock; }
+    }
+    if (rocks || terrain) { // the rock program draws the rocks and the ground's scenery
+      gl.useProgram(this.pRockT); u = this.uRockT;
       gl.uniformMatrix4fv(u.uVP, false, this.vp); gl.uniform1f(u.uFC, fc); gl.uniform1f(u.uCellK, cellK);
       gl.uniform1f(u.uSpacing, 1.5); gl.uniform1f(u.uR, p.radius); gl.uniform1f(u.uRelief, p.relief);
+    }
+    if (rocks) {
       for (let k = 0; k < ROCK_KINDS; k++) {
         if (this.rockCount[k] === 0) continue;
         gl.bindVertexArray(this.rockVao[k]);
         gl.drawArraysInstanced(gl.TRIANGLES, 0, this.rockVerts[k], this.rockCount[k]);
         tris += this.rockVerts[k] / 3 * this.rockCount[k];
       }
-      if (terrain) tris += this.drawScenery(f, p, tanY, aspect, cellK);
-    } else {
+    }
+    if (terrain) tris += this.drawScenery(f, p, tanY, aspect, cellK);
+    if (scene) {
       tris += scene.draw(this.sceneFrame(f, tanY, aspect, fc, cellK));
       this.stats.pending = (scene.planetTiles ? this.stats.pending : 0) + scene.pending;
     }
@@ -940,12 +965,13 @@ export class Renderer3 {
     if (this.skyFace < 6) this.bakeSky(p.seed, this.skyFace++);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.resolveFbo[this.bandNow]); gl.viewport(0, 0, cols, rows);
     const own = scene?.resolve;
-    gl.useProgram(own ? own.program : dog ? this.pResolveDog : terrain ? this.pResolveT : this.pResolve);
+    if (!own && !terrain) throw new Error('a world without terrain brings its own resolve');
+    gl.useProgram(own ? own.program : this.pResolveT);
     gl.bindVertexArray(this.vaoEmpty);
     gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.worldCol);
     gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.worldDep);
     gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, this.bandState[1 - this.bandNow]);
-    u = own ? own.u : dog ? this.uResolveDog : terrain ? this.uResolveT : this.uResolve;
+    u = own ? own.u : this.uResolveT;
     if (terrain) {
       gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, this.worldNrm);
       gl.uniform1i(u.uNrm, 9); gl.uniform1f(u.uFogK, TERRAIN_FOG);
@@ -966,6 +992,7 @@ export class Renderer3 {
     gl.uniform3f(u.uEye, -this.planetRel.x, -this.planetRel.y, -this.planetRel.z);
     gl.uniform1f(u.uR, p.radius); gl.uniform1f(u.uAtmo, p.atmo); gl.uniform1f(u.uTime, f.time);
     gl.uniform1f(u.uSunK, st.sun); gl.uniform1fv(u.uG, this.G); gl.uniform1f(u.uFC, fc); gl.uniform1i(u.uDebug, this.debug);
+    gl.uniform1f(u.uFight, dog ? 1 : 0);
     if (own) scene!.resolveUniforms(this.sceneFrame(f, tanY, aspect, fc, cellK));
     for (let rep = 0; rep < this.repeat; rep++) gl.drawArrays(gl.TRIANGLES, 0, 3);
 
@@ -1060,7 +1087,8 @@ export class Renderer3 {
     gl.uniform1f(a.uFgBase, st.fgBase); gl.uniform1f(a.uFgGain, st.fgGain); gl.uniform1f(a.uTime, f.time);
     gl.uniform3f(a.uReveal, -1, 4, 0); gl.uniform1i(a.uLayers, 0); gl.uniform2i(a.uWorldCell, 0, 0);
     gl.uniform4fv(a.uQZ, QZ_NONE); gl.uniform1i(a.uQN, 0); gl.uniform1i(a.uHalo, 3);
-    gl.uniform1f(a.uBgX, terrain ? S.BG_TERRAIN : S.BG_EXPLICIT); gl.uniform1f(a.uOver, dog ? 0 : 1);
+    const bgX = terrain ? S.BG_TERRAIN : S.BG_EXPLICIT;
+    gl.uniform1f(a.uBgX, bgX); gl.uniform1f(a.uOver, dog ? DOG_OVER : 1);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     if (sw) { // markers, bolts and particles over the characters, so that bloom takes them too
       this.mark(PASS_SWARM_CHARS);
@@ -1071,7 +1099,9 @@ export class Renderer3 {
     if (f.overlay) { // the cell canvas, likewise
       this.mark(PASS_SWARM_CHARS);
       dl!.uploadCells(f.overlay);
-      dl!.drawPicture(this.worldDep!, fc, this.W, this.H, this.ox, this.oy, this.cwPx, this.chPx, this.resolveT!.tex, st.bgK);
+      // the cells' backdrop as the world's explicit cells have it (FS_DOG_GLYPH's 0.65 is BG_EXPLICIT): no darker box
+      // round a dust mote over the terrain's day sky
+      dl!.drawPicture(this.worldDep!, fc, this.W, this.H, this.ox, this.oy, this.cwPx, this.chPx, this.resolveT!.tex, st.bgK * bgX / S.BG_EXPLICIT);
       gl.bindVertexArray(this.vaoEmpty);
     }
 
@@ -1127,6 +1157,7 @@ export class Renderer3 {
     this.timerEnd();
 
     this.stats.tiles = tiles; this.stats.tris = tris;
+    this.worldDrawn = true;
   }
 
   /** The next frame starts without band history: for a jump the frames themselves may not show. */

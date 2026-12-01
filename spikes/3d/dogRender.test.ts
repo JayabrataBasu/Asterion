@@ -23,7 +23,7 @@ const { EState, ROOM, newView } = await import('./dogTypes');
 const { fillSwarm, newMarkState } = await import('./dogMarks');
 const S = await import('./dogShaders');
 const { FS_COMPOSITE } = await import('../../src/gfx/shaders');
-const { FS_RESOLVE, FS_SHIP, VS_SHIP } = await import('./shaders');
+const { FS_SHIP, VS_SHIP } = await import('./shaders');
 const { FS_SWARM_GLYPH, VS_SWARM_GLYPH, VS_SWARM_SHIP } = await import('./combatShaders');
 type Frame3 = import('./render').Frame3;
 type DogFrame = import('./dogLayer').DogFrame;
@@ -123,7 +123,7 @@ function dogRenderer() {
 describe('dogfight shaders', () => {
   it('are patched copies, each different from its source in the patched places only', () => {
     for (const [dog, base, has] of [
-      [S.FS_COMPOSITE_DOG, FS_COMPOSITE, 'uHitDir'], [S.FS_RESOLVE_DOG, FS_RESOLVE, 'G_SEMI; }   // no star shapes'],
+      [S.FS_COMPOSITE_DOG, FS_COMPOSITE, 'uHitDir'],
       [S.VS_DOG_GLYPH, VS_SWARM_GLYPH, 'uHide'], [S.FS_DOG_GLYPH, FS_SWARM_GLYPH, '0.12'],
       [S.VS_DOG_SHIP, VS_SHIP, 'vFlash = 0.0'], [S.VS_DOG_ENEMY, VS_SWARM_SHIP, 'uFlash['], [S.FS_DOG_SHIP, FS_SHIP, 'uGun'],
     ] as const) {
@@ -131,8 +131,6 @@ describe('dogfight shaders', () => {
       expect(dog).toContain(has);
       expect(dog.length).toBeGreaterThan(base.length - 200);
     }
-    // the star branch only: the ice family keeps its star
-    expect(S.FS_RESOLVE_DOG.match(/G_STAR/g)!.length).toBe(FS_RESOLVE.match(/G_STAR/g)!.length - 1);
   });
   it('a replacement whose source text changed throws', () => {
     expect(() => S.patch('X', 'abc', 'zz', 'y')).toThrow(/X changed/);
@@ -176,7 +174,7 @@ describe('dogfight renderer (stub context)', () => {
       expect(match).toBeGreaterThan(raid);
       if (ship) { expect(shipAt).toBeGreaterThan(raid); expect(shipAt).toBeLessThan(match); } else expect(shipAt).toBe(-1);
       // one depth clear of the ship target between the resolve and the match
-      const from = s.log.indexOf(`useProgram(${s.id(i.pResolveDog)})`);
+      const from = s.log.indexOf(`useProgram(${s.id(i.pResolveT)})`);
       const clears = s.log.slice(from, match).filter(l => l.startsWith(`clearBufferfv(${s.id(r.gl.DEPTH)}`)).length;
       expect(clears).toBe(1);
     }
