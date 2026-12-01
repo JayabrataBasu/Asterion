@@ -3,10 +3,11 @@ import { DT } from '../../src/sim/sim';
 import { Controls } from './controls';
 import { SHIP_R } from './flight';
 import { DESTS, DEST_IDS, makeDestination, parseDest, parseStartId, placeShip } from './gameDest';
-import { len, sub, v3 } from './math';
+import { len, scale, sub, v3 } from './math';
 import { CARRY_RADII } from './moon';
 import { pathFocus } from './path';
 import { altitude } from './planet';
+import { CELL, newRingRock } from './ring';
 import { makeScene } from './scene';
 import { FlightSession } from './session';
 import { sceneStatus } from './status';
@@ -87,6 +88,38 @@ describe('destinations', () => {
     moon.place(moon.time);
     expect(len(sub(v3(), s.ship.pos, moon.body.center)) / moon.body.radius).toBeCloseTo(CARRY_RADII - 0.04, 6);
     expect(moon.carries(s.ship.pos)).toBe(true);
+  });
+
+  it('keeps the moon: it carries a ship near it and its ground is solid', () => {
+    const { d, s, c } = flight('home', 'moon');
+    const moon = d.world.moon!, off = () => sub(v3(), s.ship.pos, moon.body.center);
+    c.resume();
+    for (let i = 0; i < 60; i++) s.advance(DT, c);
+    moon.place(moon.time);
+    const before = off();
+    for (let i = 0; i < 600; i++) s.advance(DT, c); // at rest: carried along, no gravity without air
+    moon.place(moon.time);
+    expect(len(sub(v3(), off(), before))).toBeLessThan(1e-6);
+    c.keyDown('KeyW');
+    for (let i = 0; i < 60 * 30; i++) s.advance(DT, c); // the nose is at the moon
+    moon.place(moon.time);
+    expect(s.ship.hits).toBeGreaterThan(0);
+    expect(altitude(moon.body, s.ship.pos)).toBeGreaterThan(SHIP_R - 0.5);
+  });
+
+  it('keeps the ring rocks solid', () => {
+    const { d, s, c } = flight('ringed', 'ring');
+    const ring = d.world.ring!, rock = newRingRock();
+    let i = Math.floor((ring.inner + ring.outer) / 2 / CELL);
+    while (!ring.rockAt(i, 0, 1, rock)) i++;
+    ring.toWorld(s.ship.pos, rock.u, rock.v, rock.h + rock.r + 12);
+    s.ship.prevPos = { ...s.ship.pos };
+    s.ship.vel = scale(v3(), ring.n, -100);
+    c.resume();
+    for (let k = 0; k < 12; k++) s.advance(DT, c);
+    expect(s.ship.chips).toBe(1);
+    expect(sceneStatus(d.world, s.ship, 0).line).toContain('hull chips 1');
+    expect(len(sub(v3(), s.ship.pos, ring.toWorld(v3(), rock.u, rock.v, rock.h)))).toBeGreaterThan(rock.r);
   });
 
   it('keeps the gas giant floor, its crush damage and warning', () => {

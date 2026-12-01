@@ -237,4 +237,15 @@ describe('a fight started where the ship is', () => {
     expect(struck).toBe(true);
     expect(run.dog.sim.player.shield + run.dog.sim.player.hull).toBeLessThan(before);
   });
+  it('costs hull for time below the crush depth', () => {
+    const run = fight('gas', 'arrive', 0, () => {}, () => {});
+    const { s, d, dog, controls } = run, p = d.world.planet, player = dog.sim.player;
+    addScaled(s.ship.pos, p.center, d.scene.focus, crushRadius(p) - 20);
+    s.ship.prevPos = { ...s.ship.pos }; s.ship.vel = v3();
+    player.invulnUntil = 0;
+    const before = player.shield + player.hull;
+    for (let k = 0; k < 45; k++) s.advance(DT, controls);
+    expect(s.ship.crushDamage).toBeGreaterThan(0);
+    expect(player.shield + player.hull).toBeLessThan(before);
+  });
 });

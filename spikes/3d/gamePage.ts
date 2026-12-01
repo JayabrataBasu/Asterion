@@ -3,11 +3,11 @@
  *  in game.ts. The title is 'ready' whenever the picture of the place is whole. */
 import { type Action, Controls, modeLabel } from './controls';
 import { DOG_INFO, writeDogHelp } from './dogFlying';
+import { CHOICES, load, remember } from './gameOptions';
 import { Cover, Game } from './game';
 import { DESTS, DEST_IDS, type DestId, START_LABELS, type StartId, parseDest } from './gameDest';
 import { optionForm } from './gameForm';
 import { bindInput } from './gameInput';
-import { load, remember } from './gameOptions';
 import { makeGameRenderer } from './gameRenderer';
 import { len } from './math';
 import { element, intParam, params, watchScreen } from './page';
@@ -100,6 +100,14 @@ function play(): void {
     // the shield and hull bars are bottom left
     info.style.left = fighting ? 'auto' : '6px'; info.style.right = fighting ? '6px' : 'auto';
     nextReadout = 0; retX = NaN; paused = null;
+    address('game', id); address('start', game.start); address('fight', fighting ? '1' : null);
+  }
+
+  /** Keeps the address on what is flown, so that a reload comes back to it. */
+  function address(name: string, value: string | null): void {
+    const q = new URLSearchParams(location.search);
+    if (value === null) q.delete(name); else q.set(name, value);
+    history.replaceState(null, '', `?${q}`);
   }
 
   // ---- jumps and keys
@@ -136,6 +144,7 @@ function play(): void {
   resume.addEventListener('click', () => { resume.blur(); capture(); });
   optionForm(element('options'), saved.options, options => {
     remember({ options });
+    for (const c of CHOICES) address(c.field, null); // an address's own switch would undo the change on a reload
     game.setOptions(options);
     game.dog?.audio?.unlock();
   });
@@ -179,7 +188,6 @@ function play(): void {
     if (to) {
       game.jump(to.dest, to.start);
       remember({ dest: game.dest.id, start: game.start });
-      history.replaceState(null, '', `?game=${game.dest.id}&start=${game.start}`); // a reload comes back here
       refresh();
     }
     game.holding = cover.up;
@@ -188,11 +196,12 @@ function play(): void {
 
     if (paused !== controls.paused) {
       paused = controls.paused;
-      help.hidden = !paused; reticle.hidden = paused;
+      reticle.hidden = paused;
       centre.hidden = paused || !!game.dog;
       retX = NaN;
       nextReadout = 0;
     }
+    help.hidden = !paused || cover.up; // a jump's message is not to be covered
     const r = RETICLE_SCREEN * Math.min(innerWidth, innerHeight), x = controls.mx * r, y = -controls.my * r;
     if (x !== retX || y !== retY) {
       retX = x; retY = y;

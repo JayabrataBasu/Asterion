@@ -18,16 +18,13 @@
   #centre{color:#9ab}
   .panel{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);max-width:96vw;max-height:94vh;overflow:auto;
         padding:14px 18px;color:#cfe;background:#000d;border:1px solid #575;z-index:3}
-  #help{pointer-events:none;font-size:14px;line-height:1.4}
   #note{color:#fb6;white-space:pre-wrap}
-  #report{font-size:13px;line-height:1.4;user-select:text}
-  #reportHint{margin-top:10px;color:#ffd75f;white-space:pre-wrap}
   /* at the top, so that a finished report stays readable under it */
   #warn{position:fixed;left:50%;top:18%;transform:translateX(-50%);font:bold 20px monospace;color:#ff6a4a;white-space:pre;
         text-shadow:0 0 4px #000,0 0 4px #000;pointer-events:none;z-index:2}
   #warn:empty{display:none}
   #lost{top:8px;transform:translateX(-50%);z-index:4;font:15px/1.4 monospace;color:#fb6;white-space:pre}
-  #help{width:min(46em,96vw);box-sizing:border-box;font:14px/1.4 monospace}
+  #help{width:min(46em,96vw);box-sizing:border-box;font:14px/1.4 monospace;user-select:none}
   #help h2{margin:0 0 8px;font-size:17px;color:#ffd75f}
   #help div.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 8px}
   #help button,#help select{font:13px monospace;background:#000;color:#cfe;border:1px solid #575;padding:3px 7px}

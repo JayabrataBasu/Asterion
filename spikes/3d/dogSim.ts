@@ -79,8 +79,8 @@ export class DogSim {
   /** May be changed while the fight runs. */
   assist: boolean;
   private readonly spread: number; private readonly useRocks: boolean; private readonly ground: Ground | null;
-  /** The ship's ring-rock chips as last seen: a new one costs hull. */
-  private chips = 0;
+  /** The ship's ring-rock chips and crush damage (flight.ts) as last seen: new ones cost shield and hull. */
+  private chips = 0; private crush = 0;
   private nextPair = 0; private pair = 0; private lastDt = DT;
   /** A target taken with cycleTarget is kept until it dies or goes out of range. */
   private manual = false;
@@ -144,12 +144,13 @@ export class DogSim {
 
     if (this.rockCache) this.rockCache.fill(this.rocks, ship.pos); else this.rocks.count = 0;
     this.shipRocks(ship, t0);
-    // a ring rock the flight struck hard this step (flight.ts counts it) costs what one of the fight's rocks would
-    if (ship.chips > this.chips) {
+    // a ring rock the flight struck hard this step, or time below a gas giant's crush depth (flight.ts counts both),
+    // costs what a hard strike on one of the fight's rocks would
+    if (ship.chips > this.chips || ship.crushDamage > this.crush) {
       tB.x = -ship.vel.x; tB.y = -ship.vel.y; tB.z = -ship.vel.z;
       this.damage(DOG.rockChip, t0, tB, -1, ship.pos.x, ship.pos.y, ship.pos.z, ship.vel.x, ship.vel.y, ship.vel.z);
     }
-    this.chips = ship.chips;
+    this.chips = ship.chips; this.crush = ship.crushDamage;
     if (trigger && this.player.alive && t0 >= this.nextPair - 1e-9) this.firePair(ship, t0, dt);
 
     const n = this.count;
@@ -252,7 +253,7 @@ export class DogSim {
     p.hitFrom.x = 0; p.hitFrom.y = 0; p.hitFrom.z = -1; p.shieldHit = false;
     p.invulnUntil = t + DOG.protect; p.aliveSince = t; p.kills = 0; p.shots = 0; p.hits = 0;
     this.bolts.count = 0;
-    this.chips = ship.chips;
+    this.chips = ship.chips; this.crush = ship.crushDamage;
     this.nextPair = t; this.pair = 0; this.manual = false; this.wantCycle = false;
     const a = this.aim;
     a.target = -1; a.range = 0; a.closing = 0; a.hasLead = false; a.converge = DOG.convDefault; copy3(a.lead, ship.pos);

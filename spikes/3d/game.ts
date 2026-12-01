@@ -62,7 +62,7 @@ export class Game {
     this.dog.engage(ship);
     this.session.moved();
     this.camera.configure(this.dog.camOffset, this.dog.camLag);
-    this.renderer.resetHistory();
+    this.snap();
   }
 
   /** Back to free flight from where the ship is: no enemies, no instruments, silent. */
@@ -76,7 +76,7 @@ export class Game {
     this.camera.configure();
     this.frame.dog = undefined; this.frame.overlay = undefined;
     this.frame.ship = this.ship;
-    this.renderer.resetHistory();
+    this.snap();
   }
 
   toggleFight(): void { if (this.dog) this.endFight(); else this.startFight(); }
@@ -87,6 +87,7 @@ export class Game {
     if (!this.dog) return;
     this.dog.setParams(options);
     this.camera.configure(this.dog.camOffset, this.dog.camLag);
+    this.snap(); // seen at once, paused too
   }
 
   /** A key or button. `now`: the page's clock in seconds. Jumps are not made here: the page covers them first
