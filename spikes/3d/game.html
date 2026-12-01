@@ -18,23 +18,15 @@
   #centre{color:#9ab}
   .panel{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);max-width:96vw;max-height:94vh;overflow:auto;
         padding:14px 18px;color:#cfe;background:#000d;border:1px solid #575;z-index:3}
-  #note{color:#fb6;white-space:pre-wrap}
   /* at the top, so that a finished report stays readable under it */
   #warn{position:fixed;left:50%;top:18%;transform:translateX(-50%);font:bold 20px monospace;color:#ff6a4a;white-space:pre;
         text-shadow:0 0 4px #000,0 0 4px #000;pointer-events:none;z-index:2}
   #warn:empty{display:none}
   #lost{top:8px;transform:translateX(-50%);z-index:4;font:15px/1.4 monospace;color:#fb6;white-space:pre}
-  #help{width:min(46em,96vw);box-sizing:border-box;font:14px/1.4 monospace;user-select:none}
-  #help h2{margin:0 0 8px;font-size:17px;color:#ffd75f}
-  #help div.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 8px}
-  #help button,#help select{font:13px monospace;background:#000;color:#cfe;border:1px solid #575;padding:3px 7px}
-  #help button{cursor:pointer}
-  #help button:hover,#help button:focus-visible{border-color:#ffd75f}
-  #help button.now{color:#000;background:#9c9}
-  #help #resume{color:#000;background:#ffd75f;border:0;font-weight:bold}
-  #help summary{cursor:pointer;margin:0 0 6px}
-  #options{display:grid;grid-template-columns:repeat(auto-fill,minmax(19em,1fr));gap:5px 14px;margin:0 0 8px}
-  #keys{font-size:13px;color:#9ab;white-space:pre-wrap}
+  /* where the 3D view cannot start: plain text and links */
+  #nostart{font:15px/1.5 monospace;box-sizing:border-box;width:min(44em,96vw)}
+  #nostart pre{white-space:pre-wrap;margin:0 0 12px}
+  #nostart a{color:#ffd75f;margin-right:24px}
   #hint{position:fixed;left:50%;bottom:9%;transform:translateX(-50%);font:bold 17px monospace;color:#ffd75f;
         white-space:pre;text-shadow:0 0 4px #000,0 0 4px #000;pointer-events:none;z-index:2}
   #hint:empty{display:none}
@@ -53,16 +45,12 @@
 <div id="centre" hidden>&middot;</div>
 <div id="reticle" hidden>+</div>
 <div id="fade" role="status"></div>
-<div id="help" class="panel" hidden>
-  <h2 id="where"></h2>
-  <div class="row" id="actions"><button type="button" id="resume">Fly (or click the picture)</button></div>
-  <div class="row" id="jumps">Jump to </div>
-  <div class="row" id="places"></div>
-  <details><summary>Dogfight options (remembered)</summary><div id="options"></div></details>
-  <pre id="keys"></pre>
-  <pre id="note"></pre>
-</div>
 <div id="lost" class="panel" role="alert" hidden></div>
+<div id="nostart" class="panel" role="alert" hidden>
+  <pre id="nostartText"></pre>
+  <a href="">Try again</a> <a href="../../index.html">Play the flat ASCII game</a>
+</div>
+<noscript><p style="color:#fb6;font:15px monospace;padding:16px">ASTERION needs JavaScript.</p></noscript>
 <script type="module" src="./gamePage.ts"></script>
 </body>
 </html>

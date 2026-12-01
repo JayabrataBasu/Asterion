@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LOST_TEXT, watchContext } from './lost';
+import { LOST_TEXT, noStartText, watchContext } from './lost';
 
 describe('a lost graphics context', () => {
   const lose = (target: EventTarget): Event => {
@@ -23,5 +23,14 @@ describe('a lost graphics context', () => {
     const canvas = new EventTarget();
     watchContext(canvas, () => {});
     expect(lose(canvas).defaultPrevented).toBe(false);
+  });
+});
+
+describe('a view that cannot start', () => {
+  it('says why and what to do', () => {
+    const text = noStartText('WebGL2 not available');
+    expect(text).toContain('WebGL2 not available');
+    expect(text).toMatch(/hardware\s+acceleration/);
+    expect(text).toContain('try again');
   });
 });

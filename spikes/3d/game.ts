@@ -1,17 +1,20 @@
 /** The joined game without a browser: which destination is flown, the flight, the camera, and the dogfight when one
  *  is on. Jumps, starts, restarts and options all go through here; gamePage.ts binds it to the page. */
 import { WREN } from '../../src/sim/ships';
-import { ChaseCamera } from './camera';
+import { ChaseCamera, swayCamera } from './camera';
 import type { Action, Controls } from './controls';
 import { parseSwish, type DogParams } from './dogConfig';
+import { CellCanvas } from './dogCells';
 import { DogFlight } from './dogFlying';
 import { easeFlare, newFlare, newSwish, resetSwish, stepSwish } from './flare';
 import { type DestId, type Destination, type StartId, DESTS, makeDestination, parseStartId, placeShip } from './gameDest';
 import { makeGround } from './gameGround';
 import type { GameRenderer } from './gameRenderer';
+import { qIdentity, v3 } from './math';
 import type { Frame3 } from './render';
 import { FlightSession } from './session';
 import { type SceneStatus, sceneStatus } from './status';
+import { type Layout, paintPanel } from './uiPanel';
 
 /** The actions that jump. */
 const JUMPS: Partial<Record<Action, DestId>> = { toHome: 'home', toRinged: 'ringed', toGas: 'gas' };
@@ -24,7 +27,16 @@ export class Game {
   dog: DogFlight | null = null;
   /** True while a jump covers the picture: the flight stands still. */
   holding = false;
+  /** A menu panel to paint over the picture (gameScreens.ts), laid out for the renderer's grid; null without. */
+  panel: Layout | null = null;
+  /** True behind the title screen: the flight stands and the view sways round the ship. */
+  title = false;
   frame!: Frame3;
+  private swayed = 0;
+  private readonly viewPos = v3();
+  private readonly viewQ = qIdentity();
+  /** The panel's cells in free flight; in a fight it goes over the instruments' (dogFlying.ts). */
+  private readonly cells = new CellCanvas();
   private readonly flare = newFlare();
   private readonly swish = newSwish();
   private ship!: NonNullable<Frame3['ship']>;
@@ -123,17 +135,29 @@ export class Game {
   tick(seconds: number): void {
     const { session, camera, frame, renderer, dog } = this;
     const { planet, moon, ring } = this.dest.world;
-    if (!this.holding) session.advance(seconds, this.controls);
+    if (!this.holding && !this.title) session.advance(seconds, this.controls);
     const passed = session.time - this.drawnTime;
     camera.update(session.pos, session.q, planet, passed, moon?.body, ring);
     easeFlare(this.flare, session.ship.burn, passed);
     stepSwish(this.swish, session.q, passed);
     this.drawnTime = frame.time = session.time;
+    if (this.title) {
+      this.swayed += seconds;
+      swayCamera(this.viewPos, this.viewQ, camera.pos, camera.q, session.pos, this.swayed);
+      frame.camPos = this.viewPos; frame.camQ = this.viewQ;
+    } else {
+      this.swayed = 0;
+      frame.camPos = camera.pos; frame.camQ = camera.q;
+    }
     if (dog) {
       // after the camera: the cells are painted for this frame's grid and view
       dog.frame(frame, session.ship, session.alpha, camera.pos, camera.q, renderer.cols, renderer.rows);
       frame.ship = dog.alive ? this.ship : null;
       dog.sound(this.holding ? 0 : seconds);
+    } else frame.overlay = undefined;
+    if (this.panel) {
+      if (!dog) { this.cells.begin(renderer.cols, renderer.rows); frame.overlay = this.cells; }
+      paintPanel(frame.overlay!, this.panel);
     }
     renderer.render(frame);
   }

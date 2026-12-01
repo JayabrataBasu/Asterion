@@ -8,3 +8,11 @@ export function watchContext(canvas: EventTarget, show: (text: string) => void):
   canvas.addEventListener('webglcontextlost', () => { lost = true; show(LOST_TEXT); });
   return () => lost;
 }
+
+/** Where the game cannot start at all: why, and the ways on (game.html shows it with its links). */
+export function noStartText(reason: string): string {
+  return `ASTERION could not start its 3D view.\n\nReason: ${reason}\n\n` +
+    'It needs a current Firefox or Chromium-based browser with WebGL2 and hardware acceleration switched on. ' +
+    'Check those in the browser\'s settings, close other tabs that use the graphics card, and try again.\n\n' +
+    'The flat ASCII game needs less and may still run.';
+}

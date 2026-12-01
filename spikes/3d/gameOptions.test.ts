@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DOG } from './dogConfig';
-import { reloadWhenRestored } from './gameForm';
-import { CHOICES, CLOSE_LAG, choiceOf, gameQuery, parseSaved, serialise, withChoice } from './gameOptions';
+import { CHOICES, CLOSE_LAG, choiceOf, parseSaved, reloadWhenRestored, serialise, withChoice } from './gameOptions';
 
 describe('remembered choices', () => {
   it('start from the dogfight defaults at the home planet', () => {
@@ -40,10 +39,6 @@ describe('remembered choices', () => {
     expect(parseSaved(JSON.stringify({ foes: 99, dest: 'sun' })).options.foes).toBe(DOG.foes);
     expect(parseSaved(stored, null, new URLSearchParams('game=gas&start=coast')).start).toBe('arrive');
     expect(serialise(s)).not.toContain('seed');
-  });
-  it('name the game page', () => {
-    expect(gameQuery('gas', 'space', true)).toBe('game.html?game=gas&start=space&fight=1');
-    expect(gameQuery('home', 'coast', false)).toBe('game.html?game=home&start=coast');
   });
 });
 

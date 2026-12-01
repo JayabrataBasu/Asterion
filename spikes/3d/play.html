@@ -6,35 +6,19 @@
 <title>ASTERION 3D</title>
 <link rel="icon" href="data:,">
 <style>
-  html,body{margin:0;min-height:100%;background:#000;color:#cfe;font:15px/1.5 monospace}
-  main{max-width:34em;margin:0 auto;padding:4vh 16px}
-  h1{color:#ffd75f;letter-spacing:.3em}
-  fieldset{border:1px solid #575;margin:0 0 10px;padding:6px 12px}
-  label{margin-right:18px;cursor:pointer}
-  label.option{display:block}
-  select,button{font:inherit;background:#000;color:#cfe;border:1px solid #575;padding:2px 6px}
-  button{cursor:pointer}
-  #fly,#fight{display:block;width:100%;margin:12px 0;padding:10px;font-size:22px;color:#000;background:#ffd75f;border:0}
-  #fight{background:#ff8f5f}
-  pre{color:#9ab;white-space:pre-wrap;font-size:13px}
+  html,body{margin:0;background:#000;color:#cfe;font:15px/1.5 monospace}
+  p{padding:16px}
+  a{color:#ffd75f}
 </style>
 </head>
 <body>
-<main>
-<h1>ASTERION</h1>
-<fieldset id="dests"><legend>Where</legend></fieldset>
-<fieldset id="starts"><legend>Start (free flight)</legend></fieldset>
-<button type="button" id="fly">FLY</button>
-<button type="button" id="fight">PLAY DOGFIGHT</button>
-<fieldset id="options"><legend>Dogfight options</legend></fieldset>
-<pre>First click captures the mouse.  Esc pauses and shows help,
-the jumps, the start places and these options.
-In the game: F start / end a dogfight.   7 8 9 jump to a place.
-K next start place.    Thrust and brake: W / S.   Boost: Shift.
-Fire: left mouse or Space.        Next target: T or middle click.
-Restart: B (in a fight: twice, once if destroyed).
-Frame figures: P.       Sound off / on in a fight: M.</pre>
-</main>
-<script type="module" src="./gameMenu.ts"></script>
+<!-- the title screen is part of the game's page; this address stays as the way in -->
+<script>
+  var q = new URLSearchParams(location.search);
+  q.set('menu', '1');
+  location.replace('game.html?' + q);
+</script>
+<noscript><p>ASTERION needs JavaScript.</p></noscript>
+<p><a href="game.html?menu=1">Open ASTERION</a></p>
 </body>
 </html>

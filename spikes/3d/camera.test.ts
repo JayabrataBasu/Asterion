@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CHASE, ChaseCamera, EASE, MIN_ALT } from './camera';
+import { CHASE, ChaseCamera, EASE, MIN_ALT, SWAY, swayCamera } from './camera';
 import { type Quat, add, addScaled, cross, len, norm, qAxisAngle, qFromBasis, qIdentity, qRotate, scale, sub, v3 } from './math';
 import { altitude, layoutOf, makePlanet, surfaceRadius } from './planet';
 import { surfaceAt } from './terrain/surface';
@@ -138,5 +138,26 @@ describe('ChaseCamera switches (dogfight ?cam=far, ?lag=)', () => {
       expect(len(sub(v3(), c.pos, far))).toBeCloseTo(Math.hypot(10, 40), 6);
     }
     expect(worstFree).toBeGreaterThan(0.2); // the limit acted
+  });
+});
+
+describe('the title view', () => {
+  const pivot = v3(10, 20, 30), pos = v3(10, 24, 50), q = qIdentity();
+  const at = (t: number) => { const p = v3(), o = qIdentity(); swayCamera(p, o, pos, q, pivot, t); return { p, o }; };
+
+  it('starts where the camera is', () => {
+    const { p, o } = at(0);
+    expect(len(sub(v3(), p, pos))).toBeCloseTo(0, 9);
+    expect(o).toEqual(q);
+  });
+
+  it('swings round the ship, which stays at the same place in the picture', () => {
+    const { p, o } = at(SWAY.period / 4);
+    expect(len(sub(v3(), p, pos))).toBeGreaterThan(5);
+    expect(len(sub(v3(), p, pivot))).toBeCloseTo(len(sub(v3(), pos, pivot)), 9);
+    // the ship in the camera's frame is unchanged
+    const before = qRotate(v3(), { x: -q.x, y: -q.y, z: -q.z, w: q.w }, sub(v3(), pivot, pos));
+    const after = qRotate(v3(), { x: -o.x, y: -o.y, z: -o.z, w: o.w }, sub(v3(), pivot, p));
+    expect(len(sub(v3(), after, before))).toBeCloseTo(0, 9);
   });
 });

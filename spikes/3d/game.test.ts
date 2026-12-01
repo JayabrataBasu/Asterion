@@ -8,6 +8,8 @@ import { Cover, Game } from './game';
 import { DESTS, DEST_IDS, makeDestination, placeShip } from './gameDest';
 import type { GameRenderer } from './gameRenderer';
 import { len, sub, v3 } from './math';
+import { layoutPanel, newState } from './uiPanel';
+import { Pri } from './dogCells';
 import type { Frame3 } from './render';
 import type { World } from './world';
 
@@ -282,5 +284,46 @@ describe('the cover over a jump', () => {
     expect(c.take(500)).toBeNull();
     expect(c.lift(Cover.most - 1, false)).toBe(false);
     expect(c.lift(Cover.most, false)).toBe(true);
+  });
+});
+
+describe('a menu panel over the flight', () => {
+  const panel = layoutPanel({ title: 'PAUSED', rows: [{ kind: 'action', id: 'resume', label: 'Resume' }] }, newState(), 160, 45);
+  const corner = (f: Frame3) => f.overlay?.at(panel.box.x, 45 - 1 - panel.box.y);
+
+  it('is painted into the picture in free flight, and is gone with it', () => {
+    const { g, log } = game();
+    g.panel = panel; g.tick(DT);
+    expect(corner(log.last!)).toMatchObject({ glyph: '\u2554', pri: Pri.Panel });
+    g.tick(DT); // painted afresh each frame
+    expect(corner(log.last!)).toMatchObject({ glyph: '\u2554' });
+    g.panel = null; g.tick(DT);
+    expect(log.last!.overlay).toBeUndefined();
+  });
+
+  it('is painted over the fight\'s instruments, which stay without it', () => {
+    const { g, log } = game();
+    g.startFight(); g.panel = panel; g.tick(DT);
+    expect(corner(log.last!)).toMatchObject({ glyph: '\u2554', pri: Pri.Panel });
+    g.panel = null; g.tick(DT);
+    expect(log.dog).toBe(true);
+    expect(corner(log.last!)?.pri).not.toBe(Pri.Panel);
+    g.panel = panel; g.endFight(); g.tick(DT);
+    expect(corner(log.last!)).toMatchObject({ glyph: '\u2554' });
+  });
+});
+
+describe('the view behind the title', () => {
+  it('sways round the ship while the flight stands, and is the chase camera again after', () => {
+    const { g, log, run } = game();
+    const stood = { ...g.session.ship.pos };
+    g.title = true; run(5);
+    const from = len(sub(v3(), log.last!.camPos, g.session.pos));
+    expect(len(sub(v3(), log.last!.camPos, g.camera.pos))).toBeGreaterThan(1);
+    expect(from).toBeCloseTo(len(sub(v3(), g.camera.pos, g.session.pos)), 6);
+    expect(g.session.ship.pos).toEqual(stood);
+    g.title = false; g.tick(DT);
+    expect(log.last!.camPos).toBe(g.camera.pos);
+    expect(log.last!.camQ).toBe(g.camera.q);
   });
 });

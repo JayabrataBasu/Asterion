@@ -3,7 +3,7 @@
  *  length (no zoom). The dogfight's switches give it another offset (?cam=far) and a most angle it may trail the ship
  *  by (?lag=); without them it is today's camera. */
 import { qSlerpS } from './dogMath';
-import { type Quat, type Vec3, add, addScaled, norm, qIdentity, qRotate, qSlerp, sub, v3 } from './math';
+import { type Quat, type Vec3, add, addScaled, norm, qAxisAngle, qIdentity, qMul, qRotate, qSlerp, sub, v3 } from './math';
 import { type Planet, altitude } from './planet';
 import type { Ring } from './ring';
 
@@ -88,4 +88,18 @@ export class ChaseCamera {
     const low = MIN_ALT - altitude(body, this.pos);
     if (low > 0) addScaled(this.pos, this.pos, norm(radial, sub(radial, this.pos, body.center)), low);
   }
+}
+
+/** The view behind the title screen: `angle` radians to either side, once there and back in `period` seconds. */
+export const SWAY = { angle: 0.45, period: 36 } as const;
+const swayY = v3(0, 1, 0), swayUp = v3(), swayArm = v3(), swayTurn = qIdentity();
+
+/** The camera (`camPos`, `camQ`) swung round `pivot` about its own up axis, as it is `t` seconds into the title: the
+ *  ship at the pivot keeps its place in the picture, and the world turns behind it. */
+export function swayCamera(outPos: Vec3, outQ: Quat, camPos: Vec3, camQ: Quat, pivot: Vec3, t: number): void {
+  qRotate(swayUp, camQ, swayY);
+  qAxisAngle(swayTurn, swayUp, SWAY.angle * Math.sin(t * 2 * Math.PI / SWAY.period));
+  qRotate(swayArm, swayTurn, sub(swayArm, camPos, pivot));
+  add(outPos, pivot, swayArm);
+  qMul(outQ, swayTurn, camQ);
 }

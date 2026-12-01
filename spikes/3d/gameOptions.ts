@@ -76,17 +76,18 @@ export function save(s: Saved): void {
 /** Changes what is stored: only the parts given. */
 export function remember(part: Partial<Saved>): void { save({ ...load(), ...part }); }
 
-/** The game page's address for a choice; `fight`: with a dogfight on. */
-export function gameQuery(dest: DestId, start: StartId, fight: boolean): string {
-  return `game.html?game=${dest}&start=${start}${fight ? '&fight=1' : ''}`;
+/** A page the browser brings back whole (Back, Forward) still holds the choices as they were when it was left, and
+ *  would store them over newer ones: it is loaded anew instead. */
+export function reloadWhenRestored(page: EventTarget, reload: () => void): void {
+  page.addEventListener('pageshow', e => { if ((e as PageTransitionEvent).persisted) reload(); });
 }
 
-// ------------------------------------------------------------------ the form
+// ------------------------------------------------------------------ what the menu offers
 
 type Field = Exclude<keyof DogParams, 'seed'>;
 export interface Choice { field: Field; label: string; choices: readonly (readonly [string, string])[]; note?: string }
 
-/** The options as the menu and the pause screen offer them. */
+/** The options as the options screen offers them (gameScreens.ts). */
 export const CHOICES: readonly Choice[] = [
   { field: 'steer', label: 'Steering', choices: [['rate', 'mouse turns the ship'], ['aim', 'ship follows your aim']] },
   { field: 'cam', label: 'Camera', choices: [['near', 'near'], ['far', 'higher and farther']] },

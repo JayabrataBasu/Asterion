@@ -5,7 +5,10 @@ import { type Action, type Controls, isGameKey } from './controls';
 const REFUSED = 'The browser did not capture the mouse. Click again.\n(Just after Esc it refuses for about a second.)';
 
 export interface InputHost {
-  canvas: HTMLCanvasElement; note: HTMLElement; controls: Controls;
+  canvas: HTMLCanvasElement; note: { textContent: string | null }; controls: Controls;
+  /** A menu drawn in the picture (gamePage.ts), which gets canvas clicks and keys first: what it takes (true) does
+   *  not reach the game. `locked`: the mouse was captured when the key went down. */
+  panel?: { key(e: KeyboardEvent, locked: boolean): boolean; click(e: MouseEvent): boolean };
   /** Whether the mouse buttons are listened to (the fight's trigger and target button). */
   buttons: boolean;
   act(action: Action): void;
@@ -31,7 +34,7 @@ export function bindInput(host: InputHost): () => void {
     // a promise in current browsers, nothing in some older ones
     (canvas.requestPointerLock() as Promise<void> | undefined)?.catch(refused);
   };
-  canvas.addEventListener('click', capture);
+  canvas.addEventListener('click', e => { if (!host.panel?.click(e as MouseEvent)) capture(); });
   document.addEventListener('pointerlockchange', () => {
     if (document.pointerLockElement === canvas) { note.textContent = ''; controls.resume(); }
     else controls.pause();
@@ -58,10 +61,11 @@ export function bindInput(host: InputHost): () => void {
     });
   }
   addEventListener('keydown', e => {
-    if (e.code === 'Escape') { leave(); return; }
+    const locked = !!document.pointerLockElement;
+    if (e.code === 'Escape') leave(); // paused first: the menu is then what the key is for
+    if (host.panel?.key(e, locked)) { e.preventDefault(); return; }
+    if (e.code === 'Escape') return;
     const modified = e.ctrlKey || e.metaKey || e.altKey;
-    // an option list on the pause screen keeps its keys
-    if (typeof HTMLSelectElement !== 'undefined' && e.target instanceof HTMLSelectElement) return;
     if (!modified && isGameKey(e.code, controls.dogKeys, controls.gameKeys)) e.preventDefault();
     const action = controls.keyDown(e.code, e.repeat, modified);
     if (action) host.act(action);

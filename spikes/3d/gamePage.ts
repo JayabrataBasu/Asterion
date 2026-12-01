@@ -1,59 +1,37 @@
-/** The joined game's page (game.html?game=home|ringed|gas&start=...&fight=1, from the menu, play.html): the mouse and
- *  keys, the pause screen with its jumps and options, the cover over a jump, the readout and the loop. The rules are
- *  in game.ts. The title is 'ready' whenever the picture of the place is whole. */
+/** The joined game's page (game.html?game=home|ringed|gas&start=...&fight=1; ?menu=1, as play.html opens it, shows
+ *  the title): the mouse and keys, the menu in the picture, the cover over a jump, the readout and the loop. The rules
+ *  are in game.ts and the menu in gameScreens.ts. The document's title is 'ready' whenever the picture of the place is
+ *  whole. */
 import { type Action, Controls, modeLabel } from './controls';
-import { DOG_INFO, writeDogHelp } from './dogFlying';
-import { CHOICES, load, remember } from './gameOptions';
+import { DOG_INFO } from './dogFlying';
+import { CHOICES, load, reloadWhenRestored, remember } from './gameOptions';
 import { Cover, Game } from './game';
 import {
-  DESTS, DEST_IDS, type DestId, type Destination, START_LABELS, type StartId, makeDestination, parseDest,
+  DESTS, type DestId, type Destination, START_LABELS, type StartId, makeDestination, parseDest,
 } from './gameDest';
-import { optionForm, reloadWhenRestored } from './gameForm';
 import { bindInput } from './gameInput';
 import { makeGameRenderer } from './gameRenderer';
+import { type Command, Menu, type Place } from './gameScreens';
+import { noStartText } from './lost';
 import { len } from './math';
 import { element, intParam, params, watchScreen } from './page';
+import { cellAt } from './uiPanel';
 
 const READOUT_MS = 250;
 /** The reticle circle's radius on screen, as a share of the window's shorter side. */
 const RETICLE_SCREEN = 0.25;
 
-const FLIGHT_HELP = `Mouse   steer: move the + away from the centre and the ship
-        turns that way; bring it back to fly straight
-W / S   thrust / brake         A / D   roll left / right
-Z / C   strafe left / right    R / G   strafe up / down
-Shift   boost (while thrusting)
-H       level horizon on / off (acts inside the atmosphere)
-1 2 3   stability mode: dithered, plain, held (the start)
-P       show / hide the figures
-
-7 8 9   jump: home planet, ringed planet, gas giant
-K       next start place here`;
-
-const FREE_HELP = `${FLIGHT_HELP}
-F       start a dogfight here
-B       back to the start place
-Y       cruise on / off: fast travel high above a planet or the
-        moon, ends by itself near it`;
-
-const FIGHT_HELP = `${FLIGHT_HELP}
-F       end the dogfight
-B       restart the fight, while flying: press twice within a
-        second (once when destroyed)
-Left mouse or Space (hold)   fire
-T or middle click   next target       M   sound off / on
-Ship follows your aim (steering option): move the ○ where the
-nose should go.`;
-
-interface Jump { dest: DestId; start?: StartId }
+/** A jump the cover stands over. `fight`: a dogfight starts on arrival; `once`: not remembered as the place last
+ *  chosen. */
+interface Jump { dest: DestId; start?: StartId; fight?: boolean; once?: boolean }
 
 function play(): void {
   const canvas = element<HTMLCanvasElement>('c'), info = element<HTMLPreElement>('info'), warn = element('warn');
-  const help = element('help'), note = element('note'), keys = element<HTMLPreElement>('keys'), hint = element('hint');
-  const reticle = element('reticle'), centre = element('centre'), fade = element('fade'), where = element('where');
+  const hint = element('hint'), reticle = element('reticle'), centre = element('centre'), fade = element('fade');
   reloadWhenRestored(window, () => location.reload()); // the address holds the place and the fight
   const saved = load(params);
   const first = parseDest(saved.dest);
+  const titled = params.get('menu') === '1';
   let built: Destination | undefined;
   const renderer = makeGameRenderer(canvas, {
     sync: params.get('sync') === '1', timers: intParam('timers', 6, 600, 6),
@@ -64,51 +42,37 @@ function play(): void {
   const { fit, lost } = watchScreen(canvas, renderer);
   fit();
   const controls = new Controls();
-  const game = new Game(renderer, controls, saved.options, first, saved.start, params, built);
-  if (params.get('fight') === '1') game.startFight();
+  let options = saved.options, pick: Place = { dest: saved.dest, start: saved.start };
+  const game = new Game(renderer, controls, options, first, saved.start, params, built);
+  game.title = titled;
+  if (!titled && params.get('fight') === '1') game.startFight();
+
+  /** The browser refused the mouse (gameInput.ts); the menu says so. */
+  let refused = false;
+  const menu = new Menu(() => ({
+    here: { dest: game.dest.id, start: game.start }, pick, options, fighting: !!game.dog, refused,
+  }), titled ? 'title' : 'pause', performance.now());
 
   const cover = new Cover<Jump>();
   const show = (text: string): void => { fade.textContent = text; fade.classList.add('on'); document.title = 'jumping'; };
   cover.raise(performance.now());
-  show(DESTS[game.dest.id].name);
+  show(titled ? 'ASTERION' : DESTS[game.dest.id].name);
 
   /** The figures are shown in free flight and hidden in a fight, until P says otherwise. */
   const infoOn = { free: true, fight: !DOG_INFO.startHidden };
   let nextReadout = 0;
 
-  // ---- the pause screen
-  const button = (parent: HTMLElement, text: string, press: () => void): HTMLButtonElement => {
-    const b = document.createElement('button');
-    b.type = 'button'; b.textContent = text;
-    b.addEventListener('click', () => { b.blur(); press(); }); // Space is the trigger, not the last button's
-    parent.append(b);
-    return b;
-  };
-  const actions = element('actions'), jumps = element('jumps'), places = element('places');
-  const resume = element<HTMLButtonElement>('resume');
-  const fightButton = button(actions, '', () => act('fight'));
-  const restartButton = button(actions, 'Restart at this place (B)', () => act('restart'));
-  button(actions, 'Main menu', () => location.assign('play.html'));
-  const jumpButtons = DEST_IDS.map(id => button(jumps, `${DESTS[id].name} (${DESTS[id].key})`, () => jump({ dest: id })));
-
-  /** Everything on the page that follows the destination, the start and the fight. */
+  /** Everything on the page that follows the destination, the start, the fight and the title. */
   function refresh(): void {
-    const fighting = !!game.dog, id = game.dest.id;
-    where.textContent = `${DESTS[id].name}: ${fighting ? 'dogfight' : 'free flight'}, paused`;
-    fightButton.textContent = fighting ? 'End the dogfight (F)' : 'Start a dogfight here (F)';
-    restartButton.hidden = fighting; // paused, a fight cannot restart (dogFlying.ts act)
-    jumpButtons.forEach((b, i) => b.classList.toggle('now', DEST_IDS[i] === id));
-    places.replaceChildren('Start places here (K: next) ');
-    for (const start of DESTS[id].starts) {
-      button(places, START_LABELS[start], () => jump({ dest: id, start })).classList.toggle('now', start === game.start);
-    }
-    if (fighting) writeDogHelp(keys, FIGHT_HELP);
-    else keys.textContent = FREE_HELP;
-    info.hidden = !(fighting ? infoOn.fight : infoOn.free);
+    const fighting = !!game.dog;
     // the shield and hull bars are bottom left
     info.style.left = fighting ? 'auto' : '6px'; info.style.right = fighting ? '6px' : 'auto';
     nextReadout = 0; retX = NaN; paused = null;
-    address('game', id); address('start', game.start); address('fight', fighting ? '1' : null);
+    // the title's address names no place: a reload shows the title with the remembered choice
+    address('menu', game.title ? '1' : null);
+    address('game', game.title ? null : game.dest.id); address('start', game.title ? null : game.start);
+    address('fight', fighting ? '1' : null);
+    menu.invalidate();
   }
 
   /** Keeps the address on what is flown, so that a reload comes back to it. */
@@ -128,13 +92,13 @@ function play(): void {
   }
 
   function act(a: Action): void {
-    if (cover.up && a !== 'readout') return; // one thing at a time
+    if (game.title || (cover.up && a !== 'readout')) return; // one thing at a time
     const to = game.jumpFor(a);
     if (to) { jump(to); return; }
     if (a === 'readout') {
       const mode = game.dog ? 'fight' : 'free';
       infoOn[mode] = !infoOn[mode];
-      info.hidden = !infoOn[mode];
+      paused = null;
     } else game.act(a, performance.now() / 1000);
     if (a === 'fight') {
       game.dog?.audio?.unlock(); // a key or a button: browsers allow sound
@@ -143,19 +107,86 @@ function play(): void {
     nextReadout = 0;
   }
 
+  // ---- the menu
+  /** The menu is on screen while the flight is paused (the title always is) and no jump covers the picture. */
+  const menuUp = (): boolean => controls.paused && !cover.up;
+  let wasPaused = true;
+  /** A flight that has just paused shows the pause screen from its start. */
+  function sync(): void {
+    if (controls.paused === wasPaused) return;
+    wasPaused = controls.paused;
+    if (wasPaused && menu.root === 'pause') menu.open('pause', performance.now());
+  }
+
+  function run(command: Command): void {
+    switch (command.type) {
+      case 'resume': capture(); break;
+      case 'pick': pick = { dest: command.dest, start: command.start }; remember(pick); break;
+      case 'launch':
+        game.title = false;
+        menu.open('pause', performance.now());
+        refresh();
+        jump({ dest: command.dest, start: command.start, fight: command.fight, once: true });
+        capture(); // within the key or click: flying as soon as the cover lifts
+        break;
+      case 'jump': jump({ dest: command.dest, start: command.start }); break;
+      case 'fight': act('fight'); break;
+      case 'restart': act('restart'); break;
+      case 'title':
+        game.endFight();
+        game.title = true;
+        refused = false;
+        menu.open('title', performance.now());
+        refresh();
+        break;
+      case 'options':
+        options = command.options;
+        remember({ options });
+        for (const c of CHOICES) address(c.field, null); // an address's own switch would undo the change on a reload
+        game.setOptions(options);
+        game.dog?.audio?.unlock();
+        break;
+      default: command satisfies never;
+    }
+    menu.invalidate();
+  }
+
+  const cellUnder = (e: MouseEvent) => cellAt(e.clientX, e.clientY, devicePixelRatio, renderer);
   const capture = bindInput({
-    canvas, note, controls, buttons: true, act,
+    canvas, controls, buttons: true, act,
+    note: {
+      set textContent(text: string | null) {
+        if (refused === !!text) return;
+        refused = !!text;
+        menu.invalidate();
+      },
+    },
     halt: () => game.halt(),
     clicked: () => game.dog?.audio?.unlock(),
     lost,
+    panel: {
+      key(e, locked) {
+        sync();
+        if (!menuUp() || lost()) return false;
+        const { taken, command } = menu.key(e.code, e.repeat, e.ctrlKey || e.metaKey || e.altKey, locked, performance.now());
+        if (command) run(command);
+        return taken;
+      },
+      click(e) {
+        sync();
+        if (!menuUp()) return game.title; // under the first cover too, the title does not fly
+        const { col, row } = cellUnder(e), { taken, command } = menu.click(col, row);
+        if (command) run(command);
+        return taken;
+      },
+    },
   });
-  resume.addEventListener('click', () => { resume.blur(); capture(); });
-  optionForm(element('options'), saved.options, options => {
-    remember({ options });
-    for (const c of CHOICES) address(c.field, null); // an address's own switch would undo the change on a reload
-    game.setOptions(options);
-    game.dog?.audio?.unlock();
+  canvas.addEventListener('mousemove', e => {
+    if (!menuUp()) return;
+    const { col, row } = cellUnder(e);
+    menu.hover(col, row);
   });
+  canvas.addEventListener('wheel', e => { if (menuUp() && e.deltaY) menu.wheel(e.deltaY < 0 ? -1 : 1); }, { passive: true });
 
   // ---- the loop
   let prevNow = 0, paused: boolean | null = null, retX = NaN, retY = NaN;
@@ -180,7 +211,7 @@ function play(): void {
       `altitude ${s.alt.toFixed(0)}   speed ${len(s.vel).toFixed(0)}   boost ${Math.max(0, s.boostE).toFixed(0)}\n` +
       `mode ${modeLabel(game.frame.stab)}   level ${s.level ? 'on' : 'off'}\n` +
       `cruise ${s.cruising ? 'ON' : 'off'}${controls.paused ? '   PAUSED' : ''}   P hides this\n` +
-      `${DESTS[game.dest.id].name}, ${START_LABELS[game.start]}   F dogfight   Esc: jumps` +
+      `${DESTS[game.dest.id].name}, ${START_LABELS[game.start]}   F dogfight   Esc: menu` +
       (status.line ? '\n' + status.line : '') +
       (renderer.profile ? '\npasses ms: ' + renderer.passNames.map((n, i) => `${n} ${renderer.passMs[i].toFixed(2)}`).join('  ') : '');
   }
@@ -195,21 +226,25 @@ function play(): void {
     const to = cover.take(performance.now());
     if (to) {
       game.jump(to.dest, to.start);
-      remember({ dest: game.dest.id, start: game.start });
+      if (to.fight) { game.startFight(); game.dog?.audio?.unlock(); }
+      if (!to.once) { pick = { dest: game.dest.id, start: game.start }; remember(pick); }
       refresh();
     }
+    sync();
     game.holding = cover.up;
+    game.panel = menuUp() ? menu.layout(renderer.cols, renderer.rows) : null;
     game.tick(seconds);
     if (cover.lift(performance.now(), renderer.settled)) { fade.classList.remove('on'); document.title = 'ready'; }
 
     if (paused !== controls.paused) {
       paused = controls.paused;
-      reticle.hidden = paused;
+      // paused, the menu is in the picture: nothing of the page may lie over it
+      info.hidden = paused || !(game.dog ? infoOn.fight : infoOn.free);
+      warn.hidden = hint.hidden = reticle.hidden = paused;
       centre.hidden = paused || !!game.dog;
       retX = NaN;
       nextReadout = 0;
     }
-    help.hidden = !paused || cover.up; // a jump's message is not to be covered
     const r = RETICLE_SCREEN * Math.min(innerWidth, innerHeight), x = controls.mx * r, y = -controls.my * r;
     if (x !== retX || y !== retY) {
       retX = x; retY = y;
@@ -223,12 +258,22 @@ function play(): void {
     const took = performance.now() - t0; // the whole callback
     frames++; busy += took; worst = Math.max(worst, took);
   }
-  requestAnimationFrame(tick);
+  requestAnimationFrame(now => { try { tick(now); } catch (e) { fail(e); throw e; } });
+}
+
+/** The 3D view cannot start: says why, and the ways on. */
+function fail(e: unknown): void {
+  const reason = e instanceof Error ? e.message : String(e);
+  element('info').textContent = `The prototype could not start: ${reason}`; // what the checks look for
+  element('info').hidden = true;
+  element('fade').classList.remove('on');
+  element('nostartText').textContent = noStartText(reason);
+  element('nostart').hidden = false;
 }
 
 try {
   play();
 } catch (e) {
-  element('info').textContent = `The prototype could not start: ${e instanceof Error ? e.message : e}`;
+  fail(e);
   throw e;
 }
