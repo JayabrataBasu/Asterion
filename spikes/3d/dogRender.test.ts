@@ -123,7 +123,7 @@ function dogRenderer() {
 describe('dogfight shaders', () => {
   it('are patched copies, each different from its source in the patched places only', () => {
     for (const [dog, base, has] of [
-      [S.FS_COMPOSITE_DOG, FS_COMPOSITE, 'uHitDir'], [S.FS_RESOLVE_DOG, FS_RESOLVE, 'G_TICK : G_DOT'],
+      [S.FS_COMPOSITE_DOG, FS_COMPOSITE, 'uHitDir'], [S.FS_RESOLVE_DOG, FS_RESOLVE, 'G_SEMI; }   // no star shapes'],
       [S.VS_DOG_GLYPH, VS_SWARM_GLYPH, 'uHide'], [S.FS_DOG_GLYPH, FS_SWARM_GLYPH, '0.12'],
       [S.VS_DOG_SHIP, VS_SHIP, 'vFlash = 0.0'], [S.VS_DOG_ENEMY, VS_SWARM_SHIP, 'uFlash['], [S.FS_DOG_SHIP, FS_SHIP, 'uGun'],
     ] as const) {

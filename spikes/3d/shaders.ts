@@ -228,26 +228,28 @@ float galBand(vec3 d){
  *  stars neither crawl nor blink as the view turns. A star in this cell goes to stars (the brightest wins); a bright
  *  one beside it lends this cell a flare arm (armG, armC): - beside it, | above or below. */
 float armG; vec3 armC;
-void star(vec2 gc, vec3 face, int axis, ivec2 cell, inout vec3 stars, inout float best){
+void star(vec2 gc, vec3 face, int axis, ivec2 cell, bool near, inout vec3 stars, inout float best){
   vec3 seed = vec3(gc, dot(face, vec3(1.0, 2.0, 3.0)) * 101.0);
   float h = hash13(seed);
-  if (h > 0.42) return;                                      // more than any spot holds
+  if (h > 0.34) return;                                      // more than any spot holds (0.25 * 1.35)
+  float b = hash13(seed + 5.3);
+  if (!near && b <= 0.965) return;                           // away from this cell only a bright one's arm can reach
   vec2 sp = (gc + vec2(hash13(seed + 1.7), hash13(seed + 3.1))) / STAR_N;
   float sg = dot(face, vec3(1.0));
   vec3 sd = normalize(axis == 0 ? vec3(sg, sp) : axis == 1 ? vec3(sp.x, sg, sp.y) : vec3(sp, sg));
-  float clump = textureLod(uStarK, sd, 0.0).r;               // rich lumps and empty gaps (FS_SKY_BAKE)
-  if (h > (0.03 + 0.22 * clump) * (0.75 + 0.6 * galBand(sd))) return;
-  vec3 v = transpose(uCamRot) * sd;
+  vec3 v = transpose(uCamRot) * sd;                          // where it falls first: most candidates miss the cell
   if (v.z >= 0.0) return;
   ivec2 ic = ivec2(floor((v.xy / -v.z / uTan * 0.5 + 0.5) * vec2(uCells))) - cell;
   if (abs(ic.x) > 2 || abs(ic.y) > 1) return;
-  float b = hash13(seed + 5.3), k = hash13(seed + 7.9);
+  if (ic != ivec2(0) && (b <= 0.965 || (ic.y != 0 && ic.x != 0))) return;   // beside it: only a bright one's arm
+  float clump = textureLod(uStarK, sd, 0.0).r;               // rich lumps and empty gaps (FS_SKY_BAKE)
+  if (h > (0.03 + 0.22 * clump) * (0.75 + 0.6 * galBand(sd))) return;
+  float k = hash13(seed + 7.9);
   vec3 tint = k < 0.45 ? mix(vec3(0.55, 0.72, 1.0), vec3(0.92, 0.95, 1.0), k * 2.2)   // stellar class: blue-white,
     : k < 0.85 ? mix(vec3(1.0, 0.92, 0.70), vec3(1.0, 0.78, 0.50), (k - 0.45) * 2.5)    // yellow,
     : vec3(1.0, 0.52, 0.34);                                                             // orange-red
   float br = b > 0.965 ? 1.5 : 0.06 + 0.5 * b * b;           // a few bright ones, which bloom and flare
   if (ic == ivec2(0)) { if (br > best) { best = br; stars = tint * br; } return; }
-  if (br < 1.0 || (ic.y != 0 && (ic.x != 0 || abs(ic.y) > 1)) || (ic.y == 0 && abs(ic.x) > 2)) return;
   float s = ic.y != 0 ? 0.30 : abs(ic.x) == 1 ? 0.30 : 0.14;
   if (s > dot(armC, vec3(0.3333))) { armG = ic.y != 0 ? G_BAR : G_DASH; armC = tint * s; }
 }
@@ -261,7 +263,7 @@ float skyFeat;
 float nebGlyph(float g, float other){
   if (other > 0.2) return 0.0;
   if (skyFeat > 0.3 && g > 0.05) return skyFeat > 0.6 ? G_KNOT : G_AMP;
-  if (skyFeat < -0.7 && g > 0.06) return G_RIM;
+  if (skyFeat < -0.6 && g > 0.05) return G_RIM;
   if (g < 0.05) return g > 0.004 ? 1.0 : 0.0;
   return g < 0.085 ? G_TILDE : g < 0.15 ? G_VEIL : G_PCT;
 }
@@ -276,7 +278,20 @@ vec3 sky(vec3 d, ivec2 cell, float hide, out vec3 stars){
   vec2 gc = floor(uv * STAR_N);
   stars = vec3(0.0); armG = 0.0; armC = vec3(0.0);
   float best = 0.0;
-  if (hide > 0.02) for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) star(gc + vec2(i, j), face, axis, cell, stars, best);
+  if (hide > 0.02) {
+    // only the direction cells a star could come from, measured on the face from one column's and one row's step:
+    // near (its own cell, which any star may light) and wide (2 columns, 1 row: a bright star's arms); at most 5 x 5
+    vec3 ex = d + uCamRot[0] * (2.0 * uTan.x / float(uCells.x)), ey = d + uCamRot[1] * (2.0 * uTan.y / float(uCells.y));
+    vec2 cx = abs((axis == 0 ? ex.yz : axis == 1 ? ex.xz : ex.xy) / abs(ex[axis]) - uv);
+    vec2 cy = abs((axis == 0 ? ey.yz : axis == 1 ? ey.xz : ey.xy) / abs(ey[axis]) - uv);
+    vec2 rn = (cx + cy) * 0.6, rw = (cx * 2.5 + cy * 1.5) * 1.1;
+    ivec2 nlo = ivec2(floor((uv - rn) * STAR_N) - gc), nhi = ivec2(floor((uv + rn) * STAR_N) - gc);
+    ivec2 lo = max(ivec2(floor((uv - rw) * STAR_N) - gc), ivec2(-2)), hi = min(ivec2(floor((uv + rw) * STAR_N) - gc), ivec2(2));
+    for (int j = lo.y; j <= hi.y; j++) for (int i = lo.x; i <= hi.x; i++) {
+      bool near = i >= nlo.x && i <= nhi.x && j >= nlo.y && j <= nhi.y;
+      star(gc + vec2(i, j), face, axis, cell, near, stars, best);
+    }
+  }
   // nebulae and the Milky Way, from the cube map
   vec4 s = textureLod(uSky, d, 0.0);
   vec3 col = s.rgb;
@@ -960,7 +975,7 @@ void main(){
   vec3 hot = mix(vec3(1.0, 0.72, 0.45), hueRgb(uStyle.x + 0.45), 0.35);           // star-forming cores glow warm
   vec3 col = mix(mix(A, B, h2), C, h3 * 0.8);
   float lane = smoothstep(0.50, 0.66, fbm3(q * 2.6 + w * 1.5 + 90.0));
-  float rim = lane * (1.0 - lane) * 4.0; rim *= rim * rim;                         // dust lanes lit along their edges
+  float rim = lane * (1.0 - lane) * 4.0; rim *= rim;                               // dust lanes lit along their edges
   float rid = 1.0 - abs(fbm3(q * 2.3 + w * 1.2 + 40.0) * 2.0 - 1.0); rid *= rid; rid *= rid;
   float knot = smoothstep(0.58, 0.80, fbm3(q * 3.4 + w * 2.0 + 70.0)); knot *= knot;
   vec3 res = col * (pow(dens, 1.6) * 0.72 + core * 0.42) * (1.0 - 0.9 * lane * (0.5 + uStyle.w));
@@ -976,6 +991,7 @@ void main(){
   float g = min((band * (0.25 + 0.75 * clouds) + coreG) * (1.0 - 0.85 * glane), 1.1);
   res += mix(vec3(0.45, 0.52, 0.85), vec3(1.0, 0.80, 0.55), clamp(coreG * 2.0 + band * clouds * 0.3, 0.0, 1.0)) * g * 0.16;
   res *= 1.0 - 0.8 * glane * band;
+  res *= 0.65 + 0.7 * smoothstep(0.38, 0.62, fbm3(q * 3.2 + w * 2.5 + 20.0));   // wisps: brighter and dimmer streaks
   o = vec4(res * 0.5, feat * 0.5 + 0.5);
   oK = vec4(smoothstep(0.3, 0.72, vn3(d * 9.0 + 5.0)), 0.0, 0.0, 1.0);
 }`;

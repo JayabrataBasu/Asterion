@@ -3,7 +3,8 @@
  *  with `overlay`).
  *  - FS_COMPOSITE_DOG: the hit flash comes from the edge toward the shooter (uHitDir), red for hull or blue for
  *    shield (uHitCol, the colour added at full strength).
- *  - FS_RESOLVE_DOG: in the star branch only, the `*` star shape becomes `'` (brightness kept; D 5 "Backdrop").
+ *  - FS_RESOLVE_DOG: no `*` star shape and no flare arms (they read as marks; D 5 "Backdrop"), nebulae at half
+ *    brightness so that ships and marks come first.
  *  - VS/FS_DOG_GLYPH: the cell canvas's instances; slot 7 carries flags (bit 1 CRISP, bit 2 DARK: backdrop 0.12
  *    instead of 0.65); the occlusion group comes from the instance number (uHide, uOver: see CellCanvas.finish).
  *  - VS_DOG_SHIP, VS_DOG_ENEMY, FS_DOG_SHIP: the player's ship and the raiders; a warm local light near the firing
