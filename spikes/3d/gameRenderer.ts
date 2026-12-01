@@ -9,7 +9,10 @@ export type GameRenderer = Pick<Renderer3,
   'H' | 'cwPx' | 'chPx' | 'ox' | 'oy' |
   // switches destination: releases the old world's tiles and layers; `settled` is false until the new is drawn.
   // `rockDir` is set before.
-  'setWorld'>;
+  'setWorld' |
+  // the star system the worlds belong to, once, before the first frame; a change of body in flight, without a cover;
+  // and a body made ready for one off the main thread
+  'setSystem' | 'changeWorld' | 'prepare'>;
 
 export interface GameRendererOptions {
   sync: boolean; timers: number;

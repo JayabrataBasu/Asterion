@@ -8,23 +8,32 @@ import { type Scene, makeScene } from './scene';
 import { placeAtStart, placeStart } from './session';
 import { type World, makeWorld } from './world';
 
-export const DEST_IDS = ['home', 'ringed', 'gas'] as const;
+export const DEST_IDS = ['home', 'ringed', 'gas', 'ice', 'desert', 'lava'] as const;
 export type DestId = typeof DEST_IDS[number];
 
 export type StartId = 'orbit' | 'chain' | 'valley' | 'coast' | 'moon' | 'ring' | 'arrive' | 'space';
 
 export interface DestInfo {
   name: string;
-  /** The key that jumps there (shown in the help). */
-  key: string;
+  /** The key that jumps there (shown in the help), where it has one. */
+  key?: string;
   /** The first is where a jump arrives. */
   starts: readonly StartId[];
 }
+
+const LAND_STARTS: readonly StartId[] = ['orbit', 'chain', 'valley', 'coast', 'space'];
+/** Ice, desert and lava have no looks of their own yet, and their names say so. */
+const plain = (name: string): DestInfo => ({ name: `${name} (plain land for now)`, starts: LAND_STARTS });
+/** The seeds of the destinations' planets (a gas giant takes none). */
+export const DEST_SEEDS: Readonly<Record<DestId, number>> = { home: 1, ringed: 2, gas: 1, ice: 3, desert: 4, lava: 5 };
 
 export const DESTS: Readonly<Record<DestId, DestInfo>> = {
   home: { name: 'Home planet and its moon', key: '7', starts: ['orbit', 'chain', 'valley', 'coast', 'moon', 'space'] },
   ringed: { name: 'Ringed planet', key: '8', starts: ['ring', 'orbit', 'chain', 'valley', 'coast', 'space'] },
   gas: { name: 'Gas giant', key: '9', starts: ['arrive', 'space'] },
+  ice: plain('HELIX IV ice'),
+  desert: plain('HELIX V desert'),
+  lava: plain('HELIX VI lava'),
 };
 
 export const START_LABELS: Readonly<Record<StartId, string>> = {
@@ -51,7 +60,8 @@ export interface Destination {
 }
 
 export function makeDestWorld(id: DestId): World {
-  return id === 'home' ? makeWorld('moon', 1) : id === 'ringed' ? makeWorld('ring', 2) : makeWorld('gas');
+  if (id === 'gas') return makeWorld('gas');
+  return makeWorld(id === 'home' ? 'moon' : id === 'ringed' ? 'ring' : null, DEST_SEEDS[id]);
 }
 
 export function makeDestination(id: DestId): Destination { return destinationOf(id, makeDestWorld(id)); }

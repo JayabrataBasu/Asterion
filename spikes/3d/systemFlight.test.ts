@@ -12,6 +12,7 @@ import { type Planet, altitude, surfaceRadius } from './planet';
 import { SCALE } from './scale';
 import { placeAtStart, START_ALT, START_CLEAR } from './session';
 import { type BodyId, makeSystem } from './system';
+import { reached } from './target';
 import { type BodyChange, HYSTERESIS, SystemFlight, nearestBody } from './systemFlight';
 
 const system = makeSystem();
@@ -42,6 +43,7 @@ function put(f: SystemFlight, pos: Vec3): void {
   f.session.moved();
 }
 /** The ship just short of the switch to `to`, flying at it at cruise. */
+function level(f: SystemFlight): void { f.session.ship.level = false; }
 function nearSwitch(f: SystemFlight, to: number, c: Controls): void {
   const gap = len(between(f.active, to));
   aim(f, to);
@@ -293,4 +295,70 @@ describe('a cruise between bodies', () => {
       expect(t).toBeLessThan(55); // 40 s at the most, and the ramps
     });
   }
+});
+
+describe('cruise at any body', () => {
+  /** A cruise at 20000 along a straight line that passes `pass` from the body's centre, from far off, until cruise
+   *  ends; then on at the ordinary speed for two more seconds. */
+  function cruise(i: number, pass: number) {
+    const f = new SystemFlight(system, i, 'space'), c = pad(), s = f.session.ship, R = f.body.radius;
+    const far = 120000, tilt = Math.asin(pass / far);
+    // from a side no moon or ring plane is special to
+    const out = norm(v3(), v3(0.3, 0.8, 0.52)), side = norm(v3(), cross(v3(), out, v3(1, 0, 0)));
+    const pos = scale(v3(), out, far);
+    const nose = norm(v3(), addScaled(v3(), scale(v3(), out, -Math.cos(tilt)), side, Math.sin(tilt)));
+    level(f); put(f, pos);
+    Object.assign(s.q, facing(nose)); Object.assign(s.prevQ, s.q);
+    c.keyDown('KeyY'); c.keyUp('KeyY');
+    f.session.advance(DT, c);
+    expect(len(s.vel)).toBeCloseTo(SCALE.cruiseMax, 6);
+    let steps = 0;
+    while (s.cruising && steps++ < 60 * 90) f.session.advance(DT, c);
+    const ended = { cruising: s.cruising, over: len(s.pos) - R, alt: s.alt, steps };
+    let lowest = Infinity;
+    for (let k = 0; k < 120; k++) { f.session.advance(DT, c); lowest = Math.min(lowest, s.alt); }
+    return { f, s, R, ended, lowest };
+  }
+
+  it.each([0, 1, 2, 3, 4, 5])('ends outside body %i, head on', i => {
+    const { f, s, R, ended, lowest } = cruise(i, 0);
+    expect(f.active).toBe(i);
+    expect(ended.cruising).toBe(false);
+    expect(ended.alt).toBeGreaterThan(cruiseExit(f.session.planet) / 2);
+    expect(lowest).toBeGreaterThan(100);
+    expect(s.hits).toBe(0);
+    expect(reached(R, s.pos)).toBe(true); // where a target counts as reached
+  });
+
+  // the line's nearest point is inside the height cruise ends at, so it meets that height at a slant
+  it.each([0, 1, 2, 3, 4, 5].flatMap(i => [[i, 0.9], [i, 0.4]]))('ends outside body %i on a grazing line (%f)', (i, k) => {
+    const p = system.world(i).planet, R = system.bodies[i].radius;
+    const { f, s, ended, lowest } = cruise(i, R + k * cruiseExit(p));
+    expect(f.active).toBe(i);
+    expect(ended.cruising).toBe(false);
+    expect(ended.over).toBeGreaterThan(cruiseExit(p) * k - 1);
+    expect(ended.alt).toBeGreaterThan(100);
+    expect(lowest).toBeGreaterThan(100);
+    expect(s.hits).toBe(0);
+    expect(reached(R, s.pos)).toBe(true);
+  });
+});
+
+describe('a jump within a flight', () => {
+  it('puts a new ship at the body\'s start, keeps the vectors and counts no change', () => {
+    const f = new SystemFlight(system, 'home'), rel = f.rel, session = f.session, c = pad();
+    session.ship.level = false; session.ship.boostE = 1;
+    f.jump(GAS, undefined, c);
+    expect([f.active, f.start, f.switches]).toEqual([GAS, 'arrive', 0]);
+    expect(f.rel).toBe(rel); expect(f.session).toBe(session);
+    expect(rel[HOME]).toEqual(between(GAS, HOME));
+    expect(session.planet).toBe(system.world(GAS).planet);
+    expect(session.ship.level).toBe(false);
+    expect(session.ship.boostE).toBeGreaterThan(1);
+    const fresh = new SystemFlight(system, 'gas');
+    expect(session.ship.pos).toEqual(fresh.session.ship.pos);
+    f.jump(HOME, 'moon', c);
+    const moon = f.world.moon!;
+    expect(len(sub(v3(), session.ship.pos, moon.body.center))).toBeLessThan(moon.body.radius * 8);
+  });
 });

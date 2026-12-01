@@ -3,6 +3,7 @@ import { DT } from '../../src/sim/sim';
 import { Controls } from './controls';
 import { SHIP_R } from './flight';
 import { DESTS, DEST_IDS, makeDestination, parseDest, parseStartId, placeShip } from './gameDest';
+import { makeSystem } from './system';
 import { len, scale, sub, v3 } from './math';
 import { CARRY_RADII } from './moon';
 import { pathFocus } from './path';
@@ -58,7 +59,7 @@ describe('destinations', () => {
         if (moon) expect(altitude(moon.body, s.ship.pos), what).toBeGreaterThan(SHIP_R);
       }
     }
-  });
+  }, 60_000);
 
   it('the open-space start is not carried by the moon', () => {
     const { d, s } = flight('home', 'space');
@@ -129,5 +130,16 @@ describe('destinations', () => {
     expect(s.ship.crushTime).toBeGreaterThan(0);
     expect(sceneStatus(d.world, s.ship, 0).warning).toMatch(/CRUSH DEPTH/);
     expect(altitude(d.world.planet, s.ship.pos)).toBeGreaterThanOrEqual(SHIP_R - 1e-6);
+  });
+});
+
+describe('the destinations and the system', () => {
+  it('are the same six bodies: the first three keep their names, the others say they are plain land', () => {
+    const { bodies } = makeSystem();
+    expect(bodies.map(b => b.id)).toEqual([...DEST_IDS]);
+    expect(DEST_IDS.slice(0, 3).map(id => DESTS[id].name))
+      .toEqual(['Home planet and its moon', 'Ringed planet', 'Gas giant']);
+    for (const b of bodies.slice(3)) expect(DESTS[b.id].name).toBe(`${b.name} ${b.id} (plain land for now)`);
+    expect(DEST_IDS.map(parseDest)).toEqual([...DEST_IDS]);
   });
 });

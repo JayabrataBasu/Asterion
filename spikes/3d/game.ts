@@ -1,28 +1,32 @@
-/** The joined game without a browser: which destination is flown, the flight, the camera, and the dogfight when one
- *  is on. Jumps, starts, restarts and options all go through here; gamePage.ts binds it to the page. */
+/** The joined game without a browser: the flight through the star system, the camera, the target, and the dogfight
+ *  when one is on. Jumps, starts, restarts and options all go through here; gamePage.ts binds it to the page. */
 import { WREN } from '../../src/sim/ships';
 import { ChaseCamera, swayCamera } from './camera';
 import type { Action, Controls } from './controls';
 import { parseSwish, type DogParams } from './dogConfig';
-import { CellCanvas } from './dogCells';
+import { CellCanvas, Projector } from './dogCells';
 import { DogFlight } from './dogFlying';
 import { easeFlare, newFlare, newSwish, resetSwish, stepSwish } from './flare';
-import { type DestId, type Destination, type StartId, DESTS, makeDestination, parseStartId, placeShip } from './gameDest';
+import { type DestId, type Destination, type StartId, parseStartId } from './gameDest';
 import { makeGround } from './gameGround';
 import type { GameRenderer } from './gameRenderer';
-import { qIdentity, v3 } from './math';
-import type { Frame3 } from './render';
-import { FlightSession } from './session';
+import { len, qIdentity, sub, v3 } from './math';
+import { FOV_Y, type Frame3 } from './render';
+import type { FlightSession } from './session';
 import { type SceneStatus, sceneStatus } from './status';
+import { type LocalSystem, makeSystem } from './system';
+import { SystemFlight } from './systemFlight';
+import { type Clear, newTarget, nextTarget, paintTarget, reached, settleTarget } from './target';
 import { type Layout, paintPanel } from './uiPanel';
+
+const TAN_Y = Math.tan(FOV_Y / 2);
 
 /** The actions that jump. */
 const JUMPS: Partial<Record<Action, DestId>> = { toHome: 'home', toRinged: 'ringed', toGas: 'gas' };
 
 export class Game {
-  dest!: Destination;
-  start!: StartId;
-  session!: FlightSession;
+  /** The flight among the system's bodies: one for the whole game. */
+  readonly flight: SystemFlight;
   readonly camera = new ChaseCamera();
   dog: DogFlight | null = null;
   /** True while a jump covers the picture: the flight stands still. */
@@ -31,46 +35,78 @@ export class Game {
   panel: Layout | null = null;
   /** True behind the title screen: the flight stands and the view sways round the ship. */
   title = false;
+  /** The body headed for in free flight (T). */
+  readonly target = newTarget();
+  /** The cells at the bottom left the page's figures cover: the target's marker keeps out of them. */
+  readonly clear: Clear = { cols: 0, rows: 0 };
   frame!: Frame3;
   private swayed = 0;
   private readonly viewPos = v3();
   private readonly viewQ = qIdentity();
-  /** The panel's cells in free flight; in a fight it goes over the instruments' (dogFlying.ts). */
+  /** The panel's and the marker's cells in free flight; in a fight the panel goes over the instruments'
+   *  (dogFlying.ts). */
   private readonly cells = new CellCanvas();
+  private readonly proj = new Projector();
+  /** Each body's name as the marker writes it. */
+  private readonly names: readonly string[];
+  /** The changes of body the renderer has been told of, and where the active one then was in the system. */
+  private switched = 0;
+  private readonly origin = v3();
+  private readonly moved = v3();
   private readonly flare = newFlare();
   private readonly swish = newSwish();
   private ship!: NonNullable<Frame3['ship']>;
   private drawnTime = 0;
 
+  /** `system`: absent, a new one; a caller may pass one whose first destination it has built beforehand. */
   constructor(private readonly renderer: GameRenderer, private readonly controls: Controls, private options: DogParams,
-    dest: DestId, start?: string | null, private readonly params = new URLSearchParams(), ready?: Destination) {
+    dest: DestId, start?: string | null, private readonly params = new URLSearchParams(),
+    readonly system: LocalSystem = makeSystem()) {
     controls.gameKeys = true;
-    this.arrive(dest, parseStartId(dest, start), ready?.id === dest ? ready : undefined);
+    this.names = system.bodies.map(b => `${b.name} ${b.label}`);
+    this.flight = new SystemFlight(system, dest, parseStartId(dest, start), {
+      beforeStep: (ship, input) => this.dog?.beforeStep(ship, input),
+      afterStep: (ship, input, dt) => this.dog?.afterStep(ship, input, dt),
+      // no snap: the picture goes on through a change of body
+      onSwitch: () => this.leaveFight(),
+      camera: this.camera,
+    });
+    renderer.setSystem(system, this.flight.rel, this.flight.active);
+    this.arrive();
+    // every body's land built off the main thread, however the flight goes: the nearest first
+    const away = this.flight.rel.map(len);
+    for (const i of away.map((_, i) => i).sort((a, b) => away[a] - away[b])) void renderer.prepare(i);
   }
 
-  /** Goes to a destination's start (its first, unless one of its own is named). A running fight ends. The same
-   *  destination keeps its world, and the flight moves within it. */
+  /** The active body as a destination: what it is made of. */
+  get dest(): Destination { return this.system.destination(this.flight.active); }
+  get start(): StartId { return this.flight.start; }
+  get session(): FlightSession { return this.flight.session; }
+
+  /** Goes to a destination's start (its first, unless one of its own is named). A running fight ends. Within the
+   *  active destination the flight only moves. */
   jump(dest: DestId, start?: string | null): void {
-    const to = parseStartId(dest, start);
+    const to = parseStartId(dest, start), i = this.system.index(dest);
     this.endFight();
-    if (dest !== this.dest.id) { this.arrive(dest, to); return; }
-    this.start = to;
-    this.restartFlight();
+    if (i === this.flight.active) { this.flight.start = to; this.restartFlight(); return; }
+    this.controls.neutral();
+    this.flight.jump(i, to, this.controls);
+    this.arrive();
   }
 
   /** The destination's next start place. */
   nextStart(): StartId {
-    const starts = DESTS[this.dest.id].starts;
+    const starts = this.flight.body.starts;
     return starts[(starts.indexOf(this.start) + 1) % starts.length];
   }
 
   /** Starts a dogfight where the ship is. */
   startFight(): void {
     if (this.dog) return;
-    const { world } = this.dest, ship = this.session.ship;
+    const { world, focus } = this.dest, ship = this.session.ship;
     world.moon?.hold();
     this.controls.neutral();
-    this.dog = new DogFlight(world.planet, this.options, this.controls, this.dest.focus, makeGround(world));
+    this.dog = new DogFlight(world.planet, this.options, this.controls, focus, makeGround(world));
     this.dog.engage(ship);
     this.session.moved();
     this.camera.configure(this.dog.camOffset, this.dog.camLag);
@@ -79,16 +115,22 @@ export class Game {
 
   /** Back to free flight from where the ship is: no enemies, no instruments, silent. */
   endFight(): void {
+    if (!this.dog) return;
+    this.leaveFight();
+    this.snap();
+  }
+
+  /** The fight's end without starting the picture again: also what a change of body does, before anything moves. */
+  private leaveFight(): void {
     const dog = this.dog;
     if (!dog) return;
     dog.close();
     this.dog = null;
-    this.dest.world.moon?.release();
+    this.flight.world.moon?.release();
     this.controls.neutral();
     this.camera.configure();
     this.frame.dog = undefined; this.frame.overlay = undefined;
     this.frame.ship = this.ship;
-    this.snap();
   }
 
   toggleFight(): void { if (this.dog) this.endFight(); else this.startFight(); }
@@ -115,7 +157,14 @@ export class Game {
       case 'mode0': this.frame.stab = 0; break;
       case 'mode1': this.frame.stab = 1; break;
       case 'mode2': this.frame.stab = 2; break;
-      case 'target': this.dog?.act(a, ship, now); break;
+      case 'target':
+        if (this.dog) this.dog.act(a, ship, now);
+        else if (!this.controls.paused) {
+          const { rel, active, body } = this.flight;
+          nextTarget(this.target, rel, ship.pos, ship.q, reached(body.radius, ship.pos) ? active : -1);
+          if (this.target.index >= 0) void this.renderer.prepare(this.target.index);
+        }
+        break;
       case 'mute': this.dog?.audio?.mute(); break;
       case 'fight': this.toggleFight(); break;
       // the page's own: the readout, and the jumps (jumpFor)
@@ -126,16 +175,19 @@ export class Game {
 
   /** Where a key jumps to; null for any other key. */
   jumpFor(a: Action): { dest: DestId; start?: StartId } | null {
-    if (a === 'place') return { dest: this.dest.id, start: this.nextStart() };
+    if (a === 'place') return { dest: this.flight.body.id, start: this.nextStart() };
     const dest = JUMPS[a];
     return dest ? { dest } : null;
   }
 
   /** One frame, `seconds` after the last, for a picture of the renderer's size. */
   tick(seconds: number): void {
-    const { session, camera, frame, renderer, dog } = this;
-    const { planet, moon, ring } = this.dest.world;
+    const { camera, frame, renderer, flight } = this, session = flight.session;
     if (!this.holding && !this.title) session.advance(seconds, this.controls);
+    // after the steps: the body may have changed, and a fight ended with it
+    if (flight.switches !== this.switched) this.changed();
+    const dog = this.dog, { planet, moon, ring } = flight.world;
+    settleTarget(this.target, flight.active, reached(flight.body.radius, session.ship.pos));
     const passed = session.time - this.drawnTime;
     camera.update(session.pos, session.q, planet, passed, moon?.body, ring);
     easeFlare(this.flare, session.ship.burn, passed);
@@ -155,18 +207,43 @@ export class Game {
       frame.ship = dog.alive ? this.ship : null;
       dog.sound(this.holding ? 0 : seconds);
     } else frame.overlay = undefined;
-    if (this.panel) {
-      if (!dog) { this.cells.begin(renderer.cols, renderer.rows); frame.overlay = this.cells; }
-      paintPanel(frame.overlay!, this.panel);
+    // the marker: in free flight, with nothing over the picture
+    const marked = !dog && !this.title && !this.holding && !this.panel && this.target.index >= 0;
+    if (!dog && (marked || this.panel)) {
+      this.cells.begin(renderer.cols, renderer.rows);
+      frame.overlay = this.cells;
     }
+    if (marked) this.mark();
+    if (this.panel) paintPanel(frame.overlay!, this.panel);
     renderer.render(frame);
+  }
+
+  /** The target's marker into this frame's cells. */
+  private mark(): void {
+    const { proj, camera, renderer } = this, i = this.target.index;
+    const centre = this.flight.rel[i], radius = this.system.bodies[i].radius, at = this.session.ship.pos;
+    // from the ship to the datum, as the altitude is read
+    const away = Math.hypot(centre.x - at.x, centre.y - at.y, centre.z - at.z) - radius;
+    proj.set(camera.pos, camera.q, renderer.cols, renderer.rows, TAN_Y);
+    paintTarget(this.cells, proj, centre, radius, this.names[i], Math.max(0, Math.round(away)), this.clear);
+  }
+
+  /** The flight has changed its active body (or several, since the last frame): the renderer goes over to the new
+   *  one's world without a cover. Its land was built ahead, so nothing here is slow. */
+  private changed(): void {
+    const { flight, renderer, frame } = this;
+    this.switched = flight.switches;
+    renderer.rockDir = this.dest.focus;
+    renderer.changeWorld(flight.world, flight.active, sub(this.moved, this.origin, flight.origin));
+    Object.assign(this.origin, flight.origin);
+    frame.planet = flight.world.planet;
   }
 
   /** Pause and silence now, for when no more frames will come to do it. */
   halt(): void { if (this.dog) this.dog.halt(); else this.controls.pause(); }
 
-  /** The destination's readout line and warning. */
-  status(): SceneStatus { return sceneStatus(this.dest.world, this.session.ship, this.session.time); }
+  /** The active body's readout line and warning. */
+  status(): SceneStatus { return sceneStatus(this.flight.world, this.session.ship, this.session.time); }
 
   /** The flight is back at the start place, the boost full. */
   private restartFlight(): void {
@@ -175,28 +252,20 @@ export class Game {
     this.snap();
   }
 
-  private arrive(id: DestId, start: StartId, ready?: Destination): void {
-    const dest = this.dest = ready ?? makeDestination(id);
-    const { planet, moon, ring } = dest.world;
-    this.start = start;
-    const renderer = this.renderer;
-    renderer.rockDir = dest.focus;
-    renderer.setWorld(dest.world);
+  /** The flight is at a destination it did not fly to (the first, or a jump): the renderer takes its world, and the
+   *  picture starts anew. */
+  private arrive(): void {
+    const { world, focus } = this.dest, renderer = this.renderer;
+    renderer.rockDir = focus;
+    renderer.setWorld(world);
     this.controls.neutral();
-    const level = this.session?.ship.level ?? true;
-    this.session = new FlightSession(planet, dest.focus, {
-      near: { moon, ring },
-      start: ship => placeShip(this.dest, ship, this.start),
-      beforeStep: (ship, input) => this.dog?.beforeStep(ship, input),
-      afterStep: (ship, input, dt) => this.dog?.afterStep(ship, input, dt),
-    });
-    this.session.ship.level = level;
+    Object.assign(this.origin, this.flight.origin);
     this.ship = {
       pos: this.session.pos, q: this.session.q, flare: this.flare,
       swish: parseSwish(this.params) ? this.swish : undefined,
     };
     this.frame = {
-      camPos: this.camera.pos, camQ: this.camera.q, ship: this.ship, planet, time: this.session.time,
+      camPos: this.camera.pos, camQ: this.camera.q, ship: this.ship, planet: world.planet, time: this.session.time,
       stab: this.frame?.stab ?? stabOf(this.params),
     };
     this.snap();
@@ -204,7 +273,7 @@ export class Game {
 
   /** The picture starts again where the ship now is. */
   private snap(): void {
-    const { planet, moon, ring } = this.dest.world, s = this.session;
+    const { planet, moon, ring } = this.flight.world, s = this.session;
     this.camera.snap(s.pos, s.q, planet, moon?.body, ring);
     resetSwish(this.swish);
     this.drawnTime = s.time;

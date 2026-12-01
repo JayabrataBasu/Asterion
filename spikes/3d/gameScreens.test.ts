@@ -339,3 +339,22 @@ describe('the page input with a menu', () => {
     expect(p.log.keys[1]).toEqual(['Escape', false]);
   });
 });
+
+describe('the other bodies in the menu', () => {
+  it('lists all six, and names the one a flight has reached', () => {
+    const t = setup('pause');
+    t.enter('places');
+    for (const id of DEST_IDS) expect(t.ids()).toContain(`go:${id}:${DESTS[id].starts[0]}`);
+    expect(t.words()).toContain('HELIX VI lava (plain land for now)');
+    expect(t.words()).not.toContain('undefined');
+  });
+  it('tells of T in the controls', () => {
+    for (const root of ['title', 'pause'] as const) {
+      const t = setup(root);
+      t.enter('help');
+      const rows = panelOf('help', t.view, root).rows;
+      expect(JSON.stringify(rows)).toContain('T       choose a body to fly to');
+    }
+  });
+});
+

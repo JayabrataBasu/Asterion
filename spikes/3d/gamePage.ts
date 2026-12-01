@@ -1,4 +1,4 @@
-/** The joined game's page (game.html?game=home|ringed|gas&start=...&fight=1; ?menu=1, as play.html opens it, shows
+/** The joined game's page (game.html?game=home|ringed|gas|ice|desert|lava&start=...&fight=1; ?menu=1, as play.html opens it, shows
  *  the title): the mouse and keys, the menu in the picture, the cover over a jump, the readout and the loop. The rules
  *  are in game.ts and the menu in gameScreens.ts. The document's title is 'ready' whenever the picture of the place is
  *  whole. */
@@ -6,15 +6,14 @@ import { type Action, Controls, modeLabel } from './controls';
 import { DOG_INFO } from './dogFlying';
 import { CHOICES, load, reloadWhenRestored, remember } from './gameOptions';
 import { Cover, Game } from './game';
-import {
-  DESTS, type DestId, type Destination, START_LABELS, type StartId, makeDestination, parseDest,
-} from './gameDest';
+import { DESTS, type DestId, START_LABELS, type StartId, parseDest } from './gameDest';
 import { bindInput } from './gameInput';
 import { makeGameRenderer } from './gameRenderer';
 import { type Command, Menu, type Place } from './gameScreens';
 import { noStartText } from './lost';
 import { len } from './math';
 import { element, intParam, params, watchScreen } from './page';
+import { makeSystem } from './system';
 import { cellAt } from './uiPanel';
 
 const READOUT_MS = 250;
@@ -32,10 +31,10 @@ function play(): void {
   const saved = load(params);
   const first = parseDest(saved.dest);
   const titled = params.get('menu') === '1';
-  let built: Destination | undefined;
+  const system = makeSystem();
   const renderer = makeGameRenderer(canvas, {
     sync: params.get('sync') === '1', timers: intParam('timers', 6, 600, 6),
-    meanwhile: () => { built = makeDestination(first); }, // the place's world, built while the shaders compile
+    meanwhile: () => { system.destination(system.index(first)); }, // the place's world, built while the shaders compile
   });
   renderer.debug = intParam('dbg', 0, 1, 0);
   renderer.profile = params.get('profile') === '1'; // graphics time per pass
@@ -43,20 +42,20 @@ function play(): void {
   fit();
   const controls = new Controls();
   let options = saved.options, pick: Place = { dest: saved.dest, start: saved.start };
-  const game = new Game(renderer, controls, options, first, saved.start, params, built);
+  const game = new Game(renderer, controls, options, first, saved.start, params, system);
   game.title = titled;
   if (!titled && params.get('fight') === '1') game.startFight();
 
   /** The browser refused the mouse (gameInput.ts); the menu says so. */
   let refused = false;
   const menu = new Menu(() => ({
-    here: { dest: game.dest.id, start: game.start }, pick, options, fighting: !!game.dog, refused,
+    here: { dest: game.flight.body.id, start: game.start }, pick, options, fighting: !!game.dog, refused,
   }), titled ? 'title' : 'pause', performance.now());
 
   const cover = new Cover<Jump>();
   const show = (text: string): void => { fade.textContent = text; fade.classList.add('on'); document.title = 'jumping'; };
   cover.raise(performance.now());
-  show(titled ? 'ASTERION' : DESTS[game.dest.id].name);
+  show(titled ? 'ASTERION' : DESTS[game.flight.body.id].name);
 
   /** The figures are shown in free flight and hidden in a fight, until P says otherwise. */
   const infoOn = { free: true, fight: !DOG_INFO.startHidden };
@@ -70,7 +69,7 @@ function play(): void {
     nextReadout = 0; retX = NaN; paused = null;
     // the title's address names no place: a reload shows the title with the remembered choice
     address('menu', game.title ? '1' : null);
-    address('game', game.title ? null : game.dest.id); address('start', game.title ? null : game.start);
+    address('game', game.title ? null : game.flight.body.id); address('start', game.title ? null : game.start);
     address('fight', fighting ? '1' : null);
     menu.invalidate();
   }
@@ -188,7 +187,14 @@ function play(): void {
   });
   canvas.addEventListener('wheel', e => { if (menuUp() && e.deltaY) menu.wheel(e.deltaY < 0 ? -1 : 1); }, { passive: true });
 
+  /** The place now flown is the one last chosen. */
+  function rememberHere(): void {
+    pick = { dest: game.flight.body.id, start: game.start };
+    remember(pick);
+  }
+
   // ---- the loop
+  let switches = 0;
   let prevNow = 0, paused: boolean | null = null, retX = NaN, retY = NaN;
   let since = 0, frames = 0, busy = 0, worst = 0;
   let figures = 'fps --   processor --';
@@ -211,9 +217,18 @@ function play(): void {
       `altitude ${s.alt.toFixed(0)}   speed ${len(s.vel).toFixed(0)}   boost ${Math.max(0, s.boostE).toFixed(0)}\n` +
       `mode ${modeLabel(game.frame.stab)}   level ${s.level ? 'on' : 'off'}\n` +
       `cruise ${s.cruising ? 'ON' : 'off'}${controls.paused ? '   PAUSED' : ''}   P hides this\n` +
-      `${DESTS[game.dest.id].name}, ${START_LABELS[game.start]}   F dogfight   Esc: menu` +
+      `${DESTS[game.flight.body.id].name}, ${START_LABELS[game.start]}\n` +
+      'T target   F dogfight   Esc: menu' +
       (status.line ? '\n' + status.line : '') +
       (renderer.profile ? '\npasses ms: ' + renderer.passNames.map((n, i) => `${n} ${renderer.passMs[i].toFixed(2)}`).join('  ') : '');
+  }
+
+  /** The cells the figures cover at the bottom left (in a fight they are elsewhere, and there is no marker). */
+  function keepClear(): void {
+    const box = info.getBoundingClientRect(), shown = box.width > 0 && !game.dog;
+    const corner = cellAt(box.right, box.top, devicePixelRatio, renderer);
+    game.clear.cols = shown ? corner.col + 1 : 0;
+    game.clear.rows = shown ? renderer.rows - corner.row : 0;
   }
 
   function tick(now: number): void {
@@ -227,13 +242,19 @@ function play(): void {
     if (to) {
       game.jump(to.dest, to.start);
       if (to.fight) { game.startFight(); game.dog?.audio?.unlock(); }
-      if (!to.once) { pick = { dest: game.dest.id, start: game.start }; remember(pick); }
+      if (!to.once) rememberHere();
       refresh();
     }
     sync();
     game.holding = cover.up;
     game.panel = menuUp() ? menu.layout(renderer.cols, renderer.rows) : null;
     game.tick(seconds);
+    // flown to another body: the address, the menu and the remembered choice follow (a fight has ended with it)
+    if (game.flight.switches !== switches) {
+      switches = game.flight.switches;
+      rememberHere();
+      refresh();
+    }
     if (cover.lift(performance.now(), renderer.settled)) { fade.classList.remove('on'); document.title = 'ready'; }
 
     if (paused !== controls.paused) {
@@ -253,7 +274,7 @@ function play(): void {
       reticle.hidden = paused || (!!dog && (!!dog.steer || (x === 0 && y === 0)));
       reticle.style.transform = `translate(-50%, -50%) translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
     }
-    if (now >= nextReadout) { nextReadout = now + READOUT_MS; readout(now); }
+    if (now >= nextReadout) { nextReadout = now + READOUT_MS; readout(now); keepClear(); }
     requestAnimationFrame(tick);
     const took = performance.now() - t0; // the whole callback
     frames++; busy += took; worst = Math.max(worst, took);

@@ -5,48 +5,181 @@ import { Controls, isGameKey } from './controls';
 import { type DogParams, parseDog } from './dogConfig';
 import { EState } from './dogTypes';
 import { Cover, Game } from './game';
-import { DESTS, DEST_IDS, makeDestination, placeShip } from './gameDest';
+import { type DestId, DESTS, DEST_IDS, placeShip } from './gameDest';
 import type { GameRenderer } from './gameRenderer';
-import { len, sub, v3 } from './math';
+import { type Vec3, addScaled, cross, len, norm, qFromBasis, scale, sub, v3 } from './math';
 import { layoutPanel, newState } from './uiPanel';
 import { Pri } from './dogCells';
 import type { Frame3 } from './render';
 import type { World } from './world';
+import { makeSystem } from './system';
+import { HYSTERESIS } from './systemFlight';
 
 const options = (query = ''): DogParams => parseDog(new URLSearchParams(`scene=dogfight&${query}`))!;
 
 function fake() {
-  const log = { worlds: [] as World[], rockDirs: [] as unknown[], frames: 0, resets: 0, last: null as Frame3 | null, dog: false };
+  const log = {
+    worlds: [] as World[], rockDirs: [] as unknown[], frames: 0, resets: 0, last: null as Frame3 | null, dog: false,
+    systems: [] as { s: unknown; rel: readonly Vec3[]; active: number }[], prepared: [] as number[],
+    changes: [] as { w: World; active: number; shift: Vec3; rockDir: Vec3 }[],
+  };
   const renderer = {
     cols: 160, rows: 45, rockDir: v3(),
     setWorld(w: World) { log.worlds.push(w); log.rockDirs.push({ ...this.rockDir }); },
+    setSystem(s: unknown, rel: readonly Vec3[], active: number) { log.systems.push({ s, rel, active }); },
+    changeWorld(w: World, active: number, shift: Vec3) {
+      log.changes.push({ w, active, shift: { ...shift }, rockDir: { ...this.rockDir } });
+    },
+    prepare(i: number) { log.prepared.push(i); return Promise.resolve(); },
     render(f: Frame3) { log.frames++; log.last = f; log.dog = !!f.dog && !!f.overlay; },
     resetHistory() { log.resets++; },
     resize() {},
   };
   return { renderer: renderer as unknown as GameRenderer, log };
 }
-function game(dest: 'home' | 'ringed' | 'gas' = 'home', start: string | null = null, query = 'foes=3') {
+function game(dest: DestId = 'home', start: string | null = null, query = 'foes=3') {
   const { renderer, log } = fake(), controls = new Controls();
   const g = new Game(renderer, controls, options(query), dest, start);
   const run = (seconds: number) => { for (let i = 0; i < Math.round(seconds * 60); i++) g.tick(DT); };
   return { g, log, controls, run };
 }
 
-describe('a destination built beforehand', () => {
-  it('is flown as it is, and a jump away builds the next one', () => {
-    const ready = makeDestination('home'), { renderer, log } = fake();
-    const g = new Game(renderer, new Controls(), options(), 'home', null, new URLSearchParams(), ready);
+describe('a system with a destination built beforehand', () => {
+  it('is flown as it is, and keeps its worlds across jumps', () => {
+    const system = makeSystem(), ready = system.destination(0), { renderer, log } = fake();
+    const g = new Game(renderer, new Controls(), options(), 'home', null, new URLSearchParams(), system);
     expect(g.dest).toBe(ready);
     expect(log.worlds).toEqual([ready.world]);
     g.jump('gas'); g.jump('home');
-    expect(g.dest).not.toBe(ready);
-    expect(g.dest.id).toBe('home');
+    expect(g.dest).toBe(ready);
   });
-  it('is not used for another destination', () => {
-    const ready = makeDestination('gas'), { renderer } = fake();
-    const g = new Game(renderer, new Controls(), options(), 'home', null, new URLSearchParams(), ready);
-    expect(g.dest.id).toBe('home');
+});
+
+describe('the game in the star system', () => {
+  it('gives the renderer the system once, and has every body built ahead, the nearest first', () => {
+    const { g, log } = game('gas');
+    g.jump('lava'); g.jump('home');
+    expect(log.systems).toHaveLength(1);
+    expect(log.systems[0].s).toBe(g.system);
+    expect(log.systems[0].rel).toBe(g.flight.rel);
+    expect(log.systems[0].active).toBe(g.system.index('gas'));
+    expect([...log.prepared].sort()).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(log.prepared[0]).toBe(g.system.index('gas'));
+  });
+
+  it.each(['ice', 'desert', 'lava'] as const)('jumps to %s and flies it', id => {
+    const { g, log, controls, run } = game();
+    controls.resume(); run(0.2);
+    g.jump(id, 'valley');
+    expect([g.dest.id, g.start]).toEqual([id, 'valley']);
+    expect(log.worlds.at(-1)).toBe(g.dest.world);
+    run(0.2);
+    expect(log.last!.planet).toBe(g.dest.world.planet);
+    expect(log.changes).toHaveLength(0);
+    expect(g.session.ship.alt).toBeGreaterThan(0);
+    expect(g.session.ship.alt).toBeLessThan(1000);
+  });
+
+  /** A ship cruising at body `to`, just short of the change, in a game at home. */
+  function nearChange(to: number) {
+    const all = game(), { g, controls, run } = all;
+    controls.resume(); run(0.1);
+    const rel = g.flight.rel[to], gap = len(rel), s = g.session.ship;
+    const at = scale(v3(), rel, (gap / 2 + HYSTERESIS / 2 - 600) / gap);
+    const back = norm(v3(), scale(v3(), rel, -1)), right = norm(v3(), cross(v3(), v3(0, 1, 0), back));
+    Object.assign(s.q, qFromBasis(right, cross(v3(), back, right), back)); Object.assign(s.prevQ, s.q);
+    Object.assign(s.pos, at); Object.assign(s.prevPos, at);
+    g.session.moved();
+    return all;
+  }
+
+  it('goes over to another body in flight: no new picture, the world and everything read from it follow', () => {
+    const to = 1, { g, log, controls, run } = nearChange(to);
+    const from = { ...g.flight.origin }, resets = log.resets;
+    controls.keyDown('KeyY'); run(1);
+    expect(g.flight.active).toBe(to);
+    expect(g.dest.id).toBe('ringed');
+    expect(g.start).toBe('ring');
+    expect(log.changes).toHaveLength(1);
+    expect(log.changes[0].w).toBe(g.flight.world);
+    expect(log.changes[0].active).toBe(to);
+    expect(log.changes[0].shift).toEqual(sub(v3(), from, g.flight.origin));
+    expect(log.changes[0].rockDir).toEqual(g.dest.focus);
+    expect(log.worlds).toHaveLength(1);
+    expect(log.resets).toBe(resets);
+    expect(log.last!.planet).toBe(g.flight.world.planet);
+    expect(len(sub(v3(), log.last!.camPos, g.session.pos))).toBeLessThan(100);
+    expect(g.status().line).toContain('ring');
+    // restart, the next start and a fight are the new body's
+    expect(g.jumpFor('place')).toEqual({ dest: 'ringed', start: 'orbit' });
+    g.act('fight', 0); run(0.2);
+    expect(g.dog).not.toBeNull();
+    g.act('fight', 0);
+    g.act('restart', 0);
+    expect(g.flight.active).toBe(to);
+    expect(len(g.session.ship.pos)).toBeLessThan(len(g.flight.rel[0]) / 4);
+  });
+
+  it('ends a fight at a change of body without starting the picture again', () => {
+    const { g, log, controls, run } = nearChange(1);
+    g.startFight();
+    const resets = log.resets, s = g.session.ship;
+    // a fight holds cruise off: the speed is put in by hand
+    const nose = norm(v3(), g.flight.rel[1]);
+    for (let i = 0; i < 60 && g.flight.active === 0; i++) { addScaled(s.pos, s.pos, nose, 100); run(DT); }
+    expect(g.flight.active).toBe(1);
+    expect(g.dog).toBeNull();
+    expect(controls.dogKeys).toBe(false);
+    expect(log.resets).toBe(resets);
+    expect(log.last!.dog).toBeUndefined();
+    expect(log.last!.ship).not.toBeNull();
+  });
+
+  it('T chooses a target in free flight, keeps it across a change and drops it once reached', () => {
+    const { g, log, controls, run } = nearChange(1);
+    g.act('target', 0);
+    expect(g.target.index).toBe(1);
+    expect(log.prepared.at(-1)).toBe(1);
+    controls.keyDown('KeyY'); run(1);
+    expect(g.flight.active).toBe(1);
+    expect(g.target.index).toBe(1);
+    run(40);
+    expect(g.session.ship.cruising).toBe(false);
+    expect(g.target.index).toBe(-1);
+  });
+
+  it('T goes round the bodies, then none; paused or in a fight it chooses nothing', () => {
+    const { g, controls, run } = game('home', 'space');
+    g.act('target', 0);
+    expect(g.target.index).toBe(-1);
+    controls.resume(); run(0.1);
+    const seen: number[] = [];
+    for (let i = 0; i < 7; i++) { g.act('target', 0); seen.push(g.target.index); }
+    expect(new Set(seen.slice(0, 6)).size).toBe(6);
+    expect(seen[6]).toBe(-1);
+    g.act('target', 0);
+    const held = g.target.index;
+    g.startFight(); g.act('target', 0);
+    expect(g.target.index).toBe(held);
+  });
+
+  it('marks the target in free flight only, never behind the title, a menu or a cover', () => {
+    const { g, log, controls, run } = game('home', 'space');
+    controls.resume(); run(0.1);
+    g.target.index = 1;
+    const marked = (): boolean => {
+      g.tick(DT);
+      const o = log.last!.overlay;
+      if (!o) return false;
+      for (let r = 0; r < o.rows; r++) for (let c = 0; c < o.cols; c++) if (o.at(c, r)?.pri === Pri.Hud) return true;
+      return false;
+    };
+    expect(marked()).toBe(true);
+    g.title = true; expect(marked()).toBe(false); g.title = false;
+    g.holding = true; expect(marked()).toBe(false); g.holding = false;
+    g.panel = layoutPanel({ title: 'PAUSED', rows: [] }, newState(), 160, 45);
+    expect(marked()).toBe(false);
+    g.panel = null; g.target.index = -1; expect(marked()).toBe(false);
   });
 });
 
@@ -247,9 +380,10 @@ describe('the joined game', () => {
 describe('the game keys', () => {
   it('count only in the joined game', () => {
     const c = new Controls();
-    for (const k of ['KeyF', 'KeyK', 'Digit7', 'Digit8', 'Digit9']) { expect(c.keyDown(k)).toBeNull(); expect(isGameKey(k)).toBe(false); }
+    for (const k of ['KeyF', 'KeyK', 'Digit7', 'Digit8', 'Digit9', 'KeyT']) { expect(c.keyDown(k)).toBeNull(); expect(isGameKey(k)).toBe(false); }
     c.gameKeys = true;
-    expect(['KeyF', 'KeyK', 'Digit7', 'Digit8', 'Digit9'].map(k => c.keyDown(k))).toEqual(['fight', 'place', 'toHome', 'toRinged', 'toGas']);
+    expect(['KeyF', 'KeyK', 'Digit7', 'Digit8', 'Digit9', 'KeyT'].map(k => c.keyDown(k)))
+      .toEqual(['fight', 'place', 'toHome', 'toRinged', 'toGas', 'target']);
     expect(isGameKey('KeyF', false, true)).toBe(true);
     expect(c.keyDown('KeyF', true)).toBeNull();
     expect(c.keyDown('KeyF', false, true)).toBeNull(); // Ctrl+F stays the browser's

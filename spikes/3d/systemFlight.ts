@@ -1,6 +1,7 @@
 /** One flight among the bodies of a system. The nearest body is the active one: its planet sits at the origin and its
  *  world is what there is to fly among. When another becomes the nearest, everything the flight holds is moved into
  *  that body's coordinates between two steps: the same place in the system, the same velocity, turn and time. */
+import type { Controls } from './controls';
 import type { Input, ShipState, Surroundings } from './flight';
 import { placeShip, type StartId } from './gameDest';
 import { type Vec3, sub, v3 } from './math';
@@ -79,6 +80,18 @@ export class SystemFlight {
   get world(): World { return this.system.world(this.index); }
   get origin(): Readonly<Vec3> { return this.body.pos; }
 
+  /** A jump to a start of body `i` (absent: its first): a new ship there, not a flight there. It is not counted as a
+   *  change; the level-horizon setting stays, and `rel` and `session` are the same objects. Builds the body's land,
+   *  if that is still to do. */
+  jump(i: number, start: StartId | undefined, controls: Controls): void {
+    const { world } = this.system.destination(i);
+    this.index = i;
+    this.start = start ?? this.body.starts[0];
+    this.look();
+    this.session.rebase(world.planet, surroundings(world), NOWHERE);
+    this.session.restart(controls);
+  }
+
   private look(): void {
     for (let i = 0; i < this.rel.length; i++) sub(this.rel[i], this.system.bodies[i].pos, this.origin);
   }
@@ -99,4 +112,5 @@ export class SystemFlight {
   }
 }
 
+const NOWHERE = v3();
 function surroundings(world: World): Surroundings { return { moon: world.moon, ring: world.ring }; }

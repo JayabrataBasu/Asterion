@@ -55,7 +55,9 @@ Esc     free the mouse and pause
 7 8 9   jump: home planet, ringed planet, gas giant
 K       next start place here`;
 
-const FREE_KEYS = `F       start a dogfight here
+const FREE_KEYS = `T       choose a body to fly to: first the one nearest the nose,
+        then round the others, then none
+F       start a dogfight here
 B       back to the start place
 Y       cruise on / off: fast travel high above a planet or the
         moon, ends by itself near it`;
@@ -135,7 +137,7 @@ export function panelOf(screen: Screen, view: MenuView, root: Root = 'pause'): P
       title: 'JUMP TO',
       rows: [
         ...DEST_IDS.flatMap(dest => [
-          text(`${DESTS[dest].name} (key ${DESTS[dest].key})`),
+          text(DESTS[dest].key ? `${DESTS[dest].name} (key ${DESTS[dest].key})` : DESTS[dest].name),
           ...DESTS[dest].starts.map(start => action(`go:${dest}:${start}`,
             `  ${START_LABELS[start]}${dest === here.dest && start === here.start ? ' (here)' : ''}`)),
           BLANK,

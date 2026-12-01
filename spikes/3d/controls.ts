@@ -26,6 +26,7 @@ const DOG_ACTIONS = new Map<string, Action>([['KeyT', 'target'], ['KeyM', 'mute'
 /** The joined game's: these count only while `Controls.gameKeys` is set. */
 const GAME_ACTIONS = new Map<string, Action>([
   ['KeyF', 'fight'], ['KeyK', 'place'], ['Digit7', 'toHome'], ['Digit8', 'toRinged'], ['Digit9', 'toGas'],
+  ['KeyT', 'target'], // in free flight the body headed for; in a fight, as the dogfight's, the next enemy
 ]);
 /** The trigger, held: the left mouse button or this key. */
 const FIRE_KEY = 'Space', FIRE_BUTTON = 0, TARGET_BUTTON = 1;
