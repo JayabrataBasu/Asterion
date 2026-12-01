@@ -36,7 +36,7 @@ import {
 import { TERRAIN_FOG, reliefGain } from './terrain/look';
 import { SUN_DIR, sunLevel } from './terrain/sun';
 import { FrameTimer, type QueryApi, shownGpuMs } from './timing';
-import { type FarFrame, FarLayer, type TerrainProg } from './farLayer';
+import { type FarFrame, FarLayer, type TerrainProg, FS_FAR, VS_FAR } from './farLayer';
 import type { LocalSystem } from './system';
 import type { TileReply, TileRequest } from './worker';
 import type { World } from './world';
@@ -138,6 +138,9 @@ export function evictKeys(entries: { key: number; last: number }[], keep: Set<nu
 /** A step of scripted time longer than this (seconds), or any step back, is a jump. */
 const JUMP_S = 0.1;
 
+/** The frames after which the system's worlds are readied even if no picture has been whole (warm). */
+const WARM_BY = 600;
+
 /** What a frame's stability history depends on. `view` is the camera's position and turn; `tiles` counts changes
  *  of the drawn tile set. */
 export interface HistoryKey { stab: number; time: number; planet: string; tiles: number; view: number[] }
@@ -196,6 +199,7 @@ export class Renderer3 {
   readonly stats = { tiles: 0, tris: 0, pending: 0, gpuMs: 0, buildMsMean: 0, buildMsMax: 0, workerBuilt: 0, syncBuilt: 0 };
   /** Direction from the planet's centre around which the rock field sits; set before the first frame. */
   rockDir: Vec3 = v3(0.6, 0.35, 0.72);
+  private readonly parallel: { COMPLETION_STATUS_KHR: number } | null;
   /** Prototype check views: 1 shows every world cell as a red '#'. */
   debug = 0;
   private readonly swarmLayer: SwarmLayer | null;
@@ -326,7 +330,8 @@ export class Renderer3 {
     this.gl = gl;
     this.hdr = !!gl.getExtension('EXT_color_buffer_float');
     this.timerExt = gl.getExtension('EXT_disjoint_timer_query_webgl2');
-    gl.getExtension('KHR_parallel_shader_compile'); // programs compile side by side where the browser can
+    // programs compile side by side where the browser can
+    this.parallel = gl.getExtension('KHR_parallel_shader_compile') as { COMPLETION_STATUS_KHR: number } | null;
 
     this.pShip = this.prog(S.VS_SHIP, S.FS_SHIP);
     this.pMatch = this.prog(VS_FULLSCREEN, FS_MATCH); this.pAscii = this.prog(VS_FULLSCREEN, S.FS_ASCII3);
@@ -336,6 +341,8 @@ export class Renderer3 {
     this.pTerrain = this.prog(S.VS_TERRAIN, S.FS_TERRAIN);
     this.pResolveT = this.prog(VS_FULLSCREEN, S.FS_RESOLVE_T);
     this.pRockT = this.prog(S.VS_ROCK, S.FS_ROCK_T);
+    // the game's far bodies (setSystem), compiled with the rest
+    if (opts.game) this.layerProg(VS_FAR, FS_FAR);
     // The graphics process compiles the programs above while the page does other work: the first question about one
     // of them (locs) waits for it.
     if (opts.meanwhile) { gl.flush(); opts.meanwhile(); }
@@ -373,12 +380,7 @@ export class Renderer3 {
     }
     this.kit = {
       gl, sync: this.sync, requestOrder, evictKeys, locs: (p, names) => this.locs(p, names),
-      prog: (vs, fs) => {
-        const key = vs + '\u0000' + fs;
-        let p = this.layerProgs.get(key);
-        if (!p) { p = this.checked(this.prog(vs, fs)); this.layerProgs.set(key, p); }
-        return p;
-      },
+      prog: (vs, fs) => this.checked(this.layerProg(vs, fs)),
     };
 
     this.far = new FarLayer({ gl, sync: this.sync, prog: this.kit.prog, locs: this.kit.locs });
@@ -444,8 +446,9 @@ export class Renderer3 {
 
   /** The star system the worlds belong to (null: none, as before): its sky seed is the sky's, its star's tint the
    *  light's, and its bodies other than the active one are drawn far (farLayer.ts). `rel`: every body's centre from
-   *  the active one (SystemFlight.rel), read at each frame; `active`: the active body's index. The programs of every
-   *  world of the system are compiled here, so a change of body compiles none. Call before the first frame. */
+   *  the active one (SystemFlight.rel), read at each frame; `active`: the active body's index. Call before the first
+   *  frame. Every world of the system is made ready after the first picture (warm), so that neither the start waits
+   *  for it nor a change of body compiles or makes anything. */
   setSystem(system: LocalSystem | null, rel: readonly Vec3[] = [], active = -1): void {
     this.system = system; this.farRel = rel; this.active = active;
     this.far.setSystem(system);
@@ -454,12 +457,29 @@ export class Renderer3 {
     for (const l of this.layers.values()) if (l !== this.scene) l?.dispose();
     this.layers.clear();
     if (this.scene && this.sceneWorld) this.layers.set(this.sceneWorld, this.scene);
-    // every world's layer made now (a moon's holds megabytes of buffers), and kept: a change of body makes none
-    if (system) for (let i = 0; i < system.bodies.length; i++) {
-      const w = system.world(i);
-      prewarmScene(w, this.kit);
-      if (!this.layers.has(w)) this.layers.set(w, makeSceneLayer(w, this.kit));
+    this.cold = system ? system.bodies.map((_, i) => system.world(i)) : [];
+    this.warming = null;
+  }
+
+  /** The system's worlds not yet made ready, and the one whose programs are compiling. */
+  private cold: World[] = [];
+  private warming: { world: World; programs: WebGLProgram[] } | null = null;
+  private firstWhole = false;
+  /** One step of readying the system's worlds, a frame: starts a world's programs compiling, or, once they are done
+   *  (asking before then would wait for them), makes its layer (a moon's holds megabytes of buffers), kept from then
+   *  on. */
+  private warm(): void {
+    const w = this.warming;
+    if (!w) {
+      const world = this.cold.shift()!;
+      const kit: LayerKit = { ...this.kit, prog: (vs, fs) => this.layerProg(vs, fs) };
+      this.warming = { world, programs: prewarmScene(world, kit) };
+      return;
     }
+    const gl = this.gl;
+    if (this.parallel && !w.programs.every(p => gl.getProgramParameter(p, this.parallel!.COMPLETION_STATUS_KHR))) return;
+    if (!this.layers.has(w.world)) this.layers.set(w.world, makeSceneLayer(w.world, this.kit));
+    this.warming = null;
   }
   /** The system's worlds' layers, kept (setSystem). */
   private readonly layers = new Map<World, SceneLayer | null>();
@@ -469,6 +489,9 @@ export class Renderer3 {
     if (this.scene && ![...this.layers.values()].includes(this.scene)) this.scene.dispose();
     this.scene = this.layers.has(world) ? this.layers.get(world)! : makeSceneLayer(world, this.kit);
     this.sceneWorld = world;
+    // a system's world gone to before it was warm: made here, and kept as the others
+    const sys = this.system;
+    if (sys && sys.bodies.some((_, i) => sys.world(i) === world)) this.layers.set(world, this.scene);
   }
 
   /** The active body changes to `active` (SystemFlight's onSwitch, after the flight has moved over): its world takes
@@ -497,6 +520,13 @@ export class Renderer3 {
   get farStats(): { roots: number; layouts: number; workerMs: number; drawn: number } { return this.far.stats; }
 
   // ------------------------------------------------------------------ setup helpers
+  /** A layer's program, compiled once and kept; not waited for. */
+  private layerProg(vs: string, fs: string): WebGLProgram {
+    const key = vs + '\u0000' + fs;
+    let p = this.layerProgs.get(key);
+    if (!p) { p = this.prog(vs, fs); this.layerProgs.set(key, p); }
+    return p;
+  }
   /** Compiles and links without waiting: the status is read when the program is first used (locs, checked), so
    *  the driver can compile the programs side by side. */
   private prog(vs: string, fs: string): WebGLProgram {
@@ -890,7 +920,6 @@ export class Renderer3 {
     const scene = this.scene;
     if (!this.worldDrawn) return false;
     if (this.skyFace < 6) return false;   // the sky is still being drawn
-    if (this.system && !this.far.rootsReady) return false;   // the far bodies' own ground
     if (scene && !scene.settled) return false;
     if (scene && !scene.planetTiles) return true;
     return this.wantedKeys.length > 0 && this.stats.pending === 0 && this.wantedKeys.every(k => this.cache.has(k));
@@ -1269,6 +1298,11 @@ export class Renderer3 {
 
     this.stats.tiles = tiles; this.stats.tris = tris;
     this.worldDrawn = true;
+    // after the first whole picture (or WARM_BY frames, should none come), so that nothing waits for it
+    if (this.warming || this.cold.length) {
+      this.firstWhole ||= this.settled || this.frameNo >= WARM_BY;
+      if (this.firstWhole) this.warm();
+    }
   }
 
   /** Section C's uniforms of the terrain resolve: the sun's place on screen for shafts (in the air, by day) and lens

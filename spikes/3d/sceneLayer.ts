@@ -108,11 +108,12 @@ class GasLayer implements SceneLayer {
   }
 }
 
-/** Compiles the programs a world's layer will use (the renderer keeps them), so that making it later compiles none. */
-export function prewarmScene(world: World, kit: LayerKit): void {
-  if (world.moon) kit.prog(VS_TILE, FS_MOON);
-  else if (world.ring) { kit.prog(VS_RING_ROCK, FS_RING_ROCK); kit.prog(VS_FULLSCREEN, FS_RESOLVE_RING); }
-  else if (world.scene === 'gas') { kit.prog(VS_FULLSCREEN, FS_GAS); kit.prog(VS_FULLSCREEN, FS_RESOLVE_GAS); }
+/** Starts compiling the programs a world's layer will use (the renderer keeps them), so that making it later compiles
+ *  none; returns them. */
+export function prewarmScene(world: World, kit: LayerKit): WebGLProgram[] {
+  if (world.moon) return [kit.prog(VS_TILE, FS_MOON)];
+  if (world.ring) return [kit.prog(VS_RING_ROCK, FS_RING_ROCK), kit.prog(VS_FULLSCREEN, FS_RESOLVE_RING)];
+  return world.scene === 'gas' ? [kit.prog(VS_FULLSCREEN, FS_GAS), kit.prog(VS_FULLSCREEN, FS_RESOLVE_GAS)] : [];
 }
 
 export function makeSceneLayer(world: World, kit: LayerKit): SceneLayer | null {
