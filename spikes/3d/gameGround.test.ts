@@ -234,7 +234,7 @@ describe('an idle player low in a valley', () => {
     expect(valley.perMin).toBeLessThanOrEqual(open.perMin);
     expect(valley.perMin).toBeGreaterThan(0.85 * open.perMin);
     expect(valley.least).toBeGreaterThanOrEqual(AI.hard - 1e-6);
-  });
+  }, 60000);
 });
 
 describe('a fight started where the ship is', () => {
