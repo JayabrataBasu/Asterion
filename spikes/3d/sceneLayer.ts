@@ -4,7 +4,7 @@ import { VS_FULLSCREEN } from '../../src/gfx/shaders';
 import { FLOOR_K, cloudAltitude } from './gas';
 import { type Quat, type Vec3, copy, qRotate, sub, v3 } from './math';
 import type { Planet } from './planet';
-import { FS_GAS, FS_MOON, FS_RESOLVE_GAS, FS_RESOLVE_RING, FS_RING_ROCK, VS_RING_ROCK } from './sceneShaders';
+import { FS_GAS, FS_MOON, FS_RING_ROCK, VS_RING_ROCK } from './sceneShaders';
 import { VS_TILE } from './shaders';
 import type { World } from './world';
 import { MoonLayer } from './moonLayer';
@@ -50,7 +50,8 @@ export interface SceneLayer {
 
 export const RESOLVE_UNIFORMS = ['uCol', 'uDep', 'uCells', 'uCamRot', 'uTan', 'uEye', 'uR', 'uAtmo', 'uTime', 'uSunK', 'uG', 'uFC', 'uDebug', 'uPrev', 'uDither', 'uHold', 'uSky', 'uStarK', 'uFight', 'uTint'];
 /** FS_RESOLVE_T's, and those of a scene resolve made from it. */
-export const T_RESOLVE_UNIFORMS = [...RESOLVE_UNIFORMS, 'uNrm', 'uFogK', 'uNoise', 'uSunS', 'uCloud', 'uStreak', 'uCellK2', 'uFxN'];
+export const T_RESOLVE_UNIFORMS = [...RESOLVE_UNIFORMS, 'uNrm', 'uFogK', 'uNoise', 'uSunS', 'uCloud', 'uStreak', 'uCellK2', 'uFxN',
+  'uBN', 'uBE', 'uBA', 'uBZ', 'uBH', 'uBF', 'uDens', 'uRingN', 'uRingIn', 'uRingOut', 'uRingE', 'uRingOn'];
 
 const X = v3(1, 0, 0), Y = v3(0, 1, 0), Z = v3(0, 0, 1);
 
@@ -68,7 +69,7 @@ class CameraBasis {
 class GasLayer implements SceneLayer {
   readonly planetTiles = false;
   readonly pending = 0; readonly settled = true;
-  readonly resolve: { program: WebGLProgram; u: Loc };
+  readonly resolve = null;   // the terrain resolve draws the giant's air and characters (FS_RESOLVE_T)
   private readonly program: WebGLProgram; private readonly u: Loc;
   private readonly vao: WebGLVertexArrayObject;
   private readonly basis = new CameraBasis();
@@ -77,8 +78,6 @@ class GasLayer implements SceneLayer {
   constructor(private readonly kit: LayerKit) {
     this.program = kit.prog(VS_FULLSCREEN, FS_GAS);
     this.u = kit.locs(this.program, ['uRes', 'uCamRot', 'uTan', 'uUp', 'uH', 'uR', 'uTime', 'uCellK', 'uFC']);
-    const resolve = kit.prog(VS_FULLSCREEN, FS_RESOLVE_GAS);
-    this.resolve = { program: resolve, u: kit.locs(resolve, [...RESOLVE_UNIFORMS, 'uDeep']) };
     this.vao = kit.gl.createVertexArray()!;
   }
 
@@ -102,18 +101,21 @@ class GasLayer implements SceneLayer {
     return 1;
   }
 
-  resolveUniforms(f: SceneFrame): void {
-    const deep = -cloudAltitude(f.planet, f.camPos) / (FLOOR_K * f.planet.radius);
-    this.kit.gl.uniform1f(this.resolve.u.uDeep, Math.min(1, Math.max(0, deep)));
-  }
+  resolveUniforms(): void {}
+}
+
+/** How deep the camera is below a gas giant's cloud tops: 0 at the tops, 1 at the floor (the resolve's air). */
+export function gasDeep(p: Planet, camPos: Vec3): number {
+  const deep = -cloudAltitude(p, camPos) / (FLOOR_K * p.radius);
+  return Math.min(1, Math.max(0, deep));
 }
 
 /** Starts compiling the programs a world's layer will use (the renderer keeps them), so that making it later compiles
  *  none; returns them. */
 export function prewarmScene(world: World, kit: LayerKit): WebGLProgram[] {
   if (world.moon) return [kit.prog(VS_TILE, FS_MOON)];
-  if (world.ring) return [kit.prog(VS_RING_ROCK, FS_RING_ROCK), kit.prog(VS_FULLSCREEN, FS_RESOLVE_RING)];
-  return world.scene === 'gas' ? [kit.prog(VS_FULLSCREEN, FS_GAS), kit.prog(VS_FULLSCREEN, FS_RESOLVE_GAS)] : [];
+  if (world.ring) return [kit.prog(VS_RING_ROCK, FS_RING_ROCK)];
+  return world.scene === 'gas' ? [kit.prog(VS_FULLSCREEN, FS_GAS)] : [];
 }
 
 export function makeSceneLayer(world: World, kit: LayerKit): SceneLayer | null {

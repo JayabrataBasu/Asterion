@@ -19,7 +19,8 @@ import { SCALE } from './scale';
 import { beyondHorizon } from './cull';
 import { reliefGain } from './terrain/look';
 import { TILE_N, type TileMesh, buildTile, morphRange, tileIndices } from './tiles';
-import type { BodyKind, LocalSystem } from './system';
+import type { LocalSystem } from './system';
+import { FAR_LOOK, type FarKind, GAS_MAT } from './bodyLook';
 import type { FarReply, FarRequest } from './farWorker';
 
 /** A body is never drawn smaller than this radius, in cells: the marker. */
@@ -27,17 +28,7 @@ export const MARKER_CELLS = 0.75;
 /** A land body's own ground (its root tiles) is drawn from this radius in cells; under it only the marker. */
 export const TILES_FROM = 0.3;
 
-export type FarKind = BodyKind | 'moon';
-/** How each kind of body looks from far, as a sphere or a marker: albedo and the terrain material its characters come
- *  from (terrain/look.ts TMAT). Ice, desert and lava are plain land worlds until they have looks of their own (T9). */
-export const FAR_LOOK: Record<FarKind, { col: readonly [number, number, number]; mat: number }> = {
-  terran: { col: [0.30, 0.45, 0.42], mat: 2 },
-  ice: { col: [0.30, 0.45, 0.42], mat: 2 },
-  desert: { col: [0.30, 0.45, 0.42], mat: 2 },
-  lava: { col: [0.30, 0.45, 0.42], mat: 2 },
-  gas: { col: [0.86, 0.68, 0.46], mat: 7 },
-  moon: { col: [0.42, 0.41, 0.39], mat: 4 },
-};
+export { FAR_LOOK, type FarKind } from './bodyLook';
 const SHADE = { land: 0, gas: 1, moon: 2 } as const;
 
 /** Radius in cells of a body of `radius` at `dist` (cellK: a cell's size at distance 1, as 2 tan(fov/2) / rows). */
@@ -74,20 +65,23 @@ export interface FarDraw {
   readonly centre: Vec3; dist: number;
   /** Its true radius in cells, and the radius it is drawn at (drawRadius). */
   cells: number; radius: number;
-  /** Its root tiles; a sphere of its kind (as the marker if `marker`, behind the tiles); its ring. */
-  tiles: boolean; sphere: boolean; marker: boolean; ring: boolean;
+  /** Its root tiles; its own world's layer (a gas giant's decks, FS_GAS; a moon's tiles, FS_MOON); a sphere of its kind (as the marker if
+   *  `marker`, behind the tiles or the layer); its ring (none here: the resolve lays every ring's haze, FS_RESOLVE_T). */
+  tiles: boolean; own: boolean; sphere: boolean; marker: boolean; ring: boolean;
 }
 const NONE: FarItem = { body: -1, kind: 'moon', radius: 0, ring: false, moonOf: -1 };
 export const newFarDraw = (): FarDraw => ({
-  item: NONE, centre: v3(), dist: 0, cells: 0, radius: 0, tiles: false, sphere: false, marker: false, ring: false,
+  item: NONE, centre: v3(), dist: 0, cells: 0, radius: 0, tiles: false, own: false, sphere: false, marker: false, ring: false,
 });
 
 /** Fills `out` with what to draw, nearest first; returns how many. `rel[i]`: body i's centre from the active one
  *  (SystemFlight.rel); `moonAt[i]`: body i's moon from body i's centre, or null; `cam`: the camera in the active body's
- *  coordinates; `hasRoots(i)`: whether body i's root tiles are ready. The active body and its moon are the active
+ *  coordinates; `hasRoots(i)`: whether body i's root tiles are ready; `hasOwn(i)`: whether body i's world layer is
+ *  made (a gas giant, and a body's moon, are drawn by it, as when it is the active body). The active body and its moon are the active
  *  world's to draw. Allocates nothing. */
 export function farPlan(items: readonly FarItem[], rel: readonly Vec3[], moonAt: readonly (Readonly<Vec3> | null)[],
-  cam: Readonly<Vec3>, active: number, cellK: number, hasRoots: (i: number) => boolean, out: FarDraw[]): number {
+  cam: Readonly<Vec3>, active: number, cellK: number, hasRoots: (i: number) => boolean, out: FarDraw[],
+  hasOwn: (i: number) => boolean = () => false): number {
   let n = 0;
   for (const it of items) {
     if (it.body === active) continue;
@@ -100,9 +94,10 @@ export function farPlan(items: readonly FarItem[], rel: readonly Vec3[], moonAt:
     d.cells = cellsAcross(it.radius, d.dist, cellK);
     d.radius = drawRadius(it.radius, d.dist, cellK);
     d.tiles = (it.kind !== 'gas' && it.kind !== 'moon') && d.cells >= TILES_FROM && hasRoots(it.body);
+    d.own = (it.kind === 'gas' || it.kind === 'moon') && d.cells >= TILES_FROM && hasOwn(it.body);
     d.marker = d.cells < MARKER_CELLS;
-    d.sphere = !d.tiles || d.marker;
-    d.ring = it.ring;
+    d.sphere = !(d.tiles || d.own) || d.marker;
+    d.ring = false;
     for (let j = n - 1; j > 0 && out[j].dist < out[j - 1].dist; j--) { const t = out[j]; out[j] = out[j - 1]; out[j - 1] = t; }
   }
   return n;
@@ -158,7 +153,7 @@ void main(){
         if (uShade == ${SHADE.gas}) {                       // the gas giant's zones and belts, as FS_GAS's colours
           float zone = 0.5 + 0.5 * sin(n.y * 23.0 + sin(n.y * 7.0) * 1.3);
           alb = mix(vec3(0.66, 0.37, 0.20), vec3(1.0, 0.90, 0.68), zone) * 0.8;
-          mat = zone > 0.5 ? 7.0 : 4.0;
+          mat = zone > 0.5 ? ${GAS_MAT.zone.toFixed(1)} : ${GAS_MAT.belt.toFixed(1)};
         }
         c = alb * (0.02 + 1.05 * diff * day);
         v = diff + 0.27 * day;
@@ -361,6 +356,9 @@ export class FarLayer {
 
   /** Draws the bodies other than `active` into pass 1 (depth test on); returns the triangles. `rel`: every body's
    *  centre from the active one (SystemFlight.rel). */
+  /** Whether body i's own world layer can draw it, and draws it (centre: from the camera); set by the renderer. */
+  own: { has(i: number): boolean; draw(i: number, centre: Vec3): number } | null = null;
+
   draw(f: FarFrame, rel: readonly Vec3[], active: number, terrain: TerrainProg): number {
     const sys = this.system;
     if (!sys) return 0;
@@ -369,7 +367,7 @@ export class FarLayer {
       const m = sys.world(i).moon;
       this.moonAt[i] = m ? m.body.center : null;
     }
-    const n = farPlan(this.items, rel, this.moonAt, f.camPos, active, f.cellK, this.hasRoots, this.plan);
+    const n = farPlan(this.items, rel, this.moonAt, f.camPos, active, f.cellK, this.hasRoots, this.plan, this.hasOwn);
     this.stats.drawn = n;
     if (n === 0) return 0;
     qRotate(this.camR, f.camQ, X); qRotate(this.camU, f.camQ, Y); qRotate(this.fwd, f.camQ, Z);
@@ -409,6 +407,9 @@ export class FarLayer {
       }
     }
 
+    // bodies their own world layers draw (the gas giant's decks, the moon's ground): the same programs as near
+    for (let k = 0; k < n; k++) if (this.plan[k].own) tris += this.own!.draw(this.plan[k].item.body, this.plan[k].centre);
+
     // spheres, markers and rings: one square each
     let set = false;
     gl.disable(gl.CULL_FACE);
@@ -429,7 +430,7 @@ export class FarLayer {
       // the square's half side: a sphere's outline seen from `dist` is a little wider than its radius
       gl.uniform1f(u.uBR, br * 1.05 * d.dist / Math.sqrt(Math.max(d.dist * d.dist - br * br, 1)));
       gl.uniform1f(u.uR, d.radius); gl.uniform1i(u.uSphere, d.sphere ? 1 : 0);
-      gl.uniform1f(u.uPush, d.tiles ? d.radius : 0);
+      gl.uniform1f(u.uPush, d.tiles || d.own ? d.radius : 0);
       gl.uniform3f(u.uCol, look.col[0], look.col[1], look.col[2]); gl.uniform1f(u.uMat, look.mat);
       gl.uniform1i(u.uShade, it.kind === 'gas' ? SHADE.gas : it.kind === 'moon' ? SHADE.moon : SHADE.land);
       if (it.ring) {
@@ -446,6 +447,7 @@ export class FarLayer {
     return tris;
   }
   private readonly hasRoots = (i: number): boolean => !!this.states[i]?.roots;
+  private readonly hasOwn = (i: number): boolean => !!this.own?.has(i);
 
   private release(): void {
     const gl = this.kit.gl;

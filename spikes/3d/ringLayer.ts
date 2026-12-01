@@ -1,34 +1,34 @@
 /** Draws the ring: in pass 1 the rocks near the camera, instanced, from the streamed field (rockField.ts); in the
  *  resolve pass the far haze that makes it a banded disc from afar (sceneShaders.ts). Everything is made once. */
-import { VS_FULLSCREEN } from '../../src/gfx/shaders';
 import { rockMesh } from './meshes';
 import { KINDS, type Ring } from './ring';
 import { BUCKETS, CAPACITY, LODS, RockField } from './rockField';
-import { type LayerKit, type Loc, type SceneFrame, type SceneLayer, T_RESOLVE_UNIFORMS } from './sceneLayer';
-import { FS_RESOLVE_RING, FS_RING_ROCK, VS_RING_ROCK } from './sceneShaders';
+import type { LayerKit, Loc, SceneFrame, SceneLayer } from './sceneLayer';
+import { FS_RING_ROCK, VS_RING_ROCK } from './sceneShaders';
 
 /** Icosahedron splits of each level of detail, finest first: 320, 80 and 20 triangles. */
 const SPLITS = [2, 1, 0];
 const DENSITY_TEXELS = 1024;
-const UNIT = 13; // a texture unit nothing else uses (9 is the terrain resolve's uNrm)
+export const RING_UNIT = 13; // a texture unit nothing else uses (9 is the terrain resolve's uNrm)
 
 export class RingLayer implements SceneLayer {
   readonly planetTiles = true;
   readonly pending = 0; readonly settled = true;
-  readonly resolve: { program: WebGLProgram; u: Loc };
+  /** The terrain resolve lays the haze, wherever the ringed body is (ringUniforms). */
+  readonly resolve = null;
   private readonly program: WebGLProgram; private readonly u: Loc;
   private readonly field: RockField;
   private readonly instances: WebGLBuffer;
   private readonly vaos: WebGLVertexArrayObject[] = []; private readonly verts: number[] = [];
   private readonly density: WebGLTexture;
+  readonly ring: Ring;
   private readonly buffers: WebGLBuffer[] = [];
 
-  constructor(private readonly kit: LayerKit, private readonly ring: Ring) {
+  constructor(private readonly kit: LayerKit, ring: Ring) {
     const gl = kit.gl;
+    this.ring = ring;
     this.program = kit.prog(VS_RING_ROCK, FS_RING_ROCK);
     this.u = kit.locs(this.program, ['uVP', 'uFC', 'uCellK', 'uR', 'uRelief', 'uCentre']);
-    const resolve = kit.prog(VS_FULLSCREEN, FS_RESOLVE_RING);
-    this.resolve = { program: resolve, u: kit.locs(resolve, [...T_RESOLVE_UNIFORMS, 'uDens', 'uRingN', 'uRingIn', 'uRingOut', 'uCellK']) };
 
     // a rock's mesh is scaled so that its farthest vertex lies on its collision ball
     const scales = new Float32Array(KINDS);
@@ -65,7 +65,7 @@ export class RingLayer implements SceneLayer {
       texels[i] = Math.round(255 * ring.density(ring.inner + (ring.outer - ring.inner) * (i + 0.5) / DENSITY_TEXELS));
     }
     this.density = gl.createTexture()!;
-    gl.activeTexture(gl.TEXTURE0 + UNIT); gl.bindTexture(gl.TEXTURE_2D, this.density);
+    gl.activeTexture(gl.TEXTURE0 + RING_UNIT); gl.bindTexture(gl.TEXTURE_2D, this.density);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, DENSITY_TEXELS, 1, 0, gl.RED, gl.UNSIGNED_BYTE, texels);
     gl.generateMipmap(gl.TEXTURE_2D);
@@ -104,11 +104,15 @@ export class RingLayer implements SceneLayer {
     return tris;
   }
 
-  resolveUniforms(f: SceneFrame): void {
-    const gl = this.kit.gl, u = this.resolve.u, ring = this.ring;
-    gl.activeTexture(gl.TEXTURE0 + UNIT); gl.bindTexture(gl.TEXTURE_2D, this.density);
-    gl.uniform1i(u.uDens, UNIT);
+  resolveUniforms(): void {}
+
+  /** The haze's uniforms of the terrain resolve (in use); eye: the camera relative to the ringed body's centre. */
+  ringUniforms(u: Loc, eyeX: number, eyeY: number, eyeZ: number, radius: number): void {
+    const gl = this.kit.gl, ring = this.ring;
+    gl.activeTexture(gl.TEXTURE0 + RING_UNIT); gl.bindTexture(gl.TEXTURE_2D, this.density);
+    gl.uniform1i(u.uDens, RING_UNIT); gl.uniform1i(u.uRingOn, 1);
     gl.uniform3f(u.uRingN, ring.n.x, ring.n.y, ring.n.z);
-    gl.uniform1f(u.uRingIn, ring.inner); gl.uniform1f(u.uRingOut, ring.outer); gl.uniform1f(u.uCellK, f.cellK);
+    gl.uniform1f(u.uRingIn, ring.inner); gl.uniform1f(u.uRingOut, ring.outer);
+    gl.uniform4f(u.uRingE, eyeX, eyeY, eyeZ, radius);
   }
 }

@@ -27,7 +27,9 @@ import { ENGINE_BACK, type Mesh, flameMesh, rockMesh, treeMesh, wrenMesh } from 
 import { GroundScatter, TREE } from './scatter';
 import { type Planet, atmoDensity, sharedLayout } from './planet';
 import { SCALE } from './scale';
-import { type LayerKit, type Loc, type SceneFrame, type SceneLayer, T_RESOLVE_UNIFORMS, makeSceneLayer, prewarmScene } from './sceneLayer';
+import { type LayerKit, type Loc, type SceneFrame, type SceneLayer, T_RESOLVE_UNIFORMS, gasDeep, makeSceneLayer, prewarmScene } from './sceneLayer';
+import { AIR_BODIES, airOf, putAir } from './bodyLook';
+import { RING_UNIT, RingLayer } from './ringLayer';
 import * as S from './shaders';
 import {
   TILE_N, type TileId, type TileMesh, buildTile, faceDir, finestDepth, morphRange, resolveDrawList, selectTiles, tileIndices,
@@ -385,6 +387,33 @@ export class Renderer3 {
 
     this.far = new FarLayer({ gl, sync: this.sync, prog: this.kit.prog, locs: this.kit.locs });
     this.farTerrain = { program: this.pTerrain, u: this.uTerrain, noise: this.noiseTex };
+    // a far gas giant or moon is drawn by its own world's layer (FS_GAS, FS_MOON), the camera put in that world's
+    // coordinates (MoonLayer moves its moon on as when near)
+    this.far.own = {
+      has: i => !!this.system && i !== this.active && !!this.layers.get(this.system.world(i)),
+      draw: (i, centre) => {
+        const sys = this.system!, layer = this.layers.get(sys.world(i))!, fs = this.forFar, s = this.forScene;
+        fs.vp = s.vp; fs.invQ = s.invQ; fs.camQ = s.camQ; fs.time = s.time; fs.cols = s.cols; fs.rows = s.rows;
+        fs.tanY = s.tanY; fs.aspect = s.aspect; fs.fc = s.fc; fs.cellK = s.cellK;
+        fs.planetRel = centre; fs.planet = sys.world(i).planet;
+        sub(this.farCam, s.camPos, this.farRel[i]); fs.camPos = this.farCam;
+        // only the samples round its disc (FS_GAS is drawn over the whole target otherwise)
+        // (the world's planet bounds its moon too: the home planet is the larger)
+        const w = this.cols * 2, h = this.rows * 4, br = fs.planet.radius * 1.2;
+        const v = qRotate(this.view, this.invQ, centre), d = len(centre);
+        if (-v.z > br * 1.5 && d > br * 3) {
+          const ky = br / (-v.z - br) / s.tanY, kx = ky / s.aspect;
+          const x = v.x / -v.z / (s.tanY * s.aspect), y = v.y / -v.z / s.tanY;
+          const x0 = Math.max(0, Math.floor((x - kx) * 0.5 * w + 0.5 * w) - 2), x1 = Math.min(w, Math.ceil((x + kx) * 0.5 * w + 0.5 * w) + 2);
+          const y0 = Math.max(0, Math.floor((y - ky) * 0.5 * h + 0.5 * h) - 2), y1 = Math.min(h, Math.ceil((y + ky) * 0.5 * h + 0.5 * h) + 2);
+          if (x1 <= x0 || y1 <= y0) return 0;
+          this.gl.enable(this.gl.SCISSOR_TEST); this.gl.scissor(x0, y0, x1 - x0, y1 - y0);
+        }
+        const tris = layer.draw(fs);
+        this.gl.disable(this.gl.SCISSOR_TEST);
+        return tris;
+      },
+    };
 
     // planet tiles: one big buffer per attribute, one slot per cached tile, one VAO per slot (all made here, once)
     const idx = tileIndices(); this.nIdx = idx.length;
@@ -1088,6 +1117,7 @@ export class Renderer3 {
       this.stats.pending = (scene.planetTiles ? this.stats.pending : 0) + scene.pending;
     }
     if (this.system) {   // the other bodies of the system
+      this.sceneFrame(f, tanY, aspect, fc, cellK);
       const ff = this.farFrame;
       ff.vp = this.vp; ff.camPos = f.camPos; ff.camQ = f.camQ; ff.time = f.time; ff.fc = fc; ff.cellK = cellK;
       tris += this.far.draw(ff, this.farRel, this.active, this.farTerrain);
@@ -1102,19 +1132,17 @@ export class Renderer3 {
     if (this.skySeed !== skySeed) { this.skySeed = skySeed; this.skyFace = 0; }
     if (this.skyFace < 6) this.bakeSky(skySeed, this.skyFace++);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.resolveFbo[this.bandNow]); gl.viewport(0, 0, cols, rows);
-    const own = scene?.resolve;
-    if (!own && !terrain) throw new Error('a world without terrain brings its own resolve');
-    gl.useProgram(own ? own.program : this.pResolveT);
+    // one resolve for every world: each draws its air and ring wherever the body is (bodyLook.ts)
+    gl.useProgram(this.pResolveT);
     gl.bindVertexArray(this.vaoEmpty);
     gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.worldCol);
     gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.worldDep);
     gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, this.bandState[1 - this.bandNow]);
-    u = own ? own.u : this.uResolveT;
-    if (terrain) {
-      gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, this.worldNrm);
-      gl.uniform1i(u.uNrm, 9); gl.uniform1f(u.uFogK, TERRAIN_FOG);
-      this.effectUniforms(u, f, p, tanY, aspect, cellK, !!dog);
-    }
+    u = this.uResolveT;
+    gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, this.worldNrm);
+    gl.uniform1i(u.uNrm, 9); gl.uniform1f(u.uFogK, TERRAIN_FOG);
+    this.effectUniforms(u, f, p, tanY, aspect, cellK, !!dog);
+    this.airUniforms(u, f, p);
     gl.activeTexture(gl.TEXTURE11); gl.bindTexture(gl.TEXTURE_CUBE_MAP, this.skyTex);
     gl.activeTexture(gl.TEXTURE12); gl.bindTexture(gl.TEXTURE_CUBE_MAP, this.starKTex);
     gl.uniform1i(u.uCol, 3); gl.uniform1i(u.uDep, 6); gl.uniform1i(u.uPrev, 8); gl.uniform1i(u.uSky, 11); gl.uniform1i(u.uStarK, 12);
@@ -1133,7 +1161,6 @@ export class Renderer3 {
     gl.uniform1f(u.uSunK, st.sun); gl.uniform1fv(u.uG, this.G); gl.uniform1f(u.uFC, fc); gl.uniform1i(u.uDebug, this.debug);
     gl.uniform1f(u.uFight, dog ? 1 : 0);
     gl.uniform3fv(u.uTint, this.tint);
-    if (own) scene!.resolveUniforms(this.sceneFrame(f, tanY, aspect, fc, cellK));
     for (let rep = 0; rep < this.repeat; rep++) gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     // ---- pass 3: ships at 4x8 samples per cell, behind-world fragments dropped; then glyph matching
@@ -1227,7 +1254,7 @@ export class Renderer3 {
     gl.uniform1f(a.uFgBase, st.fgBase); gl.uniform1f(a.uFgGain, st.fgGain); gl.uniform1f(a.uTime, f.time);
     gl.uniform3f(a.uReveal, -1, 4, 0); gl.uniform1i(a.uLayers, 0); gl.uniform2i(a.uWorldCell, 0, 0);
     gl.uniform4fv(a.uQZ, QZ_NONE); gl.uniform1i(a.uQN, 0); gl.uniform1i(a.uHalo, 3);
-    const bgX = terrain ? S.BG_TERRAIN : S.BG_EXPLICIT;
+    const bgX = S.BG_TERRAIN;   // every world: one resolve, one backdrop (a change of body keeps it)
     gl.uniform1f(a.uBgX, bgX); gl.uniform1f(a.uOver, dog ? DOG_OVER : 1);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     if (sw) { // markers, bolts and particles over the characters, so that bloom takes them too
@@ -1321,9 +1348,10 @@ export class Renderer3 {
       const x = v.x / -v.z / (tanY * aspect), y = v.y / -v.z / tanY, on = Math.max(Math.abs(x), Math.abs(y)) < 1.6 ? 1 : 0;
       const seen = Math.max(Math.abs(x), Math.abs(y)) < 1 ? 1 : 0;
       // the flare needs daylight only in the air: in vacuum a sun in view flares over the night side too
-      gl.uniform4f(u.uSunS, x, y, SHAFTS * air * day * on, fight ? 0 : FLARE * (1 - air * (1 - day)) * seen);
+      // a gas giant's world: the flare only (in vacuum, as every world's), no shafts or streaks in its air
+      gl.uniform4f(u.uSunS, x, y, p.kind ? 0 : SHAFTS * air * day * on, fight ? 0 : FLARE * (1 - air * (1 - day)) * seen);
     } else gl.uniform4f(u.uSunS, 0, 0, 0, 0);
-    gl.uniform4f(u.uCloud, p.relief * CLOUD_BASE, p.relief * CLOUD_TOP, CLOUD_COVER, p.atmo > 0 ? 1 : 0);
+    gl.uniform4f(u.uCloud, p.relief * CLOUD_BASE, p.relief * CLOUD_TOP, CLOUD_COVER, p.atmo > 0 && !p.kind ? 1 : 0);
     // speed from the camera's motion between frames (a jump or a still frame: none)
     const dt = f.time - this.lastTime;
     if (dt > 0 && dt < 0.1) {
@@ -1331,12 +1359,40 @@ export class Renderer3 {
       const sp = len(this.motion) / dt;
       this.speed += (sp - this.speed) * 0.2;
       const m = qRotate(this.view, this.invQ, this.motion), k = (f.ship?.flare?.boost ? smoothstep(STREAK_SPEED[0], STREAK_SPEED[1], this.speed)
-        : smoothstep(STREAK_CRUISE[0], STREAK_CRUISE[1], this.speed)) * (fight ? 0.6 : 1) * air;   // in the air: wind
+        : smoothstep(STREAK_CRUISE[0], STREAK_CRUISE[1], this.speed)) * (fight ? 0.6 : 1) * air * (p.kind ? 0 : 1);   // in the air: wind
       if (m.z < -1e-6 && k > 0) gl.uniform4f(u.uStreak, m.x / -m.z / (tanY * aspect), m.y / -m.z / tanY, k, f.time);
       else gl.uniform4f(u.uStreak, 0, 0, 0, 0);
     } else { if (dt !== 0) this.speed = 0; gl.uniform4f(u.uStreak, 0, 0, 0, 0); }
     this.lastCam.x = f.camPos.x; this.lastCam.y = f.camPos.y; this.lastCam.z = f.camPos.z; this.lastTime = f.time;
   }
+  /** The air of the active body and of every other body of the system, the same computation for each (bodyLook.ts),
+   *  and the ring's haze wherever the ringed body is. */
+  private airUniforms(u: Loc, f: Frame3, p: Planet): void {
+    const gl = this.gl, sys = this.system, A = this.air;
+    let n = 0;
+    const own = airOf(p, sys && this.active >= 0 ? sys.bodies[this.active].kind : undefined);
+    if (own) putAir(n++, -this.planetRel.x, -this.planetRel.y, -this.planetRel.z, p, own, p.kind === 'gas' ? gasDeep(p, f.camPos) : 0, A.e, A.a, A.z, A.h, A.f);
+    let ring = this.scene instanceof RingLayer ? this.scene : null, rx = -this.planetRel.x, ry = -this.planetRel.y, rz = -this.planetRel.z, rr = p.radius;
+    if (sys) for (let i = 0; i < sys.bodies.length && n < AIR_BODIES; i++) {
+      if (i === this.active) continue;
+      const w = sys.world(i), q = w.planet, r = this.farRel[i];
+      const ex = f.camPos.x - r.x, ey = f.camPos.y - r.y, ez = f.camPos.z - r.z;
+      const air = airOf(q, sys.bodies[i].kind);
+      if (air) putAir(n++, ex, ey, ez, q, air, 0, A.e, A.a, A.z, A.h, A.f);
+      const l = this.layers.get(w);
+      if (!ring && l instanceof RingLayer) { ring = l; rx = ex; ry = ey; rz = ez; rr = q.radius; }
+    }
+    gl.uniform1i(u.uBN, n);
+    gl.uniform4fv(u.uBE, A.e); gl.uniform4fv(u.uBA, A.a);
+    gl.uniform3fv(u.uBZ, A.z); gl.uniform3fv(u.uBH, A.h); gl.uniform3fv(u.uBF, A.f);
+    if (ring) ring.ringUniforms(u, rx, ry, rz, rr);
+    else { gl.uniform1i(u.uRingOn, 0); gl.uniform1i(u.uDens, RING_UNIT); }   // never a unit a target of this pass is on
+  }
+  private readonly air = {
+    e: new Float32Array(AIR_BODIES * 4), a: new Float32Array(AIR_BODIES * 4),
+    z: new Float32Array(AIR_BODIES * 3), h: new Float32Array(AIR_BODIES * 3), f: new Float32Array(AIR_BODIES * 3),
+  };
+  private readonly forFar = {} as SceneFrame; private readonly farCam = v3();
   private readonly lastCam = v3(); private lastTime = -1; private speed = 0; private readonly motion = v3();
 
   /** The next frame starts without band history: for a jump the frames themselves may not show. */

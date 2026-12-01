@@ -2,7 +2,8 @@
  *  FS_RESOLVE with a few lines changed, as FS_ASCII3 is of FS_ASCII. */
 import { NOISE } from '../../src/gfx/shaders';
 import { LIGHT_SCALE } from './terrain/look';
-import { FS_RESOLVE, FS_RESOLVE_T, FS_WORLD, SUN, VS_ROCK } from './shaders';
+import { GAS_MAT } from './bodyLook';
+import { FS_RESOLVE_T, FS_WORLD, SUN, VS_ROCK } from './shaders';
 
 const LOGDEPTH = `
 uniform float uFC;
@@ -30,7 +31,7 @@ export const GAS_LAYERS = [
 const f = (x: number): string => x.toFixed(4);
 
 /** The gas giant, one ray per world sample: the cloud decks are spheres, composed front to back. Written like any
- *  surface: colour + material/255 (1 light zone, 2 dark belt), the radial normal and logarithmic depth where the
+ *  surface: colour + material/255 (GAS_MAT: light zone, dark belt), the radial normal and logarithmic depth where the
  *  clouds first hide half of what is behind. */
 export const FS_GAS = `#version 300 es
 precision highp float; precision highp int;
@@ -135,23 +136,10 @@ void main(){
   if (cover < 0.4) discard;
   float t = half_ > 0.0 ? half_ : max(first, 0.0);
   float w = t / vlen;
-  oC = vec4(acc / cover, (zoneSum / cover > 0.5 ? 1.0 : 2.0) / 255.0);
+  oC = vec4(acc / cover, (zoneSum / cover > 0.5 ? ${GAS_MAT.zone.toFixed(1)} : ${GAS_MAT.belt.toFixed(1)}) / 255.0);
   oN = vec4(qAt * 0.5 + 0.5, 1.0);
   gl_FragDepth = logDepth(w);
 }`;
-
-/** FS_RESOLVE for the gas giant: a tan sky instead of a blue one, thinner haze so the decks stay readable, and a
- *  darker, redder sky the deeper the camera is (uDeep: 0 at the cloud tops, 1 at the floor). */
-export const FS_RESOLVE_GAS = (() => {
-  let t = FS_RESOLVE;
-  t = swap(t, 'const vec3 SKY = vec3(0.30, 0.55, 1.0);', `const vec3 SKY = vec3(0.92, 0.66, 0.42);
-uniform float uDeep;
-const float HAZE_K = 0.45;`);
-  t = swap(t, 'vec3 air = SKY * a * 0.42;', 'vec3 air = SKY * a * 0.36 * mix(vec3(1.0), vec3(0.62, 0.34, 0.26), uDeep);');
-  t = swap(t, 'float fog = 1.0 - exp(-opt * 2.0);', 'float fog = 1.0 - exp(-opt * HAZE_K);');
-  return swap(t, 'rgb = mix(rgb, SKY * 0.42 * (lit / max(opt, 1e-6)), fog);',
-    'rgb = mix(rgb, SKY * 0.36 * (lit / max(opt, 1e-6)) * mix(vec3(1.0), vec3(0.62, 0.34, 0.26), uDeep), fog);');
-})();
 
 // ------------------------------------------------------------------ moon
 
@@ -199,87 +187,6 @@ export const FS_RING_ROCK = terrainOut(swap(swap(swap(swap(swap(FS_WORLD,
   `vec3 rp = vRel - uCentre; float along = dot(rp, L);
   float day = along > 0.0 ? 1.0 : smoothstep(uR * 0.99, uR * 1.01, length(rp - L * along));`), '(0.16 + 1.05 * diff * day) * 0.75');
 
-/** The ring's haze, added to the resolve: a thin slab between two cylinders, its density across the width from a
- *  mipmapped texture, so that far bands average instead of sparkling. It is kept at least as thick as a cell is wide
- *  at the ring's distance, so that it shows edge-on, and fades out near the camera, where the rocks stand. */
-const RING_HAZE = `
-uniform sampler2D uDens;
-uniform vec3 uRingN;
-uniform float uRingIn, uRingOut, uCellK;
-#define FAM_RING 6
-const float DEPTH_LEN = 45.0;              // units of full density that hide all but 1/e of what is behind
-const vec2 RING_NEAR = vec2(600.0, 1800.0);  // the haze fades in over these distances
-
-float sunlit(vec3 p){                       // 0 in the planet's shadow
-  float along = dot(p, L);
-  return along > 0.0 ? 1.0 : smoothstep(uR * 0.99, uR * 1.01, length(p - L * along));
-}
-
-/** How much of the ray along d, up to tmax, the haze covers; its colour in col. */
-float ringHaze(vec3 d, float tmax, out vec3 col){
-  col = vec3(0.0);
-  float h0 = dot(uEye, uRingN), dh = dot(d, uRingN);
-  vec3 foot0 = uEye - uRingN * h0, dp = d - uRingN * dh;
-  float thick = max(50.0, 0.45 * max(length(foot0) - uRingOut, abs(h0)) * uCellK);
-  float a = 0.0, b = tmax;
-  if (abs(dh) < 1e-7) { if (abs(h0) > thick) return 0.0; }
-  else {
-    float t0 = (-thick - h0) / dh, t1 = (thick - h0) / dh;
-    a = max(a, min(t0, t1)); b = min(b, max(t0, t1));
-  }
-  float A = dot(dp, dp), B = dot(foot0, dp);
-  if (A < 1e-9) return 0.0;
-  float disc = B * B - A * (dot(foot0, foot0) - uRingOut * uRingOut);
-  if (disc <= 0.0) return 0.0;
-  a = max(a, (-B - sqrt(disc)) / A); b = min(b, (-B + sqrt(disc)) / A);
-  if (b <= a) return 0.0;
-  vec2 near_ = vec2(a, b), far_ = vec2(1.0, 0.0);   // the hole inside the inner radius leaves two pieces
-  disc = B * B - A * (dot(foot0, foot0) - uRingIn * uRingIn);
-  if (disc > 0.0) { near_ = vec2(a, min(b, (-B - sqrt(disc)) / A)); far_ = vec2(max(a, (-B + sqrt(disc)) / A), b); }
-  float through = 1.0, texel = (uRingOut - uRingIn) / 1024.0;
-  float side = h0 * dot(uRingN, L) > 0.0 ? 1.0 : 0.55;   // the side away from the sun is dimmer
-  for (int piece = 0; piece < 2; piece++) {
-    vec2 s = piece == 0 ? near_ : far_;
-    if (s.y <= s.x) continue;
-    float ds = (s.y - s.x) / 4.0;
-    for (int i = 0; i < 4; i++) {
-      float t = s.x + (float(i) + 0.5) * ds;
-      vec3 p = uEye + d * t;
-      float rho = length(p - uRingN * dot(p, uRingN)), share = (rho - uRingIn) / (uRingOut - uRingIn);
-      // the width one sample stands for: a cell's footprint, stretched at a grazing angle, or the step along the ray
-      float wide = max(t * uCellK / max(abs(dh), 0.25), min(ds * sqrt(A), 600.0));
-      float dens = textureLod(uDens, vec2(share, 0.5), log2(max(wide / texel, 1.0))).r;
-      float tau = dens * ds * (50.0 / thick) / DEPTH_LEN * smoothstep(RING_NEAR.x, RING_NEAR.y, t);
-      float cover = 1.0 - exp(-tau);
-      vec3 tint = mix(vec3(0.55, 0.40, 0.30), vec3(0.95, 0.84, 0.62), smoothstep(0.05, 0.6, share));
-      tint = mix(tint, vec3(0.62, 0.66, 0.74), smoothstep(0.72, 0.95, share));
-      col += through * cover * tint * (0.10 + 0.80 * dens) * side * mix(0.10, 1.0, sunlit(p));
-      through *= 1.0 - cover;
-    }
-  }
-  float cover = 1.0 - through;
-  col *= mix(0.45, 1.0, smoothstep(60.0, 700.0, abs(h0))) / max(cover, 1e-4);   // dimmer seen from within
-  return cover;
-}
-
-/** Lays the haze over a resolved cell; air: the day sky's air in front of it (the ring seen through it). */
-void overRing(inout vec3 rgb, inout float glyph, vec3 d, float tmax, ivec2 cell, vec3 air){
-  vec3 col;
-  float cover = ringHaze(d, tmax, col);
-  if (cover <= 0.0) return;
-  rgb = mix(rgb, col + air, cover);
-  if (cover > 0.3) {
-    float lum = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
-    glyph = lum >= 0.02 ? banded(FAM_RING, lum, cell) : 0.0;
-  }
-}
-`;
-
-/** The resolve for the ring scene: the planet's terrain resolve (FS_RESOLVE_T) with the haze laid over sky and
- *  surfaces, in its own character family (state family 249, apart from the terrain's). */
-export const FS_RESOLVE_RING = swap(swap(swap(swap(FS_RESOLVE_T,
-  'vec3 g = fam == FAM_HAZE ? vec3(G_COMMA, G_COLON, G_SEMI) :',
-  'vec3 g = fam == 249 ? vec3(G_DOT, G_DASH, G_EQ) : fam == FAM_HAZE ? vec3(G_COMMA, G_COLON, G_SEMI) :'),
-  '\nvoid main(){', swap(RING_HAZE, '#define FAM_RING 6', '#define FAM_RING 249') + '\nvoid main(){'),
-  '    o = vec4(rgb, glyph);\n  } else {', '    overRing(rgb, glyph, dir, 1e9, cell, air);\n    o = vec4(rgb, glyph);\n  } else {'),
-  '  o = vec4(rgb, glyph);\n  fxDepth', '  overRing(rgb, glyph, dir, w * vlen, cell, vec3(0.0));\n  o = vec4(rgb, glyph);\n  fxDepth');
+/** The resolve for the ring scene: the terrain resolve, which lays the ring's haze over sky and surfaces wherever the
+ *  ringed body is (FS_RESOLVE_T, uRingOn). */
+export const FS_RESOLVE_RING = FS_RESOLVE_T;

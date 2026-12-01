@@ -94,8 +94,8 @@ describe('one drawing path', () => {
     r.render(frame(ring, false));
     r.setWorld(moon); r.render(frame(moon, false));
     r.setWorld(ring); r.render(frame(ring, true));
-    // the ring's two programs once; the moon's again from the cache
-    expect(s.log.filter(l => l.startsWith('createProgram(')).length).toBe(2);
+    // the ring's rock program once (its haze is the terrain resolve's, F1); the moon's again from the cache
+    expect(s.log.filter(l => l.startsWith('createProgram(')).length).toBe(1);
     expect(programs).toBeGreaterThan(0);
   });
 

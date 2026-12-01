@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { RESERVED } from './dogCells';
-import { FS_RESOLVE_GAS, FS_RESOLVE_RING } from './sceneShaders';
+import { FS_RESOLVE_RING } from './sceneShaders';
 import { FS_RESOLVE, FS_RESOLVE_T, GLYPHS3, SKY_CHARS } from './shaders';
 
 describe('the 2D game\'s sky', () => {
@@ -17,7 +17,7 @@ describe('the 2D game\'s sky', () => {
     expect(FS_RESOLVE).toContain('ivec2(-2)');
     expect(FS_RESOLVE).toContain('ivec2(2)');
     // in a dogfight frame (uFight 1) every world's resolve: no * star shape, no arms, nebulae dimmed without knots or rims
-    for (const t of [FS_RESOLVE, FS_RESOLVE_T, FS_RESOLVE_RING, FS_RESOLVE_GAS]) {
+    for (const t of [FS_RESOLVE, FS_RESOLVE_T, FS_RESOLVE_RING]) {
       expect(t).toContain('uniform float uFight;');
       expect(t).toContain('sl < 0.9 || uFight > 0.5 ? G_SEMI : G_STAR');
       expect(t).toContain('if (uFight > 0.5) armG = 0.0;');

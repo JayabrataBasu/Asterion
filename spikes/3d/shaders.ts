@@ -4,6 +4,7 @@
 import { FS_ASCII, NOISE } from '../../src/gfx/shaders';
 import { AO_K, AO_STEP, BAND_EDGES, FAMILIES, LIGHT_SCALE, SKY_TAIL, SKY_TAIL_H, SKY_TOP, TIER_FOG, TIER_HOLD, TMAT, familyChars } from './terrain/look';
 import { SUN } from './terrain/sun';
+import { AIR_BODIES } from './bodyLook';
 
 /** Sun direction, as FS_SCENE's L (terrain/sun.ts holds the numbers). */
 export { SUN };
@@ -788,7 +789,88 @@ void main(){
  *    at half the threshold once shown. oState: r = 1 + material * 3 + tier (0: not banded), g = band, b = edge.
  *  - Sky: by day a blue that pales toward the horizon and warms toward the sun, as a backdrop (explicit blank), thin
  *    haze characters along the horizon; stars only where the sky is dark. */
-export const FS_RESOLVE_T = FS_RESOLVE.slice(0, FS_RESOLVE.indexOf('void main(){')) + `
+/** The ring's haze, added to the resolve: a thin slab between two cylinders, its density across the width from a
+ *  mipmapped texture, so that far bands average instead of sparkling. It is kept at least as thick as a cell is wide
+ *  at the ring's distance, so that it shows edge-on, and fades out near the camera, where the rocks stand. The same
+ *  haze draws the ring from far: the ringed body need not be the active one. */
+const RING_HAZE = `
+uniform sampler2D uDens;
+uniform vec3 uRingN;
+uniform float uRingIn, uRingOut;
+uniform vec4 uRingE;   // the camera relative to the ringed body's centre (active or far), its radius
+uniform int uRingOn;   // 1: the system has a ring, its haze is drawn
+const float DEPTH_LEN = 45.0;              // units of full density that hide all but 1/e of what is behind
+const vec2 RING_NEAR = vec2(600.0, 1800.0);  // the haze fades in over these distances
+
+float sunlit(vec3 p){                       // 0 in the planet's shadow
+  float along = dot(p, L);
+  return along > 0.0 ? 1.0 : smoothstep(uRingE.w * 0.99, uRingE.w * 1.01, length(p - L * along));
+}
+
+/** How much of the ray along d, up to tmax, the haze covers; its colour in col. */
+float ringHaze(vec3 d, float tmax, out vec3 col){
+  col = vec3(0.0);
+  float h0 = dot(uRingE.xyz, uRingN), dh = dot(d, uRingN);
+  vec3 foot0 = uRingE.xyz - uRingN * h0, dp = d - uRingN * dh;
+  float thick = max(50.0, 0.45 * max(length(foot0) - uRingOut, abs(h0)) * uCellK2);
+  float a = 0.0, b = tmax;
+  if (abs(dh) < 1e-7) { if (abs(h0) > thick) return 0.0; }
+  else {
+    float t0 = (-thick - h0) / dh, t1 = (thick - h0) / dh;
+    a = max(a, min(t0, t1)); b = min(b, max(t0, t1));
+  }
+  float A = dot(dp, dp), B = dot(foot0, dp);
+  if (A < 1e-9) return 0.0;
+  float disc = B * B - A * (dot(foot0, foot0) - uRingOut * uRingOut);
+  if (disc <= 0.0) return 0.0;
+  a = max(a, (-B - sqrt(disc)) / A); b = min(b, (-B + sqrt(disc)) / A);
+  if (b <= a) return 0.0;
+  vec2 near_ = vec2(a, b), far_ = vec2(1.0, 0.0);   // the hole inside the inner radius leaves two pieces
+  disc = B * B - A * (dot(foot0, foot0) - uRingIn * uRingIn);
+  if (disc > 0.0) { near_ = vec2(a, min(b, (-B - sqrt(disc)) / A)); far_ = vec2(max(a, (-B + sqrt(disc)) / A), b); }
+  float through = 1.0, texel = (uRingOut - uRingIn) / 1024.0;
+  float side = h0 * dot(uRingN, L) > 0.0 ? 1.0 : 0.55;   // the side away from the sun is dimmer
+  for (int piece = 0; piece < 2; piece++) {
+    vec2 s = piece == 0 ? near_ : far_;
+    if (s.y <= s.x) continue;
+    float ds = (s.y - s.x) / 4.0;
+    for (int i = 0; i < 4; i++) {
+      float t = s.x + (float(i) + 0.5) * ds;
+      vec3 p = uRingE.xyz + d * t;
+      float rho = length(p - uRingN * dot(p, uRingN)), share = (rho - uRingIn) / (uRingOut - uRingIn);
+      // the width one sample stands for: a cell's footprint, stretched at a grazing angle, or the step along the ray
+      float wide = max(t * uCellK2 / max(abs(dh), 0.25), min(ds * sqrt(A), 600.0));
+      float dens = textureLod(uDens, vec2(share, 0.5), log2(max(wide / texel, 1.0))).r;
+      float tau = dens * ds * (50.0 / thick) / DEPTH_LEN * smoothstep(RING_NEAR.x, RING_NEAR.y, t);
+      float cover = 1.0 - exp(-tau);
+      vec3 tint = mix(vec3(0.55, 0.40, 0.30), vec3(0.95, 0.84, 0.62), smoothstep(0.05, 0.6, share));
+      tint = mix(tint, vec3(0.62, 0.66, 0.74), smoothstep(0.72, 0.95, share));
+      col += through * cover * tint * (0.10 + 0.80 * dens) * side * mix(0.10, 1.0, sunlit(p));
+      through *= 1.0 - cover;
+    }
+  }
+  float cover = 1.0 - through;
+  col *= mix(0.45, 1.0, smoothstep(60.0, 700.0, abs(h0))) / max(cover, 1e-4);   // dimmer seen from within
+  return cover;
+}
+
+/** Lays the haze over a resolved cell; air: the day sky's air in front of it (the ring seen through it). */
+void overRing(inout vec3 rgb, inout float glyph, vec3 d, float tmax, ivec2 cell, vec3 air){
+  vec3 col;
+  float cover = ringHaze(d, tmax, col);
+  if (cover <= 0.0) return;
+  rgb = mix(rgb, col + air, cover);
+  if (cover > 0.3) {
+    float lum = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+    glyph = lum >= 0.02 ? banded(FAM_RING, lum, cell) : 0.0;
+  }
+}
+`;
+
+export const FS_RESOLVE_T = FS_RESOLVE.slice(0, FS_RESOLVE.indexOf('void main(){')).replace(
+  'vec3 g = fam == FAM_HAZE ? vec3(G_COMMA, G_COLON, G_SEMI) :',
+  'vec3 g = fam == FAM_RING ? vec3(G_DOT, G_DASH, G_EQ) : fam == FAM_HAZE ? vec3(G_COMMA, G_COLON, G_SEMI) :').replace(
+  '#define FAM_HAZE 5', '#define FAM_HAZE 5\n#define FAM_RING 249   // the ring\'s haze, apart from the terrain\'s state families') + `
 uniform sampler2D uNrm;
 uniform float uFogK;
 const float AO_K = ${f1(AO_K)}, AO_STEP = ${f1(AO_STEP)};   // crevice darkening (terrain/look.ts)
@@ -900,9 +982,9 @@ int tierOf(float fog){ return fog < ${f1(TIER_FOG[0])} ? 0 : fog < ${f1(TIER_FOG
  *  atmosphere height, plus a thin layer that thins with height and is gone at SKY_TOP heights, so the sky stays blue
  *  well above the peaks and fades smoothly toward space. Optical depth along o + d t (opt); returns its sunlit part. */
 const float SKY_TOP = ${f1(SKY_TOP)}, SKY_TAIL = ${f1(SKY_TAIL)}, SKY_TAIL_H = ${f1(SKY_TAIL_H)};
-float scatterSky(vec3 o, vec3 d, out float opt){
+float scatterSkyB(vec3 o, vec3 d, float R, float A, out float opt){
   opt = 0.0;
-  float Ra = uR + uAtmo * SKY_TOP;
+  float Ra = R + A * SKY_TOP;
   float b = dot(o, d), c = dot(o, o) - Ra * Ra, disc = b * b - c;
   if (disc <= 0.0) return 0.0;
   float s = sqrt(disc);
@@ -912,9 +994,9 @@ float scatterSky(vec3 o, vec3 d, out float opt){
   for (int i = 0; i < 16; i++) {
     vec3 p = o + d * (t0 + (float(i) + 0.5) * dt);
     float r = length(p);
-    float h = max((r - uR) / uAtmo, 0.0);
+    float h = max((r - R) / A, 0.0);
     float air = exp(-h * 3.0) * max(1.0 - h, 0.0) + SKY_TAIL * exp(-h / SKY_TAIL_H) * (1.0 - smoothstep(0.0, SKY_TOP, h));
-    float dd = air * dt / (uAtmo * OPT_LEN);
+    float dd = air * dt / (A * OPT_LEN);
     lit += dd * smoothstep(-0.18, 0.3, dot(p / r, L));
     opt += dd;
   }
@@ -922,12 +1004,83 @@ float scatterSky(vec3 o, vec3 d, out float opt){
 }
 
 /** The day sky's colour along d, from scatter()'s sunlit and total optical depth; a: how much sunlit air. */
-vec3 daySky(vec3 d, float lit, float opt, out float a){
+vec3 daySkyC(vec3 d, float lit, float opt, vec3 zen, vec3 hor, out float a){
   a = 1.0 - exp(-lit * 14.0);
   float hz = 1.0 - exp(-opt * 1.2);                          // toward the horizon: paler
   float sd = max(dot(d, L), 0.0);
-  return (mix(ZEN, HOR, hz) + vec3(1.0, 0.80, 0.50) * (pow(sd, 32.0) * 0.6 + pow(sd, 5.0) * 0.15)) * a * 1.9;
+  return (mix(zen, hor, hz) + vec3(1.0, 0.80, 0.50) * (pow(sd, 32.0) * 0.6 + pow(sd, 5.0) * 0.15)) * a * 1.9;
 }
+
+// ---- the air of every body of the system the ray meets (bodyLook.ts): the active body is only the first of the
+// list, so that a body's air is the same computation near and far. Land air: scatterSky's day sky, scatter's ground
+// haze; a gas giant's: scatter's tan sky and thin haze (as its world's own resolve had them).
+#define NB ${AIR_BODIES}
+uniform int uBN;           // bodies in the list
+uniform vec4 uBE[NB];      // the camera relative to the body's centre, its radius
+uniform vec4 uBA[NB];      // air height, style (1 land, 2 gas), depth below a gas giant's cloud tops, 0
+uniform vec3 uBZ[NB], uBH[NB], uBF[NB];   // land: zenith, horizon, haze colours; gas: its sky's colour in uBZ
+const vec3 DEEP_C = vec3(0.62, 0.34, 0.26);
+const float GAS_HAZE_K = 0.45;
+/** scatter() for a body of radius R and air height A, the camera at o from its centre. */
+float scatterB(vec3 o, vec3 d, float tmax, float R, float A, out float opt){
+  opt = 0.0;
+  float Ra = R + A;
+  float b = dot(o, d), c = dot(o, o) - Ra * Ra, disc = b * b - c;
+  if (disc <= 0.0) return 0.0;
+  float s = sqrt(disc);
+  float t0 = max(0.0, -b - s), t1 = min(tmax, -b + s);
+  if (t1 <= t0) return 0.0;
+  float dt = (t1 - t0) / 10.0, lit = 0.0;
+  for (int i = 0; i < 10; i++) {
+    vec3 p = o + d * (t0 + (float(i) + 0.5) * dt);
+    float r = length(p);
+    float h = clamp((r - R) / A, 0.0, 1.0);
+    float dd = exp(-h * 3.0) * (1.0 - h) * dt / (A * OPT_LEN);
+    lit += dd * smoothstep(-0.18, 0.3, dot(p / r, L));
+    opt += dd;
+  }
+  return lit;
+}
+/** The sky's air along d (a sky cell, or the sky part of an edge cell): its colour; hideL, hideG: how much of what is
+ *  behind the land air and the gas air shows; aL, hzL, aG: the most sunlit land air, its paleness, the gas air's. */
+vec3 skyAir(vec3 d, out float hideL, out float hideG, out float aL, out float hzA, out float aG){
+  vec3 air = vec3(0.0);
+  hideL = 1.0; hideG = 1.0; aL = 0.0; hzA = 0.0; aG = 0.0;
+  for (int i = 0; i < uBN; i++) {
+    vec4 e = uBE[i], at = uBA[i];
+    float opt, lit, a;
+    if (at.y < 1.5) {
+      lit = scatterSkyB(e.xyz, d, e.w, at.x, opt);
+      if (opt <= 0.0) continue;
+      air += daySkyC(d, lit, opt, uBZ[i], uBH[i], a) * hideL * hideG;
+      hideL *= exp(-lit * 60.0 - opt * 2.0);
+      if (a > aL) { aL = a; hzA = (1.0 - exp(-opt * 1.2)) * a; }
+    } else {
+      lit = scatterB(e.xyz, d, 1e9, e.w, at.x, opt);
+      if (opt <= 0.0) continue;
+      a = smoothstep(0.12, 0.65, lit);
+      air += uBZ[i] * a * 0.36 * mix(vec3(1.0), DEEP_C, at.z) * hideL * hideG;
+      hideG *= exp(-lit * 25.0 - opt * 2.0);
+      aG = max(aG, a);
+    }
+  }
+  return air;
+}
+/** The air in front of a surface tmax away: fogL, fogG how much of it the land and the gas air hide, colL, colG their
+ *  colours. */
+void groundAir(vec3 d, float tmax, out float fogL, out vec3 colL, out float fogG, out vec3 colG){
+  float optL = 0.0, optG = 0.0; colL = vec3(0.0); colG = vec3(0.0);
+  for (int i = 0; i < uBN; i++) {
+    vec4 e = uBE[i], at = uBA[i];
+    float opt, lit = scatterB(e.xyz, d, tmax, e.w, at.x, opt);
+    if (opt <= 0.0) continue;
+    if (at.y < 1.5) { optL += opt; colL += uBF[i] * lit * 0.85; }
+    else { optG += opt; colG += uBZ[i] * 0.36 * lit * mix(vec3(1.0), DEEP_C, at.z); }
+  }
+  fogL = 1.0 - exp(-optL * 2.0 * uFogK); colL = colL * uTint / max(optL, 1e-6);
+  fogG = 1.0 - exp(-optG * GAS_HAZE_K); colG /= max(optG, 1e-6);
+}
+${RING_HAZE}
 
 /** The character of a ground cell from its material, fog and light; writes the state for the next frame. */
 float terrainGlyph(int mat, float fog, float v, ivec2 cell, float edge){
@@ -961,7 +1114,7 @@ void main(){
     W[y * 4 + x] = d >= 1.0 ? -1.0 : viewDepth(d);
   }
   vec3 csum = vec3(0.0); int n = 0; float lsum = 0.0;
-  int mcount[8] = int[8](0, 0, 0, 0, 0, 0, 0, 0);
+  int mcount[10] = int[10](0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
   int nk[3] = int[3](0, 0, 0), nEdge = 0; vec2 kdir[3] = vec2[3](vec2(0.0), vec2(0.0), vec2(0.0));
   vec2 cov = vec2(0.0), sk = vec2(0.0); float wsum = 0.0;
   for (int y = 0; y < 4; y++) for (int x = 0; x < 2; x++) {
@@ -975,20 +1128,19 @@ void main(){
     if (kd == 3) { nEdge++; kd = 1; }   // a gully's edge: counts toward keeping a gully character, not starting one
     nk[kd]++; kdir[kd] += nl.ba * 2.0 - 1.0;
     csum += c.rgb; n++; cov += sp; wsum += w;
-    mcount[clamp(int(c.a * 255.0 + 0.5), 0, 7)]++;
+    mcount[clamp(int(c.a * 255.0 + 0.5), 0, 9)]++;
   }
 
   float fxDepth = 1e9;                                          // section C: the ground's distance, or none
   if (n == 0) {                                                // sky
-    float opt, lit = scatterSky(uEye, dir, opt);
-    float a; vec3 air = daySky(dir, lit, opt, a);
-    float hz = 1.0 - exp(-opt * 1.2), sd = max(dot(dir, L), 0.0);
-    float hide = exp(-lit * 60.0 - opt * 2.0);
+    float hideL, hideG, a, haze, aG;
+    vec3 air = skyAir(dir, hideL, hideG, a, haze, aG);
+    float sd = max(dot(dir, L), 0.0), hide = hideL * hideG;
     vec3 stars, rgb = sky(dir, cell, hide, stars);
     float sa = acos(clamp(sd, -1.0, 1.0));
     float disc = exp(-sa * sa / 0.0004) * 8.0 * uSunK;         // the sun itself shows by day as well
     stars *= hide;
-    rgb = rgb * hide + (air + vec3(1.0, 0.9, 0.7) * disc * (1.0 - hide)) * uTint;
+    rgb = rgb * hide + (air + vec3(1.0, 0.9, 0.7) * disc * (1.0 - hideL)) * uTint;
     float sl = dot(stars, vec3(0.2126, 0.7152, 0.0722));
     float glyph = nebGlyph(skyGlow * hide, dot(rgb, vec3(0.2126, 0.7152, 0.0722)) - skyGlow * hide, cell);   // Milky Way, nebulae
     if (sunWash) glyph = 1.0;                                  // explicit blank: backdrop only
@@ -997,24 +1149,28 @@ void main(){
     else if (armG > 0.0 && hide > 0.5) { glyph = 1.0 + armG; rgb += armC * hide; }
     if (a > 0.03 && disc < 0.3 && sl <= 0.03) {              // day sky: backdrop, thin haze characters low down
       glyph = BLANK;
-      float haze = hz * a;
       if (haze > 0.7) glyph = haze > 0.85 ? G_COMMA : G_DOT;
     }
+    if (aG > 0.8) glyph = banded(FAM_HAZE, dot(rgb, vec3(0.2126, 0.7152, 0.0722)), cell);   // a gas giant's dense haze
+    if (uRingOn == 1) overRing(rgb, glyph, dir, 1e9, cell, air);
     o = vec4(rgb, glyph);
   } else {   // ground
 
   vec3 rgb = csum / float(n) * uTint;
   float v = lsum / float(n);
   float w = wsum / float(n);
-  float opt, lit = scatter(uEye, dir, w * vlen, opt);
-  float fog = 1.0 - exp(-opt * 2.0 * uFogK);
+  float fog, fogG; vec3 hazeL, hazeG;
+  groundAir(dir, w * vlen, fog, hazeL, fogG, hazeG);
+  // the gas giant's cloud decks (FS_GAS, GAS_MAT): its own characters, as its world always had them
+  int ng = mcount[8] + mcount[9];
+  bool gas = ng > 0 && ng * 2 >= n;
   if (uDebug == 1) { o = vec4(1.0, 0.1, 0.1, G_HASH); return; }
   // crevices and valley floors: screen-space concavity of the depth at two reaches (about 2 and 5 cells), along four
   // lines through the cell. For a plane 1/depth is affine on screen, so the mean of 1/depth at a symmetric pair less
   // the cell's own is ~0 on even ground, > 0 in a hollow; a pair across a depth step counts at most AO_STEP. Colour
   // only (the characters keep their bands); faded out with the fog.
   float cv[4] = float[4](0.0, 0.0, 0.0, 0.0);                  // convexity across each line (item 5)
-  if (n == 8) {
+  if (n == 8 && !gas) {
     float ic = 1.0 / max(w, 1e-3), ao = 0.0;
     for (int r = 0; r < 3; r++) for (int i = 0; i < 4; i++) {   // reaches of about 2, 5 and 12 cells (the last: valley floors)
       ivec2 o = (i == 0 ? ivec2(1, 0) : i == 1 ? ivec2(0, 1) : i == 2 ? ivec2(1, 1) : ivec2(1, -1)) * (r == 0 ? ivec2(4, 8) : r == 1 ? ivec2(10, 20) : ivec2(24, 48));
@@ -1027,10 +1183,10 @@ void main(){
     }
     rgb *= 1.0 - AO_K * smoothstep(0.0, 0.35, ao) * (1.0 - fog);
   }
-  rgb = mix(rgb, HAZE_C * uTint * (lit / max(opt, 1e-6)) * 0.85, fog);
-  if (n < 8) {                                                  // part sky: its colour in the backdrop too
-    float so, sa, sl = scatterSky(uEye, dir, so);
-    rgb = mix(daySky(dir, sl, so, sa), rgb, float(n) / 8.0);
+  rgb = mix(mix(rgb, hazeG, fogG), hazeL, fog);
+  if (n < 8 && !gas) {                                          // part sky: its colour in the backdrop too
+    float h1, h2, a1, a2, a3;
+    rgb = mix(skyAir(dir, h1, h2, a1, a2, a3), rgb, float(n) / 8.0);
   }
   float lum = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
 
@@ -1039,7 +1195,7 @@ void main(){
 
   // edges: part sky, or a step in depth whose near side is in this cell (held at half the step once shown)
   float was = uHold > 0.0 ? texelFetch(uPrev, cell, 0).b : 0.0;
-  float need = was > 0.5 ? EDGE_JUMP * 0.5 : EDGE_JUMP;
+  float need = was > 0.5 && !gas ? EDGE_JUMP * 0.5 : EDGE_JUMP;
   vec2 edge = vec2(0.0);
   if (n < 8) edge = sk / float(8 - n) - cov / float(n);
   else {
@@ -1068,7 +1224,7 @@ void main(){
   // is outlined along the other way, so spurs stand out in front of the slopes behind them
   // (the last frame's outline kept while its line stays over a third of CREST); oState.a keeps the character
   int crestI = -1;
-  if (dot(edge, edge) <= 1e-4 && fog < ${f1(TIER_FOG[0])} && (mat == 4 || mat == 3)) {   // rock and snow
+  if (dot(edge, edge) <= 1e-4 && fog < ${f1(TIER_FOG[0])} && (mat == 4 || mat == 3) && !gas) {   // rock and snow
     int ps = uHold > 0.0 ? int(texelFetch(uPrev, cell, 0).a * 255.0 + 0.5) - 1 : -1;   // | - \ / are slots 2 0 3 1
     int pi = was > 0.5 ? (ps == 2 ? 0 : ps == 0 ? 1 : ps == 3 ? 2 : ps == 1 ? 3 : -1) : -1;
     if (pi >= 0 && cv[pi] > CREST * 0.25) crestI = pi;
@@ -1086,7 +1242,7 @@ void main(){
   int core = nk[1] - nEdge;   // gully floor samples without the edges
   int sprev = uHold > 0.0 ? int(texelFetch(uPrev, cell, 0).a * 255.0 + 0.5) - 1 : -1;
   bool held = sprev >= 0 && sprev < 6;
-  if (lum >= 0.02 && fog < ${f1(TIER_FOG[0])} && (held ? nk[kind] >= 1 : (kind == 1 ? core : nk[kind]) >= 6)) {
+  if (lum >= 0.02 && fog < ${f1(TIER_FOG[0])} && !gas && (held ? nk[kind] >= 1 : (kind == 1 ? core : nk[kind]) >= 6)) {
     float a = atan(kdir[kind].y, kdir[kind].x) * 0.5;          // -pi/2..pi/2, 0 along the screen's x
     if (a < 0.0) a += 3.14159265;
     float pa = sprev == 1 ? 0.7854 : sprev == 2 ? 1.5708 : sprev == 3 ? 2.3562 : 0.0;   // the last frame's centre
@@ -1095,11 +1251,15 @@ void main(){
     if (held && da < 0.3927 + 0.14) s = sprev;   // the kind held too: - and = do not swap
     glyph = uG[s]; oState.a = float(s + 1) / 255.0;
   }
-  if (isEdge) {
+  if (gas) {                                                    // banded by colour, zone or belt, edges as outlines
+    glyph = lum >= 0.02 ? banded(fogG > 0.6 ? FAM_HAZE : mcount[9] > mcount[8] ? 2 : 1, lum, cell) : 0.0;
+    if (isEdge) { glyph = edgeGlyph(vec2(-edge.y, edge.x)); rgb *= 1.15; }
+  } else if (isEdge) {
     glyph = edgeGlyph(vec2(-edge.y, edge.x));
     rgb = rgb * 1.3 + 0.02;
     if (crestI >= 0) oState.a = float(crestI == 0 ? 3 : crestI == 1 ? 1 : crestI == 2 ? 4 : 2) / 255.0;
   }
+  if (uRingOn == 1) overRing(rgb, glyph, dir, w * vlen, cell, vec3(0.0));
   o = vec4(rgb, glyph);
   fxDepth = w * vlen;
   }   // ground

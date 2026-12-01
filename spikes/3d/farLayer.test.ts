@@ -60,6 +60,11 @@ describe('farItems and farPlan', () => {
     const moon = out.slice(0, n).find(d => d.item.kind === 'moon')!;
     expect(moon).toBeDefined();
     expect(moon.centre.x).toBeCloseTo(rel[0].x + 20_000, 6);
+    expect(moon.own).toBe(false);
+    farPlan(items, rel, sys.bodies.map((_, i) => i === 0 ? moonAt : null), v3(rel[0].x * 0.9, rel[0].y * 0.9, rel[0].z * 0.9), 1, CELL_K, () => false, out, i => i === 0);
+    const near = out.find(d => d.item.kind === 'moon')!, home = out.find(d => d.item.body === 0 && d.item.kind !== 'moon')!;
+    expect(near.own).toBe(near.cells >= TILES_FROM);   // its own world's moon layer, as near
+    expect(home.own).toBe(false);                      // a land body: its root tiles
   });
   it('uses the real ground once it is built and large enough, a sphere of its kind before', () => {
     const items = farItems(sys), out = Array.from({ length: items.length }, newFarDraw);
@@ -69,9 +74,24 @@ describe('farItems and farPlan', () => {
     expect(ringed.tiles).toBe(false); expect(ringed.sphere).toBe(true);
     n = farPlan(items, rel, sys.bodies.map(() => null), cam, 0, CELL_K, i => i === 1, out);
     ringed = out.slice(0, n).find(d => d.item.body === 1)!;
-    expect(ringed.tiles).toBe(true); expect(ringed.sphere).toBe(false); expect(ringed.ring).toBe(true);
+    expect(ringed.tiles).toBe(true); expect(ringed.sphere).toBe(false);
+    expect(ringed.ring).toBe(false);   // the resolve lays the ring's haze, as near
     const gas = out.slice(0, n).find(d => d.item.kind === 'gas')!;
-    expect(gas.tiles).toBe(false); expect(gas.sphere).toBe(true);
+    expect(gas.tiles).toBe(false); expect(gas.own).toBe(false); expect(gas.sphere).toBe(true);
+  });
+  it('draws a gas giant with its own world layer once that is made, the marker behind it while small', () => {
+    const items = farItems(sys), out = Array.from({ length: items.length }, newFarDraw);
+    const g = sys.bodies.findIndex(b => b.kind === 'gas');
+    const near = v3(rel[g].x * 0.9, rel[g].y * 0.9, rel[g].z * 0.9);
+    let n = farPlan(items, rel, sys.bodies.map(() => null), near, 0, CELL_K, () => false, out, i => i === g);
+    let gas = out.slice(0, n).find(d => d.item.body === g)!;
+    expect(gas.own).toBe(true); expect(gas.tiles).toBe(false);
+    expect(gas.sphere).toBe(gas.marker);
+    const far = v3(-rel[g].x * 30, -rel[g].y * 30, -rel[g].z * 30);
+    n = farPlan(items, rel, sys.bodies.map(() => null), far, 0, CELL_K, () => false, out, i => i === g);
+    gas = out.slice(0, n).find(d => d.item.body === g)!;
+    if (gas.cells >= TILES_FROM) expect(gas.own).toBe(true); else expect(gas.own).toBe(false);
+    if (gas.marker) expect(gas.sphere).toBe(true);
   });
   it('puts a marker behind the real ground while the body is smaller than the marker', () => {
     const items = farItems(sys), out = Array.from({ length: items.length }, newFarDraw);
