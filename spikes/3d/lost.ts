@@ -22,6 +22,12 @@ export function watchTerrain(canvas: EventTarget, show: (text: string) => void):
   canvas.addEventListener(TERRAIN_FAILED, () => show(TERRAIN_TEXT));
 }
 
+/** A frame callback that reports a throw from any frame (`fail`), then lets it go on to the console: a loop that
+ *  asks for its next frame through this never stops without a word. */
+export function guardedFrame(frame: (now: number) => void, fail: (e: unknown) => void): (now: number) => void {
+  return now => { try { frame(now); } catch (e) { fail(e); throw e; } };
+}
+
 /** Where the game cannot start at all: why, and the ways on (game.html shows it with its links). */
 export function noStartText(reason: string): string {
   return `ASTERION could not start its 3D view.\n\nReason: ${reason}\n\n` +

@@ -10,7 +10,7 @@ import { DESTS, type DestId, type StartId, parseDest, startLabel } from './gameD
 import { bindInput } from './gameInput';
 import { makeGameRenderer } from './gameRenderer';
 import { type Command, Menu, type Place } from './gameScreens';
-import { noStartText } from './lost';
+import { guardedFrame, noStartText } from './lost';
 import { len } from './math';
 import { element, intParam, params, watchScreen } from './page';
 import { makeSystem } from './system';
@@ -293,11 +293,12 @@ function play(): void {
       reticle.style.transform = `translate(-50%, -50%) translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
     }
     if (now >= nextReadout) { nextReadout = now + READOUT_MS; readout(now); keepClear(); }
-    requestAnimationFrame(tick);
+    requestAnimationFrame(loop);
     const took = performance.now() - t0; // the whole callback
     frames++; busy += took; worst = Math.max(worst, took);
   }
-  requestAnimationFrame(now => { try { tick(now); } catch (e) { fail(e); throw e; } });
+  const loop = guardedFrame(tick, fail);
+  requestAnimationFrame(loop);
 }
 
 /** The 3D view cannot start: says why, and the ways on. */

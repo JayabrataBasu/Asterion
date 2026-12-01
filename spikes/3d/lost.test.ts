@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LOST_TEXT, TERRAIN_TEXT, noStartText, terrainFailed, watchContext, watchTerrain } from './lost';
+import { LOST_TEXT, TERRAIN_TEXT, guardedFrame, noStartText, terrainFailed, watchContext, watchTerrain } from './lost';
 
 describe('a lost graphics context', () => {
   const lose = (target: EventTarget): Event => {
@@ -43,5 +43,23 @@ describe('a view that cannot start', () => {
     expect(text).toContain('WebGL2 not available');
     expect(text).toMatch(/hardware\s+acceleration/);
     expect(text).toContain('try again');
+  });
+});
+
+describe('the frame loop', () => {
+  it('reports a throw from any frame, not only the first, and lets it go on', () => {
+    const failed: unknown[] = [], queue: ((now: number) => void)[] = [], seen: number[] = [], error = new Error('bad link');
+    const loop: (now: number) => void = guardedFrame(now => {
+      if (now === 3) throw error;
+      seen.push(now);
+      queue.push(loop);
+    }, e => failed.push(e));
+    loop(1);
+    queue.shift()!(2);
+    expect(failed).toEqual([]);
+    expect(() => queue.shift()!(3)).toThrow(error);
+    expect(seen).toEqual([1, 2]);
+    expect(failed).toEqual([error]);
+    expect(queue).toHaveLength(0);
   });
 });
