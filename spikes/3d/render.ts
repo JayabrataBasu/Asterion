@@ -1179,7 +1179,7 @@ export class Renderer3 {
   private effectUniforms(u: Loc, f: Frame3, p: Planet, tanY: number, aspect: number, cellK: number, fight: boolean): void {
     const gl = this.gl;
     gl.activeTexture(gl.TEXTURE10); gl.bindTexture(gl.TEXTURE_3D, this.noiseTex); gl.uniform1i(u.uNoise, 10);
-    gl.uniform1f(u.uCellK2, cellK);
+    gl.uniform1f(u.uCellK2, cellK); gl.uniform3i(u.uFxN, 10, 4, 3);
     const alt = len(this.planetRel) - p.radius;
     const air = 1 - smoothstep(p.atmo * 0.6, p.atmo * 4, alt);
     const up = scale(this.tmp, this.planetRel, -1 / len(this.planetRel));

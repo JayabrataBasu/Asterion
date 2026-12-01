@@ -777,6 +777,7 @@ uniform vec4 uSunS;     // the sun: xy where it is on screen (NDC), z shafts' st
 uniform vec4 uCloud;    // the cloud layer: x base, y top (above uR), z coverage, w 1 if drawn
 uniform vec4 uStreak;   // speed streaks: xy where the flight points on screen (NDC), z strength (0: off), w time
 uniform float uCellK2;  // a cell's width per unit of distance
+uniform ivec3 uFxN;     // loop counts: shaft steps 10, cloud samples 4, ghosts 3 (uniforms: the loops stay rolled, compiling fast)
 float cn3(vec3 p){
   vec3 i = floor(p), f = fract(p);
   return texture(uNoise, (i + f * f * (3.0 - 2.0 * f) + 0.5) * ${(1 / NOISE_N).toFixed(7)}).r;
@@ -788,7 +789,7 @@ float sunShaft(vec2 ndc){
   float d = length(to * vec2(uTan.x / uTan.y, 1.0));
   vec2 lim = vec2(uCells * ivec2(2, 4));
   float open = 0.0;
-  for (int i = 1; i <= 10; i++) {
+  for (int i = 1; i <= uFxN.x; i++) {
     vec2 p = ndc + to * (float(i) / 10.0) * min(1.0, 0.6 / max(d, 1e-3));
     ivec2 sp = ivec2((p * 0.5 + 0.5) * lim);
     bool off = sp.x < 0 || sp.y < 0 || float(sp.x) >= lim.x || float(sp.y) >= lim.y;
@@ -802,7 +803,7 @@ vec3 lensFlare(vec2 ndc, out float rim){
   vec3 c = vec3(0.0);
   ivec2 sp = ivec2((uSunS.xy * 0.5 + 0.5) * vec2(uCells * ivec2(2, 4)));
   if (texelFetch(uDep, sp, 0).r < 1.0) return c;   // the sun behind the ground or a ship: no flare
-  for (int i = 0; i < 3; i++) {
+  for (int i = 0; i < uFxN.z; i++) {
     float k = i == 0 ? -0.35 : i == 1 ? -0.7 : -1.15, r = i == 0 ? 0.05 : i == 1 ? 0.09 : 0.15;
     float d = length((ndc - uSunS.xy * k) * vec2(uTan.x / uTan.y, 1.0));
     float ring = smoothstep(r - 0.025, r, d) * (1.0 - smoothstep(r, r + 0.012, d));
@@ -830,7 +831,7 @@ float clouds(vec3 o, vec3 d, float tmax, out vec3 col){
   e = min(e, tmax);
   if (e <= a) return 0.0;
   float ds = (e - a) / 4.0, tau = 0.0, lit = 0.0;
-  for (int i = 0; i < 4; i++) {
+  for (int i = 0; i < uFxN.y; i++) {
     float t = a + (float(i) + 0.5) * ds;
     vec3 p = o + d * t;
     float r = length(p), h = (r - r0) / (r1 - r0);
@@ -951,6 +952,7 @@ void main(){
     mcount[clamp(int(c.a * 255.0 + 0.5), 0, 7)]++;
   }
 
+  float fxDepth = 1e9;                                          // section C: the ground's distance, or none
   if (n == 0) {                                                // sky
     float opt, lit = scatterSky(uEye, dir, opt);
     float a; vec3 air = daySky(dir, lit, opt, a);
@@ -971,10 +973,8 @@ void main(){
       float haze = hz * a;
       if (haze > 0.7) glyph = haze > 0.85 ? G_COMMA : G_DOT;
     }
-    effects(rgb, glyph, dir, 1e9, cell, ndc, true);
     o = vec4(rgb, glyph);
-    return;
-  }
+  } else {   // ground
 
   vec3 rgb = csum / float(n);
   float v = lsum / float(n);
@@ -1073,8 +1073,13 @@ void main(){
     rgb = rgb * 1.3 + 0.02;
     if (crestI >= 0) oState.a = float(crestI == 0 ? 3 : crestI == 1 ? 1 : crestI == 2 ? 4 : 2) / 255.0;
   }
-  effects(rgb, glyph, dir, w * vlen, cell, ndc, false);
   o = vec4(rgb, glyph);
+  fxDepth = w * vlen;
+  }   // ground
+  // section C over either: written once, so that the compiler inlines it once
+  vec3 fxRgb = o.rgb; float fxGlyph = o.a;
+  effects(fxRgb, fxGlyph, dir, fxDepth, cell, ndc, n == 0);
+  o = vec4(fxRgb, fxGlyph);
 }`;
 
 /** The default planet's floating rocks: FS_WORLD with sky light on their shaded side (a dark rock on a day sky read

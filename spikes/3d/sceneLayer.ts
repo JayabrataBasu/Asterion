@@ -49,7 +49,7 @@ export interface SceneLayer {
 
 export const RESOLVE_UNIFORMS = ['uCol', 'uDep', 'uCells', 'uCamRot', 'uTan', 'uEye', 'uR', 'uAtmo', 'uTime', 'uSunK', 'uG', 'uFC', 'uDebug', 'uPrev', 'uDither', 'uHold', 'uSky', 'uStarK', 'uFight'];
 /** FS_RESOLVE_T's, and those of a scene resolve made from it. */
-export const T_RESOLVE_UNIFORMS = [...RESOLVE_UNIFORMS, 'uNrm', 'uFogK', 'uNoise', 'uSunS', 'uCloud', 'uStreak', 'uCellK2'];
+export const T_RESOLVE_UNIFORMS = [...RESOLVE_UNIFORMS, 'uNrm', 'uFogK', 'uNoise', 'uSunS', 'uCloud', 'uStreak', 'uCellK2', 'uFxN'];
 
 const X = v3(1, 0, 0), Y = v3(0, 1, 0), Z = v3(0, 0, 1);
 
