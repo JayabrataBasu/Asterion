@@ -9,6 +9,7 @@
  *  the raiders there instead, its own rocks, and a cell canvas between FS_ASCII and bloom, with patched copies of the
  *  shaders (dogShaders.ts); with `overlay` only the cell canvas; `game` has room for both. A dogfight frame calms the
  *  sky through the resolve's uFight. Frames without `dog` or `overlay` draw as before. */
+import { terrainFailed } from './lost';
 import { settings } from '../../src/core/config';
 import { FILL_CHARS, MATCH_IDX, MATCH_N, buildAtlas, buildRampLut, gi, type AtlasInfo } from '../../src/gfx/atlas';
 import { FS_BLOOM_DOWN, FS_BLOOM_UP, FS_COMPOSITE, VS_FULLSCREEN } from '../../src/gfx/shaders';
@@ -644,7 +645,7 @@ export class Renderer3 {
     for (let i = 0; i < n; i++) {
       const w = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
       w.onmessage = (e: MessageEvent<TileReply>) => { this.inFlight[i]--; this.arrived.push(e.data); };
-      w.onerror = e => { console.error('tile worker', e.message); };
+      w.onerror = e => { console.error('tile worker', e.message); terrainFailed(this.canvas); };
       this.workers.push(w); this.inFlight.push(0); this.layoutSent.push(false);
     }
   }

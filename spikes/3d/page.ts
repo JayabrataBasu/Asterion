@@ -1,7 +1,7 @@
 /** What every view of the prototype page shares: URL parameters, the planet, the canvas and its renderer, and the
  *  combat load test or world scene if the URL asks for one. */
 import { type Capacity, type CombatConfig, CombatField, parseCombat } from './combat';
-import { watchContext } from './lost';
+import { watchContext, watchTerrain } from './lost';
 import type { Planet } from './planet';
 import { Renderer3 } from './render';
 import { type Scene, makeScene } from './scene';
@@ -38,11 +38,13 @@ export function watchScreen(canvas: HTMLCanvasElement, renderer: Pick<Renderer3,
     renderer.resize(cssW, cssH, dpr);
     return true;
   };
-  const told = watchContext(canvas, text => {
+  const say = (text: string): void => {
     const panel = element('lost');
     panel.textContent = text; panel.hidden = false;
     if (document.pointerLockElement) document.exitPointerLock();
-  });
+  };
+  const told = watchContext(canvas, say);
+  watchTerrain(canvas, text => { if (!told()) say(text); }); // a lost context is the greater trouble
   // the context says it is lost before the event arrives: a frame in between must not run either
   return { fit, lost: () => told() || renderer.gl.isContextLost() };
 }

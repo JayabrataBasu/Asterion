@@ -9,6 +9,19 @@ export function watchContext(canvas: EventTarget, show: (text: string) => void):
   return () => lost;
 }
 
+/** A tile worker that fails (its script did not load, or it threw) leaves the ground rough for good: say so. */
+export const TERRAIN_TEXT = 'The detailed ground could not be built.\nCheck that the game\'s server is running, then reload the page.';
+const TERRAIN_FAILED = 'terrainfailed';
+
+/** Called by a renderer, on its canvas, when a tile worker fails. */
+export function terrainFailed(canvas: EventTarget): void {
+  canvas.dispatchEvent(new Event(TERRAIN_FAILED));
+}
+
+export function watchTerrain(canvas: EventTarget, show: (text: string) => void): void {
+  canvas.addEventListener(TERRAIN_FAILED, () => show(TERRAIN_TEXT));
+}
+
 /** Where the game cannot start at all: why, and the ways on (game.html shows it with its links). */
 export function noStartText(reason: string): string {
   return `ASTERION could not start its 3D view.\n\nReason: ${reason}\n\n` +

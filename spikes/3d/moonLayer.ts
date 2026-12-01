@@ -1,6 +1,7 @@
 /** Draws the moon in pass 1: its own small tile cache and worker, beside the planet's. Tiles are built with the moon
  *  centred on the origin and placed where the moon is at the picture's time. Selection and uploads follow the planet's
  *  (render.ts); the depth buffer sorts the two bodies against each other. */
+import { terrainFailed } from './lost';
 import { beyondHorizon, inView } from './cull';
 import { type Vec3, copy, len, qRotate, sub, v3 } from './math';
 import { MOON_RADIUS2D, type Moon } from './moon';
@@ -77,7 +78,7 @@ export class MoonLayer implements SceneLayer {
       for (let i = 0; i < WORKERS; i++) {
         const w = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
         w.onmessage = (e: MessageEvent<TileReply>) => { this.busy--; this.arrived.push(e.data); };
-        w.onerror = e => { console.error('moon tile worker', e.message); };
+        w.onerror = e => { console.error('moon tile worker', e.message); terrainFailed(this.kit.gl.canvas); };
         this.workers.push(w);
       }
     }
