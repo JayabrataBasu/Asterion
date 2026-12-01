@@ -182,6 +182,11 @@ describe('the map on screen', () => {
     }
   });
 
+  it('says what Tab and Esc do, on a wide grid and a narrow one', () => {
+    expect(text(layoutMap(chart(), 0, 160, 45))).toContain('Tab close   Esc pause menu');
+    expect(text(layoutMap(chart(), 0, 40, 22))).toContain('Esc pause menu');
+  });
+
   it('holds a ship far outside the system at the edge of the map', () => {
     const l = layoutMap(chart({ x: -5_000_000, z: 3_000_000 }), 0, 80, 22);
     sound(l); complete(l);

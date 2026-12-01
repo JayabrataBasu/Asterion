@@ -268,18 +268,31 @@ describe('the system map', () => {
     }
   });
 
-  it('opened from flight, closes back into it', () => {
-    for (const close of ['Escape', 'Tab']) {
-      const t = setup('pause');
-      t.menu.openMap(0);
-      expect(t.menu.screen).toBe('map');
-      // at once, too: the guard of the pause screen's Esc is not the map's
-      expect(t.menu.key(close, false, false, false, 1)).toEqual({ taken: true, command: { type: 'resume' } });
-      expect(t.menu.screen).toBe('pause');
-      // the next opening from the pause screen stays paused
-      t.menu.key('Tab', false, false, false, LATE);
-      expect(on(t, close).command).toBeNull();
-    }
+  it('opened from flight, Tab closes it back into the flight', () => {
+    const t = setup('pause');
+    t.menu.openMap(0);
+    expect(t.menu.screen).toBe('map');
+    // at once, too: the guard of the pause screen's Esc is not the map's
+    expect(t.menu.key('Tab', false, false, false, 1)).toEqual({ taken: true, command: { type: 'resume' } });
+    expect(t.menu.screen).toBe('pause');
+    // the next opening from the pause screen stays paused
+    t.menu.key('Tab', false, false, false, LATE);
+    expect(on(t, 'Tab').command).toBeNull();
+  });
+
+  // Esc is not a user action to a browser: it could not give the mouse back
+  it('opened from flight, Esc goes to the pause screen and asks for nothing', () => {
+    const t = setup('pause');
+    t.menu.openMap(0);
+    expect(t.menu.key('Escape', false, false, false, 1)).toEqual({ taken: true, command: null });
+    expect(t.menu.screen).toBe('pause');
+    expect(t.at().state.sel).toBe('resume');
+    // the same press, held or arriving twice at once, goes no further
+    expect(t.menu.key('Escape', true, false, false, LATE).command).toBeNull();
+    expect(t.menu.key('Escape', false, false, false, 2).command).toBeNull();
+    // and the map opened again from there stays paused
+    t.menu.key('Tab', false, false, false, LATE);
+    expect(on(t, 'Tab').command).toBeNull();
   });
 
   it('a held Tab does not open and close it again and again', () => {
@@ -366,6 +379,7 @@ describe('the system map', () => {
       const t = setup(root);
       t.view.fighting = fighting; t.enter('help');
       expect(t.words()).toContain('Tab     system map');
+      expect(t.words()).toContain('Tab flies on, Esc goes to the pause screen');
       expect(t.words()).not.toContain('7 8 9');
     }
     const t = setup('pause');

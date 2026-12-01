@@ -65,6 +65,7 @@ Esc     free the mouse and pause
 K       next start place here`;
 
 const FREE_KEYS = `Tab     system map: choose a body there and set the course
+        (from flight: Tab flies on, Esc goes to the pause screen)
 T       choose a body to fly to: first the one nearest the nose,
         then round the others, then none
 F       start a dogfight here
@@ -184,7 +185,7 @@ export class Menu {
   private cols = 80;
   private rows = 24;
   private openedAt = 0;
-  /** The map was opened from flight: closing it flies again. */
+  /** The map was opened from flight: Tab closes it and flies again. */
   private fromFlight = false;
 
   constructor(private readonly view: () => MenuView, root: Root, now: number) { this.open(root, now); }
@@ -279,6 +280,7 @@ export class Menu {
     this.invalidate();
   }
 
+  /** Tab on the map: back to where it was opened from. */
   private closeMap(): Command | null {
     this.stack.pop();
     this.invalidate();
@@ -287,7 +289,8 @@ export class Menu {
 
   /** What a key or click did on the map. */
   private takeMap({ selected, event }: MapResult): Command | null {
-    if (event === 'back') return this.closeMap();
+    // Esc stops at the pause screen, even over a flight: a browser gives no page the mouse for that key
+    if (event === 'back') { this.closeMap(); return null; }
     const sel = String(selected);
     if (sel !== this.top.state.sel) { this.top.state = newState(sel); this.invalidate(); }
     if (event !== 'course') return null;

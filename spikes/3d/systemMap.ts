@@ -253,8 +253,8 @@ export function layoutMap(chart: Chart, selected: number, cols: number, rows: nu
     hits.push({ body: -1, x: box.x + 1, y: setY, w: inner, h: 1 });
   }
   if (footY > box.y + 1) {
-    const full = 'Arrows or WASD select   Enter set course   Esc or Tab close';
-    centred(footY, (full.length <= inner ? full : 'Enter set course   Esc close').slice(0, inner), STYLE.footer);
+    const full = 'Arrows or WASD select   Enter set course   Tab close   Esc pause menu';
+    centred(footY, (full.length <= inner ? full : 'Enter set course   Esc pause menu').slice(0, inner), STYLE.footer);
   }
 
   return { chart, cols, rows, box, runs, selected, star, bodies, moon, you, hits };
