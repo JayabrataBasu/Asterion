@@ -48,6 +48,9 @@ export class ChaseCamera {
     this.place(ship, planet, moon, ring);
   }
 
+  /** The coordinates moved by `by` (the active body changed): the camera goes with them. */
+  shift(by: Readonly<Vec3>): void { add(this.pos, this.pos, by); }
+
   /** `dt` is the time the ship has moved by; 0 leaves the camera where it is. */
   update(ship: Vec3, shipQ: Quat, planet: Planet, dt: number, moon?: Planet, ring?: Ring): void {
     if (!(dt > 0)) return;

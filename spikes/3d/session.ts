@@ -2,9 +2,9 @@
 import { DT } from '../../src/sim/sim';
 import type { Controls } from './controls';
 import { type Input, type ShipState, type Surroundings, newShip, stepShip } from './flight';
-import { type Vec3, addScaled, copy, cross, dot, norm, qFromBasis, qIdentity, qSlerp, v3 } from './math';
+import { type Vec3, add, addScaled, copy, cross, dot, norm, qFromBasis, qIdentity, qSlerp, v3 } from './math';
 import { WREN } from '../../src/sim/ships';
-import { type Planet, layoutOf, surfaceRadius } from './planet';
+import { type Planet, altitude, layoutOf, surfaceRadius } from './planet';
 import { startPlaces } from './terrain/layout';
 
 export const START_ALT = 20000;
@@ -63,6 +63,8 @@ export interface Setup {
   beforeStep?(ship: ShipState, input: Input): void;
   /** Each step, after the ship moved by `dt` (the dogfight steps its fight). */
   afterStep?(ship: ShipState, input: Readonly<Input>, dt: number): void;
+  /** Each step, last, with the step counted: where the flight may be moved among other bodies (rebase). */
+  between?(ship: ShipState): void;
 }
 
 export class FlightSession {
@@ -77,8 +79,13 @@ export class FlightSession {
     mx: 0, my: 0, thrust: false, brake: false, roll: 0, strafeX: 0, strafeY: 0, boost: false, cruise: false,
   };
 
+  /** The other bodies there are to fly among now. */
+  private near?: Surroundings;
+
   /** `dir`: the ground direction the start is over. */
-  constructor(readonly planet: Planet, private readonly dir: Vec3, private readonly setup: Setup = {}) {
+  constructor(public planet: Planet, private readonly dir: Vec3, private readonly setup: Setup = {}) {
+    this.near = setup.near;
+    this.syncMoon();
     this.place();
     this.blend();
   }
@@ -101,13 +108,14 @@ export class FlightSession {
     while (n < MAX_STEPS && this.acc >= DT - SLACK) {
       controls.read(this.input);
       this.setup.beforeStep?.(this.ship, this.input);
-      stepShip(this.ship, this.input, this.planet, DT, this.setup.near);
+      stepShip(this.ship, this.input, this.planet, DT, this.near);
       this.setup.afterStep?.(this.ship, this.input, DT);
       this.acc = Math.max(0, this.acc - DT);
+      this.steps++;
       n++;
+      this.setup.between?.(this.ship);
     }
     if (this.acc >= DT) this.acc %= DT;
-    this.steps += n;
     this.blend();
     return n;
   }
@@ -117,6 +125,23 @@ export class FlightSession {
 
   /** The ship was moved from outside (the dogfight's restart): draw it where it is now. */
   moved(): void { this.blend(); }
+
+  /** The flight goes on among other bodies, in coordinates where every position is moved by `by`: nothing restarts,
+   *  and velocity, turn and time stay. */
+  rebase(planet: Planet, near: Surroundings | undefined, by: Readonly<Vec3>): void {
+    const s = this.ship;
+    this.planet = planet;
+    this.near = near;
+    add(s.pos, s.pos, by); add(s.prevPos, s.prevPos, by); add(this.pos, this.pos, by);
+    this.syncMoon();
+    const moon = near?.moon;
+    moon?.place(moon.time);
+    s.alt = moon ? Math.min(altitude(planet, s.pos), altitude(moon.body, s.pos)) : altitude(planet, s.pos);
+  }
+
+  /** A moon's clock is the flight's: its orbit has gone on while the flight was elsewhere, and the picture places it
+   *  by the flight's time. */
+  private syncMoon(): void { if (this.near?.moon) this.near.moon.time = this.steps * DT; }
 
   private place(): void {
     if (this.setup.start) this.setup.start(this.ship);
@@ -130,6 +155,6 @@ export class FlightSession {
     this.pos.z = s.prevPos.z + (s.pos.z - s.prevPos.z) * a;
     qSlerp(this.q, s.prevQ, s.q, a);
     this.time = (this.steps - 1) * DT + this.acc;
-    this.setup.near?.moon?.place(this.time); // where the picture and the camera are to find it
+    this.near?.moon?.place(this.time); // where the picture and the camera are to find it
   }
 }
