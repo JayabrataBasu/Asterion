@@ -14,10 +14,10 @@ import {
 } from './uiPanel';
 
 /** The screens that are panels of rows. */
-export type PanelScreen = 'title' | 'pause' | 'places' | 'options' | 'help' | 'erase' | 'nochart';
+export type PanelScreen = 'title' | 'pause' | 'places' | 'options' | 'help' | 'erase' | 'nochart' | 'destroyed';
 export type Screen = PanelScreen | 'map' | 'chart';
 /** The screen under the others: the title, or the pause screen of a flight. */
-export type Root = 'title' | 'pause';
+export type Root = 'title' | 'pause' | 'destroyed';
 
 export interface Place { readonly dest: DestId; readonly start: StartId }
 
@@ -47,6 +47,8 @@ export interface MenuView {
   system?: SystemPlaces;
   /** A Voyage is being flown: the pause screen has its chart and SAVE AND QUIT, and the places are the system's. */
   voyaging?: boolean;
+  /** The Voyage ship was destroyed (voyageHull.ts): the DESTROYED screen says what was lost; `data` the unsold survey data. */
+  lost?: { data: number };
   /** The systems other than HELIX the Voyage save has visited (read only): Free flight can fly to their bodies. At the
    *  title and in Free flight only; absent: none. */
   visited?: readonly SystemPlaces[];
@@ -79,6 +81,8 @@ export type Command =
   | { type: 'resume' } | { type: 'fight' } | { type: 'restart' } | { type: 'title' }
   /** A Voyage's pause screen: save, then the title. */
   | { type: 'savequit' }
+  /** The DESTROYED screen's: back to HELIX's orbit with a reserve tank (voyage.ts onDestroyed). */
+  | { type: 'relaunch' }
   /** A place: a HELIX destination, or a body (by index) of the system flown. */
   | { type: 'jump'; dest: DestId | number; start: StartId; system?: number }
   /** The galaxy chart's ENGAGE, accepted (in range, fuel enough): the charge and then hyperspace make the jump. */
@@ -300,6 +304,19 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
       ],
       footer: 'Arrows or WASD move and change   Esc back',
     };
+    case 'destroyed': return {
+      title: 'DESTROYED',
+      rows: [
+        text('Your ship was lost.'),
+        text(view.lost?.data ? `${Math.round(view.lost.data)} of unsold survey data and your cargo are gone.` : 'Unsold survey data and cargo are gone.'),
+        text('Scrap, your discoveries and your ship systems are kept.'),
+        text('You relaunch at the HELIX orbit with a reserve tank and a whole hull.'),
+        BLANK,
+        action('relaunch', 'Relaunch'),
+        action('savequit', 'Save and quit'),
+      ],
+      footer: MOVE,
+    };
     case 'erase': return {
       title: 'NEW VOYAGE',
       rows: [
@@ -345,7 +362,7 @@ export class Menu {
 
   /** A root screen anew, its first action selected. `now`: the page's clock in ms. */
   open(root: Root, now: number): void {
-    this.stack = [{ screen: root, state: newState(root === 'title' ? (this.view().voyage?.saved ? 'continue' : 'new') : 'resume') }];
+    this.stack = [{ screen: root, state: newState(root === 'title' ? (this.view().voyage?.saved ? 'continue' : 'new') : root === 'destroyed' ? 'relaunch' : 'resume') }];
     this.openedAt = now;
     this.invalidate();
   }
@@ -525,7 +542,7 @@ export class Menu {
     if (event.type === 'toggle') return null; // no screen has one
     if (event.type === 'back' || event.id === 'back') {
       if (this.stack.length > 1) { this.stack.pop(); this.invalidate(); return null; }
-      return this.root === 'pause' ? { type: 'resume' } : null;
+      return this.root === 'pause' ? { type: 'resume' } : null; // the title and the DESTROYED screen have nothing behind them
     }
     const id = event.id;
     switch (id) {
@@ -551,6 +568,7 @@ export class Menu {
       case 'resume': case 'fight': case 'restart': return { type: id };
       case 'menu': return { type: 'title' };
       case 'savequit': return { type: 'savequit' };
+      case 'relaunch': return { type: 'relaunch' };
       case 'map': this.showMap(false); return null;
       case 'chart': this.showChart(false); return null;
       case 'options': case 'help': case 'places': {

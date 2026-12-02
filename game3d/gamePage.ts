@@ -23,8 +23,9 @@ import { element, intParam, params, watchScreen } from './page';
 import { HOME_SYSTEM, type LocalSystem, bodyName, bodyStartLabel, makeSystem } from './system';
 import { cellAt } from './uiPanel';
 import {
-  type Voyage, type VoyageStorage, eraseVoyage, loadVoyage, newVoyage, onArrive, onJump, onLeave, onPause,
+  type Voyage, type VoyageStorage, eraseVoyage, loadVoyage, newVoyage, onArrive, onDestroyed, onJump, onLeave, onPause,
 } from './voyage';
+import { HULL_MAX, SHIELD_MAX, afterFight, destroyed, hurt, intake, newSeen, step as stepHull, syncSeen } from './voyageHull';
 
 const READOUT_MS = 250;
 /** How long the screen says that a dogfight has no system map. */
@@ -201,15 +202,51 @@ function play(): void {
   /** The status block's fuel figures (flightHud.ts): only in a Voyage; the cost is of the system selected on the chart. */
   function driveHud(): void {
     const i = game.hud.input;
-    if (!active) { i.fuelMax = 0; return; }
+    game.showHull = !!active;
+    if (!active) { i.fuelMax = 0; i.data = 0; i.scrap = 0; return; }
     const sel = menu.chartSystem();
     if (sel !== null) selSystem = sel;
     if (selSystem === active.galaxy.st.current || !active.galaxy.systems[selSystem]) selSystem = -1;
     i.fuel = active.fuel; i.fuelMax = WREN_DRIVE.fuelMax;
+    i.data = active.data; i.scrap = active.scrap;
+    if (!game.dog) { i.hull = active.hull.hull; i.hullMax = HULL_MAX; i.shield = active.hull.shield; i.shieldMax = SHIELD_MAX; }
     i.jump = selSystem >= 0 ? jumpCost(WREN_DRIVE, active.galaxy.dist(active.galaxy.st.current, selSystem)) : -1;
     i.scoop = scooping ? SCOOP_RATE : 0;
     i.charge = charge.kind === 'charging' ? charge.left : -1;
     i.reserve = charge.kind === 'charging' && charge.reserve;
+  }
+
+  // ---- the Voyage's hull (voyageHull.ts): damage from the flight's counters, recovery, destruction. A dogfight keeps
+  // its own hull; when it ends the Voyage keeps the worse of the two (afterFight) and is never killed by it.
+  const seen = newSeen();
+  let seenFor: unknown = null, fought: { hull: number; shield: number } | null = null;
+  /** The ship is destroyed and the DESTROYED screen is up; `lostData`: the unsold data it cost. */
+  let dead = false, lostData = 0;
+  function hullTick(seconds: number): void {
+    if (!active || dead || game.title || controls.paused || cover.up || hyperBusy(hyper)) return;
+    const ship = game.session.ship;
+    if (game.dog) {
+      const p = game.dog.sim.player;
+      fought = { hull: p.hull, shield: p.shield };
+      syncSeen(seen, ship); seenFor = ship;   // the fight's own sim counted these
+      return;
+    }
+    if (fought) { afterFight(active.hull, fought.hull, fought.shield); fought = null; syncSeen(seen, ship); }
+    if (ship !== seenFor) { seenFor = ship; syncSeen(seen, ship); }   // a new flight's ship starts afresh
+    intake(active.hull, ship, seen);
+    stepHull(active.hull, seconds);
+    if (destroyed(active.hull)) destroy();
+  }
+  Object.assign(window, { asterionHurt: (n: number, through = true) => { if (active) hurt(active.hull, n, through); } }); // for the harness
+  /** Saved at once in its relaunched state (a reload then continues at HELIX); the screen waits for the pilot. */
+  function destroy(): void {
+    if (!active) return;
+    dead = true; lostData = active.data;
+    abandon();
+    onDestroyed(active, store ?? { getItem: () => null, setItem: () => { /* no store */ }, removeItem: () => { /* no store */ } }, performance.now());
+    game.halt();
+    menu.open('destroyed', performance.now());
+    document.exitPointerLock?.();
   }
 
   /** Free flight's places beyond HELIX: the systems the save (read only) has visited, made once per save read. */
@@ -233,6 +270,7 @@ function play(): void {
   const menu = new Menu(() => ({
     debug: debugOn, hints: extras.showHints, here: game.flight.body.dest ? { dest: game.flight.body.dest, start: game.start } : pick, pick, options, fighting: !!game.dog, refused,
     system: placesOf(game.system, game.flight.active, game.start), voyaging: !!active, charging: charge.kind === 'charging', visited: visitedNow(), far,
+    lost: dead ? { data: lostData } : undefined,
     chart: () => game.chart(), galaxy: () => (active ? galaxyChartOf(active) : null), voyage: { saved: !!kept, note: voyageNote, aside: asideSave, uncopied },
   }), titled ? 'title' : 'pause', performance.now());
 
@@ -335,6 +373,7 @@ function play(): void {
         if (command.mode === 'new' && store) eraseVoyage(store);
         active = v;
         charge = IDLE; crushSeen = 0;
+        dead = false; fought = null; seenFor = null;
         voyageNote = null;
         game.title = false;
         menu.open('pause', performance.now());
@@ -347,8 +386,18 @@ function play(): void {
         capture();
         break;
       }
+      case 'relaunch': {
+        // after a destruction (already saved as relaunched): HELIX's orbit; the flight starts again as a Voyage's does
+        if (!active) break;
+        dead = false; fought = null; seenFor = null; charge = IDLE;
+        menu.open('pause', performance.now());
+        refresh();
+        jump({ dest: 'home', start: 'orbit', once: true });
+        capture();
+        break;
+      }
       case 'launch':
-        active = null; charge = IDLE; // Free flight: nothing is saved
+        active = null; charge = IDLE; dead = false; // Free flight: nothing is saved
         game.title = false;
         menu.open('pause', performance.now());
         refresh();
@@ -371,7 +420,7 @@ function play(): void {
       case 'restart': act('restart'); break;
       case 'savequit': case 'title': {
         const failed = !!active && (!store || !onLeave(active, store, performance.now()));
-        active = null; charge = IDLE;
+        active = null; charge = IDLE; dead = false; fought = null;
         readSave();
         if (failed) voyageNote = 'The voyage could not be saved.';
         game.endFight();
@@ -511,6 +560,7 @@ function play(): void {
     game.holding = cover.up || hyperBusy(hyper);
     game.panel = menuUp() ? menu.picture(renderer.cols, renderer.rows) : null;
     driveTick(seconds);
+    hullTick(seconds);
     driveHud();
     if (draw) game.tick(seconds);
     // flown to another body: the address, the menu and the remembered choice follow (a fight has ended with it)

@@ -14,13 +14,13 @@ import { chartOf } from './systemMap';
 import { newVoyage } from './voyage';
 
 const SCREENS: readonly PanelScreen[] = ['title', 'pause', 'places', 'options', 'help'];
-const ALL_SCREENS: readonly PanelScreen[] = [...SCREENS, 'erase', 'nochart'];
+const ALL_SCREENS: readonly PanelScreen[] = [...SCREENS, 'erase', 'nochart', 'destroyed'];
 const LATE = ESC_GUARD_MS + 1;
 const FLIGHT = new SystemFlight(makeSystem(), 'home', 'valley');
 const chart = () => chartOf(FLIGHT, -1);
 
 /** A menu over a view the test changes as the page would. */
-function setup(root: 'title' | 'pause' = 'title') {
+function setup(root: 'title' | 'pause' | 'destroyed' = 'title') {
   const view: MenuView = {
     here: { dest: 'home', start: 'orbit' }, pick: { dest: 'home', start: 'orbit' },
     options: parseDog(new URLSearchParams('scene=dogfight'))!, fighting: false, refused: false, chart,
@@ -779,5 +779,32 @@ describe('the Voyage pause screen and the visited places of Free flight', () => 
     expect(pauseHeader(t.view)).toBe(`Voyage, HELIX: ${DESTS.home.name}`);
     t.view.voyaging = false; t.menu.invalidate();
     expect(pauseHeader(t.view)).toBe(`${DESTS.home.name}: free flight`);
+  });
+});
+
+describe('the DESTROYED screen (M4 D1)', () => {
+  it('says what was lost, has Relaunch selected, and Esc does not fly on', () => {
+    const t = setup('destroyed');
+    t.view.voyaging = true; t.view.lost = { data: 41 };
+    t.menu.invalidate();
+    expect(t.at().panel.title).toBe('DESTROYED');
+    expect(t.words()).toContain('41 of unsold survey data');
+    expect(t.words()).toContain('Scrap');
+    expect(t.ids()).toEqual(['relaunch', 'savequit']);
+    expect(t.at().state.sel).toBe('relaunch');
+    expect(t.key('Escape')).toBeNull();
+    expect(t.menu.root).toBe('destroyed');
+    expect(t.key('Enter')).toEqual({ type: 'relaunch' });
+  });
+  it('can save and quit', () => {
+    const t = setup('destroyed');
+    expect(t.enter('savequit')).toEqual({ type: 'savequit' });
+  });
+  it('fits a small grid', () => {
+    const t = setup('destroyed');
+    for (const [c, r] of [[240, 67], [80, 25], [40, 15]]) {
+      const l = t.menu.layout(c, r);
+      expect(l.box.w).toBeLessThanOrEqual(c); expect(l.box.h).toBeLessThanOrEqual(r);
+    }
   });
 });

@@ -292,6 +292,16 @@ describe('ground contact (the default planet: sliding)', () => {
     }
   });
 
+  it('sums the speed over 22 of each hit, for the Voyage hull (M4 D1)', () => {
+    const s = above(p, SHIP_R + 0.1);
+    s.vel.z = -60;
+    stepShip(s, input(), p);
+    expect(s.hits).toBe(1);
+    expect(s.hitExcess).toBeGreaterThan(30); expect(s.hitExcess).toBeLessThan(40);
+    const t = above(p, SHIP_R + 0.1); t.vel.z = -15; stepShip(t, input(), p);
+    expect(t.hitExcess).toBe(0);
+  });
+
   it('survives a boost dive from altitude 2000', () => {
     const s = above(p, 2000);
     let minAlt = Infinity;

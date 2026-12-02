@@ -45,6 +45,9 @@ export class Game {
   readonly clear: Clear = { cols: 0, rows: 0 };
   /** The status block at the bottom left in every flight (flightHud.ts); the page sets its fuel figures. */
   readonly hud = new FlightHud();
+  /** The page sets it in a Voyage: the flight then has a hull and shield, whose figures the page puts into `hud.input`
+   *  (Free flight has neither; a fight puts its own). */
+  showHull = false;
   /** The navigation cluster at the bottom right (navHud.ts), in every flight; small in a fight. */
   readonly nav: NavHud;
   /** The key hints, the warnings and H, the HUD's switch (hudExtras.ts): the page's, kept across systems. */
@@ -260,7 +263,7 @@ export class Game {
     const shown = !this.title && !this.holding;   // the status block: under the menu, over the world
     if (!dog) {
       const i = this.hud.input;
-      i.hullMax = 0; i.shieldMax = 0;            // free flight has neither
+      if (!this.showHull) { i.hullMax = 0; i.shieldMax = 0; }   // free flight has neither; a Voyage's page has set them
       fromShip(i, session.ship);
     }
     if (!dog && (marked || this.panel || shown)) {

@@ -75,7 +75,7 @@ describe('painting', () => {
     expect(row(c, h, 0)[0]).toBe('╚'); expect(row(c, h, h.rows - 1)[0]).toBe('╔');
     expect(row(c, h, 9)).toContain('HULL'); expect(row(c, h, 9)).toContain('██████████ 100/100');
     expect(row(c, h, 1)).toContain('ALTITUDE 4821');
-    expect(row(c, h, 5)).toContain('JUMP COST --'); expect(row(c, h, 3)).toContain('DATA 0'); expect(row(c, h, 2)).toContain('SCRAP 0');
+    expect(row(c, h, 5)).toContain('JUMP COST --'); expect(row(c, h, 4)).toMatch(/DATA +0/); expect(row(c, h, 3)).toMatch(/SCRAP +0/);
   });
   it('costs few cells, so the menu panel (UI.maxCells) fits beside it, and fits a tiny screen by not painting', () => {
     const { c } = paint(); expect(c.used).toBeLessThan(480);

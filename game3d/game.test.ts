@@ -249,6 +249,19 @@ describe('the status block', () => {
     expect(o.at(1, 2)?.glyph).not.toBe('S'); expect(o.at(1, 1)?.glyph).not.toBe('H');
     expect(g.hud.input.hull).toBeGreaterThan(0);
   });
+  it('in a Voyage the page sets HULL and SHIELD and the flight keeps them; Free flight has neither (M4 D1)', () => {
+    const { g, controls, run } = game('home', 'space');
+    controls.resume(); run(0.2);
+    const labels = () => g.hud.text.map(l => l.label).filter(Boolean);
+    g.showHull = true;
+    Object.assign(g.hud.input, { hull: 60, hullMax: 100, shield: 5, shieldMax: 20, fuelMax: 100, fuel: 50, data: 12, scrap: 3 });
+    run(0.2);
+    expect(labels()).toEqual(['HULL', 'SHIELD', 'BOOST', 'FUEL', 'DATA', 'SCRAP', 'SPEED', 'ALTITUDE']);
+    expect(g.hud.text.find(l => l.label === 'HULL')!.value).toBe('60/100');
+    g.showHull = false; g.hud.input.fuelMax = 0; g.hud.input.data = 0; g.hud.input.scrap = 0;
+    run(0.2);
+    expect(labels()).toEqual(['BOOST', 'SPEED', 'ALTITUDE']);
+  });
   it('is gone behind the title and a cover', () => {
     const { g, log, controls, run } = game('home', 'space');
     controls.resume(); run(0.2);
