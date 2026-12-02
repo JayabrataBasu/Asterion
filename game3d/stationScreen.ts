@@ -33,12 +33,13 @@ export function doRefuel(v: Voyage, fuelMax: number): { units: number; cost: num
   return { units: q.units, cost: q.cost };
 }
 
-export interface StationRow { id: 'sell' | 'refuel' | 'undock'; label: string }
+export interface StationRow { id: 'modules' | 'sell' | 'refuel' | 'undock'; label: string }
 const pad = (s: string, n: number): string => s.padEnd(n);
-/** The rows of the station screen that exist in this build (MODULES, TRADE, CONTRACTS, HANGAR arrive with their screens). */
+/** The rows of the station screen that exist in this build (TRADE, CONTRACTS, HANGAR arrive with their screens). */
 export function stationRows(v: Voyage, fuelMax: number): StationRow[] {
   const q = quoteOf(v, fuelMax);
   return [
+    { id: 'modules', label: pad('MODULES', 11) + 'install and upgrade' },
     { id: 'sell', label: pad('SELL DATA', 11) + (q.dataUnits > 0 ? `${q.dataUnits} -> ${q.dataScrap} scrap` : 'NO DATA TO SELL') },
     { id: 'refuel', label: pad('REFUEL', 11) + (q.fuelFull ? 'TANK FULL' : q.fuelUnits <= 0 ? 'NO SCRAP' : `${q.fuelUnits} units  ${q.fuelCost} scrap`) },
     { id: 'undock', label: 'UNDOCK' },

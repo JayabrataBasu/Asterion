@@ -12,12 +12,13 @@ import { SystemFlight } from './systemFlight';
 import { galaxyChartOf } from './chart';
 import { chartOf } from './systemMap';
 import { newVoyage } from './voyage';
+import { moduleRows } from './modules';
 import { codexOf, givenNames } from './codex';
 import { Scanner, finishScan } from './scan';
 import { resolveSite } from './sites';
 
 const SCREENS: readonly PanelScreen[] = ['title', 'pause', 'places', 'options', 'help'];
-const ALL_SCREENS: readonly PanelScreen[] = [...SCREENS, 'erase', 'nochart', 'destroyed', 'docked', 'sell', 'codex', 'entry', 'naming', 'nocodex', 'lore'];
+const ALL_SCREENS: readonly PanelScreen[] = [...SCREENS, 'erase', 'nochart', 'destroyed', 'docked', 'sell', 'modules', 'modbuy', 'codex', 'entry', 'naming', 'nocodex', 'lore'];
 const LATE = ESC_GUARD_MS + 1;
 const FLIGHT = new SystemFlight(makeSystem(), 'home', 'valley');
 const chart = () => chartOf(FLIGHT, -1);
@@ -1041,5 +1042,54 @@ describe('the codex (M4 D3)', () => {
     expect(map.bodies[e.index].given).toBe('ROCKY');
     expect(map.bodies.filter(b => b.given)).toHaveLength(1);
     expect(chartOf(FLIGHT, -1).bodies.every(b => b.given === undefined)).toBe(true);
+  });
+});
+
+describe('the modules screen (M5 E4)', () => {
+  const withMods = (setLevel?: (v: ReturnType<typeof newVoyage>) => void) => {
+    const t = setup('docked'), v = newVoyage(1);
+    v.scrap = 100; v.parts = 0; setLevel?.(v);
+    t.view.voyaging = true;
+    t.view.docked = { name: 'HALCYON DEPOT', repaired: true, scrap: v.scrap, parts: v.parts, note: '', sell: { units: 0, scrap: 0 }, modules: moduleRows(v, 0),
+      rows: [{ id: 'modules', label: 'MODULES    install and upgrade' }, { id: 'undock', label: 'UNDOCK' }] };
+    t.menu.invalidate();
+    return t;
+  };
+  it('the station row opens a list of only the six working modules, with levels as pips, the next effect and the price', () => {
+    const t = withMods();
+    expect(t.at().panel.title).toBe('HALCYON DEPOT   SCRAP 100   PARTS 0');
+    expect(t.enter('modules')).toBeNull();
+    expect(t.menu.screen).toBe('modules');
+    expect(t.ids()).toEqual(['mod:1', 'mod:2', 'mod:3', 'mod:4', 'mod:8', 'mod:9', 'back']);
+    const w = t.words();
+    expect(w).toContain('HULL PLATING'); expect(w).toContain('[-----] 0/5'); expect(w).toContain('30 SCRAP');
+    expect(w).toContain('NEXT: MAX HULL +12%'); expect(w).toContain('SCRAP MAGNET'); expect(w).toContain('SENSORS'); expect(w).toContain('FUEL TANKS');
+    for (const later of ['CANNONS', 'SPREAD SHOT', 'MISSILES', 'REACTOR']) expect(w).not.toContain(later);
+    expect(t.at().panel.title).toBe('MODULES   SCRAP 100   PARTS 0');
+  });
+  it('a row asks first; Esc keeps the scrap; Install gives the command; then back on the list', () => {
+    const t = withMods();
+    t.enter('modules');
+    expect(t.enter('mod:1')).toBeNull();
+    expect(t.menu.screen).toBe('modbuy');
+    expect(t.words()).toContain('Install level 1 for 30 scrap?');
+    t.key('Escape'); expect(t.menu.screen).toBe('modules');
+    t.enter('mod:9');
+    expect(t.enter('modyes')).toEqual({ type: 'module', i: 9 });
+    expect(t.menu.screen).toBe('modules');
+  });
+  it('without scrap or parts it says so and has no Install; at level 5 nothing more', () => {
+    const t = withMods(v => { v.scrap = 10; v.levels[2] = 3; v.levels[1] = 5; });
+    t.enter('modules');
+    expect(t.words()).toContain('FULLY UPGRADED');
+    t.enter('mod:3');
+    expect(t.words()).toContain('Not enough scrap: it needs 30, you have 10.'); expect(t.ids()).toEqual(['back']);
+    t.key('Escape');
+    t.view.docked!.scrap = 500; t.view.docked!.modules = moduleRows({ levels: [0, 5, 3, 0, 0, 0, 0, 0, 0, 0], scrap: 500, parts: 0 }, 0); t.menu.invalidate();
+    t.enter('mod:2');
+    expect(t.words()).toContain('Not enough salvage parts: it needs 1, you have 0.'); expect(t.ids()).toEqual(['back']);
+    t.key('Escape');
+    expect(t.at().panel.rows.some(r => r.kind === 'action' && r.id === 'mod:1')).toBe(true);
+    expect(t.enter('mod:1')).toBeNull(); expect(t.words()).toContain('Nothing more to install.');
   });
 });

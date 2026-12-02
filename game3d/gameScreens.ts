@@ -8,6 +8,7 @@ import { NAME_MAX, entryKey, typeInto } from './naming';
 import { type ChartLayout, type GalaxyChart, clickChart, engageRefusal, isReserveJump, layoutChart, pressChart } from './chart';
 import type { DogParams } from './dogConfig';
 import { reserveJumpCost } from './economy';
+import { type ModuleRow, rowLabel } from './modules';
 import { DOG_LEGEND } from './dogFlying';
 import { HOME_SYSTEM, type LocalSystem, bodyName, bodyStartLabel } from './system';
 import { DESTS, DEST_IDS, type DestId, type StartId, parseDest, parseStartId, startLabel } from './gameDest';
@@ -25,7 +26,7 @@ function reserveNote(g: GalaxyChart, id: number): string {
 }
 
 /** The screens that are panels of rows. */
-export type PanelScreen = 'title' | 'pause' | 'places' | 'options' | 'help' | 'erase' | 'nochart' | 'destroyed' | 'docked' | 'sell'
+export type PanelScreen = 'title' | 'pause' | 'places' | 'options' | 'help' | 'erase' | 'nochart' | 'destroyed' | 'docked' | 'sell' | 'modules' | 'modbuy'
   | 'codex' | 'entry' | 'naming' | 'nocodex' | 'lore';
 /** The codex's screens: the list, one discovery, the name being typed, the note Free flight gets, and a site, lane
  *  fragment or ship log read. */
@@ -68,7 +69,9 @@ export interface MenuView {
   lost?: { data: number };
   /** Docked at a station (stations.ts): its name, what docking did, the scrap held, the services' rows (stationScreen.ts) and
    *  the line about the last thing done there. `sell`: the data held and what it would fetch here. */
-  docked?: { name: string; repaired: boolean; scrap: number; rows: readonly { id: string; label: string }[]; note: string; sell: { units: number; scrap: number } };
+  docked?: { name: string; repaired: boolean; scrap: number; rows: readonly { id: string; label: string }[]; note: string; sell: { units: number; scrap: number };
+    /** Salvage parts held, and the modules the station lists (modules.ts moduleRows) for the MODULES screen. */
+    parts?: number; modules?: readonly ModuleRow[] };
   /** The systems other than HELIX the Voyage save has visited (read only): Free flight can fly to their bodies. At the
    *  title and in Free flight only; absent: none. */
   visited?: readonly SystemPlaces[];
@@ -109,6 +112,8 @@ export type Command =
   | { type: 'undock' }
   /** The station screen's, confirmed: sell all the survey data here; buy fuel to the top of the tank (or what the scrap pays). */
   | { type: 'sell' } | { type: 'refuel' }
+  /** The MODULES screen's, confirmed: install the next level of module `i` (economy.ts index). */
+  | { type: 'module'; i: number }
   /** A place: a HELIX destination, or a body (by index) of the system flown. */
   | { type: 'jump'; dest: DestId | number; start: StartId; system?: number }
   /** The galaxy chart's ENGAGE, accepted (in range, fuel enough): the charge and then hyperspace make the jump. */
@@ -435,7 +440,7 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
     case 'docked': {
       const d = view.docked;
       return {
-        title: `${d?.name ?? 'STATION'}   SCRAP ${d?.scrap ?? 0}`,
+        title: `${d?.name ?? 'STATION'}   SCRAP ${d?.scrap ?? 0}${d?.parts !== undefined ? `   PARTS ${d.parts}` : ''}`,
         rows: [
           text(d?.note || (d?.repaired ? 'Hull and shield repaired, boost refilled. No charge.' : 'Hull, shield and boost are whole. Voyage saved.')),
           BLANK,
@@ -458,6 +463,36 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
           BLANK,
           ...(d?.sell.units ? [action('sellyes', 'Sell')] : []),
           action('back', d?.sell.units ? 'Keep it' : 'Back'),
+        ],
+        footer: `${MOVE}   Esc back`,
+      };
+    }
+    case 'modules': {
+      const d = view.docked, mods = d?.modules ?? [];
+      return {
+        title: `MODULES   SCRAP ${d?.scrap ?? 0}   PARTS ${d?.parts ?? 0}`,
+        rows: [
+          text(d?.note || 'Select a module to install its next level.'),
+          BLANK,
+          ...mods.flatMap((m): Row[] => [action(`mod:${m.i}`, rowLabel(m)), text(m.max ? '   FULLY UPGRADED' : `   NEXT: ${m.next}`)]),
+          BLANK,
+          BACK,
+        ],
+        footer: `${MOVE}   Esc back`,
+      };
+    }
+    case 'modbuy': {
+      const d = view.docked, m = d?.modules?.find(x => `${x.i}` === arg);
+      if (!m || m.max) return { title: 'MODULES', rows: [text('Nothing more to install.'), BLANK, BACK], footer: `${MOVE}   Esc back` };
+      const cost = `${m.scrap} scrap${m.parts ? ` and ${m.parts} salvage part${m.parts > 1 ? 's' : ''}` : ''}`;
+      return {
+        title: `${m.name} LEVEL ${m.level + 1}`,
+        rows: [
+          text(m.why === '' ? `Install level ${m.level + 1} for ${cost}?` : m.why === 'scrap' ? `Not enough scrap: it needs ${m.scrap}, you have ${d?.scrap ?? 0}.` : `Not enough salvage parts: it needs ${m.parts}, you have ${d?.parts ?? 0}.`),
+          text(m.next),
+          BLANK,
+          ...(m.why === '' ? [action('modyes', 'Install')] : []),
+          action('back', m.why === '' ? 'Keep my scrap' : 'Back'),
         ],
         footer: `${MOVE}   Esc back`,
       };
@@ -747,6 +782,11 @@ export class Menu {
       this.invalidate();
       return null;
     }
+    if (id.startsWith('mod:') && this.screen === 'modules') {
+      this.stack.push({ screen: 'modbuy', state: newState(view.docked?.modules?.find(m => `mod:${m.i}` === id)?.why === '' ? 'modyes' : 'back'), arg: id.slice(4) });
+      this.invalidate();
+      return null;
+    }
     if (id.startsWith('e:') && this.screen === 'codex') {
       this.stack.push({ screen: 'entry', state: newState('name'), arg: id.slice(2) });
       this.invalidate();
@@ -782,6 +822,18 @@ export class Menu {
         this.stack.push({ screen: 'sell', state: newState('sellyes') });
         this.invalidate();
         return null;
+      case 'modules': {
+        const first = view.docked?.modules?.[0];
+        this.stack.push({ screen: 'modules', state: newState(first ? `mod:${first.i}` : 'back') });
+        this.invalidate();
+        return null;
+      }
+      case 'modyes': {
+        const i = Number(this.top.arg);
+        if (this.stack.length > 1) this.stack.pop();
+        this.invalidate();
+        return Number.isInteger(i) ? { type: 'module', i } : null;
+      }
       case 'sellyes':
         if (this.stack.length > 1) this.stack.pop();
         this.invalidate();

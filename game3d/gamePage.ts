@@ -38,7 +38,7 @@ import {
 import { FightHazards } from './dogHazards';
 import { STORM_BOOST_K, STORM_LEVEL, cometOffset } from './hazards';
 import { DRIVE, MODS, setMods } from './shipMods';
-import { modsFor, partsReward } from './modules';
+import { doBuyModule, modsFor, moduleRows, partsReward } from './modules';
 import { SHIELD_MAX, afterFight, destroyed, hurt, intake, newSeen, step as stepHull, stormOut, syncSeen } from './voyageHull';
 
 const READOUT_MS = 250;
@@ -648,11 +648,12 @@ function play(): void {
   let stationNote = '';
   let dockedMemo: NonNullable<MenuView['docked']> | null = null, dockedKey = '';
   function dockedView(): NonNullable<MenuView['docked']> {
-    const v = active!, key = `${game.station.name}|${repairedNow}|${v.scrap}|${v.data}|${v.fuel}|${stationNote}`;
+    const v = active!, key = `${game.station.name}|${repairedNow}|${v.scrap}|${v.data}|${v.fuel}|${v.parts}|${v.levels.join('')}|${stationNote}`;
     if (dockedMemo && key === dockedKey) return dockedMemo;
     const q = quoteOf(v, DRIVE.fuelMax);
     dockedKey = key;
-    return dockedMemo = { name: game.station.name, repaired: repairedNow, scrap: Math.floor(v.scrap), rows: stationRows(v, DRIVE.fuelMax), note: stationNote, sell: { units: q.dataUnits, scrap: q.dataScrap } };
+    return dockedMemo = { name: game.station.name, repaired: repairedNow, scrap: Math.floor(v.scrap), rows: stationRows(v, DRIVE.fuelMax), note: stationNote, sell: { units: q.dataUnits, scrap: q.dataScrap },
+      parts: v.parts, modules: moduleRows(v, game.station.def?.type ?? 0) };
   }
   function sellData(): void {
     const v = active;
@@ -660,6 +661,21 @@ function play(): void {
     const r = doSell(v);
     stationNote = r.units > 0 ? `SOLD ${r.units} DATA FOR ${r.scrap} SCRAP` : 'NO DATA TO SELL';
     if (r.units > 0) { game.scanned.announce(stationNote); saveNow(); }
+    menu.invalidate();
+  }
+  /** Installs the next level of module `i` at this station: spent and saved at once; the ship numbers follow (a bigger hull
+   *  and boost tank are filled, as the station is docked and repairs are free). */
+  function buyModule(i: number): void {
+    const v = active;
+    if (!v || !v.docked) return;
+    const r = doBuyModule(v, i, game.station.def?.type ?? 0);
+    if (r.ok) {
+      setMods(modsFor(v.levels));
+      dockRepair(v.hull, MODS.hullMax, SHIELD_MAX); game.session.ship.boostE = MODS.boostCap;
+      const name = moduleRows(v, 0).find(m => m.i === i)?.name ?? 'MODULE';
+      stationNote = `INSTALLED ${name} LEVEL ${r.paid.target} FOR ${r.paid.scrap} SCRAP${r.paid.parts ? ` AND ${r.paid.parts} PARTS` : ''}`;
+      game.scanned.announce(stationNote); saveNow();
+    } else stationNote = r.why === 'scrap' ? 'NOT ENOUGH SCRAP' : r.why === 'parts' ? 'NOT ENOUGH SALVAGE PARTS' : r.why === 'max' ? 'ALREADY AT LEVEL 5' : 'NOT AVAILABLE';
     menu.invalidate();
   }
   function buyFuel(): void {
@@ -865,6 +881,7 @@ function play(): void {
       case 'undock': undock(); break;
       case 'sell': sellData(); break;
       case 'refuel': buyFuel(); break;
+      case 'module': buyModule(command.i); break;
       case 'launch':
         active = null; setMods(null); charge = IDLE; dead = false; ambush = -1; docking = null; pendingDock = false; // Free flight: nothing is saved, no module applies
         game.title = false;
