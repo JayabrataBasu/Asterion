@@ -11,6 +11,7 @@ import { paintDust } from './dogDust';
 import { DogFx } from './dogFx';
 import { newHudState, paintHud } from './dogHud';
 import { type FlightHud, fromShip } from './flightHud';
+import type { NavHud } from './navHud';
 import type { DogFrame } from './dogLayer';
 import { fillSwarm, newMarkState, paintMarks } from './dogMarks';
 import { angleS, noseOf, normS, qLookS } from './dogMath';
@@ -114,6 +115,8 @@ export class DogFlight {
   private readonly hud = newHudState();
   /** The joined game's status block (flightHud.ts), which then holds the shield and hull bars; null: the bars here. */
   hudBlock: FlightHud | null = null;
+  /** The joined game's navigation cluster (navHud.ts), painted small beside the instruments when there is room. */
+  navBlock: NavHud | null = null;
   private fx: DogFx;
   /** When the last B was pressed while alive (seconds of the page clock). */
   private bAt = -Infinity;
@@ -232,6 +235,7 @@ export class DogFlight {
       i.hull = v.player.hull; i.hullMax = DOG.hull; i.shield = v.player.shield; i.shieldMax = DOG.shield;
       fromShip(i, ship);
       block.paint(canvas);
+      this.navBlock?.paint(canvas, true, block.cols);
     }
     if (this.steer && v.player.alive) this.aimMark(ship);
     this.edge(time);

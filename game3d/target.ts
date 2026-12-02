@@ -61,7 +61,7 @@ export function settleTarget(t: Target, active: number, there: boolean): void {
 // ------------------------------------------------------------------ the marker
 
 /** A block of cells at the bottom left that the marker keeps out of (the page's figures). */
-export interface Clear { cols: number; rows: number }
+export interface Clear { cols: number; rows: number; /** The navigation cluster's block at the bottom right (navHud.ts). */ rcols?: number; rrows?: number }
 
 const MARK = NEVER_HIDDEN | CRISP | DARK;
 /** The brackets: thin lines, dark ink over a bright sky (dogShaders.ts), as the fight's aiming marks. */
@@ -89,9 +89,9 @@ function label(canvas: CellCanvas, col: number, row: number, w: number, name: st
 /** Paints the marker of a body of `radius` at `centre` (the projector's coordinates), `distance` away. */
 export function paintTarget(canvas: CellCanvas, proj: Projector, centre: Vec3, radius: number, name: string,
   distance: number, clear: Readonly<Clear>): void {
-  const { cols, rows } = proj, w = Math.max(name.length, digitCount(distance));
+  const { cols, rows } = proj, w = Math.max(name.length, digitCount(distance)), rc = clear.rcols ?? 0, rr = clear.rrows ?? 0;
   const seen = proj.project(centre, at) && at.x >= EDGE_COLS && at.x < cols - EDGE_COLS &&
-    at.y >= EDGE_ROWS && at.y < rows - EDGE_ROWS && !(at.x < clear.cols && at.y < clear.rows);
+    at.y >= EDGE_ROWS && at.y < rows - EDGE_ROWS && !(at.x < clear.cols && at.y < clear.rows) && !(at.x >= cols - rc && at.y < rr);
   let col: number, row: number;
   if (seen) {
     const x = Math.floor(at.x), y = Math.floor(at.y);
@@ -111,6 +111,7 @@ export function paintTarget(canvas: CellCanvas, proj: Projector, centre: Vec3, r
     let x = edge.x, y = edge.y;
     // out of the figures' block: the arrow and the two lines go above it
     if (x < clear.cols + 1 && y < clear.rows + 1) y = clear.rows + 1;
+    if (x >= cols - rc - 1 && y < rr + 1) y = rr + 1;
     canvas.put(x, y, glyph, Pri.Hud, Role.Hud, STYLE.sel, 1, 0, MARK);
     if (side) { col = dir.x > 0 ? x - w - 1 : x + 2; row = y; }
     else { col = x - (w >> 1); row = dir.y > 0 ? y - 1 : y + 2; }
@@ -118,5 +119,6 @@ export function paintTarget(canvas: CellCanvas, proj: Projector, centre: Vec3, r
   col = clamp(col, 0, Math.max(0, cols - w));
   row = clamp(row, 1, rows - 1);
   if (col < clear.cols && row - 1 < clear.rows) row = Math.min(rows - 1, clear.rows + 1);
+  if (col + w > cols - rc && row - 1 < rr) row = Math.min(rows - 1, rr + 1);
   label(canvas, col, row, w, name, distance);
 }

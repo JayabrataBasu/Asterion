@@ -220,8 +220,10 @@ describe('the game in the star system', () => {
       g.tick(DT);
       const o = log.last!.overlay;
       if (!o) return false;
-      // the marker: instruments outside the status block
-      for (let r = 0; r < o.rows; r++) for (let c = 0; c < o.cols; c++) if (o.at(c, r)?.pri === Pri.Hud && (c >= g.hud.cols || r >= g.hud.rows)) return true;
+      // the marker: instruments outside the status block and the navigation cluster
+      for (let r = 0; r < o.rows; r++) for (let c = 0; c < o.cols; c++) {
+        if (o.at(c, r)?.pri === Pri.Hud && (c >= g.hud.cols || r >= g.hud.rows) && !(c >= o.cols - g.nav.cols && r < g.nav.rows)) return true;
+      }
       return false;
     };
     expect(marked()).toBe(true);
@@ -561,5 +563,34 @@ describe('arrival in another system by hyperspace', () => {
     expect(len(ship.pos) - r).toBeGreaterThan(r);
     g.jump(1);
     expect(g.flight.active).toBe(1);
+  });
+
+  it('paints the navigation cluster at the bottom right in free flight (and in every mode), small in a fight, never behind the title or a cover', () => {
+    const { g, log, controls, run } = game('home', 'space');
+    controls.resume(); run(0.1);
+    const at = (): { cols: number; rows: number; hud: string } => {
+      g.tick(DT);
+      const o = log.last!.overlay;
+      let hud = '';
+      if (o) for (let r = 0; r < g.nav.rows; r++) for (let c = o.cols - g.nav.cols; c < o.cols; c++) hud += o.at(c, r)?.glyph ?? ' ';
+      return { cols: g.nav.cols, rows: g.nav.rows, hud };
+    };
+    const full = at();
+    expect(full.cols).toBeGreaterThan(24); expect(full.hud).toContain('SYSTEM'); expect(full.hud).toContain('HELIX');
+    expect(g.clear.rcols).toBe(full.cols + 1); expect(g.clear.rrows).toBe(full.rows + 1);
+    g.title = true; expect(g.clear.rcols).toBe(full.cols + 1); g.tick(DT); expect(g.clear.rcols).toBe(0); g.title = false;
+    g.holding = true; g.tick(DT); expect(g.clear.rcols).toBe(0); g.holding = false;
+    g.startFight(); run(0.2);
+    const small = at();
+    expect(small.cols).toBeLessThan(full.cols); expect(small.hud).toContain('TGT');
+  });
+
+  it('gives the radar the game's target and its distance', () => {
+    const { g, controls, run } = game('home', 'space');
+    controls.resume(); run(0.1);
+    g.target.index = 1; g.tick(DT);
+    const v = g.nav.view;
+    expect(v.target).toBe(1); expect(v.names[1]).toContain('HELIX');
+    expect(g.nav.distance).toBeGreaterThan(0);
   });
 });

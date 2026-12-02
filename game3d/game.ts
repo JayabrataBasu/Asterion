@@ -12,6 +12,8 @@ import { type DestId, type Destination, type StartId, parseStartId } from './gam
 import { makeGround } from './gameGround';
 import type { GameRenderer } from './gameRenderer';
 import { arrivalPose } from './hyperspace';
+import { type Arc, NavHud, newNavView } from './navHud';
+import { ORBIT_RADII, orbitOf } from './moon';
 import { cross, len, qFromBasis, qIdentity, sub, v3 } from './math';
 import { FOV_Y, type Frame3 } from './render';
 import type { FlightSession } from './session';
@@ -42,6 +44,8 @@ export class Game {
   readonly clear: Clear = { cols: 0, rows: 0 };
   /** The status block at the bottom left in every flight (flightHud.ts); the page sets its fuel figures. */
   readonly hud = new FlightHud();
+  /** The navigation cluster at the bottom right (navHud.ts), in every flight; small in a fight. */
+  readonly nav: NavHud;
   frame!: Frame3;
   private swayed = 0;
   private readonly viewPos = v3();
@@ -74,6 +78,7 @@ export class Game {
       onSwitch: () => this.leaveFight(),
       camera: this.camera,
     });
+    this.nav = new NavHud(newNavView(this.names, system.bodies.map(b => b.radius), system.name, system.starName, this.flight.rel));
     renderer.setSystem(system, this.flight.rel, this.flight.active);
     this.arrive();
     // every body's land built off the main thread, however the flight goes: the nearest first
@@ -111,6 +116,7 @@ export class Game {
     this.controls.neutral();
     this.dog = new DogFlight(world.planet, this.options, this.controls, focus, makeGround(world));
     this.dog.hudBlock = this.hud;
+    this.dog.navBlock = this.nav;
     this.dog.engage(ship);
     this.session.moved();
     this.camera.configure(this.dog.camOffset, this.dog.camLag);
@@ -232,6 +238,7 @@ export class Game {
       this.swayed = 0;
       frame.camPos = camera.pos; frame.camQ = camera.q;
     }
+    this.navigate(seconds);
     if (dog) {
       // after the camera: the cells are painted for this frame's grid and view
       dog.frame(frame, session.ship, session.alpha, camera.pos, camera.q, renderer.cols, renderer.rows);
@@ -251,10 +258,28 @@ export class Game {
       frame.overlay = this.cells;
     }
     if (marked) this.mark();
-    if (!dog && shown) { this.hud.paint(this.cells); this.clear.cols = this.hud.cols + 1; this.clear.rows = this.hud.rows + 1; }
-    else if (!dog) { this.clear.cols = 0; this.clear.rows = 0; }
+    if (!dog && shown) {
+      this.hud.paint(this.cells); this.clear.cols = this.hud.cols + 1; this.clear.rows = this.hud.rows + 1;
+      this.nav.paint(this.cells, false, this.hud.cols); this.clear.rcols = this.nav.cols + 1; this.clear.rrows = this.nav.rows + 1;
+    } else if (!dog) { this.clear.cols = 0; this.clear.rows = 0; this.clear.rcols = 0; this.clear.rrows = 0; }
     if (this.panel) paintPanel(frame.overlay!, this.panel);
     renderer.render(frame);
+  }
+
+  /** What the navigation cluster reads this frame. */
+  private navigate(seconds: number): void {
+    const v = this.nav.view, ship = this.session.ship;
+    v.active = this.flight.active; v.target = this.target.index;
+    v.pos = ship.pos; v.q = ship.q; v.vel = ship.vel;
+    this.nav.update(seconds);
+  }
+
+  /** The active world's moon, its orbit and its ring, for the radar: made at each change of world, not per frame. */
+  private navWorld(): void {
+    const { planet, moon, ring } = this.flight.world, v = this.nav.view;
+    v.moon = moon ? moon.body : null;
+    if (moon) { const o = orbitOf(planet); v.orbit = { center: planet.center, e1: o.start, e2: o.quarter, radius: ORBIT_RADII * planet.radius } satisfies Arc; } else v.orbit = null;
+    v.ring = ring ? { center: ring.center, e1: ring.e1, e2: ring.e2, radius: (ring.inner + ring.outer) / 2 } : null;
   }
 
   /** The target's marker into this frame's cells. */
@@ -273,6 +298,7 @@ export class Game {
     const { flight, renderer, frame } = this;
     this.switched = flight.switches;
     renderer.rockDir = this.dest.focus;
+    this.navWorld();
     renderer.changeWorld(flight.world, flight.active, sub(this.moved, this.origin, flight.origin));
     Object.assign(this.origin, flight.origin);
     frame.planet = flight.world.planet;
@@ -297,6 +323,7 @@ export class Game {
     const { world, focus } = this.dest, renderer = this.renderer;
     renderer.rockDir = focus;
     renderer.setWorld(world, this.flight.active);
+    this.navWorld();
     this.controls.neutral();
     Object.assign(this.origin, this.flight.origin);
     this.ship = {
