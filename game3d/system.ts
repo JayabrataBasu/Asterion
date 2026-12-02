@@ -6,7 +6,7 @@
  *  leaving it); where the bodies are, and how big, is known without making any. Every world has its planet at the
  *  origin: the system's coordinates only say how far apart they are (systemFlight.ts moves the flight between them). */
 import { Rng } from '../src/core/util';
-import { Galaxy, STAR_NAME, STAR_TINT, type StarSystem } from '../src/sim/galaxy';
+import { Galaxy, type PoiDef, STAR_NAME, STAR_TINT, type StarSystem } from '../src/sim/galaxy';
 import { DESTS, DEST_IDS, DEST_SEEDS, type DestId, type Destination, type StartId, START_LABELS, destinationOf, makeDestWorld, startLabel } from './gameDest';
 import { GAS_RADIUS2D } from './gas';
 import { type Vec3, dot, v3 } from './math';
@@ -229,6 +229,10 @@ export class LocalSystem {
   /** The sun's direction (systemSun): HELIX's is SUN_DIR, and its planets carry none. */
   readonly sun: Vec3;
   readonly bodies: readonly Body[];
+  /** The galaxy's sites in this system (2D POIs), as the galaxy has them; sites.ts places them in 3D. */
+  readonly pois: readonly PoiDef[];
+  /** The galaxy's seed: the system's sites are placed from it. */
+  readonly galaxySeed: number;
   private readonly worlds: (World | undefined)[] = [];
   private readonly destinations: (BodyDestination | undefined)[] = [];
 
@@ -243,6 +247,8 @@ export class LocalSystem {
       : 1 + ((Math.imul(galaxySeed, 0x2c1b3c6d) ^ Math.imul(here.id, 7919)) >>> 1) % 0x7ffffffe;
     this.sun = systemSun(galaxySeed, here.id);
     this.bodies = here.id === HOME_SYSTEM ? helixBodies(here.name) : generatedBodies(here, galaxySeed);
+    this.pois = here.pois;
+    this.galaxySeed = galaxySeed;
   }
 
   /** The index of a HELIX destination's body; -1 in another system. */
