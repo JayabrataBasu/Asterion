@@ -29,6 +29,8 @@ export interface MenuView {
   options: DogParams;
   /** The debug readout is shown (an option, also P). */
   debug?: boolean;
+  /** The key hints are shown (an option; on for a new player). */
+  hints?: boolean;
   fighting: boolean;
   /** The browser refused the last request for the mouse. */
   refused: boolean;
@@ -84,7 +86,8 @@ export type Command =
   /** The system map's: head for this body. */
   | { type: 'course'; body: number }
   | { type: 'options'; options: DogParams }
-  | { type: 'debug'; on: boolean };
+  | { type: 'debug'; on: boolean }
+  | { type: 'hints'; on: boolean };
 
 /** The places of a system flown other than HELIX (HELIX: undefined, its destinations are the places). */
 export function placesOf(system: LocalSystem, body: number, start: StartId): SystemPlaces | undefined {
@@ -136,7 +139,8 @@ const FLIGHT_HELP = `Mouse   steer: move the + away from the centre and the ship
 W / S   thrust / brake         A / D   roll left / right
 Z / C   strafe left / right    R / G   strafe up / down
 Shift   boost (while thrusting)
-H       level horizon on / off (acts inside the atmosphere)
+L       level horizon on / off (acts inside the atmosphere)
+H       hide / show the whole HUD (the figures, the radar, the key hints)
 1 2 3   stability mode: dithered, plain, held (the start)
 P       show / hide the figures
 Esc     free the mouse and pause
@@ -289,6 +293,7 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
       rows: [
         ...CHOICES.map((c): Row => ({ kind: 'choice', id: c.field, label: c.note ? `${c.label} (${c.note})` : c.label,
           value: choiceOf(options, c.field), values: c.choices })),
+        { kind: 'choice', id: 'hints', label: 'Show key hints', value: view.hints === false ? '0' : '1', values: [['0', 'off'], ['1', 'on']] },
         { kind: 'choice', id: 'debug', label: 'Show debug readout', value: view.debug ? '1' : '0', values: [['0', 'off'], ['1', 'on']] },
         BLANK,
         BACK,
@@ -513,6 +518,7 @@ export class Menu {
         return { type: 'pickFar', system: far.system, dest: far.dest, start: b?.starts.find(st => st.id === event.value)?.id ?? far.start };
       }
       if (event.id === 'start') return { type: 'pick', dest: view.pick.dest, start: parseStartId(view.pick.dest, event.value) };
+      if (event.id === 'hints') return { type: 'hints', on: event.value === '1' };
       if (event.id === 'debug') return { type: 'debug', on: event.value === '1' };
       return { type: 'options', options: withChoice(view.options, event.id as Choice['field'], event.value) };
     }

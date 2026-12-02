@@ -53,6 +53,17 @@ describe('a page brought back by the browser (Back, Forward)', () => {
     expect(loads).toBe(1);
   });
 
+  it('key hints are on for a new player, and the keys used are remembered', () => {
+    const fresh = parseSaved(null);
+    expect(fresh.hints).toBe(true); expect(fresh.hintsUsed).toEqual([]);
+    const back = parseSaved(serialise({ ...fresh, hints: false, hintsUsed: ['Tab', 'KeyT'] }));
+    expect(back.hints).toBe(false); expect(back.hintsUsed).toEqual(['Tab', 'KeyT']);
+    expect(parseSaved(null, null, new URLSearchParams('hints=0')).hints).toBe(false);
+    // an old record without them reads as a new player
+    expect(parseSaved('{"steer":"aim"}').hints).toBe(true);
+    // rubbish is dropped
+    expect(parseSaved('{"hintsUsed":"Tab,,<b>,KeyT"}').hintsUsed).toEqual(['Tab', 'KeyT']);
+  });
   it('the debug readout is off unless chosen, and remembered', () => {
     expect(parseSaved(null).debug).toBe(false);
     expect(parseSaved(serialise({ ...parseSaved(null), debug: true })).debug).toBe(true);
