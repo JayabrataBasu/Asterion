@@ -752,6 +752,14 @@ function play(): void {
     capture();
   }
   Object.assign(window, { // for the harness
+    /** 'list': the jobs and standing as text; 'engage' (arg: system id): start the jump as the chart's ENGAGE does; 'hold' (arg: good, then units); 'hunt': mark hunts done and claim. */
+    asterionJobs: (op: string, a = 0, b = 0) => {
+      const v = active; if (!v) return 'no voyage';
+      if (op === 'engage') { run({ type: 'engage', system: a, reserve: false }); return `charge ${charge.kind}`; }
+      if (op === 'hold') { v.cargo[a] = b; menu.invalidate(); return 'ok'; }
+      if (op === 'hunt') { for (const j of v.jobs) if (j.kind === 1) j.got = j.kills; settle(); return 'ok'; }
+      return `jobs ${JSON.stringify(v.jobs)} rep ${v.rep.map(r => r.toFixed(2)).join(',')} scrap ${v.scrap} cargo ${v.cargo.join(',')} delivered ${v.stats.delivered} kills ${v.stats.kills} system ${v.galaxy.st.current} docked ${v.docked} done ${v.done.join(',')} board ${boardFor(v).map(j => j.key + '/' + j.kind + '/' + j.to).join(' ')}`;
+    },
     asterionStock: (data: number, scrap: number, fuel: number, parts = 0) => { if (active) { active.data = data; active.scrap = scrap; active.fuel = fuel; active.parts = parts; menu.invalidate(); } },   // for the harness
     asterionStation: () => { const s = game.station; return `name '${s.name}' enabled ${s.enabled} dist ${s.distance.toFixed(0)} canDock ${s.canDock} prompt '${s.prompt}' docked ${active?.docked} scrap ${active?.scrap} data ${active?.data} fuel ${active?.fuel} stats ${JSON.stringify(active?.stats)} docks ${active?.docks.join(',')} docking ${!!docking} dockMs ${dockMs.toFixed(2)} cells ${game.stationCells} hull ${active?.hull.hull.toFixed(1)} shield ${active?.hull.shield.toFixed(1)} boost ${game.session.ship.boostE.toFixed(0)} root ${menu.root} system ${game.system.id} body ${game.flight.active} speed ${len(game.session.ship.vel).toFixed(0)} cruising ${game.session.ship.cruising} target ${game.target.index}/${game.stationIndex} alert '${game.hud.input.alert}'`; },
     // the ship `by` units out along the bay's axis, facing the station, moving toward it at `speed` (cruising when asked)

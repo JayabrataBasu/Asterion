@@ -27,8 +27,8 @@ export const BUCKET_S = 600;
 export const TIER_REP = 0.1;
 /** Standing lost with the issuing faction for walking away from a job. */
 export const ABANDON_COST = 0.02;
-/** Chart light years to the world units the 2D pay formula divides by 1200 (a 10 ly job pays about 2.3 x the goods). */
-const LY = 100;
+/** Chart light years to the world units the 2D pay formula divides by 1200 (a 10 ly job pays about 1.9 x the goods). */
+const LY = 50;
 /** The goods' base prices (the Galaxy's, fixed here so a board does not move with the market). */
 const UNIT_VALUE = [12, 18, 15, 34, 26, 48];
 export const SURVEY_BASE = 45, SURVEY_PER_LY = 3, SURVEY_REP = 0.04;
