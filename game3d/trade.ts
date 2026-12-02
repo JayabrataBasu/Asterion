@@ -4,11 +4,12 @@
 import { COMMODITIES } from '../src/sim/galaxy';
 import { hash2 } from '../src/core/util';
 import { type Wallet, buyGood, buyPrice, sellGood, sellPrice } from './economy';
+import { repHere } from './jobs';
 import { GOODS, HOLD_CAP, type Voyage } from './voyage';
 
 export { HOLD_CAP, GOODS };
 export const GOOD_NAMES: readonly string[] = COMMODITIES;
-/** Reputation modifier on buying: neutral until contracts (E6). */
+/** Standing that changes no price (kept for tests); buying uses the standing with the faction of the system (jobs.ts repHere). */
 export const REP_NEUTRAL = 0;
 
 /** The hold of the ship (the Wren's; hulls come with the hangar). */
@@ -38,7 +39,7 @@ function run(v: Voyage, com: number, want: number, buy: boolean, commit: boolean
   const limit = Math.min(Math.floor(want), MAX_QTY, buy ? holdFree(v) : v.cargo[com]);
   let n = 0, total = 0;
   for (; n < limit; n++) {
-    const p = buy ? buyGood(w, v.galaxy, com, REP_NEUTRAL) : sellGood(w, v.galaxy, com);
+    const p = buy ? buyGood(w, v.galaxy, com, repHere(v)) : sellGood(w, v.galaxy, com);
     if (p <= 0) break;
     total += p;
   }
@@ -66,7 +67,7 @@ export interface GoodRow {
 export function goodRow(v: Voyage, com: number): GoodRow {
   const g = v.galaxy, have = v.cargo[com] ?? 0;
   return {
-    com, name: GOOD_NAMES[com] ?? '?', buy: buyPrice(g, com, REP_NEUTRAL), sell: sellPrice(g, com), have, avg: have > 0 ? Math.round(v.paid[com] / have) : 0,
+    com, name: GOOD_NAMES[com] ?? '?', buy: buyPrice(g, com, repHere(v)), sell: sellPrice(g, com), have, avg: have > 0 ? Math.round(v.paid[com] / have) : 0,
     buy1: quoteBuy(v, com, 1), buy10: quoteBuy(v, com, 10), buyMax: quoteBuy(v, com, MAX_QTY),
     sell1: quoteSell(v, com, 1), sell10: quoteSell(v, com, 10), sellAll: quoteSell(v, com, MAX_QTY),
   };

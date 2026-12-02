@@ -1,6 +1,7 @@
 /** The station's services (blueprint A10, M5 E3): what SELL DATA and REFUEL show and do. Pure over a Voyage: the page
  *  saves after each. Prices come from economy.ts only, so the quote on the screen is the charge. */
 import { type Wallet, addSurveySold, dataValue, fuelQuote, refuel, sellData } from './economy';
+import { jobsLine } from './jobs';
 import { tradeLine } from './trade';
 import type { Voyage } from './voyage';
 
@@ -34,7 +35,7 @@ export function doRefuel(v: Voyage, fuelMax: number): { units: number; cost: num
   return { units: q.units, cost: q.cost };
 }
 
-export interface StationRow { id: 'modules' | 'trade' | 'sell' | 'refuel' | 'undock'; label: string }
+export interface StationRow { id: 'modules' | 'trade' | 'jobs' | 'sell' | 'refuel' | 'undock'; label: string }
 const pad = (s: string, n: number): string => s.padEnd(n);
 /** The rows of the station screen that exist in this build (TRADE, CONTRACTS, HANGAR arrive with their screens). */
 export function stationRows(v: Voyage, fuelMax: number): StationRow[] {
@@ -42,6 +43,7 @@ export function stationRows(v: Voyage, fuelMax: number): StationRow[] {
   return [
     { id: 'modules', label: pad('MODULES', 11) + 'install and upgrade' },
     { id: 'trade', label: pad('TRADE', 11) + tradeLine(v) },
+    { id: 'jobs', label: pad('CONTRACTS', 11) + jobsLine(v) },
     { id: 'sell', label: pad('SELL DATA', 11) + (q.dataUnits > 0 ? `${q.dataUnits} -> ${q.dataScrap} scrap` : 'NO DATA TO SELL') },
     { id: 'refuel', label: pad('REFUEL', 11) + (q.fuelFull ? 'TANK FULL' : q.fuelUnits <= 0 ? 'NO SCRAP' : `${q.fuelUnits} units  ${q.fuelCost} scrap`) },
     { id: 'undock', label: 'UNDOCK' },

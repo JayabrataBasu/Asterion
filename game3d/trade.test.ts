@@ -116,7 +116,7 @@ describe('no profit loop at one station', () => {
 
 describe('the save (v8)', () => {
   it('is version 8 and keeps cargo and the price paid', () => {
-    expect(SAVE_VERSION).toBe(8);
+    expect(SAVE_VERSION).toBeGreaterThanOrEqual(8);
     const v = newVoyage(1); v.scrap = 500; doBuy(v, 3, 4);
     const r = parseVoyage(serialiseVoyage(v));
     expect(r.kind).toBe('ok'); if (r.kind !== 'ok') return;

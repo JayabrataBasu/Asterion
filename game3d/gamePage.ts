@@ -23,6 +23,7 @@ import { HudExtras } from './hudExtras';
 import { cross, len, qFromBasis, qSlerp, v3 } from './math';
 import { DOCK_TIME, dockedPose, launchPose, newPose, poseQ } from './stations';
 import { doRefuel, doSell, quoteOf, stationRows } from './stationScreen';
+import { abandonJob, acceptJob, activeLines, boardFor, creditKills, jobDetail, jobProgress, jobTitle, settleJobs, standingLine, whyNot, bucketOf } from './jobs';
 import { addScan, dockRepair, reserveJumpCost, selfRepairLimit } from './economy';
 import { finishScan } from './scan';
 import { resolveSite, resolvedKey } from './sites';
@@ -248,6 +249,7 @@ function play(): void {
     else if (game.station.prompt && !game.dog && !active.docked) { i.alert = game.station.prompt; i.alertLevel = 'low'; }
     else if (ambush >= 0 && game.dog) { i.alert = ambushDone ? AMBUSH_CLEARED : AMBUSH_ON; i.alertLevel = ambushDone ? 'low' : 'critical'; }
     else if (sv.alert) { i.alert = sv.alert; i.alertLevel = sv.alertLevel; }
+    else if (jobNote && performance.now() < jobNoteUntil) { i.alert = jobNote; i.alertLevel = 'low'; }
     else { i.alert = game.large.alert; i.alertLevel = 'low'; }
     const sel = menu.chartSystem();
     if (sel !== null) selSystem = sel;
@@ -416,6 +418,23 @@ function play(): void {
     if (!v || game.system.id !== v.galaxy.st.current) return;
     resolveSite(v.galaxy, game.system, i);
     game.scanned.announce(text); v.noteScan(game.system.id); saveNow();
+  }
+  /** Hostiles destroyed in fights (ambush and F) in a Voyage count for the hunt jobs of the system flown, from where the fight's own
+   *  counter stood when it was first seen; one line when a job moved (at most one per change). */
+  let killsFight: unknown = null, killsSeen = 0, jobNote = '', jobNoteUntil = 0;
+  function killTick(): void {
+    const d = game.dog;
+    if (!active || dead || !d) { killsFight = null; return; }
+    const k = d.sim.player.kills;
+    if (d !== killsFight) { killsFight = d; killsSeen = k; return; }
+    if (k < killsSeen) { killsSeen = k; return; }
+    if (k === killsSeen) return;
+    const n = k - killsSeen; killsSeen = k;
+    if (creditKills(active, n, game.system.id)) {
+      const j = active.jobs.find(x => x.kind === 1 && x.from === game.system.id);
+      if (j) { jobNote = `HUNT ${jobProgress(active, j)}`; jobNoteUntil = performance.now() + 6000; }
+    }
+    saveNow();
   }
   /** An ambush runs until its raiders are down (the site resolves) or the fight ends some other way (it resolves then). */
   function ambushTick(): void {
@@ -642,6 +661,7 @@ function play(): void {
   }
   function standDocked(): void {
     stationNote = '';
+    settle();
     game.halt();
     if (document.pointerLockElement) document.exitPointerLock();
     menu.open('docked', performance.now());
@@ -651,12 +671,35 @@ function play(): void {
   let stationNote = '';
   let dockedMemo: NonNullable<MenuView['docked']> | null = null, dockedKey = '';
   function dockedView(): NonNullable<MenuView['docked']> {
-    const v = active!, key = `${game.station.name}|${repairedNow}|${v.scrap}|${v.data}|${v.fuel}|${v.parts}|${v.levels.join('')}|${v.cargo.join(',')}|${v.galaxy.st.sys[v.galaxy.st.current].supply.join(',')}|${stationNote}`;
+    const v = active!, key = `${game.station.name}|${repairedNow}|${v.scrap}|${v.data}|${v.fuel}|${v.parts}|${v.levels.join('')}|${v.cargo.join(',')}|${v.jobs.map(j => j.key + j.got).join(',')}|${v.rep.map(r => r.toFixed(2)).join(',')}|${bucketOf(v.clock)}|${v.done.length}|${v.galaxy.st.sys[v.galaxy.st.current].supply.join(',')}|${stationNote}`;
     if (dockedMemo && key === dockedKey) return dockedMemo;
     const q = quoteOf(v, DRIVE.fuelMax);
     dockedKey = key;
     return dockedMemo = { name: game.station.name, repaired: repairedNow, scrap: Math.floor(v.scrap), rows: stationRows(v, DRIVE.fuelMax), note: stationNote, sell: { units: q.dataUnits, scrap: q.dataScrap },
-      parts: v.parts, modules: moduleRows(v, game.station.def?.type ?? 0), trade: { used: holdUsed(v), cap: HOLD_CAP, goods: goodRows(v) } };
+      parts: v.parts, modules: moduleRows(v, game.station.def?.type ?? 0), trade: { used: holdUsed(v), cap: HOLD_CAP, goods: goodRows(v) },
+      standing: standingLine(v), jobs: { offers: boardFor(v).map(j => ({ key: j.key, title: jobTitle(v, j), progress: '', detail: jobDetail(v, j), why: whyNot(v, j) })),
+        active: v.jobs.map(j => ({ key: j.key, title: jobTitle(v, j), progress: jobProgress(v, j), detail: jobDetail(v, j), why: '' })) } };
+  }
+  /** Pays the jobs that are ready here (job removed, scrap and standing given, saved at once so a reload cannot pay twice). */
+  function settle(): void {
+    const v = active;
+    if (!v) return;
+    const lines = settleJobs(v);
+    if (!lines.length) return;
+    stationNote = lines.join('  ');
+    game.scanned.announce(lines[0]); saveNow();
+    menu.invalidate();
+  }
+  /** Takes an offer or abandons a job: saved at once. */
+  function jobCommand(op: 'accept' | 'abandon', key: string): void {
+    const v = active;
+    if (!v || !v.docked) return;
+    if (op === 'accept') {
+      const why = acceptJob(v, key);
+      stationNote = why ? why : 'CONTRACT ACCEPTED';
+      if (!why) { game.scanned.announce('CONTRACT ACCEPTED'); settle(); saveNow(); }
+    } else if (abandonJob(v, key)) { stationNote = 'JOB ABANDONED: A LITTLE STANDING LOST'; saveNow(); }
+    menu.invalidate();
   }
   function sellData(): void {
     const v = active;
@@ -686,7 +729,7 @@ function play(): void {
     const v = active;
     if (!v || !v.docked || !(com >= 0 && com < GOODS)) return;
     const r = buy ? doBuy(v, com, qty < 0 ? 999 : qty) : doSellGood(v, com, qty < 0 ? 999 : qty), name = GOOD_NAMES[com];
-    if (r.n > 0) { stationNote = `${buy ? 'BOUGHT' : 'SOLD'} ${r.n} ${name} FOR ${r.total} SCRAP`; game.scanned.announce(stationNote); saveNow(); }
+    if (r.n > 0) { stationNote = `${buy ? 'BOUGHT' : 'SOLD'} ${r.n} ${name} FOR ${r.total} SCRAP`; game.scanned.announce(stationNote); saveNow(); if (buy) settle(); }
     else stationNote = buy ? (v.cargo.reduce((a, b) => a + b, 0) >= HOLD_CAP ? 'HOLD FULL' : 'NOT ENOUGH SCRAP') : `NO ${name} IN THE HOLD`;
     menu.invalidate();
   }
@@ -758,7 +801,7 @@ function play(): void {
   const menu = new Menu(() => ({
     debug: debugOn, hints: extras.showHints, here: game.flight.body.dest ? { dest: game.flight.body.dest, start: game.start } : pick, pick, options, fighting: !!game.dog, refused,
     system: placesOf(game.system, game.flight.active, game.start), voyaging: !!active, charging: charge.kind === 'charging', visited: visitedNow(), far,
-    lost: dead ? { data: lostData } : undefined, docked: active?.docked ? dockedView() : undefined,
+    lost: dead ? { data: lostData } : undefined, jobLines: active ? activeLines(active) : undefined, docked: active?.docked ? dockedView() : undefined,
     chart: () => game.chart(), galaxy: () => (active ? galaxyChartOf(active) : null), codex: () => (active ? codexOf(active, systemsOf()) : null), voyage: { saved: !!kept, note: voyageNote, aside: asideSave, uncopied },
   }), titled ? 'title' : 'pause', performance.now());
 
@@ -895,6 +938,7 @@ function play(): void {
       case 'refuel': buyFuel(); break;
       case 'module': buyModule(command.i); break;
       case 'trade': tradeGood(command.com, command.buy, command.qty); break;
+      case 'job': jobCommand(command.op, command.key); break;
       case 'launch':
         active = null; setMods(null); charge = IDLE; dead = false; ambush = -1; docking = null; pendingDock = false; // Free flight: nothing is saved, no module applies
         game.title = false;
@@ -1068,6 +1112,7 @@ function play(): void {
     game.panel = menuUp() ? menu.picture(renderer.cols, renderer.rows) : null;
     driveTick(seconds);
     ambushTick();
+    killTick();
     hullTick(seconds);
     scanTick(seconds);
     applyNames();

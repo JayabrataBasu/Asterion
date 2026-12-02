@@ -10,6 +10,9 @@ import type { DogParams } from './dogConfig';
 import { reserveJumpCost } from './economy';
 import { type ModuleRow, rowLabel } from './modules';
 import { type GoodRow, goodLabel } from './trade';
+
+/** A contract as a screen shows it: title, progress (active ones), the detail lines, and why it cannot be taken ('' when it can). */
+export interface JobRow { key: string; title: string; progress: string; detail: readonly string[]; why: string }
 import { DOG_LEGEND } from './dogFlying';
 import { HOME_SYSTEM, type LocalSystem, bodyName, bodyStartLabel } from './system';
 import { DESTS, DEST_IDS, type DestId, type StartId, parseDest, parseStartId, startLabel } from './gameDest';
@@ -27,7 +30,7 @@ function reserveNote(g: GalaxyChart, id: number): string {
 }
 
 /** The screens that are panels of rows. */
-export type PanelScreen = 'title' | 'pause' | 'places' | 'options' | 'help' | 'erase' | 'nochart' | 'destroyed' | 'docked' | 'sell' | 'modules' | 'modbuy' | 'trade' | 'tradegood'
+export type PanelScreen = 'title' | 'pause' | 'places' | 'options' | 'help' | 'erase' | 'nochart' | 'destroyed' | 'docked' | 'sell' | 'modules' | 'modbuy' | 'trade' | 'tradegood' | 'jobs' | 'jobview'
   | 'codex' | 'entry' | 'naming' | 'nocodex' | 'lore';
 /** The codex's screens: the list, one discovery, the name being typed, the note Free flight gets, and a site, lane
  *  fragment or ship log read. */
@@ -74,7 +77,11 @@ export interface MenuView {
     /** Salvage parts held, and the modules the station lists (modules.ts moduleRows) for the MODULES screen. */
     parts?: number; modules?: readonly ModuleRow[];
     /** The hold and the six goods for the TRADE screen (trade.ts). */
-    trade?: { used: number; cap: number; goods: readonly GoodRow[] } };
+    trade?: { used: number; cap: number; goods: readonly GoodRow[] };
+    /** The standing line, and the CONTRACTS screen's offers and active jobs (jobs.ts). */
+    standing?: string; jobs?: { offers: readonly JobRow[]; active: readonly JobRow[] } };
+  /** The active contracts, one line each, for the pause screen (a Voyage only). */
+  jobLines?: readonly string[];
   /** The systems other than HELIX the Voyage save has visited (read only): Free flight can fly to their bodies. At the
    *  title and in Free flight only; absent: none. */
   visited?: readonly SystemPlaces[];
@@ -119,6 +126,8 @@ export type Command =
   | { type: 'module'; i: number }
   /** The TRADE screen's: buy or sell `qty` units (-1: as many as possible) of good `com`. */
   | { type: 'trade'; com: number; buy: boolean; qty: number }
+  /** The CONTRACTS screen's, confirmed: take an offer, or walk away from an active job (by its key). */
+  | { type: 'job'; op: 'accept' | 'abandon'; key: string }
   /** A place: a HELIX destination, or a body (by index) of the system flown. */
   | { type: 'jump'; dest: DestId | number; start: StartId; system?: number }
   /** The galaxy chart's ENGAGE, accepted (in range, fuel enough): the charge and then hyperspace make the jump. */
@@ -291,6 +300,7 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
         fighting ? text('No system map in a dogfight.') : action('map', 'System map (Tab)'),
         ...(!view.voyaging ? [] : [fighting ? text('No galaxy chart in a dogfight.') : action('chart', 'Galaxy chart (M)')]),
         ...(!view.voyaging ? [] : [action('codex', 'Codex (N)')]),
+        ...(view.voyaging && view.jobLines?.length ? [BLANK, text('CONTRACTS'), ...view.jobLines.map(l => text('  ' + l)), BLANK] : []),
         action('places', 'Jump to a place'),
         action('options', 'Options'),
         action('help', 'Controls'),
@@ -448,6 +458,7 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
         title: `${d?.name ?? 'STATION'}   SCRAP ${d?.scrap ?? 0}${d?.parts !== undefined ? `   PARTS ${d.parts}` : ''}`,
         rows: [
           text(d?.note || (d?.repaired ? 'Hull and shield repaired, boost refilled. No charge.' : 'Hull, shield and boost are whole. Voyage saved.')),
+          ...(d?.standing ? [text(d.standing)] : []),
           BLANK,
           ...(d?.rows ?? [{ id: 'undock', label: 'UNDOCK' }]).map(r => action(r.id, r.label)),
           BLANK,
@@ -535,6 +546,40 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
           BLANK,
           ...(m.why === '' ? [action('modyes', 'Install')] : []),
           action('back', m.why === '' ? 'Keep my scrap' : 'Back'),
+        ],
+        footer: `${MOVE}   Esc back`,
+      };
+    }
+    case 'jobs': {
+      const d = view.docked, j = d?.jobs;
+      return {
+        title: `CONTRACTS   ACTIVE ${j?.active.length ?? 0}/3`,
+        rows: [
+          text(d?.note || d?.standing || 'Take work here; the better jobs need standing.'),
+          BLANK,
+          text(j?.active.length ? 'ACTIVE' : 'NO ACTIVE JOBS'),
+          ...(j?.active ?? []).flatMap((r, i): Row[] => [action(`act:${i}`, r.title), text(`   ${r.progress}`)]),
+          BLANK,
+          text(j?.offers.length ? 'OFFERS' : 'NO OFFERS RIGHT NOW'),
+          ...(j?.offers ?? []).map((r, i) => action(`off:${i}`, r.title + (r.why ? '  [' + r.why + ']' : ''))),
+          BLANK,
+          BACK,
+        ],
+        footer: `${MOVE}   Esc back`,
+      };
+    }
+    case 'jobview': {
+      const j = view.docked?.jobs, active = arg.startsWith('a'), r = (active ? j?.active : j?.offers)?.[Number(arg.slice(1))];
+      if (!r) return { title: 'CONTRACTS', rows: [text('That job is gone.'), BLANK, BACK], footer: `${MOVE}   Esc back` };
+      return {
+        title: active ? 'ACTIVE JOB' : 'OFFER',
+        rows: [
+          text(r.title),
+          ...r.detail.map(t => text(t)),
+          ...(active ? [text(`Progress: ${r.progress}`)] : r.why ? [text(r.why)] : []),
+          BLANK,
+          ...(active ? [action('jobabandon', 'Abandon (costs a little standing)')] : r.why ? [] : [action('jobyes', 'Accept')]),
+          action('back', active ? 'Keep it' : 'Back'),
         ],
         footer: `${MOVE}   Esc back`,
       };
@@ -829,6 +874,12 @@ export class Menu {
       this.invalidate();
       return null;
     }
+    if ((id.startsWith('act:') || id.startsWith('off:')) && this.screen === 'jobs') {
+      const a = id[0] === 'a', i = Number(id.slice(4)), r = (a ? view.docked?.jobs?.active : view.docked?.jobs?.offers)?.[i];
+      this.stack.push({ screen: 'jobview', state: newState(a ? 'jobabandon' : r && !r.why ? 'jobyes' : 'back'), arg: (a ? 'a' : 'o') + i });
+      this.invalidate();
+      return null;
+    }
     if (id.startsWith('good:') && this.screen === 'trade') {
       this.stack.push({ screen: 'tradegood', state: newState(`tb:${id.slice(5)}:1`), arg: id.slice(5) });
       this.invalidate();
@@ -884,6 +935,17 @@ export class Menu {
         this.stack.push({ screen: 'trade', state: newState('good:0') });
         this.invalidate();
         return null;
+      }
+      case 'jobs': {
+        this.stack.push({ screen: 'jobs', state: newState(view.docked?.jobs?.active.length ? 'act:0' : view.docked?.jobs?.offers.length ? 'off:0' : 'back') });
+        this.invalidate();
+        return null;
+      }
+      case 'jobyes': case 'jobabandon': {
+        const a = this.top.arg ?? '', i = Number(a.slice(1)), r = (a[0] === 'a' ? view.docked?.jobs?.active : view.docked?.jobs?.offers)?.[i];
+        if (this.stack.length > 1) this.stack.pop();
+        this.invalidate();
+        return r ? { type: 'job', op: id === 'jobyes' ? 'accept' : 'abandon', key: r.key } : null;
       }
       case 'modyes': {
         const i = Number(this.top.arg);

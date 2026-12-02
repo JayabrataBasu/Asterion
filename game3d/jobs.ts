@@ -1,0 +1,242 @@
+/** Contracts and standing in a Voyage (blueprint A10, M5 E6): the offers board of a station, the active list, progress,
+ *  payment and standing. The 2D rules are src/game/contracts.ts (offers, canAccept, hunted, huntDone, deliverReady, applyRep,
+ *  repPriceMod, repLabel), used as they are. The 3D adaptations:
+ *   - a system has usually ONE station, so a Deliver job goes to the station of ANOTHER system within the Wren's jump range
+ *     (the chart's stations); pay uses the chart distance in light years in place of sectors; it completes on docking at that
+ *     station with the goods in the hold (they are used up, scrap and standing paid, the lifetime `delivered` stat raised);
+ *   - a Hunt job counts the hostiles destroyed in fights (ambush and F) in the issuing system from the moment it was accepted; it
+ *     is paid on docking at the issuing station (the only one of the system);
+ *   - a Survey commission [NEW]: chart a named world nobody has scanned, in a system within range; paid at the issuing station.
+ *  Pure over a Voyage: the page saves at once after each change. */
+import { applyRep, canAccept, hunted, huntDone, deliverReady, offers, repLabel, CKind, type Contract } from '../src/game/contracts';
+import { Galaxy, COMMODITIES } from '../src/sim/galaxy';
+import { hash2 } from '../src/core/util';
+import { WREN } from '../src/sim/ships';
+import { addDelivered } from './economy';
+import { DONE_MAX, JOB_DELIVER, JOB_HUNT, JOB_SURVEY, MAX_JOBS, type Job } from './jobSave';
+import { bodyKey } from './scan';
+import { SCALE } from './scale';
+import { HOME_SYSTEM, type LocalSystem, makeSystem } from './system';
+import { hasStation, nameOf, stationTypeOf } from './stations';
+import type { Voyage } from './voyage';
+
+export { MAX_JOBS, JOB_DELIVER, JOB_HUNT, JOB_SURVEY };
+/** The board refreshes every this many seconds of the Voyage clock. */
+export const BUCKET_S = 600;
+/** Standing needed for the better (tier 1) jobs, from contracts.canAccept. */
+export const TIER_REP = 0.1;
+/** Standing lost with the issuing faction for walking away from a job. */
+export const ABANDON_COST = 0.02;
+/** Chart light years to the world units the 2D pay formula divides by 1200 (a 10 ly job pays about 2.3 x the goods). */
+const LY = 100;
+/** The goods' base prices (the Galaxy's, fixed here so a board does not move with the market). */
+const UNIT_VALUE = [12, 18, 15, 34, 26, 48];
+export const SURVEY_BASE = 45, SURVEY_PER_LY = 3, SURVEY_REP = 0.04;
+
+export const bucketOf = (clock: number): number => Math.max(0, Math.floor(clock / BUCKET_S));
+export const factionOf = (v: Voyage, system = v.galaxy.st.current): number => v.galaxy.systems[system]?.faction ?? 0;
+export const factionName = (v: Voyage, f: number): string => v.galaxy.factions[f] ?? '?';
+/** Standing with the faction of the system the ship is in. */
+export const repHere = (v: Voyage): number => v.rep[factionOf(v)] ?? 0;
+export const standingLabel = (v: Voyage, f = factionOf(v)): string => repLabel(v.rep[f] ?? 0);
+/** `THE CONCORD OF VEYR: FRIENDLY`. */
+export const standingLine = (v: Voyage): string => `STANDING  ${factionName(v, factionOf(v))}: ${standingLabel(v)}`;
+
+/** A job as the 2D contracts module sees it (tier, kills, base, deliver destination). */
+function asContract(j: Job): Contract {
+  return { kind: j.kind === JOB_HUNT ? CKind.Hunt : CKind.Deliver, faction: j.faction, sys: j.kind === JOB_DELIVER ? j.to : j.from, fromX: j.from, fromY: 0, toX: j.to, toY: 0,
+    com: j.com, units: j.units, kills: j.kills, base: 0, reward: j.reward, rep: j.rep, tier: j.tier };
+}
+
+export interface Dest { id: number; name: string; system: string; distance: number; fuel: number }
+/** The stations of other systems within jump range of the current one. */
+export function destinations(v: Voyage): Dest[] {
+  const g = v.galaxy, here = g.st.current, out: Dest[] = [];
+  for (const s of g.systems) {
+    if (s.id === here || !hasStation(g.seed, s.id)) continue;
+    const d = g.dist(here, s.id);
+    if (d <= WREN.jumpRange) out.push({ id: s.id, name: nameOf(s, stationTypeOf(g.seed, s.id)), system: s.name, distance: d, fuel: Galaxy.jumpFuel(d, WREN.fuelBurn) });
+  }
+  return out;
+}
+export function destOf(v: Voyage, id: number): Dest | null {
+  const g = v.galaxy, s = g.systems[id];
+  if (!s || !hasStation(g.seed, id)) return null;
+  const d = g.dist(g.st.current, id);
+  return { id, name: nameOf(s, stationTypeOf(g.seed, id)), system: s.name, distance: d, fuel: Galaxy.jumpFuel(d, WREN.fuelBurn) };
+}
+
+const made = new Map<string, LocalSystem>();
+function systemOf(g: Galaxy, id: number): LocalSystem {
+  const k = `${g.seed}:${id}`;
+  let s = made.get(k);
+  if (!s) { if (made.size >= 12) made.clear(); s = id === HOME_SYSTEM ? makeSystem() : makeSystem(g.systems[id], g.seed); made.set(k, s); }
+  return s;
+}
+
+/** The unscanned worlds (planets) of a system, by scan key. */
+export function unscannedWorlds(g: Galaxy, id: number): { key: number; name: string }[] {
+  const sys = systemOf(g, id), done = g.st.scanned[id] ?? [], out: { key: number; name: string }[] = [];
+  for (const b of sys.bodies) {
+    if (b.rogue !== undefined) continue;
+    const key = bodyKey(b.seed, Math.round(b.radius / SCALE.radiusK));
+    if (!done.includes(key)) out.push({ key, name: `${b.name} ${b.label}` });
+  }
+  return out;
+}
+
+const piracyOf = (v: Voyage): number => Math.round(Math.min(1, Math.max(0, v.galaxy.st.sys[v.galaxy.st.current]?.piracy ?? 0)) * 4) / 4;
+
+/** Up to three offers at the station of the current system. Same Voyage state, same board; it changes with the clock bucket.
+ *  Offers already taken or done are left out. No station here: none. */
+export function boardFor(v: Voyage): Job[] {
+  const g = v.galaxy, here = g.st.current;
+  if (!hasStation(g.seed, here)) return [];
+  const bucket = bucketOf(v.clock), faction = factionOf(v, here), dests = destinations(v), me = g.systems[here];
+  const raw = offers({
+    seed: g.seed, sys: here, faction, from: { sx: me.x, sy: me.y }, others: dests.map(d => ({ sx: g.systems[d.id].x, sy: g.systems[d.id].y })),
+    piracy: piracyOf(v), unitValue: UNIT_VALUE, bucket, sector: LY, rep: v.rep[faction] ?? 0,
+  });
+  const out: Job[] = [];
+  raw.forEach((c, slot) => {
+    const key = `${here}:${bucket}:${slot}`;
+    let j: Job | null = null;
+    const h = hash2(g.seed * 3 + here * 71 + bucket * 19 + slot * 7, 4242 + slot);
+    if (h < 0.3) j = surveyOffer(v, key, faction, bucket, slot);
+    if (!j && c.kind === CKind.Deliver) {
+      const to = g.systems.find(s => s.x === c.toX && s.y === c.toY && s.id !== here && dests.some(d => d.id === s.id));
+      if (to) j = { key, kind: JOB_DELIVER, faction, from: here, to: to.id, com: c.com, units: c.units, kills: 0, got: 0, bodyKey: 0, bodyName: '', reward: c.reward, rep: c.rep, tier: c.tier as 0 | 1 };
+    }
+    if (!j && c.kind === CKind.Hunt) j = { key, kind: JOB_HUNT, faction, from: here, to: here, com: 0, units: 0, kills: c.kills, got: 0, bodyKey: 0, bodyName: '', reward: c.reward, rep: c.rep, tier: c.tier as 0 | 1 };
+    if (!j) j = { key, kind: JOB_HUNT, faction, from: here, to: here, com: 0, units: 0, kills: 4 + (slot % 3), got: 0, bodyKey: 0, bodyName: '', reward: Math.round((4 + (slot % 3)) * 22), rep: 0.05, tier: 0 };
+    if (!v.jobs.some(a => a.key === key) && !v.done.includes(key)) out.push(j);
+  });
+  return out;
+}
+
+/** A survey commission: a named world nobody has scanned, in a system in range (or this one). Null when none is left. */
+function surveyOffer(v: Voyage, key: string, faction: number, bucket: number, slot: number): Job | null {
+  const g = v.galaxy, here = g.st.current, pool = [here, ...destinations(v).map(d => d.id)];
+  const start = Math.floor(hash2(g.seed + here * 13 + bucket * 5 + slot, 99) * pool.length) % pool.length;
+  for (let k = 0; k < Math.min(3, pool.length); k++) {
+    const sys = pool[(start + k) % pool.length], list = unscannedWorlds(g, sys);
+    if (!list.length) continue;
+    const w = list[Math.floor(hash2(g.seed + sys * 31 + bucket, 17 + slot) * list.length) % list.length];
+    // the others already holding this very world are not offered twice
+    if (v.jobs.some(a => a.kind === JOB_SURVEY && a.to === sys && a.bodyKey === w.key)) continue;
+    const ly = g.dist(here, sys);
+    return { key, kind: JOB_SURVEY, faction, from: here, to: sys, com: 0, units: 0, kills: 0, got: 0, bodyKey: w.key, bodyName: w.name,
+      reward: Math.round(SURVEY_BASE + SURVEY_PER_LY * ly), rep: SURVEY_REP, tier: 0 };
+  }
+  return null;
+}
+
+/** Why a job cannot be taken (empty: it can). */
+export function whyNot(v: Voyage, j: Job): string {
+  if (v.jobs.length >= MAX_JOBS) return 'THREE JOBS ALREADY ACTIVE';
+  if (v.jobs.some(a => a.key === j.key)) return 'ALREADY TAKEN';
+  if (!canAccept(asContract(j), v.rep[j.faction] ?? 0)) return 'NEEDS FRIENDLY STANDING';
+  return '';
+}
+
+/** Takes an offer of the current board. Returns the reason it was refused, or '' (kept). */
+export function acceptJob(v: Voyage, key: string): string {
+  const j = boardFor(v).find(o => o.key === key);
+  if (!j) return 'NO LONGER OFFERED';
+  const why = whyNot(v, j);
+  if (why) return why;
+  v.jobs.push({ ...j });
+  return '';
+}
+
+const remember = (v: Voyage, key: string): void => { if (!v.done.includes(key)) v.done.push(key); while (v.done.length > DONE_MAX) v.done.shift(); };
+
+/** Walks away from an active job: a small loss of standing with its faction (not spread). */
+export function abandonJob(v: Voyage, key: string): boolean {
+  const i = v.jobs.findIndex(j => j.key === key);
+  if (i < 0) return false;
+  const [j] = v.jobs.splice(i, 1);
+  v.rep[j.faction] = Math.max(-1, (v.rep[j.faction] ?? 0) - ABANDON_COST);
+  remember(v, j.key);
+  return true;
+}
+
+/** `n` hostiles were destroyed in a fight in system `system`: hunts there count them, and the lifetime kills. Returns whether a job changed. */
+export function creditKills(v: Voyage, n: number, system: number): boolean {
+  if (!(n > 0)) return false;
+  v.stats.kills += Math.floor(n);
+  let changed = false;
+  for (const j of v.jobs) {
+    if (j.kind !== JOB_HUNT || j.from !== system || j.got >= j.kills) continue;
+    j.got = Math.min(j.kills, j.got + Math.floor(n)); changed = true;
+  }
+  return changed;
+}
+
+const unitsHeld = (v: Voyage, com: number): number => v.cargo[com] ?? 0;
+function takeGoods(v: Voyage, com: number, n: number): void {
+  const had = v.cargo[com];
+  v.cargo[com] = had - n;
+  v.paid[com] = had - n <= 0 ? 0 : Math.max(0, v.paid[com] - Math.round(v.paid[com] * n / had));
+}
+
+/** Whether a job could be paid now at the system the ship is docked in. */
+export function readyAt(v: Voyage, j: Job, here: number): boolean {
+  const c = asContract(j);
+  if (j.kind === JOB_DELIVER) return deliverReady(c, here, 0, here, v.cargo);
+  if (j.kind === JOB_HUNT) return j.from === here && huntDone(c, j.got);
+  return j.from === here && (v.galaxy.st.scanned[j.to] ?? []).includes(j.bodyKey);
+}
+
+/** Pays every job that is ready at the station of the system the ship is docked in: job removed first, then scrap and standing
+ *  given, so a reload cannot pay twice (the page saves right after). Returns the lines to show. */
+export function settleJobs(v: Voyage): string[] {
+  const here = v.galaxy.st.current, lines: string[] = [];
+  if (!v.docked) return lines;
+  for (const j of [...v.jobs]) {
+    if (!readyAt(v, j, here)) continue;
+    v.jobs.splice(v.jobs.indexOf(j), 1); remember(v, j.key);
+    if (j.kind === JOB_DELIVER) { takeGoods(v, j.com, j.units); addDelivered(v.stats, j.units); }
+    v.scrap += j.reward; v.stats.scrap += j.reward;
+    applyRep(v.rep, j.faction, j.rep, v.galaxy.st.rel);
+    lines.push(`${j.kind === JOB_DELIVER ? 'DELIVERED' : j.kind === JOB_HUNT ? 'HUNT DONE' : 'WORLD CHARTED'}: +${j.reward} SCRAP, STANDING UP WITH ${factionName(v, j.faction).replace('THE ', '')}`);
+  }
+  return lines;
+}
+
+// ------------------------------------------------------------------ text
+const unitWord = (n: number): string => `${n}`;
+/** One line for a job: what and where, pay. */
+export function jobTitle(v: Voyage, j: Job): string {
+  const g = v.galaxy;
+  if (j.kind === JOB_DELIVER) return `DELIVER ${unitWord(j.units)} ${COMMODITIES[j.com]} TO ${destOf(v, j.to)?.system ?? '?'}   ${j.reward} SCRAP`;
+  if (j.kind === JOB_HUNT) return `HUNT ${j.kills} HOSTILES IN ${g.systems[j.from]?.name ?? '?'}   ${j.reward} SCRAP`;
+  return `CHART ${j.bodyName} (${g.systems[j.to]?.name ?? '?'})   ${j.reward} SCRAP`;
+}
+/** Progress in a few words. */
+export function jobProgress(v: Voyage, j: Job): string {
+  if (j.kind === JOB_DELIVER) return `${Math.min(unitsHeld(v, j.com), j.units)}/${j.units} ${COMMODITIES[j.com]} HELD`;
+  if (j.kind === JOB_HUNT) return `${hunted(asContract(j), j.got)}/${j.kills} DESTROYED`;
+  return (v.galaxy.st.scanned[j.to] ?? []).includes(j.bodyKey) ? 'CHARTED - RETURN TO THE STATION' : 'NOT YET SCANNED';
+}
+/** The detail lines of an offer or an active job (the screens show each as a row). */
+export function jobDetail(v: Voyage, j: Job): string[] {
+  const g = v.galaxy, out: string[] = [`FOR ${factionName(v, j.faction)}${j.tier ? '  (BETTER JOB)' : ''}`];
+  if (j.kind === JOB_DELIVER) {
+    const d = destOf(v, j.to);
+    out.push(`Carry ${j.units} ${COMMODITIES[j.com]} to ${d?.name ?? '?'}, ${d?.system ?? '?'}.`);
+    if (d) out.push(`Jump ${d.distance.toFixed(1)} LY, fuel ${d.fuel}. Paid on docking there with the goods held.`);
+  } else if (j.kind === JOB_HUNT) {
+    out.push(`Destroy ${j.kills} hostiles in ${g.systems[j.from]?.name ?? '?'} (ambushes and F fights count).`);
+    out.push(`Paid on docking at ${destOf(v, j.from)?.name ?? 'the station'} here.`);
+  } else {
+    out.push(`Scan ${j.bodyName} in ${g.systems[j.to]?.name ?? '?'}${j.to === j.from ? '' : ` (${g.dist(j.from, j.to).toFixed(1)} LY away)`}.`);
+    out.push(`Paid on docking at ${destOf(v, j.from)?.name ?? 'the issuing station'}, once.`);
+  }
+  out.push(`Pay ${j.reward} scrap, standing +${j.rep.toFixed(2)}.`);
+  return out;
+}
+/** The station row's value: `3 offers  ACTIVE 1/3`. */
+export const jobsLine = (v: Voyage): string => `${String(boardFor(v).length) + ' offers'}`.padEnd(10) + `ACTIVE ${v.jobs.length}/${MAX_JOBS}`;
+/** Active jobs, one line each, for the pause screen. */
+export const activeLines = (v: Voyage): string[] => v.jobs.map(j => `${jobTitle(v, j)}  ${jobProgress(v, j)}`);

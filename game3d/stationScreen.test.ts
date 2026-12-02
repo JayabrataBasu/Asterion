@@ -49,11 +49,12 @@ describe('the station screen\'s trades', () => {
   it('rows: only what exists, with the figures; the rows say why one cannot be used', () => {
     const v = newVoyage(1); v.data = 0; v.fuel = MAX;
     let r = stationRows(v, MAX);
-    expect(r.map(x => x.id)).toEqual(['modules', 'trade', 'sell', 'refuel', 'undock']);
-    expect(r[2].label).toMatch(/NO DATA/); expect(r[3].label).toMatch(/FULL/);
+    expect(r.map(x => x.id)).toEqual(['modules', 'trade', 'jobs', 'sell', 'refuel', 'undock']);
+    expect(r[2].label).toMatch(/CONTRACTS +\d offers +ACTIVE 0\/3/);
+    expect(r[3].label).toMatch(/NO DATA/); expect(r[4].label).toMatch(/FULL/);
     v.data = 100; v.fuel = 50; v.scrap = 0;
     r = stationRows(v, MAX);
-    expect(r[2].label).toContain(`100 -> ${dataValue(100, wealthOf(v))}`);
-    expect(r[3].label).toMatch(/NO SCRAP/);
+    expect(r[3].label).toContain(`100 -> ${dataValue(100, wealthOf(v))}`);
+    expect(r[4].label).toMatch(/NO SCRAP/);
   });
 });

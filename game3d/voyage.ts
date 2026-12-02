@@ -5,13 +5,14 @@ import { Galaxy, COMMODITIES } from '../src/sim/galaxy';
 import { WREN } from '../src/sim/ships';
 import { type Hull, HULL_MAX, SHIELD_MAX, newHull, relaunch } from './voyageHull';
 import { NAME_MAX, cleanName, nameId } from './naming';
+import { type Job, cleanDone, cleanJobs, cleanRep, newRep } from './jobSave';
 import { type LifeStats, MODULE_MAX, MODULE_N, moduleMult, newLevels, newLifeStats, parseLifeStats } from './economy';
 
 export const SAVE_KEY = 'asterion3d.voyage.v1';
 export const BACKUP_PREFIX = 'asterion3d.voyage.v1.bak.';
 /** 2: data, scrap, hull and shield (M4 D1); a version 1 save has none and loads with 0 and a whole ship. 3: the names given
  *  to discoveries and the order systems were last scanned in (M4 D3); an older save has none and loads with none. */
-export const SAVE_VERSION = 8;
+export const SAVE_VERSION = 9;
 /** (Version 4, M4 F: per site progress that outlives a visit, `Voyage.taken`: derelict pieces 'p', belt scrap 'b'; an
  *  older save loads with none.) (Version 5, M5 E2: `docked` at the current system's station and `docks`, the systems
  *  whose station was docked at; an older save loads flying, with none.) */
@@ -21,6 +22,8 @@ export const SAVE_VERSION = 8;
  *  older save has none and loads with 0.) */
 /** (Version 8, M5 E5: `cargo`, the units held of each of the six goods, and `paid`, the scrap paid for what is held (for the average price shown);
  *  an older save has none and loads with an empty hold.) */
+/** (Version 9, M5 E6: `rep`, the standing with the four factions (-1 to 1), `jobs`, the active contracts, and `done`, the offers
+ *  already done or turned away; an older save has none and loads with neutral standing and no jobs.) */
 /** The most names a save keeps. */
 export const NAMES_MAX = 500;
 /** The most site progress entries a save keeps. */
@@ -73,6 +76,11 @@ export class Voyage {
   /** The units held of each good (COMMODITIES order) and the scrap paid for them; lost on destruction, kept on Continue. */
   readonly cargo: number[] = new Array(GOODS).fill(0);
   readonly paid: number[] = new Array(GOODS).fill(0);
+  /** Standing with the four factions, -1 to 1 (jobs.ts). */
+  rep: number[] = newRep();
+  /** The active contracts (at most three) and the offers already done or turned away (kept so a board does not repeat them). */
+  jobs: Job[] = [];
+  done: string[] = [];
   /** The level 0-5 of each module (economy.ts MODULE_DEFS order). */
   readonly levels: number[] = newLevels();
   readonly stats: VoyageStats = { ...newLifeStats(), systems: 1, jumps: 0 };
@@ -144,7 +152,7 @@ export function newVoyage(seed = DEFAULT_SEED): Voyage { const v = new Voyage(se
 export function serialiseVoyage(v: Voyage): string {
   return JSON.stringify({ v: SAVE_VERSION, seed: v.galaxy.seed, galaxy: v.galaxy.state(), fuel: v.fuel, ship: v.ship, clock: v.clock,
     data: v.data, scrap: v.scrap, hull: v.hull.hull, shield: v.hull.shield, names: Object.fromEntries(v.names), recent: v.recent, taken: Object.fromEntries(v.taken),
-    docked: v.docked, docks: v.docks, stats: v.stats, levels: v.levels, parts: v.parts, cargo: v.cargo, paid: v.paid });
+    docked: v.docked, docks: v.docks, stats: v.stats, levels: v.levels, parts: v.parts, cargo: v.cargo, paid: v.paid, rep: v.rep, jobs: v.jobs, done: v.done });
 }
 
 export type Parsed = { kind: 'ok'; voyage: Voyage } | { kind: 'corrupt' } | { kind: 'newer' };
@@ -159,6 +167,7 @@ function migrate(old: Record<string, unknown>): Record<string, unknown> {
   if (o.v === 5) o = { ...o, v: 6, stats: null };
   if (o.v === 6) o = { ...o, v: 7, levels: null, parts: 0 };
   if (o.v === 7) o = { ...o, v: 8, cargo: null, paid: null };
+  if (o.v === 8) o = { ...o, v: 9, rep: null, jobs: null, done: null };
   return o;
 }
 
@@ -223,6 +232,7 @@ export function parseVoyage(text: string): Parsed {
   if (!Number.isFinite(fuel) || !Number.isFinite(clock)) return { kind: 'corrupt' };
   const v = new Voyage(seed, galaxy);
   v.ship = ship;
+  v.rep = cleanRep(m.rep); v.jobs = cleanJobs(m.jobs, v.galaxy.systems.length, GOODS); v.done = cleanDone(m.done);
   loadLevels(v, m.levels); v.parts = pos0(m.parts); loadCargo(v, m.cargo, m.paid);
   v.fuel = Math.min(v.fuelMax, Math.max(0, fuel));
   v.clock = Math.max(0, clock);

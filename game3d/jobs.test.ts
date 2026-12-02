@@ -1,0 +1,304 @@
+import { describe, expect, it } from 'vitest';
+import { repLabel, repPriceMod, applyRep } from '../src/game/contracts';
+import { WREN } from '../src/sim/ships';
+import { N_FAC } from '../src/sim/galaxy';
+import { buyPrice } from './economy';
+import { JOB_DELIVER, JOB_HUNT, JOB_SURVEY, cleanJobs, type Job } from './jobSave';
+import {
+  ABANDON_COST, BUCKET_S, MAX_JOBS, abandonJob, acceptJob, boardFor, bucketOf, creditKills, destinations, factionOf, jobDetail, jobProgress, jobTitle,
+  repHere, settleJobs, standingLabel, unscannedWorlds, whyNot,
+} from './jobs';
+import { hasStation } from './stations';
+import { goodRow, quoteBuy } from './trade';
+import { SAVE_VERSION, Voyage, newVoyage, parseVoyage, serialiseVoyage } from './voyage';
+
+/** A Voyage of galaxy `seed` standing docked at system `at`. */
+function at(seed: number, id: number, clock = 0): Voyage {
+  const v = new Voyage(seed);
+  v.galaxy.arrive(id); v.docked = true; v.clock = clock;
+  return v;
+}
+const stationed = (seed: number): number[] => Array.from({ length: 40 }, (_, i) => i).filter(i => hasStation(seed, i));
+const reload = (v: Voyage): Voyage => { const r = parseVoyage(serialiseVoyage(v)); if (r.kind !== 'ok') throw new Error('reload'); return r.voyage; };
+const job = (o: Partial<Job>): Job => ({ key: '0:0:0', kind: JOB_HUNT, faction: 0, from: 0, to: 0, com: 0, units: 0, kills: 5, got: 0, bodyKey: 0, bodyName: '', reward: 100, rep: 0.05, tier: 0, ...o });
+
+describe('the offers board', () => {
+  it('is the same board for the same state, over every station of 3 galaxies', () => {
+    for (const seed of [1, 2, 3]) for (const id of stationed(seed)) {
+      const a = boardFor(at(seed, id)), b = boardFor(at(seed, id));
+      expect(b).toEqual(a);
+      expect(a.length).toBeGreaterThan(0); expect(a.length).toBeLessThanOrEqual(3);
+    }
+  });
+  it('is empty in a system with no station', () => {
+    const seed = 1, none = Array.from({ length: 40 }, (_, i) => i).find(i => !hasStation(seed, i))!;
+    expect(boardFor(at(seed, none))).toEqual([]);
+  });
+  it('refreshes by the clock bucket', () => {
+    const a = boardFor(at(1, 0, 0)), b = boardFor(at(1, 0, BUCKET_S * 3 + 1));
+    expect(a.map(j => j.key)).not.toEqual(b.map(j => j.key));
+    expect(bucketOf(BUCKET_S - 1)).toBe(0); expect(bucketOf(BUCKET_S)).toBe(1);
+  });
+  it('sends deliveries to stations of OTHER systems within jump range, which exist; pay and cost are shown', () => {
+    let delivers = 0;
+    for (const seed of [1, 2, 3, 4]) for (const id of stationed(seed)) for (const bucket of [0, 1, 2]) {
+      const v = at(seed, id, bucket * BUCKET_S);
+      for (const j of boardFor(v)) {
+        expect(j.from).toBe(id);
+        if (j.kind !== JOB_DELIVER) continue;
+        delivers++;
+        expect(j.to).not.toBe(id);
+        expect(hasStation(seed, j.to)).toBe(true);
+        expect(v.galaxy.dist(id, j.to)).toBeLessThanOrEqual(WREN.jumpRange);
+        expect(destinations(v).some(d => d.id === j.to)).toBe(true);
+        expect(j.units).toBeGreaterThanOrEqual(3); expect(j.reward).toBeGreaterThan(0);
+        expect(jobDetail(v, j).join(' ')).toMatch(/LY, fuel \d+/);
+        expect(jobTitle(v, j)).toContain(v.galaxy.systems[j.to].name);
+      }
+    }
+    expect(delivers).toBeGreaterThan(10);
+  });
+  it('offers survey commissions of unscanned worlds within range, and hunts', () => {
+    const kinds = new Set<number>();
+    for (const seed of [1, 2, 3]) for (const id of stationed(seed)) for (const bucket of [0, 1, 2, 3]) {
+      const v = at(seed, id, bucket * BUCKET_S);
+      for (const j of boardFor(v)) {
+        kinds.add(j.kind);
+        if (j.kind === JOB_SURVEY) {
+          expect(unscannedWorlds(v.galaxy, j.to).some(w => w.key === j.bodyKey && w.name === j.bodyName)).toBe(true);
+          expect(j.to === id || v.galaxy.dist(id, j.to) <= WREN.jumpRange).toBe(true);
+          expect(j.reward).toBeLessThan(120);
+        }
+      }
+    }
+    expect([...kinds].sort()).toEqual([JOB_DELIVER, JOB_HUNT, JOB_SURVEY]);
+  });
+  it('does not offer a job already taken or done', () => {
+    const v = at(1, 0);
+    const first = boardFor(v)[0];
+    expect(acceptJob(v, first.key)).toBe('');
+    expect(boardFor(v).some(j => j.key === first.key)).toBe(false);
+    abandonJob(v, first.key);
+    expect(boardFor(v).some(j => j.key === first.key)).toBe(false);
+  });
+});
+
+describe('accepting and abandoning', () => {
+  it('holds at most three jobs', () => {
+    const v = at(1, 0);
+    for (let b = 0; b < 4; b++) { v.clock = b * BUCKET_S; for (const j of boardFor(v)) acceptJob(v, j.key); }
+    expect(v.jobs.length).toBe(MAX_JOBS);
+    v.clock = 9 * BUCKET_S;
+    const j = boardFor(v)[0];
+    expect(acceptJob(v, j.key)).toBe('THREE JOBS ALREADY ACTIVE');
+    expect(v.jobs.length).toBe(MAX_JOBS);
+  });
+  it('tier 1 jobs need standing 0.1 or more', () => {
+    const v = at(1, 0);
+    let found: Job | null = null;
+    for (let b = 0; b < 40 && !found; b++) { v.clock = b * BUCKET_S; found = boardFor(v).find(j => j.tier === 1) ?? null; }
+    expect(found).not.toBeNull();
+    expect(whyNot(v, found!)).toBe('NEEDS FRIENDLY STANDING');
+    expect(acceptJob(v, found!.key)).toBe('NEEDS FRIENDLY STANDING');
+    v.rep[found!.faction] = 0.1;
+    expect(acceptJob(v, found!.key)).toBe('');
+  });
+  it('a job that is not on the board cannot be taken', () => { expect(acceptJob(at(1, 0), '0:77:1')).toBe('NO LONGER OFFERED'); });
+  it('abandoning costs a little standing with its faction only, and removes the job', () => {
+    const v = at(1, 0);
+    v.jobs.push(job({ faction: 2 }));
+    expect(abandonJob(v, '0:0:0')).toBe(true);
+    expect(v.jobs.length).toBe(0);
+    expect(v.rep[2]).toBeCloseTo(-ABANDON_COST); expect(v.rep[0]).toBe(0);
+    expect(abandonJob(v, '0:0:0')).toBe(false);
+  });
+});
+
+describe('deliveries', () => {
+  const setup = (): { v: Voyage; j: Job } => {
+    const v = at(1, 0), j = boardFor(v).find(x => x.kind === JOB_DELIVER) ?? (() => { throw new Error('no deliver'); })();
+    expect(acceptJob(v, j.key)).toBe('');
+    return { v, j };
+  };
+  const find = (): { seed: number; at: number; key: string } => {
+    for (const seed of [1, 2, 3, 4, 5]) for (const id of stationed(seed)) for (let b = 0; b < 6; b++) {
+      const v = at(seed, id, b * BUCKET_S), j = boardFor(v).find(x => x.kind === JOB_DELIVER && x.tier === 0);
+      if (j) return { seed, at: id, key: j.key };
+    }
+    throw new Error('none');
+  };
+  it('is refused with too few goods and paid with enough, consuming them', () => {
+    const f = find(), v = at(f.seed, f.at, Number(f.key.split(':')[1]) * BUCKET_S);
+    expect(acceptJob(v, f.key)).toBe('');
+    const j = v.jobs[0];
+    // go to the destination
+    v.galaxy.arrive(j.to); v.docked = true;
+    v.cargo[j.com] = j.units - 1; v.paid[j.com] = 10;
+    expect(settleJobs(v)).toEqual([]);
+    expect(v.jobs.length).toBe(1); expect(v.scrap).toBe(0);
+    v.cargo[j.com] = j.units + 2; v.paid[j.com] = 30;
+    const scrap = v.scrap, delivered = v.stats.delivered, rep = v.rep[j.faction];
+    const lines = settleJobs(v);
+    expect(lines.length).toBe(1);
+    expect(v.cargo[j.com]).toBe(2);
+    expect(v.scrap).toBe(scrap + j.reward);
+    expect(v.stats.delivered).toBe(delivered + j.units);
+    expect(v.rep[j.faction]).toBeGreaterThan(rep);
+    expect(v.jobs.length).toBe(0);
+  });
+  it('is not paid at the wrong station or while flying', () => {
+    const { v, j } = setup();
+    v.cargo[j.com] = j.units;
+    expect(settleJobs(v)).toEqual([]);           // at the origin
+    v.galaxy.arrive(j.to); v.docked = false;
+    expect(settleJobs(v)).toEqual([]);           // not docked
+    expect(v.jobs.length).toBe(1);
+  });
+  it('is not paid twice by a reload', () => {
+    const f = find(), v = at(f.seed, f.at, Number(f.key.split(':')[1]) * BUCKET_S);
+    acceptJob(v, f.key);
+    const j = v.jobs[0];
+    v.galaxy.arrive(j.to); v.docked = true; v.cargo[j.com] = j.units; v.paid[j.com] = 5;
+    const before = serialiseVoyage(v);
+    expect(settleJobs(v).length).toBe(1);
+    const after = serialiseVoyage(v), w = reload(v);
+    expect(settleJobs(w)).toEqual([]);
+    expect(w.scrap).toBe(v.scrap);
+    // a save from before the payment pays once, and the paid one never again
+    const old = reload(parseVoyage(before).kind === 'ok' ? (parseVoyage(before) as { voyage: Voyage }).voyage : v);
+    expect(settleJobs(old).length).toBe(1);
+    expect(settleJobs(old)).toEqual([]);
+    expect(after).toContain('"jobs":[]');
+  });
+  it('the cargo for a delivery is lost with the ship, the job stays', async () => {
+    const { onDestroyed } = await import('./voyage');
+    const { v, j } = setup();
+    v.cargo[j.com] = j.units;
+    const store = { m: new Map<string, string>(), getItem(k: string) { return this.m.get(k) ?? null; }, setItem(k: string, x: string) { this.m.set(k, x); }, removeItem(k: string) { this.m.delete(k); } };
+    onDestroyed(v, store, 1);
+    expect(v.cargo[j.com]).toBe(0); expect(v.jobs.length).toBe(1);
+  });
+});
+
+describe('hunts', () => {
+  it('count kills only after acceptance and only in the contract system', () => {
+    const v = at(1, 0), j = job({ from: 0, to: 0, kills: 4 });
+    expect(creditKills(v, 3, 0)).toBe(false);            // before it was taken: lifetime only
+    expect(v.stats.kills).toBe(3);
+    v.jobs.push(j);
+    expect(creditKills(v, 2, 5)).toBe(false);            // another system
+    expect(j.got).toBe(0);
+    expect(creditKills(v, 2, 0)).toBe(true);
+    expect(jobProgress(v, j)).toBe('2/4 DESTROYED');
+    expect(settleJobs(v)).toEqual([]);
+    creditKills(v, 9, 0);
+    expect(j.got).toBe(4);
+    expect(v.stats.kills).toBe(3 + 2 + 2 + 9);
+  });
+  it('is paid on docking at the issuing station once, with standing', () => {
+    const v = at(1, 0);
+    v.jobs.push(job({ kills: 2, got: 2, reward: 90, rep: 0.08 }));
+    const lines = settleJobs(v);
+    expect(lines.length).toBe(1);
+    expect(v.scrap).toBe(90); expect(v.rep[0]).toBeCloseTo(0.08);
+    expect(settleJobs(reload(v))).toEqual([]);
+    expect(reload(v).scrap).toBe(90);
+  });
+  it('is not paid away from its system or before it is done', () => {
+    const v = at(1, 0);
+    v.jobs.push(job({ kills: 3, got: 2 }));
+    expect(settleJobs(v)).toEqual([]);
+    v.jobs[0].got = 3;
+    v.galaxy.arrive(7);
+    expect(settleJobs(v)).toEqual([]);
+  });
+});
+
+describe('survey commissions', () => {
+  it('pay on docking at the issuing station after the world is scanned there, once', () => {
+    let s: { v: Voyage; j: Job } | null = null;
+    for (let b = 0; b < 30 && !s; b++) { const v = at(1, 0, b * BUCKET_S), j = boardFor(v).find(x => x.kind === JOB_SURVEY); if (j) s = { v, j }; }
+    expect(s).not.toBeNull();
+    const { v, j } = s!;
+    expect(acceptJob(v, j.key)).toBe('');
+    expect(jobProgress(v, j)).toBe('NOT YET SCANNED');
+    expect(settleJobs(v)).toEqual([]);
+    (v.galaxy.st.scanned[j.to] ??= []).push(j.bodyKey);
+    expect(jobProgress(v, j)).toContain('CHARTED');
+    v.galaxy.arrive(j.to === 0 ? 3 : j.to);
+    if (j.to !== 0) { expect(settleJobs(v)).toEqual([]); }   // not at the issuing station
+    v.galaxy.arrive(0);
+    expect(settleJobs(v).length).toBe(1);
+    expect(v.scrap).toBe(j.reward);
+    expect(settleJobs(v)).toEqual([]);
+    expect(unscannedWorlds(v.galaxy, j.to).some(w => w.key === j.bodyKey)).toBe(false);
+  });
+});
+
+describe('standing', () => {
+  it('spreads to friends and enemies through the galaxy relations', () => {
+    const v = at(1, 0), rel = v.galaxy.st.rel;
+    applyRep(v.rep, 1, 0.1, rel);
+    expect(v.rep[1]).toBeCloseTo(0.1);
+    for (let f = 0; f < N_FAC; f++) if (f !== 1) expect(v.rep[f]).toBeCloseTo(0.04 * rel[N_FAC + f]);
+    expect(rel.some((r, i) => i !== 5 && Math.abs(r) > 0.1)).toBe(true);
+  });
+  it('labels and the system faction', () => {
+    const v = at(1, 0);
+    expect(standingLabel(v)).toBe('NEUTRAL');
+    v.rep[factionOf(v)] = 0.3;
+    expect(standingLabel(v)).toBe(repLabel(0.3)); expect(standingLabel(v)).toBe('FRIENDLY');
+    expect(repHere(v)).toBe(0.3);
+  });
+  it('moves buy prices by up to 12% and never lets buy-then-sell gain; selling is untouched', () => {
+    const v = at(1, 0), g = v.galaxy;
+    const base = buyPrice(g, 3, 0);
+    expect(repPriceMod(1)).toBeCloseTo(0.88); expect(repPriceMod(-1)).toBeCloseTo(1.12);
+    v.rep[factionOf(v)] = 1;
+    expect(goodRow(v, 3).buy).toBeLessThan(base);
+    expect(goodRow(v, 3).buy).toBeGreaterThanOrEqual(Math.round(base * 0.88) - 1);
+    v.rep[factionOf(v)] = -1;
+    expect(goodRow(v, 3).buy).toBeGreaterThan(base);
+    expect(goodRow(v, 3).buy).toBeLessThanOrEqual(Math.round(base * 1.12) + 1);
+    for (const r of [-1, -0.3, 0, 0.5, 1]) {
+      v.rep[factionOf(v)] = r;
+      for (let c = 0; c < 6; c++) { const row = goodRow(v, c); expect(row.buy).toBeGreaterThan(row.sell); }
+    }
+    v.rep[factionOf(v)] = 1; v.scrap = 1000;
+    const q = quoteBuy(v, 3, 5);
+    expect(q.n).toBe(5);
+  });
+  it('is clamped to -1..1', () => { const v = at(1, 0); for (let i = 0; i < 100; i++) applyRep(v.rep, 0, 0.5, v.galaxy.st.rel); expect(Math.max(...v.rep)).toBeLessThanOrEqual(1); expect(Math.min(...v.rep)).toBeGreaterThanOrEqual(-1); });
+});
+
+describe('save version 9', () => {
+  it('is version 9 with rep, jobs and done', () => {
+    expect(SAVE_VERSION).toBe(9);
+    const v = at(1, 0); v.rep[2] = 0.4; v.jobs.push(job({ key: '0:3:1' })); v.done.push('0:2:0');
+    const o = JSON.parse(serialiseVoyage(v));
+    expect(o.rep[2]).toBeCloseTo(0.4); expect(o.jobs.length).toBe(1); expect(o.done).toEqual(['0:2:0']);
+    const w = reload(v);
+    expect(w.rep[2]).toBeCloseTo(0.4); expect(w.jobs).toEqual(v.jobs); expect(w.done).toEqual(v.done);
+  });
+  it('a version 8 save migrates: neutral standing, no jobs, the rest unchanged', () => {
+    const v = newVoyage(1); v.scrap = 55; v.cargo[1] = 4;
+    const o = JSON.parse(serialiseVoyage(v));
+    delete o.rep; delete o.jobs; delete o.done; o.v = 8;
+    const r = parseVoyage(JSON.stringify(o));
+    if (r.kind !== 'ok') throw new Error('not ok');
+    expect(r.voyage.rep).toEqual([0, 0, 0, 0]); expect(r.voyage.jobs).toEqual([]); expect(r.voyage.done).toEqual([]);
+    expect(r.voyage.scrap).toBe(55); expect(r.voyage.cargo[1]).toBe(4);
+  });
+  it('cleans hand-made values', () => {
+    const v = newVoyage(1);
+    const o = JSON.parse(serialiseVoyage(v));
+    o.rep = [9, -9, 'x', null]; o.done = ['bad', '1:2:0', 5];
+    o.jobs = [{ key: 'x' }, { key: '0:0:0', kind: 1, from: 0, to: 0, kills: 4, got: 99, reward: 50, faction: 1, tier: 1 }, { key: '0:0:0', kind: 1, from: 0, to: 0 }, 5, { key: '0:1:0', kind: 0, from: 0, to: 999 }];
+    const r = parseVoyage(JSON.stringify(o));
+    if (r.kind !== 'ok') throw new Error('not ok');
+    expect(r.voyage.rep).toEqual([1, -1, 0, 0]); expect(r.voyage.done).toEqual(['1:2:0']);
+    expect(r.voyage.jobs.length).toBe(2); expect(r.voyage.jobs[0].got).toBe(4); expect(r.voyage.jobs[1].to).toBe(39);
+    expect(cleanJobs(new Array(9).fill(o.jobs[1]), 40, 6).length).toBe(1);
+  });
+  it('a new voyage has neutral standing and no jobs', () => { const v = newVoyage(1); expect(v.rep).toEqual([0, 0, 0, 0]); expect(v.jobs).toEqual([]); });
+});

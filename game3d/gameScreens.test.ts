@@ -18,7 +18,7 @@ import { Scanner, finishScan } from './scan';
 import { resolveSite } from './sites';
 
 const SCREENS: readonly PanelScreen[] = ['title', 'pause', 'places', 'options', 'help'];
-const ALL_SCREENS: readonly PanelScreen[] = [...SCREENS, 'erase', 'nochart', 'destroyed', 'docked', 'sell', 'modules', 'modbuy', 'trade', 'tradegood', 'codex', 'entry', 'naming', 'nocodex', 'lore'];
+const ALL_SCREENS: readonly PanelScreen[] = [...SCREENS, 'erase', 'nochart', 'destroyed', 'docked', 'sell', 'modules', 'modbuy', 'trade', 'tradegood', 'jobs', 'jobview', 'codex', 'entry', 'naming', 'nocodex', 'lore'];
 const LATE = ESC_GUARD_MS + 1;
 const FLIGHT = new SystemFlight(makeSystem(), 'home', 'valley');
 const chart = () => chartOf(FLIGHT, -1);
@@ -1123,5 +1123,50 @@ describe('the modules screen (M5 E4)', () => {
     t.key('Escape');
     expect(t.at().panel.rows.some(r => r.kind === 'action' && r.id === 'mod:1')).toBe(true);
     expect(t.enter('mod:1')).toBeNull(); expect(t.words()).toContain('Nothing more to install.');
+  });
+});
+
+describe('the contracts screen (M5 E6)', () => {
+  const row = (key: string, why = ''): { key: string; title: string; progress: string; detail: string[]; why: string } => ({ key, title: `JOB ${key}`, progress: '1/4 DESTROYED', detail: ['FOR THE X', 'Destroy 4.'], why });
+  const withJobs = (active: number, offers: ReturnType<typeof row>[]) => {
+    const t = setup('docked');
+    t.view.voyaging = true;
+    t.view.docked = { name: 'HALCYON DEPOT', repaired: true, scrap: 10, parts: 0, note: '', sell: { units: 0, scrap: 0 }, standing: 'STANDING  THE X: FRIENDLY',
+      rows: [{ id: 'jobs', label: 'CONTRACTS  3 offers  ACTIVE 0/3' }, { id: 'undock', label: 'UNDOCK' }],
+      jobs: { active: Array.from({ length: active }, (_, i) => row(`0:0:${i}`)), offers } };
+    t.menu.invalidate();
+    return t;
+  };
+  it('the station screen shows the standing; the row opens the list of active jobs and offers', () => {
+    const t = withJobs(1, [row('0:1:0'), row('0:1:1', 'NEEDS FRIENDLY STANDING')]);
+    expect(t.words()).toContain('STANDING  THE X: FRIENDLY');
+    expect(t.enter('jobs')).toBeNull();
+    expect(t.menu.screen).toBe('jobs');
+    expect(t.ids()).toEqual(['act:0', 'off:0', 'off:1', 'back']);
+    expect(t.at().panel.title).toBe('CONTRACTS   ACTIVE 1/3');
+    expect(t.words()).toContain('1/4 DESTROYED'); expect(t.words()).toContain('NEEDS FRIENDLY STANDING');
+  });
+  it('an offer asks first; Accept gives the command; a refused one has no Accept', () => {
+    const t = withJobs(0, [row('0:1:0'), row('0:1:1', 'NEEDS FRIENDLY STANDING')]);
+    t.enter('jobs');
+    expect(t.enter('off:1')).toBeNull();
+    expect(t.menu.screen).toBe('jobview'); expect(t.ids()).toEqual(['back']);
+    t.key('Escape');
+    expect(t.enter('off:0')).toBeNull();
+    expect(t.ids()).toEqual(['jobyes', 'back']);
+    expect(t.enter('jobyes')).toEqual({ type: 'job', op: 'accept', key: '0:1:0' });
+    expect(t.menu.screen).toBe('jobs');
+  });
+  it('an active job can be abandoned after a look', () => {
+    const t = withJobs(2, []);
+    t.enter('jobs');
+    t.enter('act:1');
+    expect(t.words()).toContain('Progress: 1/4 DESTROYED');
+    expect(t.enter('jobabandon')).toEqual({ type: 'job', op: 'abandon', key: '0:0:1' });
+  });
+  it('the pause screen lists the active jobs of a Voyage', () => {
+    const t = setup('pause');
+    t.view.voyaging = true; t.view.jobLines = ['HUNT 4 HOSTILES IN HELIX   80 SCRAP  1/4 DESTROYED']; t.menu.invalidate();
+    expect(t.words()).toContain('CONTRACTS'); expect(t.words()).toContain('HUNT 4 HOSTILES IN HELIX');
   });
 });
