@@ -24,7 +24,7 @@ describe('placement', () => {
         expect(s.index).toBe(i); expect(s.kind).toBe(sys.pois[i].kind); expect(s.seed).toBe(sys.pois[i].seed); expect(s.link).toBe(sys.pois[i].link);
         expect(Math.hypot(s.pos.x, s.pos.z)).toBeLessThanOrEqual(ext * FAR_SHARE + 1);
         expect(Math.abs(s.pos.y)).toBeLessThanOrEqual(SITE_HEIGHT + 1);
-        for (const b of sys.bodies) expect(Math.hypot(s.pos.x - b.pos.x, s.pos.y - b.pos.y, s.pos.z - b.pos.z)).toBeGreaterThanOrEqual(keepOut(b) + SITE_CLEAR - 1);
+        for (const b of sys.bodies) if (b.rogue === undefined) expect(Math.hypot(s.pos.x - b.pos.x, s.pos.y - b.pos.y, s.pos.z - b.pos.z)).toBeGreaterThanOrEqual(keepOut(b) + SITE_CLEAR - 1);
         for (let j = 0; j < i; j++) expect(Math.hypot(s.pos.x - sites[j].pos.x, s.pos.y - sites[j].pos.y, s.pos.z - sites[j].pos.z)).toBeGreaterThanOrEqual(SITE_APART - 1);
       });
     }

@@ -6,7 +6,7 @@
  *  leaving it); where the bodies are, and how big, is known without making any. Every world has its planet at the
  *  origin: the system's coordinates only say how far apart they are (systemFlight.ts moves the flight between them). */
 import { Rng } from '../src/core/util';
-import { Galaxy, type PoiDef, STAR_NAME, STAR_TINT, type StarSystem } from '../src/sim/galaxy';
+import { Galaxy, Poi, type PoiDef, STAR_NAME, STAR_TINT, type StarSystem } from '../src/sim/galaxy';
 import { DESTS, DEST_IDS, DEST_SEEDS, type DestId, type Destination, type StartId, START_LABELS, destinationOf, makeDestWorld, startLabel } from './gameDest';
 import { GAS_RADIUS2D } from './gas';
 import { type Vec3, dot, v3 } from './math';
@@ -15,6 +15,8 @@ import { RING_NORMAL } from './ring';
 import { SUN_DIR } from './terrain/sun';
 import { type Biome, makePlanet } from './planet';
 import { SCALE } from './scale';
+import { placeSites } from './sites';
+import { rogueRadius2d, rogueSeed } from './largeSites';
 import { type World, makeWorld } from './world';
 
 export const SYSTEM_SEED = 1;
@@ -49,6 +51,9 @@ export interface Body {
   readonly pos: Readonly<Vec3>;
   /** The places a flight can start at; the first is the one it arrives at. */
   readonly starts: readonly StartId[];
+  /** A rogue planet (blueprint A7, A9; M4 D7): the index of its site in the system's `pois`, where it stands. Absent on
+   *  every other body. A dark ice world lit by faint starlight only (render.ts); scanned as its site. */
+  readonly rogue?: number;
 }
 
 /** A body ready to fly at: what a Destination is, for any body. */
@@ -183,10 +188,32 @@ function generatedBodies(sys: StarSystem, galaxySeed: number): Body[] {
   });
 }
 
-/** The world of a generated body: what its row says, nothing built. */
+/** The world of a generated body: what its row says, nothing built. A rogue planet's is marked dark. */
 function generatedWorld(b: Body, radius2d: number, sun: Vec3): World {
   if (b.kind === 'gas') return makeWorld('gas', b.seed, undefined, undefined, sun);
-  return makeWorld(b.ring ? 'ring' : b.moon ? 'moon' : null, b.seed, b.biome, radius2d, sun);
+  const w = makeWorld(b.ring ? 'ring' : b.moon ? 'moon' : null, b.seed, b.biome, radius2d, sun);
+  if (b.rogue !== undefined) w.planet.dark = true;
+  return w;
+}
+
+/** The rogue planets of a system (its Rogue sites, 2D explore.ts addBody): ice worlds of 2D radius 38 + 30 x seed, each at
+ *  its site's place (sites.ts placeSites, among the other bodies), after the system's own bodies in the list, so their
+ *  indices are unchanged. No ring, no moon. */
+function rogueBodies(sys: StarSystem, galaxySeed: number, bodies: readonly Body[]): Body[] {
+  if (!sys.pois.some(p => p.kind === Poi.Rogue)) return [];
+  const sites = placeSites({ id: sys.id, bodies, pois: sys.pois, galaxySeed });
+  const out: Body[] = [];
+  sys.pois.forEach((p, i) => {
+    if (p.kind !== Poi.Rogue) return;
+    const seed = rogueSeed(p.seed), pos = sites[i].pos;
+    out.push({
+      system: sys.id, index: bodies.length + out.length, dest: null,
+      name: `${sys.name} ROGUE${out.length ? ' ' + NUMERALS[out.length] : ''}`, label: 'ICE', kind: 'ice', biome: 'ice',
+      ring: false, moon: false, seed, radius: makePlanet(seed, rogueRadius2d(p.seed)).radius,
+      pos: v3(pos.x, pos.y, pos.z), starts: STARTS_LAND, rogue: i,
+    });
+  });
+  return out;
 }
 
 // ------------------------------------------------------------------ the sun
@@ -246,7 +273,8 @@ export class LocalSystem {
     this.skySeed = here.id === HOME_SYSTEM ? SYSTEM_SEED
       : 1 + ((Math.imul(galaxySeed, 0x2c1b3c6d) ^ Math.imul(here.id, 7919)) >>> 1) % 0x7ffffffe;
     this.sun = systemSun(galaxySeed, here.id);
-    this.bodies = here.id === HOME_SYSTEM ? helixBodies(here.name) : generatedBodies(here, galaxySeed);
+    const own = here.id === HOME_SYSTEM ? helixBodies(here.name) : generatedBodies(here, galaxySeed);
+    this.bodies = here.id === HOME_SYSTEM ? own : [...own, ...rogueBodies(here, galaxySeed, own)];
     this.pois = here.pois;
     this.galaxySeed = galaxySeed;
   }

@@ -41,10 +41,11 @@ export function bodyKey(seed: number, radius2d: number): number { return (Math.i
 /** A moon's: its planet's seed turned over. */
 export function moonKey(seed: number): number { return bodyKey(seed ^ 0x6d6f6f, 3); }
 
-/** The bodies a survey counts in a system: its planets and their moons. */
+/** The bodies a survey counts in a system: its planets and their moons. A rogue planet is counted as its site (2D counts
+ *  it among the POIs), not again as a body. */
 export function bodiesIn(system: LocalSystem): number {
-  let n = system.bodies.length;
-  for (const b of system.bodies) if (b.moon) n++;
+  let n = 0;
+  for (const b of system.bodies) if (b.rogue === undefined) n += b.moon ? 2 : 1;
   return n;
 }
 
@@ -154,6 +155,7 @@ export class Scanner {
     const p = v.pos, bodies = this.system.bodies, n = bodies.length;
     let best = NONE, bd = this.range;
     for (let i = 0; i < n && i < v.rel.length; i++) {
+      if (bodies[i].rogue !== undefined) continue;   // a rogue planet is scanned as its site (below)
       const c = v.rel[i], d = Math.hypot(c.x - p.x, c.y - p.y, c.z - p.z) - bodies[i].radius;
       if (d < bd && !done.includes(bodyKey(bodies[i].seed, Math.round(bodies[i].radius / SCALE.radiusK)))) { bd = d; best = i; }
     }
@@ -166,8 +168,9 @@ export class Scanner {
     const st = this.sites;
     if (st && st.enabled) for (let i = 0; i < st.count; i++) {
       if (!st.shown(i) || done.includes(siteKey(i))) continue;
-      const d = st.distance(i, p);
-      if (d < SITE_SCAN_RANGE && d < bd) { bd = d; best = SITE + i; }
+      // a rogue planet's from its surface, as a body's (its value is its site's: POI_VALUE)
+      const r = st.radius[i], d = st.distance(i, p) - r;
+      if (d < (r > 0 ? this.range : SITE_SCAN_RANGE) && d < bd) { bd = d; best = SITE + i; }
     }
     this.near = best;
     if (best !== NONE && held && this.cooldown <= 0) {

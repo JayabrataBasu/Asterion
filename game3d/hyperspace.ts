@@ -16,20 +16,26 @@ export const EXIT_S = 0.4;
 export const ARRIVE_RADII = 7;
 export const ARRIVE_OFF = 0.42;
 
+/** How the ship goes: by its own drive (a charge, fuel spent), or thrown by a wormhole (D7: no fuel, a twisting violet
+ *  tunnel, the arrival by the far end when there is one). */
+export type HyperKind = 'jump' | 'wormhole';
+
 export type Hyper =
   | { readonly phase: 'idle' }
   /** `to`: the system jumped to; `quiet`: no flash nor tunnel (a voyage continued in another system: only the cover). */
-  | { readonly phase: 'flash'; readonly t: number; readonly to: number; readonly quiet: boolean }
-  | { readonly phase: 'tunnel'; readonly t: number; readonly to: number; readonly quiet: boolean }
+  | { readonly phase: 'flash'; readonly t: number; readonly to: number; readonly quiet: boolean; readonly kind: HyperKind }
+  | { readonly phase: 'tunnel'; readonly t: number; readonly to: number; readonly quiet: boolean; readonly kind: HyperKind }
   | { readonly phase: 'exit'; readonly t: number };
 
 export const HYPER_IDLE: Hyper = { phase: 'idle' };
 
 /** A jump to system `to` begins (the charge has just ended). Quiet: the flash is skipped (its first step swaps) and
  *  the tunnel has no least time. */
-export function startHyper(to: number, quiet = false): Hyper {
-  return { phase: 'flash', t: quiet ? FLASH_S : 0, to, quiet };
+export function startHyper(to: number, quiet = false, kind: HyperKind = 'jump'): Hyper {
+  return { phase: 'flash', t: quiet ? FLASH_S : 0, to, quiet, kind };
 }
+/** Whether a jump under way spends fuel: a drive's (not a wormhole's, not a quiet continue). */
+export function spendsFuel(h: Hyper): boolean { return h.phase === 'tunnel' && !h.quiet && h.kind === 'jump'; }
 
 /** What a step asks of the page: 'swap' make the destination (now hidden behind the flash), 'arrive' show it. */
 export type HyperEvent = 'swap' | 'arrive' | null;
@@ -43,7 +49,7 @@ export function stepHyper(h: Hyper, dt: number, ready: boolean): { hyper: Hyper;
     case 'flash': {
       const t = h.t + d;
       if (t < FLASH_S) return { hyper: { ...h, t }, event: null };
-      return { hyper: { phase: 'tunnel', t: 0, to: h.to, quiet: h.quiet }, event: 'swap' };
+      return { hyper: { phase: 'tunnel', t: 0, to: h.to, quiet: h.quiet, kind: h.kind }, event: 'swap' };
     }
     case 'tunnel': {
       const t = h.t + d, least = h.quiet ? 0 : TUNNEL_MIN_S;
@@ -88,14 +94,15 @@ function streak(seed: number, i: number): [number, number, number] {
 let GRID = new Uint8Array(0);
 
 /** The tunnel at `t` seconds for a grid of `cols` x `rows` cells (each twice as tall as wide): star lines rushing out
- *  from the vanishing point, faster the further out, and `label` written across the middle. One string per row. */
-export function tunnelRows(cols: number, rows: number, t: number, seed: number, label = ''): string[] {
+ *  from the vanishing point, faster the further out, and `label` written across the middle. One string per row.
+ *  `twist` (radians a second; a wormhole's): the lines wind round the vanishing point, more near it. */
+export function tunnelRows(cols: number, rows: number, t: number, seed: number, label = '', twist = 0): string[] {
   if (cols * rows > GRID.length) GRID = new Uint8Array(cols * rows);
   const grid = GRID.fill(0, 0, Math.max(0, cols * rows));
   const cx = cols / 2, cy = rows / 2, reach = Math.hypot(cx, cy * 2);
   for (let i = 0; i < STREAKS; i++) {
-    const [a, phase, speed] = streak(seed, i);
-    const u = (phase + t * speed * 0.55) % 1;
+    const [a0, phase, speed] = streak(seed, i);
+    const u = (phase + t * speed * 0.55) % 1, a = a0 + twist * t * (1.2 - u);
     // out from the middle ever faster: r grows as u squared, the line longer the further out
     const r0 = 2 + u * u * reach, r1 = r0 + 1 + u * u * reach * 0.35;
     const ca = Math.cos(a), sa = Math.sin(a);

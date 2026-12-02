@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { dot, len } from './math';
 import {
   ARRIVE_RADII, EXIT_S, FLASH_S, HYPER_IDLE, type Hyper, TUNNEL_MAX_S, TUNNEL_MIN_S, arrivalPose, hyperBusy, hyperCovers,
-  staleWorlds, startHyper, stepHyper, tunnelRows,
+  staleWorlds, spendsFuel, startHyper, stepHyper, tunnelRows,
 } from './hyperspace';
 import { SUN_DIR } from './terrain/sun';
 
@@ -109,5 +109,29 @@ describe('arrival', () => {
     const a = arrivalPose(1000, { x: 0, y: 1, z: 0 });
     expect(a.fwd).toEqual({ x: 0, y: 1, z: 0 });
     expect(Number.isFinite(a.pos.x + a.pos.y + a.pos.z)).toBe(true);
+  });
+});
+
+describe('a wormhole\'s throw (D7)', () => {
+  it('goes the same way as a jump, keeps its kind through the tunnel, and spends no fuel', () => {
+    const w = startHyper(9, false, 'wormhole');
+    expect(w.phase === 'flash' && w.kind).toBe('wormhole');
+    let r = stepHyper(w, FLASH_S + 0.01, false);
+    expect(r.event).toBe('swap');
+    expect(r.hyper.phase === 'tunnel' && r.hyper.kind).toBe('wormhole');
+    expect(spendsFuel(r.hyper)).toBe(false);
+    const j = stepHyper(startHyper(9), FLASH_S + 0.01, false).hyper;
+    expect(j.phase === 'tunnel' && j.kind).toBe('jump');
+    expect(spendsFuel(j)).toBe(true);
+    expect(spendsFuel(stepHyper(startHyper(9, true), 0.01, false).hyper)).toBe(false);   // a quiet continue
+    const { events } = run(w, 1 / 60, () => true);
+    expect(events.map(e => e[0])).toEqual(['swap', 'arrive']);
+    r = stepHyper(w, 0, false); expect(r.hyper.phase).toBe('flash');
+  });
+  it('its tunnel twists: the same rows for the same time, others than a jump\'s', () => {
+    const a = tunnelRows(80, 30, 1.5, 4, 'WORMHOLE', 1.4), b = tunnelRows(80, 30, 1.5, 4, 'WORMHOLE', 1.4);
+    expect(a).toEqual(b);
+    expect(a).not.toEqual(tunnelRows(80, 30, 1.5, 4, 'WORMHOLE', 0));
+    expect(a.join('')).toContain('WORMHOLE');
   });
 });

@@ -154,7 +154,9 @@ describe('the other systems', () => {
     });
   });
   it('have 3 to 6 bodies, every pair 300k to 800k apart, of a known kind, size and seed', () => {
-    for (const s of others) {
+    // the system's own bodies; its rogue planets (D7) stand at their sites after them (largeSites.test.ts)
+    for (const sys of others) {
+      const s = { ...sys, name: sys.name, bodies: sys.bodies.filter(b => b.rogue === undefined) };
       expect(s.bodies.length).toBeGreaterThanOrEqual(MIN_BODIES);
       expect(s.bodies.length).toBeLessThanOrEqual(MAX_BODIES);
       expect(s.bodies.some(b => b.kind !== 'gas'), s.name).toBe(true);

@@ -25,6 +25,9 @@ export interface Planet {
   /** Its system's sun direction (unit; system.ts systemSun), only set outside HELIX, so HELIX's planets compare as
    *  before; absent: HELIX's (terrain/sun.ts sunOf). */
   sun?: Vec3;
+  /** A rogue planet (system.ts): no star lights it, only faint starlight (render.ts, farLayer.ts); its air is dark
+   *  (bodyLook.ts). Only set on those. */
+  dark?: boolean;
   /** The default planet's geography, built on first use (layoutOf) and kept, not enumerable: planets still compare
    *  and copy as plain values. */
   layout?: Layout;

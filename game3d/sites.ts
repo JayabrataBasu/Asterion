@@ -60,6 +60,12 @@ export const LISTEN_RANGE = 60_000, LISTEN_TIME = 1.5;
 /** A known site is reached (resolved) this near. */
 export const VISIT_RANGE = 2_500;
 const TRIES = 96;
+/** A rogue planet is reached this many of its radii over its surface (low over its land). */
+export const ROGUE_REACH_K = 1.15;
+
+/** What placing needs of a system: its id, bodies, sites and galaxy seed (a LocalSystem, or one being made). Rogue
+ *  planets (bodies standing at their sites) are not counted. */
+export type SiteSystem = Pick<LocalSystem, 'id' | 'bodies' | 'pois' | 'galaxySeed'>;
 
 /** How far round a body nothing else may be: its ring's outer edge, its moon's orbit and the moon, else itself. */
 export function keepOut(b: Body): number {
@@ -69,15 +75,16 @@ export function keepOut(b: Body): number {
 }
 
 /** The system's extent: its farthest body's distance from the star, in the plane. */
-export function extentOf(system: LocalSystem): number {
+export function extentOf(system: SiteSystem): number {
   let e = 1;
-  for (const b of system.bodies) e = Math.max(e, Math.hypot(b.pos.x, b.pos.z));
+  for (const b of system.bodies) if (b.rogue === undefined) e = Math.max(e, Math.hypot(b.pos.x, b.pos.z));
   return e;
 }
 
 /** Whether a point is clear of every body and of the sites placed so far. */
-export function clearAt(system: LocalSystem, placed: readonly Site[], x: number, y: number, z: number): boolean {
+export function clearAt(system: SiteSystem, placed: readonly Site[], x: number, y: number, z: number): boolean {
   for (const b of system.bodies) {
+    if (b.rogue !== undefined) continue;   // a rogue planet stands at its own site (system.ts)
     if (Math.hypot(x - b.pos.x, y - b.pos.y, z - b.pos.z) < keepOut(b) + SITE_CLEAR) return false;
   }
   for (const s of placed) if (Math.hypot(x - s.pos.x, y - s.pos.y, z - s.pos.z) < SITE_APART) return false;
@@ -86,7 +93,7 @@ export function clearAt(system: LocalSystem, placed: readonly Site[], x: number,
 
 /** The sites of a system, placed. Every one is 'known' but a quiet signal ('hidden'); a Voyage's record sets them on
  *  (stateFrom). The same for the same galaxy seed, system and POIs. */
-export function placeSites(system: LocalSystem, pois: readonly PoiDef[] = system.pois, galaxySeed = system.galaxySeed): Site[] {
+export function placeSites(system: SiteSystem, pois: readonly PoiDef[] = system.pois, galaxySeed = system.galaxySeed): Site[] {
   const extent = extentOf(system), out: Site[] = [];
   pois.forEach((p, i) => {
     const r = new Rng((Math.imul(galaxySeed ^ 0x51ed27, 0x9e3779b1) ^ Math.imul(system.id + 1, 0x85ebca6b) ^ Math.imul(i + 1, 0xc2b2ae35)
@@ -137,6 +144,9 @@ export class Sites {
   private readonly listened: Float32Array;
   /** The marker names (`QUIET SIGNAL`), made once. */
   readonly names: readonly string[];
+  /** A rogue planet's radius by site (the body standing there, system.ts), else 0: it is scanned and reached from its
+   *  surface, as a body is. */
+  readonly radius: Float32Array;
 
   constructor(readonly system: LocalSystem, list: readonly Site[] = placeSites(system)) {
     this.list = list;
@@ -144,6 +154,8 @@ export class Sites {
     this.heard = new Uint8Array(list.length);
     this.listened = new Float32Array(list.length);
     this.names = list.map(s => siteName(s.kind));
+    this.radius = new Float32Array(list.length);
+    for (const b of system.bodies) if (b.rogue !== undefined && b.rogue < list.length) this.radius[b.rogue] = b.radius;
   }
 
   get count(): number { return this.list.length; }
@@ -193,7 +205,7 @@ export class Sites {
     for (let i = 0; i < this.list.length; i++) {
       const s = this.list[i];
       if ((s.state !== 'known' && s.state !== 'scanned') || s.kind === Poi.Wormhole || this.manual.has(s.kind)) continue;
-      if (this.distance(i, pos) < VISIT_RANGE) return i;
+      if (this.distance(i, pos) < VISIT_RANGE + this.radius[i] * ROGUE_REACH_K) return i;
     }
     return -1;
   }

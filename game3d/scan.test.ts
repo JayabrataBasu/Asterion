@@ -166,6 +166,7 @@ describe('keys and survey', () => {
     for (let id = 0; id < 40; id++) {
       const s = makeSystem(g.systems[id], 1), sc = new Scanner(s), keys = new Set<number>();
       for (let i = 0; i < s.bodies.length; i++) {
+        if (s.bodies[i].rogue !== undefined) continue;   // scanned as its site (largeSites.test.ts)
         keys.add(sc.keyOf(i)); if (s.bodies[i].moon) keys.add(moonKey(s.bodies[i].seed));
         expect(sc.keyOf(i)).toBeGreaterThan(-1000);
       }
