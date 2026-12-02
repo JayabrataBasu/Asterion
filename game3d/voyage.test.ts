@@ -117,8 +117,8 @@ describe('the store', () => {
     expect(r.kind).toBe('aside');
     if (r.kind !== 'aside') return;
     expect(r.reason).toBe('corrupt');
-    expect(r.backupKey.startsWith(BACKUP_PREFIX)).toBe(true);
-    expect(s.data[r.backupKey]).toBe('{broken');
+    expect(r.backupKey?.startsWith(BACKUP_PREFIX)).toBe(true);
+    expect(s.data[r.backupKey!]).toBe('{broken');
     expect(s.data[SAVE_KEY]).toBe('{broken');
   });
 
@@ -129,7 +129,7 @@ describe('the store', () => {
     const s = store({ [SAVE_KEY]: text });
     const r = loadVoyage(s);
     expect(r.kind === 'aside' && r.reason).toBe('newer');
-    expect(r.kind === 'aside' && s.data[r.backupKey]).toBe(text);
+    expect(r.kind === 'aside' && s.data[r.backupKey!]).toBe(text);
   });
 
   it('does not copy the same data again on a second load, and never overwrites an older backup', () => {
@@ -140,8 +140,8 @@ describe('the store', () => {
     const b = loadVoyage(s);
     if (a.kind !== 'aside' || b.kind !== 'aside') throw new Error('aside');
     expect(b.backupKey).not.toBe(a.backupKey);
-    expect(s.data[a.backupKey]).toBe('{a');
-    expect(s.data[b.backupKey]).toBe('{b');
+    expect(s.data[a.backupKey!]).toBe('{a');
+    expect(s.data[b.backupKey!]).toBe('{b');
   });
 
   it('erase removes the save but not a backup', () => {
@@ -149,7 +149,7 @@ describe('the store', () => {
     const r = loadVoyage(s);
     eraseVoyage(s);
     expect(SAVE_KEY in s.data).toBe(false);
-    expect(r.kind === 'aside' && r.backupKey in s.data).toBe(true);
+    expect(r.kind === 'aside' && r.backupKey! in s.data).toBe(true);
   });
 
   it('survives a storage that throws', () => {
@@ -185,5 +185,16 @@ describe('save hooks', () => {
     const v = new Voyage(4);
     v.stamp(0); v.stamp(1e9);
     expect(v.clock).toBeLessThanOrEqual(120);
+  });
+});
+
+describe('a copy that cannot be made', () => {
+  it('reports no backup key when the store refuses the copy, and leaves the save', () => {
+    const s = store({ [SAVE_KEY]: '{broken' });
+    const refusing: VoyageStorage = { ...s, setItem: () => { throw new Error('full'); } };
+    const r = loadVoyage(refusing);
+    expect(r.kind).toBe('aside');
+    expect(r.kind === 'aside' && r.backupKey).toBeNull();
+    expect(s.data[SAVE_KEY]).toBe('{broken');
   });
 });

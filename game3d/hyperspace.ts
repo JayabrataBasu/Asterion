@@ -84,10 +84,14 @@ function streak(seed: number, i: number): [number, number, number] {
   return [h(0) * Math.PI * 2, h(1), 0.6 + h(2) * 0.8];
 }
 
+/** The cell levels, kept between frames (grown when the screen is). */
+let GRID = new Uint8Array(0);
+
 /** The tunnel at `t` seconds for a grid of `cols` x `rows` cells (each twice as tall as wide): star lines rushing out
  *  from the vanishing point, faster the further out, and `label` written across the middle. One string per row. */
 export function tunnelRows(cols: number, rows: number, t: number, seed: number, label = ''): string[] {
-  const grid: number[] = new Array(cols * rows).fill(0);
+  if (cols * rows > GRID.length) GRID = new Uint8Array(cols * rows);
+  const grid = GRID.fill(0, 0, Math.max(0, cols * rows));
   const cx = cols / 2, cy = rows / 2, reach = Math.hypot(cx, cy * 2);
   for (let i = 0; i < STREAKS; i++) {
     const [a, phase, speed] = streak(seed, i);

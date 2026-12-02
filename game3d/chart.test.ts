@@ -198,3 +198,17 @@ describe('input', () => {
     expect(clickChart(lay, 0, 0)).toEqual({ selected: 0, event: null });
   });
 });
+
+describe('no soft lock', () => {
+  it('every system of every seed has a reserve jump with an empty tank', () => {
+    for (const seed of [1, 2, 3]) {
+      for (let id = 0; id < N_SYS; id++) {
+        const v = newVoyage(seed);
+        v.galaxy.arrive(id);
+        v.galaxy.st.visited = [id];
+        v.fuel = 0;
+        expect(chartReserve(galaxyChartOf(v)), `seed ${seed} system ${id}`).not.toBeNull();
+      }
+    }
+  });
+});

@@ -13,7 +13,7 @@ import {
 import {
   HYPER_IDLE, type Hyper, hyperBusy, hyperCovers, startHyper, stepHyper, tunnelRows,
 } from './hyperspace';
-import { type DestId, type StartId, parseDest } from './gameDest';
+import { type DestId, type StartId, addressDest, parseDest } from './gameDest';
 import { bindInput } from './gameInput';
 import { makeGameRenderer } from './gameRenderer';
 import { type Command, Menu, type Place, type SystemPlaces, placesOf, visitedPlaces } from './gameScreens';
@@ -67,16 +67,18 @@ function play(): void {
   // ---- the Voyage (voyage.ts): saved only while one is being flown; Free flight touches nothing of it
   let store: VoyageStorage | null = null;
   try { store = window.localStorage; } catch { /* storage refused: no voyage can be saved */ }
+  let asideSave = false, uncopied = false;
   let kept: Voyage | null = null, voyageNote: string | null = null;
   /** The Voyage being flown, or null in Free flight and at the title. */
   let active: Voyage | null = null;
   function readSave(): void {
-    kept = null; voyageNote = null;
+    kept = null; voyageNote = null; asideSave = false; uncopied = false;
     const got = store ? loadVoyage(store) : { kind: 'none' as const };
     if (got.kind === 'ok') kept = got.voyage;
     else if (got.kind === 'aside') {
-      voyageNote = got.reason === 'newer' ? 'The saved voyage is from a newer game; a copy is kept.'
-        : 'The saved voyage could not be read; a copy is kept.';
+      asideSave = true; uncopied = got.backupKey === null;
+      const what = got.reason === 'newer' ? 'is from a newer game' : 'could not be read';
+      voyageNote = `The saved voyage ${what}; ${uncopied ? 'it could not be copied' : 'a copy is kept'}.`;
     }
   }
   readSave();
@@ -91,14 +93,12 @@ function play(): void {
   Object.assign(window, { asterionJumps: jumps, asterionHeld: () => renderer.held }); // for the harness
   let measuring: JumpStats | null = null, tunnelFrom = 0;
   const scratchRel: never[] = [];
+  let jumpReserve = false;
   /** The charge has ended (or a voyage continues in another system, `quiet`): spends the fuel and begins the jump. A
    *  reserve jump goes the same way and spends none. */
   function beginJump(to: number, reserve: boolean, quiet = false): void {
     if (!active) return;
-    if (!quiet) {
-      const d = active.galaxy.dist(active.galaxy.st.current, to);
-      active.fuel = fuelAfter(WREN_DRIVE, active.fuel, d, reserve);
-    }
+    jumpReserve = reserve; // the fuel is spent at the swap, with the arrival: a page closed in the flash keeps both
     charge = IDLE;
     game.endFight(); refresh();   // hostiles and fights are cleared
     controls.neutral();
@@ -119,6 +119,7 @@ function play(): void {
     next = makeSystem(active.galaxy.systems[to], active.galaxy.seed);
     renderer.setSystem(next, scratchRel, 0);
     void renderer.prepare(0).then(() => { nextPrepared = true; });
+    if (hyper.phase === 'tunnel' && !hyper.quiet) active.fuel = fuelAfter(WREN_DRIVE, active.fuel, active.galaxy.dist(active.galaxy.st.current, to), jumpReserve);
     if (store) onJump(active, store, to, performance.now()); else active.galaxy.arrive(to);
     if (measuring) measuring.swapMs = performance.now() - t0;
     tunnelFrom = performance.now();
@@ -154,16 +155,21 @@ function play(): void {
       // the tunnel's longest time ran out before the first body was ready: it is made here, on the main thread
       if (!nextGame) { nextPrepared = true; build(); }
       if (measuring) { measuring.tunnelS = (performance.now() - tunnelFrom) / 1000; jumps.push(measuring); }
-      fade.classList.remove('on', 'tunnel', 'flash');
+      fade.classList.remove('on', 'flash'); // 'tunnel' stays until the fade is done
       document.title = 'ready';
       if (active && store) onArrive(active, store, performance.now());
       nextReadout = 0;
       menu.invalidate();
     }
+    if (hyper.phase === 'idle' && fade.classList.contains('tunnel')) { fade.classList.remove('tunnel'); fade.textContent = ''; }
     return hyper.phase === 'flash' ? true : hyper.phase === 'exit' || !!nextGame;
   }
   const TUNNEL_PX = 14;
+  let tunnelDrawn = 0;
   function drawTunnel(t: number, to: number): void {
+    const now = performance.now();
+    if (now - tunnelDrawn < 33) return; // 30 Hz is plenty for the characters
+    tunnelDrawn = now;
     const cols = Math.floor(innerWidth / (TUNNEL_PX * 0.6)), rows = Math.floor(innerHeight / TUNNEL_PX);
     const name = active ? `HYPERSPACE  >  ${active.galaxy.systems[to].name}` : 'HYPERSPACE';
     fade.textContent = tunnelRows(cols, rows, t, to + 1, name).join('\n');
@@ -173,15 +179,18 @@ function play(): void {
     if (!active || game.title || controls.paused || cover.up || hyperBusy(hyper)) return;
     if (game.dog) { abandon(); return; }
     const ship = game.session.ship;
+    if (ship !== seenShip) { seenShip = ship; crushSeen = ship.crushDamage; } // a new flight's ship starts afresh
     if (charge.kind === 'charging' && ship.crushDamage > crushSeen) abandon(); // hull damage cancels
     crushSeen = ship.crushDamage;
-    const was = charge, r = stepCharge(charge, seconds);
-    charge = r.charge;
-    if (r.done && was.kind === 'charging') { beginJump(was.to, was.reserve); return; }
+    if (charge.kind === 'charging') {
+      const was = charge, r = stepCharge(charge, seconds);
+      charge = r.charge;
+      if (r.done) { beginJump(was.to, was.reserve); return; }
+    }
     const scooping = inScoopBand(game.flight.world.planet, ship.pos);
     active.fuel = scoop(WREN_DRIVE, active.fuel, seconds, scooping);
   }
-  let crushSeen = 0;
+  let crushSeen = 0, seenShip: unknown = null;
   function driveLine(): string {
     if (!active || hyperBusy(hyper)) return '';
     return hudLine(WREN_DRIVE, active.fuel, charge);
@@ -205,8 +214,8 @@ function play(): void {
   let refused = false;
   const menu = new Menu(() => ({
     here: game.flight.body.dest ? { dest: game.flight.body.dest, start: game.start } : pick, pick, options, fighting: !!game.dog, refused,
-    system: placesOf(game.system, game.flight.active, game.start), voyaging: !!active, visited: visitedNow(),
-    chart: () => game.chart(), galaxy: () => (active ? galaxyChartOf(active) : null), voyage: { saved: !!kept, note: voyageNote },
+    system: placesOf(game.system, game.flight.active, game.start), voyaging: !!active, charging: charge.kind === 'charging', visited: visitedNow(),
+    chart: () => game.chart(), galaxy: () => (active ? galaxyChartOf(active) : null), voyage: { saved: !!kept, note: voyageNote, aside: asideSave, uncopied },
   }), titled ? 'title' : 'pause', performance.now());
 
   const cover = new Cover<Jump>();
@@ -228,7 +237,8 @@ function play(): void {
     nextReadout = 0; retX = NaN; paused = null;
     // the title's address names no place: a reload shows the title with the remembered choice; so does another
     // system's (its voyage continues from the title)
-    const dest = game.title ? null : game.flight.body.dest;
+    // (a Voyage is always resumed through Continue, also at HELIX: a reload must not open Free flight)
+    const dest = addressDest(game.title, !!active, game.flight.body.dest);
     address('menu', dest ? null : '1');
     address('game', dest); address('start', dest ? game.start : null);
     address('fight', fighting ? '1' : null);
@@ -331,6 +341,7 @@ function play(): void {
       case 'jump': jump({ dest: command.dest, start: command.start, system: command.system }); break;
       case 'course': game.setCourse(command.body); break;
       case 'engage': {
+        if (charge.kind === 'charging') break; // the chart said so; the old charge runs on
         // the chart has checked; check again against the Voyage as it stands, then charge (hyperspace at its end)
         if (!active || game.dog || hyperBusy(hyper)) break;
         const d = active.galaxy.dist(active.galaxy.st.current, command.system);

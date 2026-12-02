@@ -35,7 +35,9 @@ export interface MenuView {
   /** The galaxy chart of the Voyage flown: null in Free flight, which has none. */
   galaxy?(): GalaxyChart | null;
   /** The Voyage save (voyage.ts): `saved` a usable one exists; `note` says what became of one that could not be used. */
-  voyage?: { saved: boolean; note: string | null };
+  /** The hyperdrive is charging (a second ENGAGE is refused, J cancels). */
+  charging?: boolean;
+  voyage?: { saved: boolean; note: string | null; aside?: boolean; uncopied?: boolean };
   /** A system other than HELIX (a voyage's after a jump, or one flown to in Free flight): `here` is ignored. In a
    *  Voyage its bodies are the places. */
   system?: SystemPlaces;
@@ -68,7 +70,7 @@ export type Command =
   | { type: 'savequit' }
   /** A place: a HELIX destination, or a body (by index) of the system flown. */
   | { type: 'jump'; dest: DestId | number; start: StartId; system?: number }
-  /** The galaxy chart's ENGAGE, accepted (in range, fuel enough): T5 makes the jump. */
+  /** The galaxy chart's ENGAGE, accepted (in range, fuel enough): the charge and then hyperspace make the jump. */
   | { type: 'engage'; system: number; reserve: boolean }
   /** The system map's: head for this body. */
   | { type: 'course'; body: number }
@@ -267,7 +269,9 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
     case 'erase': return {
       title: 'NEW VOYAGE',
       rows: [
-        text('Your saved voyage will be erased and a new one begun.'),
+        text(view.voyage?.uncopied ? 'The saved voyage could not be read or copied; it will be lost for good.'
+          : view.voyage?.aside ? 'The saved voyage could not be read; a copy stays, and a new one is begun.'
+          : 'Your saved voyage will be erased and a new one begun.'),
         BLANK,
         action('erase', 'Erase it and begin anew'),
         action('back', 'Keep my voyage'),
@@ -289,7 +293,7 @@ export class Menu {
   private shown: Layout | null = null;
   private chart: MapLayout | null = null;
   private galaxyShown: ChartLayout | null = null;
-  /** The galaxy chart's line under the news: why ENGAGE was refused, or that it is not built. */
+  /** The galaxy chart's line under the news: why ENGAGE was refused. */
   private note = '';
   private cols = 80;
   private rows = 24;
@@ -419,15 +423,15 @@ export class Menu {
     this.invalidate();
   }
 
-  /** What a key or click did on the galaxy chart. ENGAGE is accepted only in range with fuel enough; the jump itself is
-   *  T5's, so for now the chart says so. */
+  /** What a key or click did on the galaxy chart. ENGAGE is accepted only in range with fuel enough; the charge
+   *  and hyperspace make the jump. */
   private takeChart({ selected, event }: { selected: number; event: 'engage' | 'back' | null }): Command | null {
     if (event === 'back') { this.closeMap(); return null; }
     const sel = String(selected);
     if (sel !== this.top.state.sel) { this.top.state = newState(sel); this.note = ''; this.invalidate(); }
     if (event !== 'engage') return null;
     const g = this.view().galaxy?.();
-    const refusal = g ? engageRefusal(g, selected) : 'NO CHART';
+    const refusal = this.view().charging ? 'ALREADY CHARGING (J CANCELS)' : g ? engageRefusal(g, selected) : 'NO CHART';
     const reserve = !!g && isReserveJump(g, selected);
     this.note = refusal ?? (reserve ? 'RESERVE JUMP: SLOW CHARGE, NO FUEL' : 'CHARGING');
     this.invalidate();
@@ -482,7 +486,7 @@ export class Menu {
     switch (id) {
       case 'continue': return { type: 'voyage', mode: 'continue' };
       case 'new':
-        if (!view.voyage?.saved) return { type: 'voyage', mode: 'new' };
+        if (!view.voyage?.saved && !view.voyage?.aside) return { type: 'voyage', mode: 'new' };
         this.stack.push({ screen: 'erase', state: newState('back') });
         this.invalidate();
         return null;

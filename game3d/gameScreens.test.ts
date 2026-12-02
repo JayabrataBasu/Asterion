@@ -14,6 +14,7 @@ import { chartOf } from './systemMap';
 import { newVoyage } from './voyage';
 
 const SCREENS: readonly PanelScreen[] = ['title', 'pause', 'places', 'options', 'help'];
+const ALL_SCREENS: readonly PanelScreen[] = [...SCREENS, 'erase', 'nochart'];
 const LATE = ESC_GUARD_MS + 1;
 const FLIGHT = new SystemFlight(makeSystem(), 'home', 'valley');
 const chart = () => chartOf(FLIGHT, -1);
@@ -91,6 +92,19 @@ describe('the title screen', () => {
     expect(t.words()).toContain('a copy is kept');
     expect(t.ids()).not.toContain('continue');
     expect(t.ids()).toContain('new');
+  });
+
+  it('asks before a new voyage replaces a save that could not be read, and says when no copy exists', () => {
+    const t = setup();
+    t.view.voyage = { saved: false, note: 'x', aside: true, uncopied: false }; t.menu.open('title', 0);
+    expect(t.enter('new')).toBeNull();
+    expect(t.menu.screen).toBe('erase');
+    expect(t.words()).toContain('a copy stays');
+    t.key('Escape');
+    t.view.voyage = { saved: false, note: 'x', aside: true, uncopied: true }; t.menu.open('title', 0);
+    expect(t.enter('new')).toBeNull();
+    expect(t.words()).toContain('lost for good');
+    expect(t.enter('erase')).toEqual({ type: 'voyage', mode: 'new' });
   });
 
   it('shows no continue without a save, and the erase screen uses atlas characters', () => {
@@ -466,7 +480,7 @@ describe('every screen', () => {
   });
 
   it('uses only characters the atlas has', () => {
-    for (const screen of SCREENS) {
+    for (const screen of ALL_SCREENS) {
       for (const fighting of [false, true]) {
         const p = panelOf(screen, view(fighting));
         const texts = [p.title, p.footer ?? '', ...p.rows.flatMap(r => r.kind === 'text' ? [r.text]
@@ -619,6 +633,17 @@ describe('the galaxy chart', () => {
     on(t, 'ArrowRight'); on(t, 'ArrowUp');
     const sel = t.menu.galaxy(160, 45).selected;
     expect(galaxy().systems[sel].fog).toBeGreaterThan(0);
+  });
+
+  it('refuses a second ENGAGE while charging and says so', () => {
+    const t = withVoyage();
+    t.view.charging = true;
+    t.enter('chart');
+    const c = t.menu.galaxy(160, 45).cells[inRange]!;
+    t.menu.click(c.x, c.y);
+    expect(on(t, 'Enter')).toEqual({ taken: true, command: null });
+    expect(JSON.stringify(t.menu.galaxy(160, 45).runs)).toContain('ALREADY CHARGING');
+    t.view.charging = false;
   });
 
   it('ENGAGE gives the command only in range with fuel, and says what is not built', () => {

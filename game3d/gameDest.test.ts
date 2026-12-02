@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DT } from '../src/sim/sim';
 import { Controls } from './controls';
 import { SHIP_R } from './flight';
-import { DESTS, DEST_IDS, START_LABELS, makeDestWorld, makeDestination, parseDest, parseStartId, placeShip, startLabel } from './gameDest';
+import { DESTS, DEST_IDS, START_LABELS, addressDest, makeDestWorld, makeDestination, parseDest, parseStartId, placeShip, startLabel } from './gameDest';
 import { makeSystem } from './system';
 import { len, scale, sub, v3 } from './math';
 import { CARRY_RADII } from './moon';
@@ -148,5 +148,13 @@ describe('the destinations and the system', () => {
     expect(startLabel('home', 'coast')).toBe(START_LABELS.coast);
     expect(startLabel('desert', 'coast')).not.toBe(START_LABELS.coast);
     expect(DEST_IDS.map(parseDest)).toEqual([...DEST_IDS]);
+  });
+});
+
+describe('addressDest', () => {
+  it('names no place at the title or in a Voyage, so a reload is never Free flight', () => {
+    expect(addressDest(true, false, 'home')).toBeNull();
+    expect(addressDest(false, true, 'home')).toBeNull();
+    expect(addressDest(false, false, 'home')).toBe('home');
   });
 });

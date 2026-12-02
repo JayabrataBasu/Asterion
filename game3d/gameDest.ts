@@ -92,3 +92,9 @@ export function placeShip(d: Pick<Destination, 'world' | 'scene' | 'focus'>, shi
     default: start satisfies never;
   }
 }
+
+/** The place the page's address names: none at the title, and none in a Voyage (it is resumed through Continue, so a
+ *  reload or a restored page never opens Free flight), else the body flown. */
+export function addressDest(title: boolean, voyaging: boolean, dest: string | null): string | null {
+  return title || voyaging ? null : dest;
+}

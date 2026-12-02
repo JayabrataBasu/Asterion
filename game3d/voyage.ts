@@ -72,8 +72,8 @@ export interface VoyageStorage {
 export type Loaded =
   | { kind: 'none' }
   | { kind: 'ok'; voyage: Voyage }
-  /** The save could not be used; its text is kept at `backupKey` and the save itself is left as it was. */
-  | { kind: 'aside'; reason: 'corrupt' | 'newer'; backupKey: string };
+  /** The save could not be used; its text is kept at `backupKey` (null: the copy failed) and the save itself is left as it was. */
+  | { kind: 'aside'; reason: 'corrupt' | 'newer'; backupKey: string | null };
 
 /** Copies `text` to a backup key not yet used (the same text again reuses its key). Null if the store refuses. */
 function keepAside(s: VoyageStorage, text: string): string | null {
@@ -93,7 +93,7 @@ export function loadVoyage(s: VoyageStorage): Loaded {
   if (text === null) return { kind: 'none' };
   const r = parseVoyage(text);
   if (r.kind === 'ok') return r;
-  return { kind: 'aside', reason: r.kind, backupKey: keepAside(s, text) ?? '' };
+  return { kind: 'aside', reason: r.kind, backupKey: keepAside(s, text) };
 }
 
 /** Writes the save. False if the store refused. */
