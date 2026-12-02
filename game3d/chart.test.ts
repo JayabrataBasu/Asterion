@@ -1,0 +1,187 @@
+import { describe, expect, it } from 'vitest';
+import { N_SYS } from '../src/sim/galaxy';
+import { CHARSET } from '../src/gfx/atlas';
+import { CellCanvas } from './dogCells';
+import {
+  type ChartLayout, type GalaxyChart, clickChart, engageRefusal, galaxyChartOf, layoutChart, neighbour, pressChart,
+} from './chart';
+import { UI, paintPanel } from './uiPanel';
+import { newVoyage } from './voyage';
+
+const SIZES: readonly (readonly [number, number])[] = [[80, 22], [80, 25], [100, 37], [160, 45], [240, 67], [384, 108]];
+
+const voyage = newVoyage(1);
+const fresh = galaxyChartOf(voyage);
+const near = fresh.systems.filter(s => s.fog === 1).map(s => s.id);
+
+function painted(l: ChartLayout): CellCanvas { const c = new CellCanvas(); c.begin(l.cols, l.rows); paintPanel(c, l); return c; }
+const text = (l: ChartLayout): string => {
+  const c = painted(l);
+  return Array.from({ length: l.box.h }, (_, j) => Array.from({ length: l.box.w },
+    (_, i) => c.at(l.box.x + i, c.rows - 1 - (l.box.y + j))?.glyph ?? '.').join('')).join('\n');
+};
+function sound(l: ChartLayout, where: string): void {
+  const { box, cols, rows } = l;
+  expect(box.x >= 0 && box.y >= 0 && box.x + box.w <= cols && box.y + box.h <= rows, where).toBe(true);
+  expect(box.w * box.h, where).toBeLessThanOrEqual(UI.maxCells);
+  const taken = new Set<number>();
+  for (const r of l.runs) {
+    expect(r.x >= box.x && r.x + r.text.length <= box.x + box.w && r.y >= box.y && r.y < box.y + box.h, `${where} "${r.text}"`).toBe(true);
+    for (let i = 0; i < r.text.length; i++) {
+      expect(CHARSET.includes(r.text[i]), `${where} "${r.text[i]}"`).toBe(true);
+      if (r.text[i] === ' ') continue;
+      const k = r.y * cols + r.x + i;
+      expect(taken.has(k), `${where} "${r.text}" over another at ${r.x + i},${r.y}`).toBe(false);
+      taken.add(k);
+    }
+  }
+}
+
+describe('the chart of a voyage', () => {
+  it('has all 40 systems, home current, only home visited at the start', () => {
+    expect(fresh.systems).toHaveLength(N_SYS);
+    expect(fresh.current).toBe(0);
+    expect(fresh.systems.filter(s => s.fog === 2).map(s => s.id)).toEqual([0]);
+    expect(fresh.systems[0].name).toBe('HELIX');
+    expect(fresh.systems[0].star).toBe('YELLOW DWARF');
+  });
+
+  it('fogs by the 2D rule: known within 18 of a visited system, else unknown, and names only for visited', () => {
+    const g = voyage.galaxy;
+    for (const s of fresh.systems) {
+      const d = g.dist(0, s.id);
+      expect(s.fog).toBe(s.id === 0 ? 2 : d < 18 ? 1 : 0);
+      expect(s.name !== '').toBe(s.fog === 2);
+    }
+    expect(near.length).toBeGreaterThan(0);
+  });
+
+  it('visiting a system shows it and reveals its neighbours', () => {
+    const v = newVoyage(1);
+    const far = v.galaxy.systems.find(s => v.galaxy.dist(0, s.id) > 30 && v.galaxy.known(s.id) === 0)!;
+    v.galaxy.arrive(far.id);
+    const c = galaxyChartOf(v);
+    expect(c.current).toBe(far.id);
+    expect(c.systems[far.id].fog).toBe(2);
+    expect(c.systems[far.id].name).toBe(far.name);
+    expect(c.systems[far.id].distance).toBe(0);
+    expect(c.systems[0].distance).toBeCloseTo(v.galaxy.dist(0, far.id));
+  });
+
+  it('range, cost and fuel are the 2D numbers (Wren range 14, Galaxy.jumpFuel, tank 100)', () => {
+    expect(fresh.range).toBe(14);
+    expect(fresh.fuel).toBe(100);
+    const s = fresh.systems[near[0]];
+    expect(s.cost).toBe(Math.ceil(s.distance * 1.6 * (0.6 + 0.25 * 1.6)));
+    expect(s.inRange).toBe(s.distance <= 14);
+  });
+});
+
+describe('engage', () => {
+  const inRange = fresh.systems.find(s => s.id !== 0 && s.fog > 0 && s.inRange)!;
+  const out = fresh.systems.find(s => s.fog === 1 && !s.inRange)!;
+  const unknown = fresh.systems.find(s => s.fog === 0)!;
+
+  it('is accepted only in range, known and with fuel enough', () => {
+    expect(engageRefusal(fresh, inRange.id)).toBeNull();
+    expect(engageRefusal(fresh, 0)).toMatch(/HERE/);
+    expect(engageRefusal(fresh, out.id)).toMatch(/RANGE/);
+    expect(engageRefusal(fresh, unknown.id)).toMatch(/NO FIX/);
+    expect(engageRefusal({ ...fresh, fuel: inRange.cost - 1 }, inRange.id)).toMatch(/FUEL/);
+    expect(engageRefusal({ ...fresh, fuel: inRange.cost }, inRange.id)).toBeNull();
+    expect(engageRefusal(fresh, 99)).not.toBeNull();
+  });
+});
+
+describe('the layout', () => {
+  it('is sound at every window size, for every selection', () => {
+    for (const [c, r] of SIZES) for (const sel of [0, ...near.slice(0, 3)]) {
+      sound(layoutChart(fresh, sel, c, r), `${c}x${r} sel ${sel}`);
+    }
+  });
+
+  it('is sound with every system visited', () => {
+    const v = newVoyage(1);
+    for (let i = 0; i < N_SYS; i++) v.galaxy.arrive(i);
+    v.galaxy.arrive(0);
+    const all = galaxyChartOf(v);
+    for (const [c, r] of SIZES) for (const sel of [0, 7, 39]) sound(layoutChart(all, sel, c, r, 'NOTE'), `all ${c}x${r} sel ${sel}`);
+  });
+
+  it('is sound on grids too small to hold it', () => {
+    for (const [c, r] of [[0, 0], [1, 1], [5, 3], [30, 10], [69, 20]]) sound(layoutChart(fresh, 0, c, r), `${c}x${r}`);
+  });
+
+  it('shows the player, visited and signals, never an unknown system, and its own cell for each shown', () => {
+    const l = layoutChart(fresh, 0, 120, 45);
+    const t = text(l);
+    for (const g of ['@', 'HELIX', 'GALAXY CHART', 'ENGAGE']) expect(t).toContain(g);
+    l.chart.systems.forEach((s, i) => expect(l.cells[i] !== null).toBe(s.fog > 0));
+    const cells = l.cells.filter(c => c);
+    expect(new Set(cells.map(c => `${c!.x},${c!.y}`)).size).toBe(cells.length);
+  });
+
+  it('shows the info of the selected system: star, faction, distance, fuel, range, piracy, surveyed, news', () => {
+    const t = text(layoutChart(fresh, 0, 120, 45));
+    for (const s of ['YELLOW DWARF', fresh.systems[0].faction, 'YOU ARE HERE', 'RANGE', 'PIRACY', 'SURVEYED', 'NEWS']) expect(t).toContain(s);
+    const sel = near[0], u = fresh.systems[sel];
+    const t2 = text(layoutChart(fresh, sel, 120, 45));
+    expect(t2).toContain('UNKNOWN SIGNAL');
+    expect(t2).toContain(`DISTANCE ${u.distance.toFixed(1)} LY`);
+    expect(t2).toContain(`FUEL COST ${u.cost}`);
+    expect(t2).not.toContain(`PIRACY   #`);
+  });
+
+  it('puts the note and the news in the picture', () => {
+    const c: GalaxyChart = { ...fresh, news: 'PIRATE ACTIVITY RISING' };
+    const t = text(layoutChart(c, 0, 120, 45, 'HYPERDRIVE NOT YET BUILT'));
+    expect(t).toContain('NEWS: PIRATE ACTIVITY RISING');
+    expect(t).toContain('HYPERDRIVE NOT YET BUILT');
+  });
+
+  it('draws the range ring round the current system', () => {
+    const l = layoutChart(fresh, 0, 160, 45);
+    const dots = l.runs.filter(r => r.text === '·').length;
+    expect(dots).toBeGreaterThan(20);
+  });
+});
+
+describe('input', () => {
+  const l = (sel: number): ChartLayout => layoutChart(fresh, sel, 120, 45);
+
+  it('arrows move the selection among known systems only', () => {
+    for (const k of ['left', 'right', 'up', 'down'] as const) {
+      const r = pressChart(l(0), k);
+      expect(fresh.systems[r.selected].fog).toBeGreaterThan(0);
+      expect(r.event).toBeNull();
+    }
+    const there = near.map(i => neighbour(fresh, 0, [1, 0]));
+    expect(new Set(there).size).toBe(1);
+    // walking one way never reaches an unknown system, from any known one
+    for (const s of fresh.systems.filter(s => s.fog > 0)) {
+      for (const d of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) expect(fresh.systems[neighbour(fresh, s.id, d)].fog).toBeGreaterThan(0);
+    }
+  });
+
+  it('up moves up the chart (greater y), right moves right', () => {
+    const from = fresh.systems[0];
+    const up = fresh.systems[pressChart(l(0), 'up').selected], right = fresh.systems[pressChart(l(0), 'right').selected];
+    if (up.id !== 0) expect(up.y).toBeGreaterThan(from.y);
+    if (right.id !== 0) expect(right.x).toBeGreaterThan(from.x);
+  });
+
+  it('Enter engages, Esc goes back', () => {
+    expect(pressChart(l(near[0]), 'enter')).toEqual({ selected: near[0], event: 'engage' });
+    expect(pressChart(l(0), 'back').event).toBe('back');
+  });
+
+  it('a click selects a system, the same again or the ENGAGE row engages, elsewhere nothing', () => {
+    const lay = l(0), c = lay.cells[near[0]]!;
+    expect(clickChart(lay, c.x, c.y)).toEqual({ selected: near[0], event: null });
+    const sel = l(near[0]);
+    expect(clickChart(sel, c.x, c.y)).toEqual({ selected: near[0], event: 'engage' });
+    const e = lay.engage!;
+    expect(clickChart(lay, e.x, e.y).event).toBe('engage');
+    expect(clickChart(lay, 0, 0)).toEqual({ selected: 0, event: null });
+  });
+});
