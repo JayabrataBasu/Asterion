@@ -1,0 +1,329 @@
+/** The joined game without a browser: the flight through the star system, the camera, the target, and the dogfight
+ *  when one is on. Jumps, starts, restarts and options all go through here; gamePage.ts binds it to the page. */
+import { WREN } from '../src/sim/ships';
+import { ChaseCamera, swayCamera } from './camera';
+import type { Action, Controls } from './controls';
+import { parseSwish, type DogParams } from './dogConfig';
+import { CellCanvas, Projector } from './dogCells';
+import { DogFlight } from './dogFlying';
+import { easeFlare, newFlare, newSwish, resetSwish, stepSwish } from './flare';
+import { type DestId, type Destination, type StartId, parseStartId } from './gameDest';
+import { makeGround } from './gameGround';
+import type { GameRenderer } from './gameRenderer';
+import { len, qIdentity, sub, v3 } from './math';
+import { FOV_Y, type Frame3 } from './render';
+import type { FlightSession } from './session';
+import { type SceneStatus, sceneStatus } from './status';
+import { type LocalSystem, makeSystem } from './system';
+import { SystemFlight } from './systemFlight';
+import { type Chart, chartOf } from './systemMap';
+import { type Clear, newTarget, nextTarget, paintTarget, reached, setTarget, settleTarget } from './target';
+import { type Painted, paintPanel } from './uiPanel';
+
+const TAN_Y = Math.tan(FOV_Y / 2);
+
+export class Game {
+  /** The flight among the system's bodies: one for the whole game. */
+  readonly flight: SystemFlight;
+  readonly camera = new ChaseCamera();
+  dog: DogFlight | null = null;
+  /** True while a jump covers the picture: the flight stands still. */
+  holding = false;
+  /** A menu panel or the system map to paint over the picture (gameScreens.ts), laid out for the renderer's grid;
+   *  null without. */
+  panel: Painted | null = null;
+  /** True behind the title screen: the flight stands and the view sways round the ship. */
+  title = false;
+  /** The body headed for in free flight (T, or the system map). */
+  readonly target = newTarget();
+  /** The cells at the bottom left the page's figures cover: the target's marker keeps out of them. */
+  readonly clear: Clear = { cols: 0, rows: 0 };
+  frame!: Frame3;
+  private swayed = 0;
+  private readonly viewPos = v3();
+  private readonly viewQ = qIdentity();
+  /** The panel's and the marker's cells in free flight; in a fight the panel goes over the instruments'
+   *  (dogFlying.ts). */
+  private readonly cells = new CellCanvas();
+  private readonly proj = new Projector();
+  /** Each body's name as the marker writes it. */
+  private readonly names: readonly string[];
+  /** The changes of body the renderer has been told of, and where the active one then was in the system. */
+  private switched = 0;
+  private readonly origin = v3();
+  private readonly moved = v3();
+  private readonly flare = newFlare();
+  private readonly swish = newSwish();
+  private ship!: NonNullable<Frame3['ship']>;
+  private drawnTime = 0;
+
+  /** `system`: absent, a new one; a caller may pass one whose first destination it has built beforehand. */
+  constructor(private readonly renderer: GameRenderer, private readonly controls: Controls, private options: DogParams,
+    dest: DestId, start?: string | null, private readonly params = new URLSearchParams(),
+    readonly system: LocalSystem = makeSystem()) {
+    controls.gameKeys = true;
+    this.names = system.bodies.map(b => `${b.name} ${b.label}`);
+    this.flight = new SystemFlight(system, dest, parseStartId(dest, start), {
+      beforeStep: (ship, input) => this.dog?.beforeStep(ship, input),
+      afterStep: (ship, input, dt) => this.dog?.afterStep(ship, input, dt),
+      // no snap: the picture goes on through a change of body
+      onSwitch: () => this.leaveFight(),
+      camera: this.camera,
+    });
+    renderer.setSystem(system, this.flight.rel, this.flight.active);
+    this.arrive();
+    // every body's land built off the main thread, however the flight goes: the nearest first
+    const away = this.flight.rel.map(len);
+    for (const i of away.map((_, i) => i).sort((a, b) => away[a] - away[b])) void renderer.prepare(i);
+  }
+
+  /** The active body as a destination: what it is made of. */
+  get dest(): Destination { return this.system.destination(this.flight.active); }
+  get start(): StartId { return this.flight.start; }
+  get session(): FlightSession { return this.flight.session; }
+
+  /** Goes to a destination's start (its first, unless one of its own is named). A running fight ends. Within the
+   *  active destination the flight only moves. */
+  jump(dest: DestId, start?: string | null): void {
+    const to = parseStartId(dest, start), i = this.system.index(dest);
+    this.endFight();
+    if (i === this.flight.active) { this.flight.start = to; this.restartFlight(); return; }
+    this.controls.neutral();
+    this.flight.jump(i, to, this.controls);
+    this.arrive();
+  }
+
+  /** The destination's next start place. */
+  nextStart(): StartId {
+    const starts = this.flight.body.starts;
+    return starts[(starts.indexOf(this.start) + 1) % starts.length];
+  }
+
+  /** Starts a dogfight where the ship is. */
+  startFight(): void {
+    if (this.dog) return;
+    const { world, focus } = this.dest, ship = this.session.ship;
+    world.moon?.hold();
+    this.controls.neutral();
+    this.dog = new DogFlight(world.planet, this.options, this.controls, focus, makeGround(world));
+    this.dog.engage(ship);
+    this.session.moved();
+    this.camera.configure(this.dog.camOffset, this.dog.camLag);
+    this.snap();
+  }
+
+  /** Back to free flight from where the ship is: no enemies, no instruments, silent. */
+  endFight(): void {
+    if (!this.dog) return;
+    this.leaveFight();
+    this.snap();
+  }
+
+  /** The fight's end without starting the picture again: also what a change of body does, before anything moves. */
+  private leaveFight(): void {
+    const dog = this.dog;
+    if (!dog) return;
+    dog.close();
+    this.dog = null;
+    this.flight.world.moon?.release();
+    this.controls.neutral();
+    this.camera.configure();
+    this.frame.dog = undefined; this.frame.overlay = undefined;
+    this.frame.ship = this.ship;
+  }
+
+  toggleFight(): void { if (this.dog) this.endFight(); else this.startFight(); }
+
+  /** Takes new options: remembered for the next fight, and put into a running one as far as that goes. */
+  setOptions(options: DogParams): void {
+    this.options = options;
+    if (!this.dog) return;
+    this.dog.setParams(options);
+    this.camera.configure(this.dog.camOffset, this.dog.camLag);
+    this.snap(); // seen at once, paused too
+  }
+
+  /** A key or button. `now`: the page's clock in seconds. Jumps are not made here: the page covers them first
+   *  (jumpFor). */
+  act(a: Action, now: number): void {
+    const ship = this.session.ship;
+    switch (a) {
+      case 'level': ship.level = !ship.level; break;
+      case 'restart':
+        if (!this.dog) this.restartFlight();
+        else if (this.dog.act(a, ship, now)) { this.session.moved(); this.snap(); }
+        break;
+      case 'mode0': this.frame.stab = 0; break;
+      case 'mode1': this.frame.stab = 1; break;
+      case 'mode2': this.frame.stab = 2; break;
+      case 'target':
+        if (this.dog) this.dog.act(a, ship, now);
+        else if (!this.controls.paused) {
+          const { rel, active, body } = this.flight;
+          nextTarget(this.target, rel, ship.pos, ship.q, reached(body.radius, ship.pos) ? active : -1);
+          if (this.target.index >= 0) void this.renderer.prepare(this.target.index);
+        }
+        break;
+      case 'mute': this.dog?.audio?.mute(); break;
+      case 'fight': this.toggleFight(); break;
+      // the page's own: the readout, the next start (jumpFor) and the map
+      case 'readout': case 'place': case 'map': break;
+      default: a satisfies never;
+    }
+  }
+
+  /** Where a key jumps to; null for any other key. */
+  jumpFor(a: Action): { dest: DestId; start: StartId } | null {
+    return a === 'place' ? { dest: this.flight.body.id, start: this.nextStart() } : null;
+  }
+
+  /** What the system map shows now. */
+  chart(): Chart { return chartOf(this.flight, this.target.index); }
+
+  /** Sets the course from the system map, paused as the flight then is: the target T uses. False for a body already
+   *  reached. */
+  setCourse(i: number): boolean {
+    const { active, body } = this.flight;
+    if (!setTarget(this.target, i, reached(body.radius, this.session.ship.pos) ? active : -1)) return false;
+    void this.renderer.prepare(i);
+    return true;
+  }
+
+  /** One frame, `seconds` after the last, for a picture of the renderer's size. */
+  tick(seconds: number): void {
+    const { camera, frame, renderer, flight } = this, session = flight.session;
+    if (!this.holding && !this.title) session.advance(seconds, this.controls);
+    // after the steps: the body may have changed, and a fight ended with it
+    if (flight.switches !== this.switched) this.changed();
+    const dog = this.dog, { planet, moon, ring } = flight.world;
+    settleTarget(this.target, flight.active, reached(flight.body.radius, session.ship.pos));
+    const passed = session.time - this.drawnTime;
+    camera.update(session.pos, session.q, planet, passed, moon?.body, ring);
+    easeFlare(this.flare, session.ship.burn, passed);
+    stepSwish(this.swish, session.q, passed);
+    this.drawnTime = frame.time = session.time;
+    if (this.title) {
+      this.swayed += seconds;
+      swayCamera(this.viewPos, this.viewQ, camera.pos, camera.q, session.pos, this.swayed);
+      frame.camPos = this.viewPos; frame.camQ = this.viewQ;
+    } else {
+      this.swayed = 0;
+      frame.camPos = camera.pos; frame.camQ = camera.q;
+    }
+    if (dog) {
+      // after the camera: the cells are painted for this frame's grid and view
+      dog.frame(frame, session.ship, session.alpha, camera.pos, camera.q, renderer.cols, renderer.rows);
+      frame.ship = dog.alive ? this.ship : null;
+      dog.sound(this.holding ? 0 : seconds);
+    } else frame.overlay = undefined;
+    // the marker: in free flight, with nothing over the picture
+    const marked = !dog && !this.title && !this.holding && !this.panel && this.target.index >= 0;
+    if (!dog && (marked || this.panel)) {
+      this.cells.begin(renderer.cols, renderer.rows);
+      frame.overlay = this.cells;
+    }
+    if (marked) this.mark();
+    if (this.panel) paintPanel(frame.overlay!, this.panel);
+    renderer.render(frame);
+  }
+
+  /** The target's marker into this frame's cells. */
+  private mark(): void {
+    const { proj, camera, renderer } = this, i = this.target.index;
+    const centre = this.flight.rel[i], radius = this.system.bodies[i].radius, at = this.session.ship.pos;
+    // from the ship to the datum, as the altitude is read
+    const away = Math.hypot(centre.x - at.x, centre.y - at.y, centre.z - at.z) - radius;
+    proj.set(camera.pos, camera.q, renderer.cols, renderer.rows, TAN_Y);
+    paintTarget(this.cells, proj, centre, radius, this.names[i], Math.max(0, Math.round(away)), this.clear);
+  }
+
+  /** The flight has changed its active body (or several, since the last frame): the renderer goes over to the new
+   *  one's world without a cover. Its land was built ahead, so nothing here is slow. */
+  private changed(): void {
+    const { flight, renderer, frame } = this;
+    this.switched = flight.switches;
+    renderer.rockDir = this.dest.focus;
+    renderer.changeWorld(flight.world, flight.active, sub(this.moved, this.origin, flight.origin));
+    Object.assign(this.origin, flight.origin);
+    frame.planet = flight.world.planet;
+  }
+
+  /** Pause and silence now, for when no more frames will come to do it. */
+  halt(): void { if (this.dog) this.dog.halt(); else this.controls.pause(); }
+
+  /** The active body's readout line and warning. */
+  status(): SceneStatus { return sceneStatus(this.flight.world, this.session.ship, this.session.time); }
+
+  /** The flight is back at the start place, the boost full. */
+  private restartFlight(): void {
+    this.session.restart(this.controls);
+    this.session.ship.boostE = WREN.boostCap;
+    this.snap();
+  }
+
+  /** The flight is at a destination it did not fly to (the first, or a jump): the renderer takes its world, and the
+   *  picture starts anew. */
+  private arrive(): void {
+    const { world, focus } = this.dest, renderer = this.renderer;
+    renderer.rockDir = focus;
+    renderer.setWorld(world, this.flight.active);
+    this.controls.neutral();
+    Object.assign(this.origin, this.flight.origin);
+    this.ship = {
+      pos: this.session.pos, q: this.session.q, flare: this.flare,
+      swish: parseSwish(this.params) ? this.swish : undefined,
+    };
+    this.frame = {
+      camPos: this.camera.pos, camQ: this.camera.q, ship: this.ship, planet: world.planet, time: this.session.time,
+      stab: this.frame?.stab ?? stabOf(this.params),
+    };
+    this.snap();
+  }
+
+  /** The picture starts again where the ship now is. */
+  private snap(): void {
+    const { planet, moon, ring } = this.flight.world, s = this.session;
+    this.camera.snap(s.pos, s.q, planet, moon?.body, ring);
+    resetSwish(this.swish);
+    this.drawnTime = s.time;
+    this.renderer.resetHistory();
+  }
+}
+
+function stabOf(params: URLSearchParams): 0 | 1 | 2 {
+  const v = params.get('stab');
+  return v === '0' ? 0 : v === '1' ? 1 : 2;
+}
+
+/** The cover over a jump: it stands for `lead` ms before the jump is made (so that its message is on screen while
+ *  the new place is built), and lifts once the picture is whole, or after `most` ms. */
+export class Cover<T> {
+  static readonly lead = 150;
+  static readonly least = 250;
+  static readonly most = 8000;
+  private pending: T | null = null;
+  private since = 0;
+  up = false;
+
+  show(to: T, now: number): void { this.pending = to; this.since = now; this.up = true; }
+
+  /** Up with no jump to make: while the first picture is built. */
+  raise(now: number): void { this.pending = null; this.since = now; this.up = true; }
+
+  /** Each frame: the jump to make now, if one is due. */
+  take(now: number): T | null {
+    if (this.pending === null || now - this.since < Cover.lead) return null;
+    const to = this.pending;
+    this.pending = null; this.since = now;
+    return to;
+  }
+
+  /** After the frame is drawn: true the one time the cover lifts. `settled`: the renderer's. */
+  lift(now: number, settled: boolean): boolean {
+    if (!this.up || this.pending !== null) return false;
+    const stood = now - this.since;
+    if (!(settled && stood >= Cover.least) && stood < Cover.most) return false;
+    this.up = false;
+    return true;
+  }
+}

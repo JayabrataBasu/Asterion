@@ -1,0 +1,508 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CHARSET } from '../src/gfx/atlas';
+import { Controls } from './controls';
+import { parseDog } from './dogConfig';
+import { DESTS, DEST_IDS, START_LABELS } from './gameDest';
+import { bindInput } from './gameInput';
+import { CHOICES, choiceOf } from './gameOptions';
+import { type Command, ESC_GUARD_MS, Menu, type MenuView, type PanelScreen, panelOf } from './gameScreens';
+import { makeSystem } from './system';
+import { SystemFlight } from './systemFlight';
+import { chartOf } from './systemMap';
+
+const SCREENS: readonly PanelScreen[] = ['title', 'pause', 'places', 'options', 'help'];
+const LATE = ESC_GUARD_MS + 1;
+const FLIGHT = new SystemFlight(makeSystem(), 'home', 'valley');
+const chart = () => chartOf(FLIGHT, -1);
+
+/** A menu over a view the test changes as the page would. */
+function setup(root: 'title' | 'pause' = 'title') {
+  const view: MenuView = {
+    here: { dest: 'home', start: 'orbit' }, pick: { dest: 'home', start: 'orbit' },
+    options: parseDog(new URLSearchParams('scene=dogfight'))!, fighting: false, refused: false, chart,
+  };
+  const menu = new Menu(() => view, root, 0);
+  const at = () => menu.layout(160, 45);
+  /** A key, long after the menu opened; a pick or new options go into the view, as the page does it. */
+  const key = (code: string, repeat = false, now = LATE): Command | null => {
+    at();
+    const { command } = menu.key(code, repeat, false, false, now);
+    if (command?.type === 'pick') view.pick = { dest: command.dest, start: command.start };
+    if (command?.type === 'options') view.options = command.options;
+    menu.invalidate();
+    return command;
+  };
+  /** Moves the selection to `id` with the down key. */
+  const select = (id: string): void => {
+    for (let i = 0; i < 80; i++) {
+      if (at().state.sel === id) return;
+      key('ArrowDown');
+    }
+    throw new Error(`no row ${id} on ${menu.screen}`);
+  };
+  const enter = (id: string): Command | null => { select(id); return key('Enter'); };
+  const ids = (): string[] => at().panel.rows.flatMap(r => r.kind === 'text' ? [] : [r.id]);
+  const words = (): string => at().panel.rows.map(r => r.kind === 'text' ? r.text : r.label).join('\n');
+  return { view, menu, at, key, select, enter, ids, words };
+}
+
+describe('the title screen', () => {
+  it('offers flying, the dogfight, the place, the options and the controls, flying selected', () => {
+    const t = setup();
+    expect(t.menu.screen).toBe('title');
+    expect(t.at().panel.title).toBe('ASTERION');
+    expect(t.ids()).toEqual(['fly', 'dogfight', 'dest', 'start', 'options', 'help']);
+    expect(t.at().state.sel).toBe('fly');
+  });
+
+  it('flies from every start of every destination, with keys alone', () => {
+    for (const dest of DEST_IDS) {
+      for (const start of DESTS[dest].starts) {
+        const t = setup();
+        t.select('dest');
+        for (let i = 0; t.view.pick.dest !== dest; i++) { expect(i).toBeLessThan(5); t.key('ArrowRight'); }
+        t.select('start');
+        for (let i = 0; t.view.pick.start !== start; i++) { expect(i).toBeLessThan(9); t.key('KeyD'); }
+        for (let i = 0; i < 9; i++) t.key('ArrowUp');
+        expect(t.enter('fly')).toEqual({ type: 'launch', dest, start, fight: false });
+      }
+    }
+  });
+
+  it('keeps a start the new destination has, else takes its first', () => {
+    const t = setup();
+    t.view.pick = { dest: 'home', start: 'coast' };
+    t.select('dest');
+    expect(t.key('ArrowRight')).toEqual({ type: 'pick', dest: 'ringed', start: 'coast' });
+    expect(t.key('ArrowRight')).toEqual({ type: 'pick', dest: 'gas', start: 'arrive' });
+  });
+
+  it('starts the dogfight in open space at the chosen destination', () => {
+    const t = setup();
+    t.view.pick = { dest: 'gas', start: 'arrive' };
+    expect(t.enter('dogfight')).toEqual({ type: 'launch', dest: 'gas', start: 'space', fight: true });
+  });
+
+  it('opens the options and the controls, and Esc or Back returns to the same row', () => {
+    for (const id of ['options', 'help'] as const) {
+      const t = setup();
+      expect(t.enter(id)).toBeNull();
+      expect(t.menu.screen).toBe(id);
+      expect(t.key('Escape')).toBeNull();
+      expect(t.menu.screen).toBe('title');
+      expect(t.at().state.sel).toBe(id);
+      t.key('Enter');
+      expect(t.enter('back')).toBeNull();
+      // on a screen longer than the grid, the first Enter brings Back into sight
+      if (t.menu.screen === id) t.key('Enter');
+      expect(t.menu.screen).toBe('title');
+    }
+  });
+
+  it('has nowhere to go back to', () => {
+    const t = setup();
+    expect(t.key('Escape')).toBeNull();
+    expect(t.menu.screen).toBe('title');
+  });
+});
+
+describe('the pause screen', () => {
+  it('in free flight offers resuming, a fight, a restart, jumps, options, controls and the title', () => {
+    const t = setup('pause');
+    expect(t.ids()).toEqual(['resume', 'fight', 'restart', 'map', 'places', 'options', 'help', 'menu']);
+    expect(t.words()).toContain(`${DESTS.home.name}: free flight`);
+    expect(t.words()).toContain('Start a dogfight here (F)');
+    expect(t.enter('fight')).toEqual({ type: 'fight' });
+    expect(t.enter('restart')).toEqual({ type: 'restart' });
+    expect(t.enter('menu')).toEqual({ type: 'title' });
+  });
+
+  it('in a fight cannot restart, and says how', () => {
+    const t = setup('pause');
+    t.view.fighting = true; t.menu.invalidate();
+    expect(t.ids()).toEqual(['resume', 'fight', 'places', 'options', 'help', 'menu']);
+    expect(t.words()).toContain('End the dogfight (F)');
+    expect(t.words()).toContain('Restart a fight with B while flying');
+  });
+
+  it('resumes by Enter, and by Esc once the pause has stood a moment with the mouse free', () => {
+    const t = setup('pause');
+    expect(t.key('Enter')).toEqual({ type: 'resume' });
+    t.menu.open('pause', 1000);
+    t.at();
+    // the Esc that freed the mouse may still arrive: it must not resume
+    expect(t.menu.key('Escape', false, false, true, 5000)).toEqual({ taken: true, command: null });
+    expect(t.menu.key('Escape', false, false, false, 1000 + ESC_GUARD_MS - 1)).toEqual({ taken: true, command: null });
+    expect(t.menu.key('Escape', true, false, false, 5000)).toEqual({ taken: true, command: null });
+    expect(t.menu.key('Escape', false, false, false, 1000 + ESC_GUARD_MS)).toEqual({ taken: true, command: { type: 'resume' } });
+  });
+
+  it('says when the browser did not capture the mouse, with Resume still selected', () => {
+    const t = setup('pause');
+    expect(t.words()).not.toContain('did not capture');
+    t.view.refused = true; t.menu.invalidate();
+    expect(t.words()).toContain('did not capture the mouse');
+    expect(t.at().state.sel).toBe('resume');
+  });
+
+  it('jumps to every start of every destination, and returns to the pause screen', () => {
+    for (const dest of DEST_IDS) {
+      for (const start of DESTS[dest].starts) {
+        const t = setup('pause');
+        t.enter('places');
+        expect(t.menu.screen).toBe('places');
+        expect(t.enter(`go:${dest}:${start}`)).toEqual({ type: 'jump', dest, start });
+        expect(t.menu.screen).toBe('pause');
+      }
+    }
+  });
+
+  it('opens the jumps on the place being flown, and marks it', () => {
+    const t = setup('pause');
+    t.view.here = { dest: 'ringed', start: 'coast' };
+    t.enter('places');
+    expect(t.at().state.sel).toBe('go:ringed:coast');
+    expect(t.words()).toContain(`${START_LABELS.coast} (here)`);
+    expect(t.words().match(/\(here\)/g)).toHaveLength(1);
+  });
+
+  it('opens anew on Resume, wherever it was', () => {
+    const t = setup('pause');
+    t.enter('options');
+    t.menu.open('pause', 0);
+    expect(t.menu.screen).toBe('pause');
+    expect(t.at().state.sel).toBe('resume');
+  });
+});
+
+describe('the options screen', () => {
+  it('sets every choice of every option, from the title and from the pause screen', () => {
+    for (const root of ['title', 'pause'] as const) {
+      const t = setup(root);
+      t.enter('options');
+      for (const c of CHOICES) {
+        t.select(c.field);
+        const seen = new Set<string>();
+        for (let i = 0; i < c.choices.length; i++) {
+          const command = t.key('ArrowRight');
+          expect(command?.type).toBe('options');
+          seen.add(choiceOf(t.view.options, c.field));
+        }
+        expect([...seen].sort()).toEqual(c.choices.map(v => v[0]).sort());
+      }
+      expect(t.enter('back')).toBeNull();
+      expect(t.menu.screen).toBe(root);
+    }
+  });
+});
+
+describe('keys the menu takes', () => {
+  it('moves with arrows and WASD; a held letter does not run on, a held arrow does', () => {
+    const t = setup();
+    t.key('KeyS');
+    expect(t.at().state.sel).toBe('dogfight');
+    t.key('KeyS', true);
+    expect(t.at().state.sel).toBe('dogfight');
+    t.key('ArrowDown', true);
+    expect(t.at().state.sel).toBe('dest');
+    expect(t.menu.key('Enter', true, false, false, LATE)).toEqual({ taken: true, command: null });
+  });
+
+  it('leaves the game its keys, and the browser its shortcuts', () => {
+    const t = setup('pause');
+    for (const code of ['KeyF', 'KeyB', 'KeyK', 'Digit7', 'KeyP', 'KeyH', 'Digit1', 'Space']) {
+      expect(t.menu.key(code, false, false, false, LATE).taken, code).toBe(false);
+    }
+    expect(t.menu.key('KeyW', false, true, false, LATE).taken).toBe(false);
+  });
+});
+
+describe('the mouse on the menu', () => {
+  it('selects and acts on the row under it', () => {
+    const t = setup('pause'), hit = t.at().hits.find(h => h.id === 'places')!;
+    t.menu.hover(hit.x + 3, hit.y);
+    expect(t.at().state.sel).toBe('places');
+    expect(t.menu.click(hit.x + 3, hit.y)).toEqual({ taken: true, command: null });
+    expect(t.menu.screen).toBe('places');
+  });
+
+  it('takes every click but one on the picture beside the pause screen, which flies', () => {
+    const pause = setup('pause');
+    const { box } = pause.at();
+    expect(pause.menu.click(box.x + 1, box.y + 1).taken).toBe(true);
+    expect(pause.menu.click(0, 0).taken).toBe(false);
+    pause.enter('options'); pause.at();
+    expect(pause.menu.click(0, 0).taken).toBe(true);
+    const title = setup();
+    title.at();
+    expect(title.menu.click(0, 0)).toEqual({ taken: true, command: null });
+  });
+
+  it('scrolls a long screen with the wheel', () => {
+    const t = setup();
+    t.enter('help');
+    const before = t.menu.layout(80, 20).state.top;
+    t.menu.wheel(1);
+    expect(t.menu.layout(80, 20).state.top).toBe(before + 1);
+  });
+});
+
+describe('the system map', () => {
+  const map = (t: ReturnType<typeof setup>) => t.menu.map(160, 45);
+  /** A key on the map. */
+  const on = (t: ReturnType<typeof setup>, code: string, repeat = false) => {
+    map(t);
+    return t.menu.key(code, repeat, false, false, LATE);
+  };
+
+  it('opens from the pause screen by its row and by Tab, and both Esc and Tab go back there', () => {
+    for (const close of ['Escape', 'Tab']) {
+      const t = setup('pause');
+      expect(t.enter('map')).toBeNull();
+      expect(t.menu.screen).toBe('map');
+      expect(on(t, close)).toEqual({ taken: true, command: null });
+      expect(t.menu.screen).toBe('pause');
+      expect(t.at().state.sel).toBe('map');
+      expect(on(t, 'Tab')).toEqual({ taken: true, command: null });
+      expect(t.menu.screen).toBe('map');
+    }
+  });
+
+  it('opened from flight, Tab closes it back into the flight', () => {
+    const t = setup('pause');
+    t.menu.openMap(0);
+    expect(t.menu.screen).toBe('map');
+    // at once, too: the guard of the pause screen's Esc is not the map's
+    expect(t.menu.key('Tab', false, false, false, 1)).toEqual({ taken: true, command: { type: 'resume' } });
+    expect(t.menu.screen).toBe('pause');
+    // the next opening from the pause screen stays paused
+    t.menu.key('Tab', false, false, false, LATE);
+    expect(on(t, 'Tab').command).toBeNull();
+  });
+
+  // Esc is not a user action to a browser: it could not give the mouse back
+  it('opened from flight, Esc goes to the pause screen and asks for nothing', () => {
+    const t = setup('pause');
+    t.menu.openMap(0);
+    expect(t.menu.key('Escape', false, false, false, 1)).toEqual({ taken: true, command: null });
+    expect(t.menu.screen).toBe('pause');
+    expect(t.at().state.sel).toBe('resume');
+    // the same press, held or arriving twice at once, goes no further
+    expect(t.menu.key('Escape', true, false, false, LATE).command).toBeNull();
+    expect(t.menu.key('Escape', false, false, false, 2).command).toBeNull();
+    // and the map opened again from there stays paused
+    t.menu.key('Tab', false, false, false, LATE);
+    expect(on(t, 'Tab').command).toBeNull();
+  });
+
+  it('a held Tab does not open and close it again and again', () => {
+    const t = setup('pause');
+    t.menu.openMap(0);
+    expect(on(t, 'Tab', true)).toEqual({ taken: true, command: null });
+    expect(t.menu.screen).toBe('map');
+  });
+
+  it('keeps from the flight the keys that would change it under the map', () => {
+    const t = setup('pause');
+    t.menu.openMap(0);
+    for (const code of ['KeyF', 'KeyB', 'KeyK']) {
+      expect(on(t, code), code).toEqual({ taken: true, command: null });
+      expect(t.menu.key(code, false, true, false, LATE).taken, code).toBe(false); // Ctrl+F stays the browser's
+    }
+    expect(on(t, 'F5').taken).toBe(false);
+  });
+
+  it('starts at the course, else where the ship is; arrows or WASD choose and Enter sets the course', () => {
+    const t = setup('pause');
+    t.menu.openMap(0);
+    expect(map(t).selected).toBe(0);
+    expect(on(t, 'Enter').command).toBeNull(); // here
+    on(t, 'ArrowDown');
+    expect(map(t).selected).toBe(1);
+    on(t, 'KeyA', true); // a letter held on does not run
+    expect(map(t).selected).toBe(1);
+    on(t, 'KeyA');
+    expect(map(t).selected).toBe(2);
+    expect(on(t, 'Enter').command).toEqual({ type: 'course', body: 2 });
+    expect(t.menu.screen).toBe('map');
+    t.view.chart = () => chartOf(FLIGHT, 4);
+    t.menu.openMap(0);
+    expect(map(t).selected).toBe(4);
+    expect(map(t).chart.course).toBe(4);
+  });
+
+  it('takes the mouse: a click selects, another sets the course, hovering and the wheel do nothing', () => {
+    const t = setup('pause');
+    t.menu.openMap(0);
+    const { x, y } = map(t).bodies[3];
+    t.menu.hover(x, y); t.menu.wheel(1);
+    expect(map(t).selected).toBe(0);
+    expect(t.menu.click(x, y)).toEqual({ taken: true, command: null });
+    expect(map(t).selected).toBe(3);
+    expect(t.menu.click(x, y)).toEqual({ taken: true, command: { type: 'course', body: 3 } });
+    expect(t.menu.click(0, 0)).toEqual({ taken: true, command: null });
+    expect(t.menu.screen).toBe('map');
+  });
+
+  it('is laid out anew only after a change, and is what the page paints', () => {
+    const t = setup('pause');
+    expect(t.menu.picture(160, 45)).toBe(t.menu.layout(160, 45));
+    t.menu.openMap(0);
+    const a = t.menu.picture(160, 45);
+    expect(t.menu.picture(160, 45)).toBe(a);
+    expect(t.menu.map(160, 45)).toBe(a);
+    expect(t.menu.picture(80, 22)).not.toBe(a);
+    t.menu.invalidate();
+    expect(t.menu.picture(160, 45)).not.toBe(a);
+  });
+
+  it('is not opened in a fight, which the pause screen says, nor from the title or another screen', () => {
+    const t = setup('pause');
+    t.view.fighting = true; t.menu.invalidate();
+    expect(t.ids()).not.toContain('map');
+    expect(t.words()).toContain('No system map in a dogfight');
+    expect(on(t, 'Tab')).toEqual({ taken: true, command: null });
+    expect(t.menu.screen).toBe('pause');
+    const title = setup();
+    expect(title.menu.key('Tab', false, false, false, LATE).command).toBeNull();
+    expect(title.menu.screen).toBe('title');
+    const options = setup('pause');
+    options.enter('options');
+    expect(options.menu.key('Tab', false, false, false, LATE)).toEqual({ taken: true, command: null });
+    expect(options.menu.screen).toBe('options');
+    // Alt+Tab and Ctrl+Tab stay the browser's
+    expect(options.menu.key('Tab', false, true, false, LATE).taken).toBe(false);
+  });
+
+  it('is named in the controls, which no longer name keys that jump', () => {
+    for (const [root, fighting] of [['title', false], ['pause', false]] as const) {
+      const t = setup(root);
+      t.view.fighting = fighting; t.enter('help');
+      expect(t.words()).toContain('Tab     system map');
+      expect(t.words()).toContain('Tab flies on, Esc goes to the pause screen');
+      expect(t.words()).not.toContain('7 8 9');
+    }
+    const t = setup('pause');
+    t.enter('places');
+    expect(t.words()).not.toMatch(/\(key \d\)/);
+  });
+});
+
+describe('every screen', () => {
+  const view = (fighting: boolean): MenuView => ({
+    here: { dest: 'home', start: 'orbit' }, pick: { dest: 'home', start: 'space' },
+    options: parseDog(new URLSearchParams('scene=dogfight'))!, fighting, refused: true, chart,
+  });
+
+  it('uses only characters the atlas has', () => {
+    for (const screen of SCREENS) {
+      for (const fighting of [false, true]) {
+        const p = panelOf(screen, view(fighting));
+        const texts = [p.title, p.footer ?? '', ...p.rows.flatMap(r => r.kind === 'text' ? [r.text]
+          : r.kind === 'choice' ? [r.label, ...r.values.map(v => v[1])] : [r.label])];
+        for (const ch of texts.join('').replaceAll('\n', '')) expect(CHARSET.includes(ch), `${screen}: "${ch}"`).toBe(true);
+      }
+    }
+  });
+
+  it('fits large and small grids, with a way on from it', () => {
+    for (const screen of SCREENS) {
+      const v = view(false);
+      for (const [cols, rows] of [[240, 67], [80, 25], [40, 15]]) {
+        const menu = new Menu(() => v, screen === 'title' ? 'title' : 'pause', 0);
+        if (screen !== 'title' && screen !== 'pause') {
+          menu.layout(160, 45);
+          for (let i = 0; i < 20 && menu.layout(160, 45).state.sel !== screen; i++) menu.key('ArrowDown', false, false, false, LATE);
+          menu.layout(160, 45);
+          menu.key('Enter', false, false, false, LATE);
+        }
+        expect(menu.screen).toBe(screen);
+        const l = menu.layout(cols, rows);
+        expect(l.box.x >= 0 && l.box.y >= 0 && l.box.x + l.box.w <= cols && l.box.y + l.box.h <= rows).toBe(true);
+        expect(l.spans.length).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it('lays out anew only when something changed', () => {
+    const v = view(false), menu = new Menu(() => v, 'title', 0);
+    const a = menu.layout(160, 45);
+    expect(menu.layout(160, 45)).toBe(a);
+    expect(menu.layout(120, 45)).not.toBe(a);
+    const b = menu.layout(120, 45);
+    menu.invalidate();
+    expect(menu.layout(120, 45)).not.toBe(b);
+  });
+});
+
+describe('the page input with a menu', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function page(takes: boolean) {
+    const log = { captures: 0, keys: [] as [string, boolean][], clicks: 0, actions: [] as string[], halts: 0 };
+    const doc = Object.assign(new EventTarget(), { pointerLockElement: null as unknown, hidden: false, exitPointerLock() { doc.pointerLockElement = null; } });
+    const win = new EventTarget();
+    const canvas = Object.assign(new EventTarget(), { requestPointerLock: () => { log.captures++; return undefined; } });
+    vi.stubGlobal('document', doc);
+    vi.stubGlobal('addEventListener', win.addEventListener.bind(win));
+    const controls = new Controls();
+    controls.gameKeys = true;
+    bindInput({
+      canvas: canvas as unknown as HTMLCanvasElement, note: { textContent: '' }, controls, buttons: true,
+      act: a => log.actions.push(a), halt: () => { log.halts++; controls.pause(); }, clicked: () => {}, lost: () => false,
+      panel: {
+        key: (e, locked) => { log.keys.push([e.code, locked]); return takes && e.code !== 'KeyF'; },
+        click: () => { log.clicks++; return takes; },
+      },
+    });
+    const down = (code: string): void => { win.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { code, repeat: false, ctrlKey: false, metaKey: false, altKey: false })); };
+    return { log, doc, canvas, controls, down };
+  }
+
+  it('gives the menu clicks and keys first: nothing it takes reaches the game', () => {
+    const p = page(true);
+    p.canvas.dispatchEvent(new Event('click'));
+    p.down('KeyK');
+    expect(p.log).toMatchObject({ clicks: 1, captures: 0, actions: [] });
+    p.down('KeyF'); // one the menu leaves
+    expect(p.log.actions).toEqual(['fight']);
+  });
+
+  it('passes on what the menu does not take', () => {
+    const p = page(false);
+    p.canvas.dispatchEvent(new Event('click'));
+    p.down('KeyK');
+    expect(p.log).toMatchObject({ clicks: 1, captures: 1, actions: ['place'] });
+  });
+
+  it('pauses on Esc and tells the menu whether the mouse was held', () => {
+    const p = page(true);
+    p.doc.pointerLockElement = p.canvas;
+    p.down('Escape');
+    expect(p.log.halts).toBe(1);
+    expect(p.log.keys).toEqual([['Escape', true]]);
+    p.down('Escape');
+    expect(p.log.keys[1]).toEqual(['Escape', false]);
+  });
+});
+
+describe('the other bodies in the menu', () => {
+  it('lists all six, and names the one a flight has reached', () => {
+    const t = setup('pause');
+    t.enter('places');
+    for (const id of DEST_IDS) expect(t.ids()).toContain(`go:${id}:${DESTS[id].starts[0]}`);
+    expect(t.words()).toContain('Lava world');
+    expect(t.words()).toContain('at a lava river');
+    expect(t.words()).not.toContain('plain land');
+    expect(t.words()).not.toContain('undefined');
+  });
+  it('tells of T in the controls', () => {
+    for (const root of ['title', 'pause'] as const) {
+      const t = setup(root);
+      t.enter('help');
+      const rows = panelOf('help', t.view, root).rows;
+      expect(JSON.stringify(rows)).toContain('T       choose a body to fly to');
+    }
+  });
+});
+
