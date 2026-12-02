@@ -5,7 +5,8 @@ import { parseDog } from './dogConfig';
 import { DESTS, DEST_IDS, START_LABELS } from './gameDest';
 import { bindInput } from './gameInput';
 import { CHOICES, choiceOf } from './gameOptions';
-import { type Command, ESC_GUARD_MS, Menu, type MenuView, type PanelScreen, panelOf } from './gameScreens';
+import { type Command, ESC_GUARD_MS, Menu, type MenuView, type PanelScreen, panelOf, visitedPlaces } from './gameScreens';
+import { Galaxy } from '../src/sim/galaxy';
 import { makeSystem } from './system';
 import { SystemFlight } from './systemFlight';
 import { galaxyChartOf } from './chart';
@@ -157,7 +158,8 @@ describe('the title screen', () => {
 describe('the pause screen', () => {
   it('in free flight offers resuming, a fight, a restart, jumps, options, controls and the title', () => {
     const t = setup('pause');
-    expect(t.ids()).toEqual(['resume', 'fight', 'restart', 'map', 'chart', 'places', 'options', 'help', 'menu']);
+    // Free flight: no Voyage-only rows (no chart, no save)
+    expect(t.ids()).toEqual(['resume', 'fight', 'restart', 'map', 'places', 'options', 'help', 'menu']);
     expect(t.words()).toContain(`${DESTS.home.name}: free flight`);
     expect(t.words()).toContain('Start a dogfight here (F)');
     expect(t.enter('fight')).toEqual({ type: 'fight' });
@@ -169,6 +171,9 @@ describe('the pause screen', () => {
     const t = setup('pause');
     t.view.fighting = true; t.menu.invalidate();
     expect(t.ids()).toEqual(['resume', 'fight', 'places', 'options', 'help', 'menu']);
+    t.view.voyaging = true; t.menu.invalidate();
+    expect(t.ids()).toEqual(['resume', 'fight', 'places', 'options', 'help', 'savequit']);
+    t.view.voyaging = false; t.menu.invalidate();
     expect(t.words()).toContain('End the dogfight (F)');
     expect(t.words()).toContain('Restart a fight with B while flying');
   });
@@ -212,6 +217,7 @@ describe('the pause screen', () => {
     expect(placesOf(makeSystem(), 0, 'orbit')).toBeUndefined();
     const t = setup('pause');
     t.view.system = placesOf(sys, 1, sys.bodies[1].starts[0]);
+    t.view.voyaging = true;
     expect(t.words()).toContain(`${sys.bodies[1].name} ${sys.bodies[1].label}: free flight`);
     t.enter('places');
     expect(t.at().state.sel).toBe(`go:1:${sys.bodies[1].starts[0]}`);
@@ -575,7 +581,7 @@ describe('the other bodies in the menu', () => {
 describe('the galaxy chart', () => {
   const voyage = newVoyage(1);
   const galaxy = () => galaxyChartOf(voyage);
-  const withVoyage = (root: 'pause' = 'pause') => { const t = setup(root); t.view.galaxy = galaxy; return t; };
+  const withVoyage = (root: 'pause' = 'pause') => { const t = setup(root); t.view.galaxy = galaxy; t.view.voyaging = true; return t; };
   const on = (t: ReturnType<typeof setup>, code: string, repeat = false) => {
     t.menu.picture(160, 45);
     return t.menu.key(code, repeat, false, false, LATE);
@@ -639,9 +645,10 @@ describe('the galaxy chart', () => {
     voyage.fuel = 100;
   });
 
-  it('in Free flight there is no chart: it says so, and closes the same ways', () => {
+  it('in Free flight there is no chart row; M says there is none, and closes the same ways', () => {
     const t = setup('pause'); // no voyage
-    expect(t.enter('chart')).toBeNull();
+    expect(t.ids()).not.toContain('chart');
+    expect(on(t, 'KeyM').taken).toBe(true);
     expect(t.menu.screen).toBe('nochart');
     expect(t.words()).toContain('Free flight has no chart');
     expect(on(t, 'KeyM').taken).toBe(true);
@@ -659,5 +666,64 @@ describe('the galaxy chart', () => {
     t.menu.picture(160, 45);
     expect(t.ids()).not.toContain('chart');
     expect(t.menu.key('KeyM', false, false, false, LATE)).toEqual({ taken: false, command: null });
+  });
+});
+
+
+describe('the Voyage pause screen and the visited places of Free flight', () => {
+  const galaxy = new Galaxy(1);
+  const visited = visitedPlaces([0, 3, 5], id => makeSystem(galaxy.systems[id], 1));
+
+  it('has CHART and SAVE AND QUIT, which gives the savequit command (and no Main menu)', () => {
+    const t = setup('pause');
+    t.view.voyaging = true; t.view.galaxy = () => galaxyChartOf(newVoyage(1)); t.menu.invalidate();
+    expect(t.ids()).toEqual(['resume', 'fight', 'restart', 'map', 'chart', 'places', 'options', 'help', 'savequit']);
+    expect(t.words()).toContain('Save and quit');
+    expect(t.enter('savequit')).toEqual({ type: 'savequit' });
+  });
+
+  it('lists the visited systems other than HELIX, each once and in order', () => {
+    expect(visited.map(v => v.id)).toEqual([3, 5]);
+    expect(visitedPlaces([0], () => { throw new Error('HELIX is not asked for'); })).toEqual([]);
+  });
+
+  it('offers HELIX six and the visited bodies in Free flight, and jumps to one with its system', () => {
+    const t = setup('pause');
+    t.view.visited = visited; t.menu.invalidate();
+    t.enter('places');
+    for (const d of DEST_IDS) expect(t.words()).toContain(DESTS[d].name);
+    for (const v of visited) for (const b of v.bodies) expect(t.words()).toContain(b.name);
+    const b = visited[1].bodies[1], st = b.starts.at(-1)!;
+    expect(t.enter(`go:5.1:${st.id}`)).toEqual({ type: 'jump', dest: 1, system: 5, start: st.id });
+    expect(t.menu.screen).toBe('pause');
+  });
+
+  it('marks and opens on the place flown in a visited system, and HELIX is then not "here"', () => {
+    const t = setup('pause');
+    t.view.visited = visited;
+    t.view.system = visited[0];
+    t.view.system = { ...visited[0], body: 2, start: visited[0].bodies[2].starts[0].id };
+    t.menu.invalidate();
+    t.enter('places');
+    expect(t.at().state.sel).toBe(`go:3.2:${t.view.system.start}`);
+    expect(t.words().match(/\(here\)/g)).toHaveLength(1);
+  });
+
+  it('with no save, the places are HELIX only; a Voyage never lists other systems', () => {
+    const t = setup('pause');
+    t.enter('places');
+    expect(t.ids().every(id => /^(back|go:[a-z]+:[a-z]+)$/.test(id))).toBe(true);
+    const v = setup('pause');
+    v.view.voyaging = true; v.view.visited = visited; v.menu.invalidate();
+    v.enter('places');
+    expect(v.ids().some(id => id.includes('.'))).toBe(false);
+  });
+
+  it('the title says what Free flight now offers, only when there is something', () => {
+    const t = setup();
+    expect(t.words()).not.toContain('More places');
+    t.view.visited = visited; t.menu.invalidate();
+    expect(t.words()).toContain('More places on the pause screen');
+    expect(t.words()).toContain('of 2 visited systems');
   });
 });

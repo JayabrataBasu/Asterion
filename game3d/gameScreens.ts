@@ -36,12 +36,21 @@ export interface MenuView {
   galaxy?(): GalaxyChart | null;
   /** The Voyage save (voyage.ts): `saved` a usable one exists; `note` says what became of one that could not be used. */
   voyage?: { saved: boolean; note: string | null };
-  /** A system other than HELIX (a voyage's, after a jump): its bodies are the places, and `here` is ignored. */
+  /** A system other than HELIX (a voyage's after a jump, or one flown to in Free flight): `here` is ignored. In a
+   *  Voyage its bodies are the places. */
   system?: SystemPlaces;
+  /** A Voyage is being flown: the pause screen has its chart and SAVE AND QUIT, and the places are the system's. */
+  voyaging?: boolean;
+  /** The systems other than HELIX the Voyage save has visited (read only): Free flight can fly to their bodies. At the
+   *  title and in Free flight only; absent: none. */
+  visited?: readonly SystemPlaces[];
 }
 
 /** The places of a system other than HELIX: its bodies and their starts, and where the flight is. */
 export interface SystemPlaces {
+  /** The galaxy system's id and name. */
+  readonly id: number;
+  readonly name: string;
   readonly bodies: readonly { readonly name: string; readonly starts: readonly { readonly id: StartId; readonly label: string }[] }[];
   readonly body: number;
   readonly start: StartId;
@@ -55,8 +64,10 @@ export type Command =
   /** The title's choice changed. */
   | { type: 'pick'; dest: DestId; start: StartId }
   | { type: 'resume' } | { type: 'fight' } | { type: 'restart' } | { type: 'title' }
+  /** A Voyage's pause screen: save, then the title. */
+  | { type: 'savequit' }
   /** A place: a HELIX destination, or a body (by index) of the system flown. */
-  | { type: 'jump'; dest: DestId | number; start: StartId }
+  | { type: 'jump'; dest: DestId | number; start: StartId; system?: number }
   /** The galaxy chart's ENGAGE, accepted (in range, fuel enough): T5 makes the jump. */
   | { type: 'engage'; system: number; reserve: boolean }
   /** The system map's: head for this body. */
@@ -67,9 +78,26 @@ export type Command =
 export function placesOf(system: LocalSystem, body: number, start: StartId): SystemPlaces | undefined {
   if (system.id === HOME_SYSTEM) return undefined;
   return {
+    id: system.id, name: system.name,
     bodies: system.bodies.map(b => ({ name: bodyName(b), starts: b.starts.map(id => ({ id, label: bodyStartLabel(b, id) })) })),
     body, start,
   };
+}
+
+/** The visited systems of a save other than HELIX, as places: bodies and starts, none of them flown. */
+export function visitedPlaces(visited: readonly number[], system: (id: number) => LocalSystem): SystemPlaces[] {
+  return visited.filter(id => id !== HOME_SYSTEM).sort((a, b) => a - b)
+    .map(id => placesOf(system(id), -1, 'orbit')!);
+}
+
+/** A place id of the list ("go:<dest>:<start>"): `<sys>.<body>` is a body of a visited system, a number a body of the
+ *  system flown, else a HELIX destination. */
+const goId = (sys: number, body: number, start: string): string => `go:${sys}.${body}:${start}`;
+
+/** How many bodies the systems have, in words. */
+function placeCount(systems: readonly SystemPlaces[]): string {
+  const n = systems.reduce((a, s) => a + s.bodies.length, 0);
+  return `${n} bod${n === 1 ? 'y' : 'ies'}`;
 }
 
 /** Whether the menu used a key or click (then it must not reach the game), and what it asks for. */
@@ -158,6 +186,7 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
         { kind: 'choice', id: 'dest', label: 'Where', value: pick.dest, values: DEST_IDS.map(id => [id, DESTS[id].name] as const) },
         { kind: 'choice', id: 'start', label: 'Start (free flight)', value: pick.start,
           values: DESTS[pick.dest].starts.map(id => [id, startLabel(pick.dest, id)] as const) },
+        ...(view.visited?.length ? [text(`More places on the pause screen: ${placeCount(view.visited)} of ${view.visited.length} visited system${view.visited.length > 1 ? 's' : ''}`)] : []),
         BLANK,
         action('options', 'Options'),
         action('help', 'Controls'),
@@ -175,11 +204,12 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
         // paused, a fight cannot restart (dogFlying.ts act)
         fighting ? text('Restart a fight with B while flying.') : action('restart', 'Restart at this place (B)'),
         fighting ? text('No system map in a dogfight.') : action('map', 'System map (Tab)'),
-        fighting ? text('No galaxy chart in a dogfight.') : action('chart', 'Galaxy chart (M)'),
+        ...(!view.voyaging ? [] : [fighting ? text('No galaxy chart in a dogfight.') : action('chart', 'Galaxy chart (M)')]),
         action('places', 'Jump to a place'),
         action('options', 'Options'),
         action('help', 'Controls'),
-        action('menu', 'Main menu'),
+        // a Voyage has its save written on the way out, as leaving always does
+        view.voyaging ? action('savequit', 'Save and quit') : action('menu', 'Main menu'),
       ],
       footer: `${MOVE}   Esc fly`,
     };
@@ -196,17 +226,30 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
     case 'places': return {
       title: 'JUMP TO',
       rows: [
-        ...(view.system ? view.system.bodies.flatMap((b, i) => [
+        ...(view.voyaging && view.system ? view.system.bodies.flatMap((b, i) => [
           text(b.name),
           ...b.starts.map(st => action(`go:${i}:${st.id}`,
             `  ${st.label}${i === view.system!.body && st.id === view.system!.start ? ' (here)' : ''}`)),
           BLANK,
-        ]) : DEST_IDS.flatMap(dest => [
-          text(DESTS[dest].name),
-          ...DESTS[dest].starts.map(start => action(`go:${dest}:${start}`,
-            `  ${startLabel(dest, start)}${dest === here.dest && start === here.start ? ' (here)' : ''}`)),
-          BLANK,
-        ])),
+        ]) : [
+          // Free flight: HELIX's six, then the bodies of the systems the save has visited
+          ...(!view.voyaging && view.visited?.length ? [text('HELIX'), BLANK] : []),
+          ...DEST_IDS.flatMap(dest => [
+            text(DESTS[dest].name),
+            ...DESTS[dest].starts.map(start => action(`go:${dest}:${start}`,
+              `  ${startLabel(dest, start)}${!view.system && dest === here.dest && start === here.start ? ' (here)' : ''}`)),
+            BLANK,
+          ]),
+          ...(view.voyaging ? [] : view.visited ?? []).flatMap(sys => [
+            text(sys.name), BLANK,
+            ...sys.bodies.flatMap((b, i) => [
+              text(b.name),
+              ...b.starts.map(st => action(goId(sys.id, i, st.id),
+                `  ${st.label}${view.system?.id === sys.id && i === view.system.body && st.id === view.system.start ? ' (here)' : ''}`)),
+              BLANK,
+            ]),
+          ]),
+        ]),
         BACK,
       ],
       footer: `${MOVE}   Esc back`,
@@ -452,10 +495,13 @@ export class Menu {
       case 'dogfight': return { type: 'launch', dest: view.pick.dest, start: 'space', fight: true };
       case 'resume': case 'fight': case 'restart': return { type: id };
       case 'menu': return { type: 'title' };
+      case 'savequit': return { type: 'savequit' };
       case 'map': this.showMap(false); return null;
       case 'chart': this.showChart(false); return null;
       case 'options': case 'help': case 'places': {
-        const sel = id !== 'places' ? '' : view.system ? `go:${view.system.body}:${view.system.start}` : `go:${view.here.dest}:${view.here.start}`;
+        const sel = id !== 'places' ? '' : view.system
+          ? (view.voyaging ? `go:${view.system.body}:${view.system.start}` : goId(view.system.id, view.system.body, view.system.start))
+          : `go:${view.here.dest}:${view.here.start}`;
         this.stack.push({ screen: id, state: newState(sel) });
         this.invalidate();
         return null;
@@ -464,6 +510,13 @@ export class Menu {
     const [, dest, start] = id.split(':');
     this.stack = [{ screen: this.root, state: newState('resume') }];
     this.invalidate();
+    const other = /^(\d+)\.(\d+)$/.exec(dest);
+    if (other && !view.voyaging) {
+      const sys = view.visited?.find(v => v.id === Number(other[1])) ?? (view.system?.id === Number(other[1]) ? view.system : undefined);
+      const i = Number(other[2]), b = sys?.bodies[i];
+      if (!sys || !b) return null;
+      return { type: 'jump', dest: i, system: sys.id, start: b.starts.find(st => st.id === start)?.id ?? b.starts[0].id };
+    }
     if (view.system && /^\d+$/.test(dest)) {
       const i = Number(dest), b = view.system.bodies[i];
       return { type: 'jump', dest: i, start: b?.starts.find(st => st.id === start)?.id ?? b?.starts[0].id ?? 'orbit' };

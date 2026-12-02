@@ -16,7 +16,7 @@ import {
 import { type DestId, type StartId, parseDest } from './gameDest';
 import { bindInput } from './gameInput';
 import { makeGameRenderer } from './gameRenderer';
-import { type Command, Menu, type Place, placesOf } from './gameScreens';
+import { type Command, Menu, type Place, type SystemPlaces, placesOf, visitedPlaces } from './gameScreens';
 import { guardedFrame, noStartText } from './lost';
 import { len } from './math';
 import { element, intParam, params, watchScreen } from './page';
@@ -34,7 +34,7 @@ const RETICLE_SCREEN = 0.25;
 
 /** A jump the cover stands over: to a HELIX destination or a body (by index) of the system flown. `fight`: a dogfight
  *  starts on arrival; `once`: not remembered as the place last chosen. */
-interface Jump { dest: DestId | number; start?: StartId; fight?: boolean; once?: boolean }
+interface Jump { dest: DestId | number; /** The galaxy system the body (by index) is of, if not the one flown (Free flight). */ system?: number; start?: StartId; fight?: boolean; once?: boolean }
 
 /** What a jump through hyperspace measured (the harness reads window.asterionJumps): ms of the main thread to swap the
  *  systems and to make the new flight, seconds of tunnel, and over the first frames after arrival the longest frame
@@ -187,11 +187,25 @@ function play(): void {
     return hudLine(WREN_DRIVE, active.fuel, charge);
   }
 
+  /** Free flight's places beyond HELIX: the systems the save (read only) has visited, made once per save read. */
+  let visitedOf: Voyage | null = null, visitedList: SystemPlaces[] = [];
+  function visitedNow(): SystemPlaces[] | undefined {
+    if (active || !kept) return undefined;
+    if (visitedOf !== kept) { visitedOf = kept; visitedList = visitedPlaces(kept.galaxy.st.visited, systemOf); }
+    return visitedList;
+  }
+  /** A system of the save's galaxy (HELIX: the fixed one); built bodies-only, the worlds come when flown to. */
+  function systemOf(id: number): LocalSystem {
+    return id === HOME_SYSTEM || !kept ? makeSystem() : makeSystem(kept.galaxy.systems[id], kept.galaxy.seed);
+  }
+  /** The galaxy system a jump goes to: asked for, else the one flown for a body's index, else HELIX. */
+  const wantSystem = (to: Jump): number => to.system ?? (typeof to.dest === 'number' ? game.system.id : HOME_SYSTEM);
+
   /** The browser refused the mouse (gameInput.ts); the menu says so. */
   let refused = false;
   const menu = new Menu(() => ({
     here: game.flight.body.dest ? { dest: game.flight.body.dest, start: game.start } : pick, pick, options, fighting: !!game.dog, refused,
-    system: placesOf(game.system, game.flight.active, game.start),
+    system: placesOf(game.system, game.flight.active, game.start), voyaging: !!active, visited: visitedNow(),
     chart: () => game.chart(), galaxy: () => (active ? galaxyChartOf(active) : null), voyage: { saved: !!kept, note: voyageNote },
   }), titled ? 'title' : 'pause', performance.now());
 
@@ -234,7 +248,7 @@ function play(): void {
     controls.neutral();
     cover.show(to, performance.now());
     // a HELIX destination asked for from another system (Free flight, a new voyage): HELIX is made under the cover
-    const sys = typeof to.dest !== 'number' && game.system.id !== HOME_SYSTEM ? makeSystem() : game.system;
+    const sys = wantSystem(to) !== game.system.id ? systemOf(wantSystem(to)) : game.system;
     const b = sys.bodies[typeof to.dest === 'number' ? to.dest : sys.index(to.dest)];
     show(`${bodyName(b)}\n${bodyStartLabel(b, to.start ?? b.starts[0])}`);
   }
@@ -314,7 +328,7 @@ function play(): void {
         jump({ dest: command.dest, start: command.start, fight: command.fight, once: true });
         capture(); // within the key or click: flying as soon as the cover lifts
         break;
-      case 'jump': jump({ dest: command.dest, start: command.start }); break;
+      case 'jump': jump({ dest: command.dest, start: command.start, system: command.system }); break;
       case 'course': game.setCourse(command.body); break;
       case 'engage': {
         // the chart has checked; check again against the Voyage as it stands, then charge (hyperspace at its end)
@@ -327,16 +341,18 @@ function play(): void {
 
       case 'fight': act('fight'); break;
       case 'restart': act('restart'); break;
-      case 'title':
-        if (active && store) onLeave(active, store, performance.now());
+      case 'savequit': case 'title': {
+        const failed = !!active && (!store || !onLeave(active, store, performance.now()));
         active = null; charge = IDLE;
         readSave();
+        if (failed) voyageNote = 'The voyage could not be saved.';
         game.endFight();
         game.title = true;
         refused = false;
         menu.open('title', performance.now());
         refresh();
         break;
+      }
       case 'options':
         options = command.options;
         remember({ options });
@@ -444,11 +460,11 @@ function play(): void {
     fit();
     const to = cover.take(performance.now());
     if (to) {
-      if (typeof to.dest !== 'number' && game.system.id !== HOME_SYSTEM) {
-        // back to HELIX (Free flight or a new voyage after another system): the other system is let go under the cover
-        const helix = makeSystem();
-        renderer.setSystem(helix, scratchRel, helix.index(to.dest));
-        game = new Game(renderer, controls, options, to.dest, to.start, params, helix);
+      if (wantSystem(to) !== game.system.id) {
+        // another system (HELIX after another system, a visited system in Free flight): the one flown is let go under the cover
+        const other = systemOf(wantSystem(to));
+        renderer.setSystem(other, scratchRel, typeof to.dest === 'number' ? to.dest : other.index(to.dest));
+        game = new Game(renderer, controls, options, to.dest, to.start, params, other);
         switches = game.flight.switches;
       }
       game.jump(to.dest, to.start);
