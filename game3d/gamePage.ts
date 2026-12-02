@@ -28,7 +28,7 @@ import { addScan, dockRepair, reserveJumpCost, selfRepairLimit } from './economy
 import { finishScan } from './scan';
 import { resolveSite, resolvedKey } from './sites';
 import { DETECTED_TEXT, SignalKind, carriesSignals, signalKey } from './surfaceSignals';
-import { ALERT as SALVAGE_ALERT, AMBUSH_FOES, BEACON_SCRAP, CACHE_SCRAP, DERELICT_SCRAP, ambushAt, cacheKey, hullAxes, salvagedKey, tradeStub } from './salvage';
+import { ALERT as SALVAGE_ALERT, AMBUSH_FOES, BEACON_SCRAP, CACHE_HEAL, CACHE_SCRAP, DERELICT_SCRAP, ambushAt, cacheKey, hullAxes, salvagedKey, tradeStub } from './salvage';
 import { Poi } from '../src/sim/galaxy';
 import { element, intParam, params, watchScreen } from './page';
 import { HOME_SYSTEM, type LocalSystem, bodyName, bodyStartLabel, makeSystem } from './system';
@@ -36,6 +36,7 @@ import { cellAt } from './uiPanel';
 import {
   type Voyage, type VoyageStorage, eraseVoyage, loadVoyage, newVoyage, onArrive, onDestroyed, onJump, onLeave, onPause, onScan,
 } from './voyage';
+import { PickKind, PickupToast, killRepair, killScrap, mend, newDrops, WRECK_REPAIR, WRECK_REPAIR_BELOW } from './pickups';
 import { FightHazards } from './dogHazards';
 import { STORM_BOOST_K, STORM_LEVEL, cometOffset } from './hazards';
 import { DRIVE, MODS, setMods } from './shipMods';
@@ -93,6 +94,14 @@ function play(): void {
   let kept: Voyage | null = null, voyageNote: string | null = null;
   /** The Voyage being flown, or null in Free flight and at the title. */
   let active: Voyage | null = null;
+  /** A save with what the live pickups hold counted in (they are credited as they stand, so a reload loses nothing), the
+   *  stock itself left as it was: the pickups are then taken or credited in the flight as usual. */
+  function counted<T>(save: (v: Voyage, s: VoyageStorage, now: number) => T): T | undefined {
+    if (!active || !store) return undefined;
+    const v = active, pk = game.pickups, scrap = Math.floor(pk.pending(PickKind.Scrap)), heal = pk.pending(PickKind.Repair), hull = v.hull.hull;
+    v.scrap += scrap; v.stats.scrap += scrap; v.hull.hull = mend(hull, heal, MODS.hullMax);
+    try { return save(v, store, performance.now()); } finally { v.scrap -= scrap; v.stats.scrap -= scrap; v.hull.hull = hull; }
+  }
   function readSave(): void {
     kept = null; voyageNote = null; asideSave = false; uncopied = false;
     const got = store ? loadVoyage(store) : { kind: 'none' as const };
@@ -159,7 +168,7 @@ function play(): void {
       if (wormPartner >= 0) active.galaxy.recordScan(resolvedKey(wormPartner));
       active.galaxy.news(`WORMHOLE ${active.galaxy.systems[wormFrom].name} -> ${active.galaxy.systems[to].name}`);
     }
-    if (store) onJump(active, store, to, performance.now()); else active.galaxy.arrive(to);
+    if (store) counted((v, st, now) => onJump(v, st, to, now)); else active.galaxy.arrive(to);
     if (measuring) measuring.swapMs = performance.now() - t0;
     tunnelFrom = performance.now();
     fade.classList.remove('flash');
@@ -276,10 +285,11 @@ function play(): void {
     if (active && game.dog) { const p = game.dog.sim.player; afterFight(active.hull, p.hull, p.shield); }
   }
   function hullTick(seconds: number): void {
-    if (!active || dead || game.title || controls.paused || cover.up || hyperBusy(hyper) || docking || active.docked) { game.hazards.idle(); game.salvage.idle(); game.large.idle(); return; }
+    if (active && !dead && !controls.paused && (cover.up || hyperBusy(hyper) || docking || active.docked) && game.pickups.count > 0) bankPickups();
+    if (!active || dead || game.title || controls.paused || cover.up || hyperBusy(hyper) || docking || active.docked) { game.pickups.idle(); game.hazards.idle(); game.salvage.idle(); game.large.idle(); return; }
     const ship = game.session.ship;
     if (game.dog) {
-      game.salvage.idle(); game.large.idle();
+      game.salvage.idle(); game.large.idle(); game.pickups.idle();
       // the hazard sites act on every ship of the fight (dogHazards.ts); a belt's rocks are the fight's rocks
       active.stamp(performance.now()); game.hazardClock = active.clock;
       game.hazards.load(savedBelt);
@@ -324,12 +334,34 @@ function play(): void {
       game.session.moved();
     }
     if (hz.scrap > 0) {
-      v.collect(hz.scrap);
+      // the chip flies off as scrap to be picked up (the site's 80 stay capped: `gathered` is the record, kept at once)
+      game.pickups.spawn(PickKind.Scrap, hz.chip.x, hz.chip.y, hz.chip.z, hz.scrap);
       for (let i = 0; i < hz.gathered.length; i++) if (hz.gathered[i] > 0) v.setTaken(game.system.id, 'b', i, hz.gathered[i]);
-      game.scanned.announce(`+${hz.scrap} SCRAP CHIPPED`);
     }
     salvageTick(seconds, ship);
+    pickupTick(seconds, ship);
     largeTick(seconds, ship);
+  }
+
+  // ---- pickups (pickups.ts): stepped with the flight, the credits handed to the Voyage, one batched line when taken
+  const pickToast = new PickupToast();
+  function pickupTick(seconds: number, ship: typeof game.session.ship): void {
+    game.pickups.step(seconds, ship.pos, MODS.magnet);
+    handPickups(seconds);
+  }
+  function handPickups(seconds: number): void {
+    const v = active!, pk = game.pickups, scrap = pk.scrap + pk.bankScrap, heal = pk.heal + pk.bankHeal;
+    if (scrap > 0) v.collect(scrap);
+    if (heal > 0) v.hull.hull = mend(v.hull.hull, heal, MODS.hullMax);
+    pickToast.note(pk.scrap, pk.heal);
+    pk.flush();
+    const line = pickToast.step(seconds);
+    if (line) game.scanned.announce(line);
+  }
+  /** Everything out is credited as it stands (a dock, a jump, a destruction, a new flight). */
+  function bankPickups(): void {
+    if (!active) { game.pickups.clear(); return; }
+    game.pickups.bankAll(); handPickups(0);
   }
 
   // ---- the large sites (largeSites.ts): a wormhole's eye throws the ship on, free; a megastructure is reached along its arc
@@ -356,7 +388,7 @@ function play(): void {
   const AMBUSH_ON = 'AMBUSH - DESTROY THE RAIDERS (F LEAVES)', AMBUSH_CLEARED = 'AMBUSH CLEARED - F LEAVES THE FIGHT';
   /** The beacon whose ambush is on (-1 none), the system it is in, and whether its raiders are down. `ambushMs`: the last start's cost. */
   let ambush = -1, ambushSys = -1, ambushDone = false, ambushMs = 0, ambushParts = '';
-  const saveNow = (): void => { if (store && active) onScan(active, store, performance.now()); };
+  const saveNow = (): void => { counted(onScan); };
   /** The first audio context of a page costs about 60 ms to open, which an ambush's start must not pay: one is opened and
    *  closed in an idle moment on the way to a beacon, so the fight's own opens at once. */
   let audioWarm = false;
@@ -375,14 +407,21 @@ function play(): void {
     sv.loadPieces(savedPieces);
     sv.step(v.clock, seconds, ship.pos);
     if (!audioWarm && sv.alert === SALVAGE_ALERT.beacon) warmAudio();
-    if (sv.scrap > 0) {
-      v.collect(sv.scrap);
+    const pk = game.pickups, cacheScrap = sv.cache >= 0 ? CACHE_SCRAP : 0, cacheHeal = sv.cache >= 0 ? CACHE_HEAL : 0;
+    if (sv.scrap > cacheScrap || sv.heal > cacheHeal) {
+      // the derelict's pieces, between the hull and the ship (and its repair at the fourth)
+      pk.spawnScrap(sv.scrapAt.x, sv.scrapAt.y, sv.scrapAt.z, sv.scrap - cacheScrap);
+      pk.spawn(PickKind.Repair, sv.scrapAt.x, sv.scrapAt.y, sv.scrapAt.z, sv.heal - cacheHeal);
       for (let i = 0; i < sv.pieces.length; i++) if (sv.pieces[i] > 0) v.setTaken(game.system.id, 'p', i, sv.pieces[i]);
     }
-    if (sv.heal > 0) v.hull.hull = Math.min(MODS.hullMax, v.hull.hull + sv.heal);
     if (sv.cache >= 0) {
-      if (!v.galaxy.recordScan(cacheKey(sv.cache))) { v.scrap = Math.max(0, v.scrap - CACHE_SCRAP); v.stats.scrap = Math.max(0, v.stats.scrap - CACHE_SCRAP); }   // no room in the record: no pay
-      game.scanned.announce(`CARGO CACHE: +${sv.scrap} SCRAP`); saveNow();
+      // the cache's scrap and repair fly out of it; no room in the record: no pay
+      if (v.galaxy.recordScan(cacheKey(sv.cache))) {
+        const at = game.salvage.caches.findIndex(c => c.n === sv.cache), r = game.salvage.cacheRel[at];
+        pk.spawnScrap(r.x, r.y, r.z, CACHE_SCRAP); pk.spawn(PickKind.Repair, r.x, r.y, r.z, CACHE_HEAL);
+        game.scanned.announce('CARGO CACHE OPENED - FLY THROUGH THE SCRAP');
+      }
+      saveNow();
     }
     if (sv.beacon >= 0) beaconReached(sv.beacon);
     if (sv.derelict >= 0) {
@@ -422,14 +461,29 @@ function play(): void {
   /** Hostiles destroyed in fights (ambush and F) in a Voyage count for the hunt jobs of the system flown, from where the fight's own
    *  counter stood when it was first seen; one line when a job moved (at most one per change). */
   let killsFight: unknown = null, killsSeen = 0, jobNote = '', jobNoteUntil = 0;
+  /** What a fight's kills left (capped: pickups.ts), spawned where the ship is when the fight ends. */
+  let fightDrops = newDrops(), dropScrap = 0, dropRepair = 0, dropSeed = 1;
   function killTick(): void {
     const d = game.dog;
-    if (!active || dead || !d) { killsFight = null; return; }
+    if (!active || dead || !d) {
+      if (killsFight && active && !dead && (dropScrap > 0 || dropRepair > 0)) {
+        const sp = game.session.ship.pos, pk = game.pickups;
+        pk.spawnScrap(sp.x, sp.y + 80, sp.z, dropScrap);
+        pk.spawn(PickKind.Repair, sp.x, sp.y - 80, sp.z, dropRepair);
+      }
+      if (killsFight) { dropScrap = dropRepair = 0; fightDrops = newDrops(); }
+      killsFight = null; return;
+    }
     const k = d.sim.player.kills;
-    if (d !== killsFight) { killsFight = d; killsSeen = k; return; }
+    if (d !== killsFight) { killsFight = d; killsSeen = k; fightDrops = newDrops(); dropScrap = dropRepair = 0; return; }
     if (k < killsSeen) { killsSeen = k; return; }
     if (k === killsSeen) return;
     const n = k - killsSeen; killsSeen = k;
+    for (let q = 0; q < n; q++) {   // a kill leaves scrap, and sometimes a repair when the hull is hurt (never ammunition: missiles are M6)
+      dropScrap += killScrap(fightDrops);
+      dropSeed = (Math.imul(dropSeed, 1103515245) + 12345 + k) >>> 0;
+      dropRepair += killRepair(fightDrops, d.sim.player.hull / Math.max(1, MODS.hullMax), (dropSeed >>> 8) / 16777216);
+    }
     if (creditKills(active, n, game.system.id)) {
       const j = active.jobs.find(x => x.kind === 1 && x.from === game.system.id);
       if (j) { jobNote = `HUNT ${jobProgress(active, j)}`; jobNoteUntil = performance.now() + 6000; }
@@ -453,6 +507,7 @@ function play(): void {
   /** Saved at once in its relaunched state (a reload then continues at HELIX); the screen waits for the pilot. */
   function destroy(): void {
     if (!active) return;
+    bankPickups();
     dead = true; lostData = active.data;
     abandon();
     onDestroyed(active, store ?? { getItem: () => null, setItem: () => { /* no store */ }, removeItem: () => { /* no store */ } }, performance.now());
@@ -466,7 +521,12 @@ function play(): void {
   function collectSignal(i: number): void {
     const v = active!, sg = game.signals, s = sg.list[i], g = v.galaxy, b = game.system.bodies[sg.body];
     if (!g.recordScan(signalKey(sg.body, s.n))) return;
-    v.data += s.data; v.collect(s.scrap);
+    v.data += s.data;
+    if (s.scrap > 0) {   // a wreck's scrap (and sometimes a repair) drifts out of it, round the ship
+      const sp = game.session.ship.pos;
+      game.pickups.spawnScrap(sp.x, sp.y + 60, sp.z, s.scrap);
+      if (s.kind === SignalKind.Wreck && s.seed < WRECK_REPAIR_BELOW) game.pickups.spawn(PickKind.Repair, sp.x, sp.y - 60, sp.z, WRECK_REPAIR);
+    }
     const np = s.kind === SignalKind.Wreck ? partsReward(s.seed) : 0;   // a wreck's parts, once: the scan record above refuses a second
     v.findParts(np);
     let logged = false;
@@ -524,7 +584,7 @@ function play(): void {
     const at = sites.reached(v.pos);
     if (at >= 0) {
       const r = resolveSite(active.galaxy, game.system, at);
-      if (r) { game.scanned.announce(r.text); active.noteScan(game.system.id); if (store) onScan(active, store, performance.now()); }
+      if (r) { game.scanned.announce(r.text); active.noteScan(game.system.id); if (store) counted(onScan); }
     }
     if (id < 0) return;
     const r = finishScan(active, sc, id, v.moon?.radius ?? 0);
@@ -535,7 +595,7 @@ function play(): void {
     if (r.site === Poi.Nomads) { const n = game.sites.list.find(x => x.kind === Poi.Nomads && Math.floor(x.seed * 0x7fffffff) === r.seed); if (n) game.scanned.announce(tradeStub(n.seed)); }
     if (r.fully) game.scanned.announce(`${game.system.name} FULLY SURVEYED`);
     if (r.site === Poi.Mega) { const np = partsReward(r.seed / 0x7fffffff); active.findParts(np); game.scanned.announce(`+${np} SALVAGE PARTS`); }
-    if (store) onScan(active, store, performance.now());
+    if (store) counted(onScan);
   }
 
   // for the harness: the sites' states, and the ship put `by` units short of site `i` (looking at it)
@@ -577,6 +637,11 @@ function play(): void {
     },
     asterionSalvage: () => { const sv = game.salvage; return `scrap ${active?.scrap} hull ${active?.hull.hull.toFixed(1)} beaconSalvaged ${[...sv.salvaged].join('')} pieces ${[...sv.pieces].join(',')} caches ${sv.caches.map(c => c.n + (sv.cacheTaken[c.n] ? 'x' : '')).join(',')} live ${[...sv.live].join('')} alert '${sv.alert}' ambush ${ambush} done ${ambushDone} ms ${ambushMs.toFixed(1)} (${ambushParts}) fight ${!!game.dog} scanned ${active?.galaxy.scannedIn(game.system.id).join(',')} frags ${active?.galaxy.st.frags.length} logs ${active?.galaxy.st.logs.length}`; },
     // the ship put by cache n (index in the list), alongside a hull (site i) and by a convoy's lead ship
+    asterionPickups: (op?: string, a = 0, b = 0, c = 0, d = 0) => {
+      const pk = game.pickups;
+      if (op === 'spawn' && active) { const sp = game.session.ship.pos; pk.spawn(a === 1 ? PickKind.Repair : PickKind.Scrap, sp.x + b, sp.y + c, sp.z + d, 8); }
+      return `count ${pk.count} scrap ${active?.scrap} stat ${active?.stats.scrap} hull ${active?.hull.hull.toFixed(1)} magnet ${MODS.magnet} toast '${game.scanned.news}'`;
+    },
     asterionToCache: (n: number, by: number) => { const r = game.salvage.cacheRel[n], ship = game.session.ship; if (!r) return false; ship.pos.x = r.x; ship.pos.y = r.y; ship.pos.z = r.z + by; Object.assign(ship.prevPos, ship.pos); ship.vel.x = ship.vel.y = ship.vel.z = 0; game.session.moved(); return true; },
     asterionToHull: (i: number, off: number) => { const r = game.sites.rel[i], e1 = { x: 0, y: 0, z: 0 }, e2 = { x: 0, y: 0, z: 0 }, ship = game.session.ship; if (!r) return false; hullAxes(game.sites.list[i].seed, e1, e2); ship.pos.x = r.x + e2.x * off - e1.x * 1200; ship.pos.y = r.y + e2.y * off - e1.y * 1200; ship.pos.z = r.z + e2.z * off - e1.z * 1200; Object.assign(ship.prevPos, ship.pos); ship.vel.x = ship.vel.y = ship.vel.z = 0; game.session.moved(); return true; },
     asterionToConvoy: (i: number, by: number) => { const a = game.salvage.ships[i], ship = game.session.ship; if (!a) return false; ship.pos.x = a[0].x; ship.pos.y = a[0].y; ship.pos.z = a[0].z + by; Object.assign(ship.prevPos, ship.pos); ship.vel.x = ship.vel.y = ship.vel.z = 0; game.session.moved(); return true; },
@@ -900,7 +965,7 @@ function play(): void {
     if (controls.paused === wasPaused) return;
     wasPaused = controls.paused;
     if (wasPaused && menu.root === 'pause') menu.open('pause', performance.now());
-    if (wasPaused && active && store) { settleFight(); onPause(active, store, performance.now()); }
+    if (wasPaused && active && store) { settleFight(); counted(onPause); }
   }
 
   function run(command: Command): void {
@@ -916,7 +981,7 @@ function play(): void {
         if (command.mode === 'new' && store) eraseVoyage(store);
         active = v; setMods(modsFor(v.levels));
         charge = IDLE; crushSeen = 0;
-        dead = false; fought.on = false; seenFor = null; ambush = -1; game.salvage.reset(); game.signals.reset(); game.hazards.dispose(); game.large.reset();
+        dead = false; fought.on = false; seenFor = null; ambush = -1; game.salvage.reset(); game.pickups.clear(); game.signals.reset(); game.hazards.dispose(); game.large.reset();
         voyageNote = null; docking = null; repairedNow = false;
         pendingDock = v.docked;   // a new voyage, or one saved docked: opens docked at the station
         game.title = false;
@@ -933,7 +998,7 @@ function play(): void {
       case 'relaunch': {
         // after a destruction (already saved as relaunched): HELIX's orbit; the flight starts again as a Voyage's does
         if (!active) break;
-        dead = false; fought.on = false; seenFor = null; charge = IDLE; ambush = -1; game.salvage.reset(); game.signals.reset(); game.large.reset();
+        dead = false; fought.on = false; seenFor = null; charge = IDLE; ambush = -1; game.salvage.reset(); game.pickups.clear(); game.signals.reset(); game.large.reset();
         docking = null; repairedNow = false; pendingDock = active.docked;   // docked at HELIX's station (voyage.ts onDestroyed)
         menu.open('pause', performance.now());
         refresh();
@@ -959,7 +1024,7 @@ function play(): void {
       case 'course': game.setCourse(command.body); break;
       case 'name':
         // a name for a world scanned: kept in the voyage and saved; flights read it (applyNames)
-        if (active && active.rename(command.system, command.key, command.name) && store) onScan(active, store, performance.now());
+        if (active && active.rename(command.system, command.key, command.name) && store) counted(onScan);
         break;
       case 'engage': {
         if (charge.kind === 'charging') break; // the chart said so; the old charge runs on
@@ -975,7 +1040,7 @@ function play(): void {
       case 'restart': act('restart'); break;
       case 'savequit': case 'title': {
         settleFight();
-        const failed = !!active && (!store || !onLeave(active, store, performance.now()));
+        const failed = !!active && (!store || !counted(onLeave));
         active = null; setMods(null); charge = IDLE; dead = false; fought.on = false; docking = null; pendingDock = false;
         readSave();
         if (failed) voyageNote = 'The voyage could not be saved.';
@@ -1042,7 +1107,7 @@ function play(): void {
     },
   });
   // closing the page leaves the Voyage
-  addEventListener('pagehide', () => { settleFight(); if (active && store) onLeave(active, store, performance.now()); });
+  addEventListener('pagehide', () => { settleFight(); if (active && store) counted(onLeave); });
   canvas.addEventListener('mousemove', e => {
     if (!menuUp()) return;
     const { col, row } = cellUnder(e);

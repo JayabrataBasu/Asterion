@@ -207,6 +207,7 @@ describe('ore belt', () => {
     const at = (k: number, over: number) => v3(rocks[k * 4] + rocks[k * 4 + 3] + over, rocks[k * 4 + 1], rocks[k * 4 + 2]);
     hz.step(0.03, 0.016, at(0, 0.5), 5);
     expect(hz.bounced).toBe(true); expect(hz.scrap).toBeGreaterThanOrEqual(2); expect(hz.contact).toBe(0);
+    expect(Math.hypot(hz.chip.x - hz.push.x, hz.chip.y - hz.push.y, hz.chip.z - hz.push.z)).toBeCloseTo(200, 3);   // the chip flies off clear of the ship
     hz.step(0.05, 0.016, at(0, 0.5), 5);
     expect(hz.scrap).toBe(0);                                // once per rock
     // fast: damage, after the grace

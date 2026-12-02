@@ -17,6 +17,7 @@ import { Scanner } from './scan';
 import { SignalPainter } from './signalDraw';
 import { Signals } from './surfaceSignals';
 import { Large } from './largeSites';
+import { Pickups } from './pickups';
 import { Salvage, isSalvageKind, placeCaches } from './salvage';
 import { Hazards } from './hazards';
 import { Poi } from '../src/sim/galaxy';
@@ -72,6 +73,8 @@ export class Game {
   readonly hazards: Hazards;
   /** The salvage and story sites (salvage.ts, siteDraw.ts): beacon, derelict, nomad fleet, cargo caches; live like the hazards. */
   readonly salvage: Salvage;
+  /** Pickups of a Voyage flight (pickups.ts): spawned by the sites and the fights' kills, drawn with the sites' staging. */
+  readonly pickups = new Pickups();
   /** The large sites (largeSites.ts, largeDraw.ts): the wormhole's swirl and its eye, the megastructure's arc, the rogue
    *  planet's cue; live like the hazards. */
   readonly large: Large;
@@ -416,6 +419,7 @@ export class Game {
     const { proj, camera, renderer } = this;
     proj.set(camera.pos, camera.q, renderer.cols, renderer.rows, TAN_Y);
     this.hazardPaint.paintAll(this.cells, proj, this.hazards, this.salvage, this.hazardClock);
+    this.hazardPaint.paintPickups(this.pickups, this.hazardClock);
     this.hazardPaint.paintLarge(this.large, this.hazardClock);
     this.hazardPaint.paintSignals(this.signals, this.hazardClock);
   }
@@ -457,6 +461,7 @@ export class Game {
   private changed(): void {
     const { flight, renderer, frame } = this;
     this.switched = flight.switches;
+    this.pickups.bankAll(); this.pickups.idle();   // the coordinates change with the body: what is out is credited
     renderer.rockDir = this.dest.focus;
     this.navWorld();
     renderer.changeWorld(flight.world, flight.active, sub(this.moved, this.origin, flight.origin));

@@ -25,6 +25,8 @@ export const ambushAt = (seed: number): boolean => seed < 0.5;
 /** A derelict: pieces of scrap along the hull (2D: eight of 10), one every PIECE_SECONDS near the hull. */
 export const DERELICT_PIECES = 8, PIECE_SCRAP = 10, PIECE_SECONDS = 0.5;
 export const DERELICT_SCRAP = DERELICT_PIECES * PIECE_SCRAP;
+/** The piece at which a derelict also gives a repair, and its hull (pickups.ts delivers it; once per site, as the pieces are). */
+export const DERELICT_REPAIR_AT = 4, DERELICT_REPAIR = 3;
 /** The hull's length, and how near its axis counts as along it. */
 export const HULL_LEN = 3200, HULL_NEAR = 700;
 /** Caches: slots a system tries (each with 2D's chance), what one holds, and the magnet's reach. */
@@ -121,6 +123,8 @@ const NEAR_CUE = 20_000;
 export class Salvage {
   /** What the last step found: scrap and hull to add, and events (site or cache index, -1 none). */
   scrap = 0; heal = 0;
+  /** Where this step's derelict pieces are (between the hull and the ship). */
+  readonly scrapAt = v3();
   beacon = -1; derelict = -1; nomad = -1; cache = -1;
   alert = ''; alertLevel: AlertLevel = 'low';
   readonly caches: readonly Cache[];
@@ -217,9 +221,11 @@ export class Salvage {
     if (s.state === 'resolved' || this.pieces[i] >= DERELICT_PIECES || d > NEAR_CUE * 2) return;
     if (hullDistance(s.seed, this.sites.rel[i], pos) > HULL_NEAR) { this.progress[i] = Math.max(0, this.progress[i] - dt * 0.5); this.offer(ALERT.derelict); return; }
     this.offer(ALERT.salvaging);
+    this.scrapAt.x = (near.x + pos.x) / 2; this.scrapAt.y = (near.y + pos.y) / 2; this.scrapAt.z = (near.z + pos.z) / 2;
     this.progress[i] += dt;
     while (this.progress[i] >= PIECE_SECONDS && this.pieces[i] < DERELICT_PIECES) {
       this.progress[i] -= PIECE_SECONDS; this.pieces[i]++; this.scrap += PIECE_SCRAP;
+      if (this.pieces[i] === DERELICT_REPAIR_AT) this.heal += DERELICT_REPAIR;
       if (this.pieces[i] >= DERELICT_PIECES) this.derelict = i;
     }
   }

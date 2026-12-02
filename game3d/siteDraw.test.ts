@@ -4,6 +4,7 @@ import { CellCanvas, Projector } from './dogCells';
 import { BUDGET } from './hazardDraw';
 import { Hazards } from './hazards';
 import { qIdentity, v3 } from './math';
+import { PickKind, Pickups } from './pickups';
 import { Salvage, type Cache } from './salvage';
 import { SitePainter } from './siteDraw';
 import { type Site, Sites } from './sites';
@@ -57,6 +58,36 @@ describe('the salvage sites in cells', () => {
   });
   it('paints nothing out of range or with sites off', () => {
     expect(scene([site(0, Poi.Derelict, 0, 0, -9_000_000)]).painter.taken).toBe(0);
+  });
+});
+
+describe('pickups in cells', () => {
+  it('scrap, repair and ammunition have their own glyph and colour; none drawn when none out', () => {
+    const { canvas: c0, painter } = scene([]);
+    const pk = new Pickups();
+    painter.paintPickups(pk, 30); expect(painter.taken).toBe(0);
+    pk.spawn(PickKind.Scrap, 0, 0, -3000, 8); pk.spawn(PickKind.Repair, 400, 0, -3000, 2); pk.spawn(PickKind.Ammo, -400, 0, -3000, 1);
+    const proj = new Projector(); proj.set(v3(), qIdentity(), 160, 45, Math.tan(Math.PI / 6));
+    const canvas = new CellCanvas(); canvas.begin(160, 45);
+    const p2 = new SitePainter(); p2.paintAll(canvas, proj, new Hazards(new Sites(makeSystem(), [])), new Salvage(new Sites(makeSystem(), [])), 30);
+    p2.paintPickups(pk, 30); canvas.finish();
+    const g = glyphs(canvas); expect(g.has('◆')).toBe(true); expect(g.has('+')).toBe(true); expect(g.has('▲')).toBe(true);
+    void c0;
+  });
+});
+
+describe('pickups cost', () => {
+  it('a full pool (64) steps and paints in well under half a millisecond', () => {
+    const pk = new Pickups(); for (let i = 0; i < 64; i++) pk.spawn(PickKind.Scrap, -1500 + i * 47, (i % 5) * 60, -3000, 8);
+    const proj = new Projector(); proj.set(v3(), qIdentity(), 240, 67, Math.tan(Math.PI / 6));
+    const canvas = new CellCanvas(), painter = new SitePainter(), ship = v3(0, 0, 0), hz = new Hazards(new Sites(makeSystem(), []));
+    let steps = 0, paints = 0;
+    for (let r = 0; r < 3; r++) {
+      let t0 = performance.now(); for (let i = 0; i < 1000; i++) { pk.step(0.0001, ship, 1); } steps = (performance.now() - t0) / 1000;
+      t0 = performance.now(); for (let i = 0; i < 1000; i++) { canvas.begin(240, 67); painter.paint(canvas, proj, hz, 30); painter.paintPickups(pk, 30); canvas.finish(); } paints = (performance.now() - t0) / 1000;
+    }
+    console.log(`pickups 64: step ${steps.toFixed(4)} ms, paint+finish ${paints.toFixed(4)} ms`);
+    expect(steps + paints).toBeLessThan(0.5);
   });
 });
 

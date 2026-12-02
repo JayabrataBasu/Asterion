@@ -221,6 +221,8 @@ export class Hazards {
   /** A rock stopped the ship: put it at `push` and take its speed down. */
   bounced = false;
   readonly push = v3();
+  /** Where the scrap of this step's chip flies off from (the active body's coordinates; valid when `scrap` > 0). */
+  readonly chip = v3();
   /** Scrap chipped this step. */
   scrap = 0;
   alert = ''; alertLevel: AlertLevel = 'low';
@@ -363,6 +365,8 @@ export class Hazards {
           chipped[k] = 1;
           const got = Math.min(rockSize(a[k * 4 + 3]), CHIP_SCRAP_MAX - this.gathered[i]);
           this.gathered[i] += got; this.scrap += got;
+          // where the chip flies off: out from the rock, along the ship's side of it
+          this.chip.x = this.push.x + nx / l * 200; this.chip.y = this.push.y + ny / l * 200; this.chip.z = this.push.z + nz / l * 200;
         }
       } else if (this.rockCool <= 0) { this.contact += rockDamage(speed); this.rockCool = ROCK_PAUSE; }
       return;   // one rock a step

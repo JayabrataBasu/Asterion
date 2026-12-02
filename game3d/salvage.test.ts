@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { FRAGMENTS, Galaxy, N_SYS, POI_VALUE, Poi } from '../src/sim/galaxy';
 import { v3 } from './math';
 import {
-  ALERT, AMBUSH_FOES, BEACON_SCRAP, CACHE_CHANCE, CACHE_HEAL, CACHE_MAGNET, CACHE_SCRAP, CACHE_SLOTS, CONVOY_GAP, CONVOY_R, CONVOY_SHIPS, CONVOY_SPEED,
+  ALERT, AMBUSH_FOES, DERELICT_REPAIR, BEACON_SCRAP, CACHE_CHANCE, CACHE_HEAL, CACHE_MAGNET, CACHE_SCRAP, CACHE_SLOTS, CONVOY_GAP, CONVOY_R, CONVOY_SHIPS, CONVOY_SPEED,
   DERELICT_PIECES, DERELICT_SCRAP, HULL_LEN, HULL_NEAR, MEET_RANGE, PIECE_SECONDS, Salvage, ambushAt, cacheKey, convoyOffset, hullDistance, placeCaches,
   salvagedKey, tradeStub,
 } from './salvage';
@@ -58,6 +58,18 @@ describe('beacon', () => {
   it('cues the approach in text', () => {
     const { sv } = world([], site(0, Poi.Beacon, 0, 0, -30000)); sv.step(1, 0.016, v3());
     expect(sv.alert).toBe(ALERT.beacon);
+  });
+});
+
+describe('derelict pickups', () => {
+  it('says where the pieces are (between the hull and the ship) and gives its one repair at the fourth piece, once', () => {
+    const { sv } = world([], site(0, Poi.Derelict, 0, 0, -3000));
+    let heal = 0, scrap = 0, at = 0;
+    for (let t = 0; t < 10; t += 0.016) {
+      sv.step(t, 0.016, v3(0, 0, -3000 + 200)); heal += sv.heal; scrap += sv.scrap;
+      if (sv.scrap > 0) { at++; expect(Math.hypot(sv.scrapAt.x, sv.scrapAt.y, sv.scrapAt.z + 3000)).toBeLessThan(HULL_LEN); }
+    }
+    expect(at).toBe(8); expect(scrap).toBe(DERELICT_SCRAP); expect(heal).toBe(DERELICT_REPAIR);
   });
 });
 
