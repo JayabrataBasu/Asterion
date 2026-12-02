@@ -4,6 +4,7 @@ import { NOISE } from '../src/gfx/shaders';
 import { LIGHT_SCALE } from './terrain/look';
 import { GAS_MAT } from './bodyLook';
 import { FS_RESOLVE_T, FS_WORLD, SUN, VS_ROCK } from './shaders';
+import { sunGlsl } from './terrain/sun';
 
 const LOGDEPTH = `
 uniform float uFC;
@@ -43,7 +44,7 @@ layout(location = 0) out vec4 oC;
 layout(location = 1) out vec4 oN;
 ${NOISE}
 ${LOGDEPTH}
-const vec3 L = vec3(${SUN.join(', ')});
+${sunGlsl(SUN.join(', '))}
 #define LAYERS ${GAS_LAYERS.length}
 const vec4 DECK[LAYERS] = vec4[LAYERS](${GAS_LAYERS.map(d => `vec4(${d.map(f).join(', ')})`).join(', ')});
 const vec3 SPOT = normalize(vec3(-0.02, -0.02, 1.0));   // on the side the scene starts over

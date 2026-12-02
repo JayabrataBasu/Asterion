@@ -3,7 +3,7 @@
  *  log2(1 + w) * uFC with w the view depth, so that near ships and far planets sort in one buffer. */
 import { FS_ASCII, NOISE } from '../src/gfx/shaders';
 import { AO_K, AO_STEP, BAND_EDGES, BIOME_ID, FAMILIES, LIGHT_SCALE, SKY_TAIL, SKY_TAIL_H, SKY_TOP, TIER_FOG, TIER_HOLD, TMAT, familyChars } from './terrain/look';
-import { SUN } from './terrain/sun';
+import { SUN, sunGlsl } from './terrain/sun';
 import { AIR_BODIES } from './bodyLook';
 
 /** Sun direction, as FS_SCENE's L (terrain/sun.ts holds the numbers). */
@@ -53,7 +53,7 @@ layout(location = 0) out vec4 oC;
 layout(location = 1) out vec4 oN;
 ${NOISE}
 ${LOGDEPTH}
-const vec3 L = vec3(${SUN.join(', ')});
+${sunGlsl(SUN.join(', '))}
 const float RELIEF_GAIN = 6.0;   // hillshade exaggeration: the terrain's median slope is under 3 degrees
 void main(){
   float cell = max(vW * uCellK, 1e-3);
@@ -155,7 +155,7 @@ layout(location = 1) out vec4 oState;
 ${NOISE}
 ${LOGDEPTH}
 ${G}
-const vec3 L = vec3(${SUN.join(', ')});
+${sunGlsl(SUN.join(', '))}
 const vec3 SKY = vec3(0.30, 0.55, 1.0);
 const float STAR_N = 60.0;     // star direction cells per unit of cube face
 const vec3 GAL_N = vec3(-0.7479, 0.0000, 0.6638);   // the galaxy's pole
@@ -465,7 +465,7 @@ uniform sampler2D uDep;
 uniform vec3 uSky;      // light from the sky / planet below, for the shadow side
 out vec4 o;
 ${LOGDEPTH}
-const vec3 L = vec3(${SUN.join(', ')});
+${sunGlsl(SUN.join(', '))}
 void main(){
   float z = logDepth(vW);
   float world = texelFetch(uDep, ivec2(gl_FragCoord.xy) / 2, 0).r;
@@ -654,7 +654,7 @@ float tn3(vec3 p){
   vec3 i = floor(p), f = fract(p);
   return texture(uNoise, (i + f * f * (3.0 - 2.0 * f) + 0.5) * ${(1 / NOISE_N).toFixed(7)}).r;
 }
-const vec3 L = vec3(${SUN.join(', ')});
+${sunGlsl(SUN.join(', '))}
 const vec3 SUN_C = vec3(1.18, 0.98, 0.72), SKY_C = vec3(0.40, 0.54, 0.90), NIGHT_C = vec3(0.02, 0.025, 0.04);   // warm sun, cool shade
 const vec3 BOUNCE_C = vec3(0.55, 0.45, 0.30);
 const float ENGINE_HAZE = ${f1(ENGINE_HAZE)};
@@ -1354,7 +1354,7 @@ layout(location = 0) out vec4 o;
 layout(location = 1) out vec4 oK;   // star clumps (FS_RESOLVE star): r
 ${NOISE}
 const vec3 GAL_N = vec3(-0.7479, 0.0000, 0.6638), GAL_C = vec3(-0.1280, 0.9812, -0.1442);
-const vec3 L = vec3(${SUN.join(', ')});
+${sunGlsl(SUN.join(', '))}
 // the noise fields: w (the warp), n, region, h2, h3, lane, rid, knot, clouds, glane, wisps
 const float FA[11] = float[11](1.0, 1.55, 0.0, 0.35, 0.30, 2.6, 2.3, 3.4, 0.0, 0.0, 4.5);
 const float FB[11] = float[11](0.0, 0.0, 1.1, 0.0, 0.0, 0.0, 0.0, 0.0, 4.0, 8.0, 0.0);

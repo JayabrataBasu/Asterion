@@ -263,3 +263,41 @@ describe('dogfight renderer (stub context)', () => {
     expect(() => { r.render(sc.frame(r, true)); r.readGlyphs(new Uint8Array(r.cols * r.rows)); r.resize(300, 180, 1); r.render(sc.frame(r, false)); }).not.toThrow();
   });
 });
+
+describe('the sun of another system', () => {
+  it('is given to every program once, as a uniform, at the first frame after the change: nothing recompiles, later frames set nothing', async () => {
+    const { Galaxy } = await import('../src/sim/galaxy');
+    const { makeSystem } = await import('./system');
+    const { SUN_DIR } = await import('./terrain/sun');
+    const s = glStub();
+    const r = new Renderer3(stubCanvas(s), { sync: true, game: true });
+    r.resize(320, 200, 1);
+    const helix = makeSystem(), other = makeSystem(new Galaxy(1).systems[7], 1);
+    r.setSystem(helix, helix.bodies.map(() => v3()), 0);
+    s.log.length = 0;
+    r.render(frames()[1]);
+    expect(s.log.filter(l => l.includes('uSunD')).length).toBe(0);   // HELIX: the programs' zero is HELIX's sun
+    r.setSystem(other, other.bodies.map(() => v3()), 0);
+    s.log.length = 0;
+    const w = other.world(0);
+    r.setWorld(w, 0);
+    s.log.length = 0;
+    r.render(frames(w.planet)[1]);
+    const asked = s.log.filter(l => l.startsWith('getUniformLocation') && l.includes('"uSunD"')).length;
+    const d = [other.sun.x - SUN_DIR.x, other.sun.y - SUN_DIR.y, other.sun.z - SUN_DIR.z];
+    const given = s.log.filter(l => l.startsWith('uniform3fv(') && l.includes('Float32Array[3]#'));
+    expect(asked).toBeGreaterThan(10);
+    expect(given.length).toBeGreaterThanOrEqual(asked);
+    expect(d.some(x => Math.abs(x) > 0.05)).toBe(true);
+    s.log.length = 0;
+    r.render(frames(w.planet)[1]);
+    expect(s.log.filter(l => l.includes('uSunD')).length).toBe(0);
+    expect(s.log.filter(l => l.startsWith('compileShader')).length).toBe(0);
+    // back to HELIX: every program set back to zero once
+    r.setSystem(helix, helix.bodies.map(() => v3()), 0);
+    r.setWorld(helix.world(0), 0);
+    s.log.length = 0;
+    r.render(frames()[1]);
+    expect(s.log.filter(l => l.startsWith('uniform3fv(')).length).toBeGreaterThanOrEqual(asked);
+  });
+});

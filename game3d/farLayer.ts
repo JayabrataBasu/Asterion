@@ -9,7 +9,7 @@
  *  takes the roots for the active planet's tile cache at a change of body (seedRoots), so nothing is built on the main
  *  thread then. Nothing is made while drawing. */
 import { LIGHT_SCALE } from './terrain/look';
-import { SUN } from './terrain/sun';
+import { SUN, sunGlsl } from './terrain/sun';
 import { terrainFailed } from './lost';
 import { type Quat, type Vec3, add, len, qRotate, v3 } from './math';
 import { adoptFocus, pathFocus } from './path';
@@ -132,7 +132,7 @@ uniform vec3 uRing;      // inner, outer radius, 1 if drawn
 uniform int uShade, uSphere;
 layout(location = 0) out vec4 oC;
 layout(location = 1) out vec4 oN;
-const vec3 L = vec3(${L_DIR});
+${sunGlsl(L_DIR)}
 float band(float s){
 ${BANDS.map(([end, d]) => `  if (s < ${f(end)}) return ${f(d)};`).join('\n')}
   return 0.0;

@@ -232,6 +232,15 @@ export class Renderer3 {
   private farRel: readonly Vec3[] = []; private active = -1;
   /** The star's tint of the light. */
   private readonly tint = new Float32Array([1, 1, 1]);
+  /** The system's sun (LocalSystem.sun; HELIX's without one), and the same less HELIX's: every program that lights by
+   *  the sun adds it to HELIX's (terrain/sun.ts sunGlsl's uSunD). A program's uniforms start at zero, so in HELIX none
+   *  is ever set; after a change of sun each program is given it once (giveSun), never recompiled. */
+  private sun: Vec3 = SUN_DIR;
+  private readonly sunD = new Float32Array(3);
+  /** Every program made (prog), those still to be given sunD, and where each keeps uSunD (null: not lit by the sun). */
+  private readonly progs = new Set<WebGLProgram>();
+  private readonly sunStale = new Set<WebGLProgram>();
+  private readonly sunLoc = new Map<WebGLProgram, WebGLUniformLocation | null>();
   /** A change of active body waiting for the next frame's history step: the shift it moved by. */
   private carry: Vec3 | null = null;
   /** Set at a change of body: tile workers build the new planet's layout themselves (sending the page's would copy
@@ -485,6 +494,7 @@ export class Renderer3 {
     this.far.setSystem(system);
     const t = system ? system.tint : [1, 1, 1];
     this.tint[0] = t[0]; this.tint[1] = t[1]; this.tint[2] = t[2];
+    this.setSun(system ? system.sun : SUN_DIR);
     // a jump to another system (hyperspace.ts): every layer of a world not in the new system is freed, the scene's too
     const next = new Set(system ? system.bodies.map((_, i) => system.world(i)) : []);
     const keepScene = !!this.scene && !!this.sceneWorld && (!system || next.has(this.sceneWorld));
@@ -497,6 +507,27 @@ export class Renderer3 {
     }
     this.cold = [...next];
     this.warming = null;
+  }
+
+  /** The light comes from `sun` (unit): every program is given it before it next draws (giveSun). */
+  private setSun(sun: Vec3): void {
+    const dx = sun.x - SUN_DIR.x, dy = sun.y - SUN_DIR.y, dz = sun.z - SUN_DIR.z;
+    this.sun = sun;
+    if (dx === this.sunD[0] && dy === this.sunD[1] && dz === this.sunD[2]) return;
+    this.sunD[0] = dx; this.sunD[1] = dy; this.sunD[2] = dz;
+    for (const p of this.progs) this.sunStale.add(p);
+  }
+  /** Gives sunD to the programs that do not have it yet, once each is linked (a program still compiling is left for a
+   *  later frame: it cannot draw before then). At a frame's start, so the sky's bake and every layer see it. */
+  private giveSun(): void {
+    const gl = this.gl;
+    for (const p of this.sunStale) {
+      if (this.parallel && !gl.getProgramParameter(p, this.parallel.COMPLETION_STATUS_KHR)) continue;
+      let loc = this.sunLoc.get(p);
+      if (loc === undefined) { loc = gl.getUniformLocation(p, 'uSunD'); this.sunLoc.set(p, loc); }
+      if (loc) { gl.useProgram(p); gl.uniform3fv(loc, this.sunD); }
+      this.sunStale.delete(p);
+    }
   }
 
   /** Every world of the system made ready (warm): nothing is left to compile or make when the flight changes body. */
@@ -583,6 +614,8 @@ export class Renderer3 {
     gl.attachShader(p, a); gl.attachShader(p, b);
     gl.linkProgram(p);
     this.unchecked.set(p, [a, b]);
+    this.progs.add(p);
+    if (this.sunD[0] || this.sunD[1] || this.sunD[2]) this.sunStale.add(p);
     return p;
   }
   private readonly unchecked = new Map<WebGLProgram, WebGLShader[]>();
@@ -671,7 +704,7 @@ export class Renderer3 {
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.bindVertexArray(null);
-    gl.deleteFramebuffer(fbo); gl.deleteProgram(prog);
+    gl.deleteFramebuffer(fbo); gl.deleteProgram(prog); this.progs.delete(prog); this.sunStale.delete(prog);
     return tex;
   }
   /** Draws one face of the slow sky for star system `seed` into the sky cube map (made on first use): one face a
@@ -1043,6 +1076,7 @@ export class Renderer3 {
     if (dog && !this.pShipDog) throw new Error('this renderer was made without room for the dogfight');
     if (f.overlay && !dl) throw new Error('this renderer was made without room for cells');
     this.frameNo++;
+    if (this.sunStale.size) this.giveSun();
     this.timerBegin();
     this.refreshAtlas();
     const scene = this.scene;
@@ -1369,8 +1403,8 @@ export class Renderer3 {
     const alt = len(this.planetRel) - p.radius;
     const air = 1 - smoothstep(p.atmo * 0.6, p.atmo * 4, alt);
     const up = scale(this.tmp, this.planetRel, -1 / len(this.planetRel));
-    const day = smoothstep(-0.05, 0.15, up.x * SUN_DIR.x + up.y * SUN_DIR.y + up.z * SUN_DIR.z);
-    const v = qRotate(this.view, this.invQ, SUN_DIR);
+    const sun = this.sun, day = smoothstep(-0.05, 0.15, up.x * sun.x + up.y * sun.y + up.z * sun.z);
+    const v = qRotate(this.view, this.invQ, sun);
     if (v.z < 0) {
       const x = v.x / -v.z / (tanY * aspect), y = v.y / -v.z / tanY, on = Math.max(Math.abs(x), Math.abs(y)) < 1.6 ? 1 : 0;
       const seen = Math.max(Math.abs(x), Math.abs(y)) < 1 ? 1 : 0;
