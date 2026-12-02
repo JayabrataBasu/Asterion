@@ -20,7 +20,7 @@ import { makeGameRenderer } from './gameRenderer';
 import { type Command, type FarPick, Menu, type Place, type SystemPlaces, placesOf, visitedPlaces } from './gameScreens';
 import { guardedFrame, noStartText } from './lost';
 import { HudExtras } from './hudExtras';
-import { len } from './math';
+import { cross, len, qFromBasis, v3 } from './math';
 import { finishScan } from './scan';
 import { resolveSite, resolvedKey } from './sites';
 import { DETECTED_TEXT, SignalKind, carriesSignals, signalKey } from './surfaceSignals';
@@ -496,7 +496,18 @@ function play(): void {
     },
     // surface signals: the list, what is in sight, the ship put over signal i (`h` over the ground, looking down)
     asterionSignals: () => { const sg = game.signals; return `body ${sg.body} enabled ${sg.enabled} n ${sg.list.length} ms ${sg.lastMs.toFixed(2)} ${sg.list.map((x, i) => `${x.n}${x.kind ? 'W' : 'm'}${sg.found[i] ? 'x' : sg.detected[i] ? 'd' : '-'}${sg.near[i] ? 's' : '.'}`).join(' ')} prompt '${sg.prompt}' data ${active?.data} scrap ${active?.scrap} logs ${active?.galaxy.st.logs.length} scanned ${active?.galaxy.scannedIn(game.system.id).join(',')}`; },
-    asterionToSignal: (i: number, h: number) => { const s = game.signals.list[i], ship = game.session.ship; if (!s) return false; ship.pos.x = s.pos.x + s.up.x * h; ship.pos.y = s.pos.y + s.up.y * h; ship.pos.z = s.pos.z + s.up.z * h; Object.assign(ship.prevPos, ship.pos); ship.vel.x = ship.vel.y = ship.vel.z = 0; ship.cruising = false; game.session.moved(); return true; },
+    asterionToSignal: (i: number, h: number, back = 0) => {
+      const s = game.signals.list[i], ship = game.session.ship; if (!s) return false;
+      // `back` along the ground behind it (from a fixed side), `h` over the ground, nose toward the signal
+      const t = Math.abs(s.up.y) < 0.9 ? v3(s.up.z, 0, -s.up.x) : v3(0, -s.up.z, s.up.y), tl = len(t) || 1;
+      ship.pos.x = s.pos.x + s.up.x * h - t.x / tl * back; ship.pos.y = s.pos.y + s.up.y * h - t.y / tl * back; ship.pos.z = s.pos.z + s.up.z * h - t.z / tl * back;
+      const f = v3(s.pos.x - ship.pos.x, s.pos.y - ship.pos.y, s.pos.z - ship.pos.z), fl = len(f) || 1;
+      const bk = v3(-f.x / fl, -f.y / fl, -f.z / fl), right = cross(v3(), s.up, bk), rl = len(right) || 1;
+      right.x /= rl; right.y /= rl; right.z /= rl;
+      const upv = cross(v3(), bk, right);
+      Object.assign(ship.q, qFromBasis(right, upv, bk)); Object.assign(ship.prevQ, ship.q);
+      Object.assign(ship.prevPos, ship.pos); ship.vel.x = ship.vel.y = ship.vel.z = 0; ship.cruising = false; game.session.moved(); return true;
+    },
     asterionSalvage: () => { const sv = game.salvage; return `scrap ${active?.scrap} hull ${active?.hull.hull.toFixed(1)} beaconSalvaged ${[...sv.salvaged].join('')} pieces ${[...sv.pieces].join(',')} caches ${sv.caches.map(c => c.n + (sv.cacheTaken[c.n] ? 'x' : '')).join(',')} live ${[...sv.live].join('')} alert '${sv.alert}' ambush ${ambush} done ${ambushDone} ms ${ambushMs.toFixed(1)} (${ambushParts}) fight ${!!game.dog} scanned ${active?.galaxy.scannedIn(game.system.id).join(',')} frags ${active?.galaxy.st.frags.length} logs ${active?.galaxy.st.logs.length}`; },
     // the ship put by cache n (index in the list), alongside a hull (site i) and by a convoy's lead ship
     asterionToCache: (n: number, by: number) => { const r = game.salvage.cacheRel[n], ship = game.session.ship; if (!r) return false; ship.pos.x = r.x; ship.pos.y = r.y; ship.pos.z = r.z + by; Object.assign(ship.prevPos, ship.pos); ship.vel.x = ship.vel.y = ship.vel.z = 0; game.session.moved(); return true; },
