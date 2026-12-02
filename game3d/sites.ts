@@ -169,8 +169,7 @@ export class Sites {
     for (let i = 0; i < this.list.length; i++) {
       const s = this.list[i];
       if (s.state !== 'hidden') continue;
-      const r = this.rel[i];
-      const near = Math.hypot(r.x - pos.x, r.y - pos.y, r.z - pos.z) < LISTEN_RANGE;
+      const near = this.distance(i, pos) < LISTEN_RANGE;
       if (held && near) this.listened[i] += dt;
       else this.listened[i] = Math.max(0, this.listened[i] - dt);
       if (this.listened[i] >= LISTEN_TIME) { this.heard[i] = 1; (s as Site).state = 'known'; return i; }
@@ -192,16 +191,15 @@ export class Sites {
     for (let i = 0; i < this.list.length; i++) {
       const s = this.list[i];
       if ((s.state !== 'known' && s.state !== 'scanned') || s.kind === Poi.Wormhole) continue;
-      const r = this.rel[i];
-      if (Math.hypot(r.x - pos.x, r.y - pos.y, r.z - pos.z) < VISIT_RANGE) return i;
+      if (this.distance(i, pos) < VISIT_RANGE) return i;
     }
     return -1;
   }
 
   /** Distance from `pos` to site `i`. */
   distance(i: number, pos: Readonly<Vec3>): number {
-    const r = this.rel[i];
-    return Math.hypot(r.x - pos.x, r.y - pos.y, r.z - pos.z);
+    const r = this.rel[i], x = r.x - pos.x, y = r.y - pos.y, z = r.z - pos.z;
+    return Math.sqrt(x * x + y * y + z * z);   // not Math.hypot: it is called every frame
   }
 }
 

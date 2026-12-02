@@ -685,6 +685,29 @@ describe('sites in the flight (M4 D4)', () => {
     g.sites.enabled = false; g.tick(DT);
     expect(g.target.index).toBe(-1);
   });
+  it('draws a lit marker where a known site is, in a Voyage only', () => {
+    const { g, log, controls, run } = game('home', 'space');
+    controls.resume(); run(0.05);
+    const glyphs = (): number => {
+      const o = log.last!.overlay;
+      let n = 0;
+      if (o) for (let r = 0; r < o.rows; r++) for (let c = 0; c < o.cols; c++) { const x = o.at(c, r); if (x?.glyph === '!' && x.pri === Pri.Blast) n++; }
+      return n;
+    };
+    // the ship 30 000 short of the beacon, nose (-z) on it
+    const put = (): void => {
+      const r = g.sites.rel[0], ship = g.session.ship;
+      Object.assign(ship.pos, { x: r.x, y: r.y, z: r.z + 30000 }); Object.assign(ship.prevPos, ship.pos);
+      Object.assign(ship.q, { x: 0, y: 0, z: 0, w: 1 }); Object.assign(ship.prevQ, ship.q);
+      ship.vel.x = ship.vel.y = ship.vel.z = 0; ship.cruising = false;
+      g.session.moved();
+    };
+    put(); run(0.5); put(); g.tick(DT);
+    expect(glyphs()).toBe(0);           // Free flight: none
+    g.sites.enabled = true; put(); g.tick(DT);
+    expect(glyphs()).toBe(1);
+  });
+
   it('keeps the sites in the active body\'s coordinates', () => {
     const { g, run, controls } = game('home', 'space');
     controls.resume(); run(0.05);

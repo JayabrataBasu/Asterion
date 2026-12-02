@@ -287,6 +287,21 @@ function play(): void {
     if (store) onScan(active, store, performance.now());
   }
 
+  // for the harness: the sites' states, and the ship put `by` units short of site `i` (looking at it)
+  Object.assign(window, {
+    asterionSites: () => game.sites.list.map(x => `${x.kind}:${x.state}`).join(' ') + (game.sites.enabled ? '' : ' (off)'),
+    asterionToSite: (i: number, by: number) => {
+      const r = game.sites.rel[i], ship = game.session.ship;
+      if (!r) return false;
+      ship.pos.x = r.x; ship.pos.y = r.y; ship.pos.z = r.z + by;
+      Object.assign(ship.prevPos, ship.pos);
+      ship.q.x = 0; ship.q.y = 0; ship.q.z = 0; ship.q.w = 1; Object.assign(ship.prevQ, ship.q);
+      ship.vel.x = ship.vel.y = ship.vel.z = 0; ship.cruising = false;
+      game.session.moved();
+      return true;
+    },
+  });
+
   /** The systems of the voyage flown as the codex reads them (made once per voyage). */
   let systemsFor: Voyage | null = null, systemsMade = systemFrom(newVoyage().galaxy);
   function systemsOf(): ReturnType<typeof systemFrom> {
