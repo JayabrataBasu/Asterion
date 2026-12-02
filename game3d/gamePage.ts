@@ -8,16 +8,19 @@ import { CHOICES, load, reloadWhenRestored, remember } from './gameOptions';
 import { galaxyChartOf } from './chart';
 import { Cover, Game } from './game';
 import {
-  type Charge, DONE_SHOWN, IDLE, WREN_DRIVE, chargeRefusal, fuelAfter, hudLine, inScoopBand, scoop, startCharge, stepCharge,
+  type Charge, IDLE, WREN_DRIVE, chargeRefusal, fuelAfter, hudLine, inScoopBand, scoop, startCharge, stepCharge,
 } from './hyperdrive';
-import { DESTS, type DestId, type StartId, parseDest, startLabel } from './gameDest';
+import {
+  HYPER_IDLE, type Hyper, hyperBusy, hyperCovers, startHyper, stepHyper, tunnelRows,
+} from './hyperspace';
+import { type DestId, type StartId, parseDest } from './gameDest';
 import { bindInput } from './gameInput';
 import { makeGameRenderer } from './gameRenderer';
-import { type Command, Menu, type Place } from './gameScreens';
+import { type Command, Menu, type Place, placesOf } from './gameScreens';
 import { guardedFrame, noStartText } from './lost';
 import { len } from './math';
 import { element, intParam, params, watchScreen } from './page';
-import { destOf, makeSystem } from './system';
+import { HOME_SYSTEM, type LocalSystem, bodyName, bodyStartLabel, makeSystem } from './system';
 import { cellAt } from './uiPanel';
 import {
   type Voyage, type VoyageStorage, eraseVoyage, loadVoyage, newVoyage, onArrive, onJump, onLeave, onPause,
@@ -29,9 +32,15 @@ const NO_MAP_MS = 2500;
 /** The reticle circle's radius on screen, as a share of the window's shorter side. */
 const RETICLE_SCREEN = 0.25;
 
-/** A jump the cover stands over. `fight`: a dogfight starts on arrival; `once`: not remembered as the place last
- *  chosen. */
-interface Jump { dest: DestId; start?: StartId; fight?: boolean; once?: boolean }
+/** A jump the cover stands over: to a HELIX destination or a body (by index) of the system flown. `fight`: a dogfight
+ *  starts on arrival; `once`: not remembered as the place last chosen. */
+interface Jump { dest: DestId | number; start?: StartId; fight?: boolean; once?: boolean }
+
+/** What a jump through hyperspace measured (the harness reads window.asterionJumps): ms of the main thread to swap the
+ *  systems and to make the new flight, seconds of tunnel, and over the first frames after arrival the longest frame
+ *  callback and the longest time between frames. */
+interface JumpStats { to: number; swapMs: number; buildMs: number; tunnelS: number; arriveWorstMs: number; arriveGapMs: number; frames: number }
+const ARRIVAL_FRAMES = 120;
 
 function play(): void {
   const canvas = element<HTMLCanvasElement>('c'), info = element<HTMLPreElement>('info'), warn = element('warn');
@@ -51,7 +60,7 @@ function play(): void {
   fit();
   const controls = new Controls();
   let options = saved.options, pick: Place = { dest: saved.dest, start: saved.start };
-  const game = new Game(renderer, controls, options, first, saved.start, params, system);
+  let game = new Game(renderer, controls, options, first, saved.start, params, system);
   game.title = titled;
   if (!titled && params.get('fight') === '1') game.startFight();
 
@@ -72,43 +81,115 @@ function play(): void {
   }
   readSave();
 
-  // ---- the hyperdrive (hyperdrive.ts): a charge counts down while flying; at its end T5's jump is a stub for now
+  // ---- the hyperdrive (hyperdrive.ts): a charge counts down while flying; at its end the jump (hyperspace.ts)
   let charge: Charge = IDLE;
-  let doneUntil = 0;
   const abandon = (): void => { charge = IDLE; };
-  /** TEMPORARY STUB until T5 (flash, tunnel, arrival): spends the fuel, records the jump in the Voyage, and says so. */
-  function jumpStub(to: number, reserve: boolean): void {
+  /** The jump through hyperspace under way; the system it goes to, once made, and the flight there, once made. */
+  let hyper: Hyper = HYPER_IDLE;
+  let next: LocalSystem | null = null, nextGame: Game | null = null, nextPrepared = false;
+  const jumps: JumpStats[] = [];
+  Object.assign(window, { asterionJumps: jumps, asterionHeld: () => renderer.held }); // for the harness
+  let measuring: JumpStats | null = null, tunnelFrom = 0;
+  const scratchRel: never[] = [];
+  /** The charge has ended (or a voyage continues in another system, `quiet`): spends the fuel and begins the jump. A
+   *  reserve jump goes the same way and spends none. */
+  function beginJump(to: number, reserve: boolean, quiet = false): void {
     if (!active) return;
-    const d = active.galaxy.dist(active.galaxy.st.current, to);
-    active.fuel = fuelAfter(WREN_DRIVE, active.fuel, d, reserve);
+    if (!quiet) {
+      const d = active.galaxy.dist(active.galaxy.st.current, to);
+      active.fuel = fuelAfter(WREN_DRIVE, active.fuel, d, reserve);
+    }
+    charge = IDLE;
+    game.endFight(); refresh();   // hostiles and fights are cleared
+    controls.neutral();
+    hyper = startHyper(to, quiet);
+    next = null; nextGame = null; nextPrepared = false;
+    measuring = { to, swapMs: 0, buildMs: 0, tunnelS: 0, arriveWorstMs: 0, arriveGapMs: 0, frames: 0 };
+    fade.classList.add('on');
+    if (quiet) fade.textContent = active.galaxy.systems[to].name;
+    else { fade.classList.add('flash'); fade.textContent = ''; }
+    document.title = 'jumping';
+  }
+  /** Behind the flash: the system left is let go (its worlds' layers, tiles, far layer and workers) and the new one's
+   *  first body is made ready off the main thread. Recorded in the Voyage now, so a page closed in the tunnel
+   *  continues there. */
+  function swap(to: number): void {
+    if (!active) return;
+    const t0 = performance.now();
+    next = makeSystem(active.galaxy.systems[to], active.galaxy.seed);
+    renderer.setSystem(next, scratchRel, 0);
+    void renderer.prepare(0).then(() => { nextPrepared = true; });
     if (store) onJump(active, store, to, performance.now()); else active.galaxy.arrive(to);
-    doneUntil = performance.now() + DONE_SHOWN * 1000;
-    menu.invalidate();
+    if (measuring) measuring.swapMs = performance.now() - t0;
+    tunnelFrom = performance.now();
+    fade.classList.remove('flash');
+    if (hyper.phase === 'tunnel' && !hyper.quiet) fade.classList.add('tunnel');
+  }
+  /** In the tunnel, once the first body's land is ready: the flight in the new system, in deep space. Its frames are
+   *  drawn under the tunnel, so the sky, the tiles and every world's programs are whole when it lifts. */
+  function build(): void {
+    if (!next || nextGame || !nextPrepared) return;
+    const t0 = performance.now();
+    nextGame = new Game(renderer, controls, options, 0, null, params, next);
+    game = nextGame;
+    game.holding = true;
+    game.arriveDeep();
+    switches = game.flight.switches;
+    refresh();
+    if (measuring) measuring.buildMs = performance.now() - t0;
+  }
+  const whole = (): boolean => !!nextGame && renderer.prepared(0) && renderer.settled && renderer.warmed;
+  /** Each frame: the jump's phases. Returns whether the picture may be drawn (not while the new system's flight is
+   *  still to be made). */
+  function hyperTick(seconds: number): boolean {
+    if (!hyperBusy(hyper)) return true;
+    const r = stepHyper(hyper, Math.min(seconds, 0.1), whole());
+    hyper = r.hyper;
+    if (r.event === 'swap' && hyper.phase === 'tunnel') swap(hyper.to);
+    if (hyper.phase === 'tunnel') {
+      build();
+      if (!hyper.quiet) drawTunnel(hyper.t, hyper.to);
+    }
+    if (r.event === 'arrive') {
+      if (measuring) { measuring.tunnelS = (performance.now() - tunnelFrom) / 1000; jumps.push(measuring); }
+      fade.classList.remove('on', 'tunnel', 'flash');
+      document.title = 'ready';
+      if (active && store) onArrive(active, store, performance.now());
+      nextReadout = 0;
+      menu.invalidate();
+    }
+    return hyper.phase === 'flash' ? true : hyper.phase === 'exit' || !!nextGame;
+  }
+  const TUNNEL_PX = 14;
+  function drawTunnel(t: number, to: number): void {
+    const cols = Math.floor(innerWidth / (TUNNEL_PX * 0.6)), rows = Math.floor(innerHeight / TUNNEL_PX);
+    const name = active ? `HYPERSPACE  >  ${active.galaxy.systems[to].name}` : 'HYPERSPACE';
+    fade.textContent = tunnelRows(cols, rows, t, to + 1, name).join('\n');
   }
   /** Everything of the drive that follows flight time: the charge, the scoop. */
   function driveTick(seconds: number): void {
-    if (!active || game.title || controls.paused || cover.up) return;
+    if (!active || game.title || controls.paused || cover.up || hyperBusy(hyper)) return;
     if (game.dog) { abandon(); return; }
     const ship = game.session.ship;
     if (charge.kind === 'charging' && ship.crushDamage > crushSeen) abandon(); // hull damage cancels
     crushSeen = ship.crushDamage;
     const was = charge, r = stepCharge(charge, seconds);
     charge = r.charge;
-    if (r.done && was.kind === 'charging') jumpStub(was.to, was.reserve);
+    if (r.done && was.kind === 'charging') { beginJump(was.to, was.reserve); return; }
     const scooping = inScoopBand(game.flight.world.planet, ship.pos);
     active.fuel = scoop(WREN_DRIVE, active.fuel, seconds, scooping);
   }
   let crushSeen = 0;
   function driveLine(): string {
-    if (!active) return '';
-    if (performance.now() < doneUntil) return 'JUMP COMPLETE (arrival is T5)';
+    if (!active || hyperBusy(hyper)) return '';
     return hudLine(WREN_DRIVE, active.fuel, charge);
   }
 
   /** The browser refused the mouse (gameInput.ts); the menu says so. */
   let refused = false;
   const menu = new Menu(() => ({
-    here: { dest: destOf(game.flight.body), start: game.start }, pick, options, fighting: !!game.dog, refused,
+    here: game.flight.body.dest ? { dest: game.flight.body.dest, start: game.start } : pick, pick, options, fighting: !!game.dog, refused,
+    system: placesOf(game.system, game.flight.active, game.start),
     chart: () => game.chart(), galaxy: () => (active ? galaxyChartOf(active) : null), voyage: { saved: !!kept, note: voyageNote },
   }), titled ? 'title' : 'pause', performance.now());
 
@@ -117,7 +198,7 @@ function play(): void {
   // the page has been dark since it began (time 0), which counts toward the cover's least time: the first picture is
   // not held back a further 250 ms after the shaders and the place are made
   cover.raise(0);
-  show(titled ? 'ASTERION' : DESTS[destOf(game.flight.body)].name);
+  show(titled ? 'ASTERION' : bodyName(game.flight.body));
 
   /** The figures are shown in free flight and hidden in a fight, until P says otherwise. */
   const infoOn = { free: true, fight: !DOG_INFO.startHidden };
@@ -129,9 +210,11 @@ function play(): void {
     // the shield and hull bars are bottom left
     info.style.left = fighting ? 'auto' : '6px'; info.style.right = fighting ? '6px' : 'auto';
     nextReadout = 0; retX = NaN; paused = null;
-    // the title's address names no place: a reload shows the title with the remembered choice
-    address('menu', game.title ? '1' : null);
-    address('game', game.title ? null : destOf(game.flight.body)); address('start', game.title ? null : game.start);
+    // the title's address names no place: a reload shows the title with the remembered choice; so does another
+    // system's (its voyage continues from the title)
+    const dest = game.title ? null : game.flight.body.dest;
+    address('menu', dest ? null : '1');
+    address('game', dest); address('start', dest ? game.start : null);
     address('fight', fighting ? '1' : null);
     menu.invalidate();
   }
@@ -148,8 +231,10 @@ function play(): void {
     if (game.dog) { game.endFight(); refresh(); } // silent at once
     controls.neutral();
     cover.show(to, performance.now());
-    const start = to.start ?? DESTS[to.dest].starts[0];
-    show(`${DESTS[to.dest].name}\n${startLabel(to.dest, start)}`);
+    // a HELIX destination asked for from another system (Free flight, a new voyage): HELIX is made under the cover
+    const sys = typeof to.dest !== 'number' && game.system.id !== HOME_SYSTEM ? makeSystem() : game.system;
+    const b = sys.bodies[typeof to.dest === 'number' ? to.dest : sys.index(to.dest)];
+    show(`${bodyName(b)}\n${bodyStartLabel(b, to.start ?? b.starts[0])}`);
   }
 
   /** The map key in flight (in a menu, the menu has it): the flight stands as in a pause, the mouse is freed, and
@@ -165,7 +250,7 @@ function play(): void {
   }
 
   function act(a: Action): void {
-    if (game.title || (cover.up && a !== 'readout')) return; // one thing at a time
+    if (game.title || ((cover.up || hyperBusy(hyper)) && a !== 'readout')) return; // one thing at a time
     if (a === 'map') { openMap(); return; }
     if (a === 'chart') { openMap(true); return; }
     if (a === 'cancel') { abandon(); nextReadout = 0; return; }
@@ -185,7 +270,7 @@ function play(): void {
 
   // ---- the menu
   /** The menu is on screen while the flight is paused (the title always is) and no jump covers the picture. */
-  const menuUp = (): boolean => controls.paused && !cover.up;
+  const menuUp = (): boolean => controls.paused && !cover.up && !hyperCovers(hyper);
   let wasPaused = true;
   /** A flight that has just paused shows the pause screen from its start. */
   function sync(): void {
@@ -200,17 +285,22 @@ function play(): void {
       case 'resume': capture(); break;
       case 'pick': pick = { dest: command.dest, start: command.start }; remember(pick); break;
       case 'voyage': {
-        // for now both start at the home orbit, as Free flight's default does (the chart and jumps come in T3-T6)
+        // a new voyage starts at the home orbit; one continued where it was saved: at HELIX's home orbit, or in deep
+        // space at the first body of another system (made ready under the cover as a jump's is), its fuel and fog
+        // as saved
         const v = command.mode === 'new' ? newVoyage() : kept ?? newVoyage();
         if (command.mode === 'new' && store) eraseVoyage(store);
         active = v;
-        charge = IDLE; doneUntil = 0; crushSeen = 0;
+        charge = IDLE; crushSeen = 0;
         voyageNote = null;
         game.title = false;
         menu.open('pause', performance.now());
         refresh();
-        jump({ dest: 'home', start: 'orbit', once: true });
-        if (store) onArrive(v, store, performance.now());
+        const at = v.galaxy.st.current;
+        if (at === HOME_SYSTEM) {
+          jump({ dest: 'home', start: 'orbit', once: true });
+          if (store) onArrive(v, store, performance.now());
+        } else beginJump(at, false, true);
         capture();
         break;
       }
@@ -225,8 +315,8 @@ function play(): void {
       case 'jump': jump({ dest: command.dest, start: command.start }); break;
       case 'course': game.setCourse(command.body); break;
       case 'engage': {
-        // the chart has checked; check again against the Voyage as it stands, then charge (the jump itself is a stub, T5)
-        if (!active || game.dog) break;
+        // the chart has checked; check again against the Voyage as it stands, then charge (hyperspace at its end)
+        if (!active || game.dog || hyperBusy(hyper)) break;
         const d = active.galaxy.dist(active.galaxy.st.current, command.system);
         if (chargeRefusal(WREN_DRIVE, active.fuel, d, command.reserve)) break;
         charge = startCharge(WREN_DRIVE, active.fuel, d, command.system, command.reserve);
@@ -298,7 +388,9 @@ function play(): void {
 
   /** The place now flown is the one last chosen. */
   function rememberHere(): void {
-    pick = { dest: destOf(game.flight.body), start: game.start };
+    const dest = game.flight.body.dest;
+    if (!dest) return;   // the title's choice is among HELIX's
+    pick = { dest, start: game.start };
     remember(pick);
   }
 
@@ -327,7 +419,7 @@ function play(): void {
       `altitude ${s.alt.toFixed(0)}   speed ${len(s.vel).toFixed(0)}   boost ${Math.max(0, s.boostE).toFixed(0)}\n` +
       `mode ${modeLabel(game.frame.stab)}   level ${s.level ? 'on' : 'off'}\n` +
       `cruise ${s.cruising ? 'ON' : 'off'}${controls.paused ? '   PAUSED' : ''}   P hides this\n` +
-      `${DESTS[destOf(game.flight.body)].name}, ${startLabel(destOf(game.flight.body), game.start)}\n` +
+      `${bodyName(game.flight.body)}, ${bodyStartLabel(game.flight.body, game.start)}\n` +
       'Tab map   M chart   T target   F dogfight   Esc: menu' +
       (status.line ? '\n' + status.line : '') +
       (renderer.profile ? '\npasses ms: ' + renderer.passNames.map((n, i) => `${n} ${renderer.passMs[i].toFixed(2)}`).join('  ') : '');
@@ -350,15 +442,23 @@ function play(): void {
     fit();
     const to = cover.take(performance.now());
     if (to) {
+      if (typeof to.dest !== 'number' && game.system.id !== HOME_SYSTEM) {
+        // back to HELIX (Free flight or a new voyage after another system): the other system is let go under the cover
+        const helix = makeSystem();
+        renderer.setSystem(helix, scratchRel, helix.index(to.dest));
+        game = new Game(renderer, controls, options, to.dest, to.start, params, helix);
+        switches = game.flight.switches;
+      }
       game.jump(to.dest, to.start);
       if (to.fight) { game.startFight(); game.dog?.audio?.unlock(); }
       if (!to.once) rememberHere();
       refresh();
     }
     sync();
-    game.holding = cover.up;
+    const draw = hyperTick(seconds);
+    game.holding = cover.up || hyperBusy(hyper);
     game.panel = menuUp() ? menu.picture(renderer.cols, renderer.rows) : null;
-    game.tick(seconds);
+    if (draw) game.tick(seconds);
     driveTick(seconds);
     // flown to another body: the address, the menu and the remembered choice follow (a fight has ended with it)
     if (game.flight.switches !== switches) {
@@ -389,6 +489,12 @@ function play(): void {
     requestAnimationFrame(loop);
     const took = performance.now() - t0; // the whole callback
     frames++; busy += took; worst = Math.max(worst, took);
+    // the first frames after an arrival: the longest callback and the longest gap between frames
+    const m = jumps.at(-1);
+    if (m && m.frames < ARRIVAL_FRAMES && hyper.phase !== 'flash' && hyper.phase !== 'tunnel' && m === measuring) {
+      if (m.frames > 0) m.arriveGapMs = Math.max(m.arriveGapMs, seconds * 1000);
+      m.arriveWorstMs = Math.max(m.arriveWorstMs, took); m.frames++;
+    }
   }
   const loop = guardedFrame(tick, fail);
   requestAnimationFrame(loop);

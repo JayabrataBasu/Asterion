@@ -19,8 +19,6 @@ export const WREN_DRIVE: Drive = driveOf(WREN);
 export const SCOOP_RATE = 9;
 /** The reserve jump charges this many times slower than a jump. */
 export const RESERVE_SLOW = 3;
-/** How long 'JUMP COMPLETE' stays on the HUD, seconds. */
-export const DONE_SHOWN = 4;
 
 export function jumpCost(drive: Drive, distance: number): number { return Galaxy.jumpFuel(distance, drive.burn); }
 export function inRange(drive: Drive, distance: number): boolean { return distance <= drive.range; }
