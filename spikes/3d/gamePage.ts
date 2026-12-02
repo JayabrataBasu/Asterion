@@ -57,7 +57,9 @@ function play(): void {
 
   const cover = new Cover<Jump>();
   const show = (text: string): void => { fade.textContent = text; fade.classList.add('on'); document.title = 'jumping'; };
-  cover.raise(performance.now());
+  // the page has been dark since it began (time 0), which counts toward the cover's least time: the first picture is
+  // not held back a further 250 ms after the shaders and the place are made
+  cover.raise(0);
   show(titled ? 'ASTERION' : DESTS[game.flight.body.id].name);
 
   /** The figures are shown in free flight and hidden in a fight, until P says otherwise. */
