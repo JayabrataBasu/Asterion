@@ -132,7 +132,7 @@ export class NavHud {
   /** The block's size in cells as last painted (0: not painted): the target's marker keeps out of it. */
   cols = 0; rows = 0;
   private toTarget = -1; private toTargetEdge = 0; private closeSpeed = 0;
-  private farthest = 0; private toActive = 0;
+  private toActive = 0;
   constructor(readonly view: NavView) {}
 
   /** The figures of this frame: range wanted, target distance and closing. `dt` seconds since the last frame. */
@@ -141,7 +141,6 @@ export class NavHud {
     this.toActive = Math.hypot(p.x, p.y, p.z);
     let far = 0;
     for (let i = 0; i < v.rel.length; i++) far = Math.max(far, Math.hypot(v.rel[i].x - p.x, v.rel[i].y - p.y, v.rel[i].z - p.z));
-    this.farthest = far;
     const t = v.target;
     if (t >= 0 && t < v.rel.length) {
       const c = v.rel[t], dx = c.x - p.x, dy = c.y - p.y, dz = c.z - p.z;

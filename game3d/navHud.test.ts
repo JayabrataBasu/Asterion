@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { CellCanvas, SOLID } from './dogCells';
 import { ROOM } from './dogTypes';
 import { UI } from './uiPanel';
-import { type Quat, v3 } from './math';
+import { type Quat, type Vec3, v3 } from './math';
 import {
   ARC_POINTS, FULL, MAX_STALK, NavHud, type NavView, SMALL, closing, heightOf, newNavView, niceRange, onDisc, rangeFor, rimCells,
   stalkOf, toRadar,
@@ -67,12 +67,12 @@ describe('plotting', () => {
 });
 
 /** A system of four bodies; the ship 12000 up the +z of body 0, nose along -z (toward body 0's centre). */
-function scene(over: Partial<NavView> = {}): { view: NavView; hud: NavHud } {
+function scene(over: Partial<NavView> = {}): { view: NavView; hud: NavHud; rel: Vec3[]; pos: Vec3 } {
   const rel = [v3(0, 0, 0), v3(0, 0, -200000), v3(150000, 0, 0), v3(-100000, 90000, 50000)];
   const view = newNavView(['HELIX I TERRAN', 'HELIX II RINGED', 'HELIX III GAS GIANT', 'HELIX IV ICE'], [6900, 6900, 13500, 6900], 'HELIX', 'YELLOW DWARF', rel);
   Object.assign(view, { pos: v3(0, 0, 12000), q: { ...Q0 }, vel: v3(0, 0, -50), active: 0, target: -1 }, over);
   const hud = new NavHud(view);
-  return { view, hud };
+  return { view, hud, rel, pos: view.pos as Vec3 };
 }
 const rowText = (c: CellCanvas, y: number, x0: number, x1: number): string => {
   let s = ''; for (let x = x0; x < x1; x++) s += c.at(x, y)?.glyph ?? ' '; return s;
@@ -125,20 +125,20 @@ describe('painting', () => {
     expect(c.at(cx, cy + 5)?.glyph).toBe('◆');
     expect(blockText(c, h)).toContain('DIST    ');
     // an in-range target: bracketed
-    const near = scene({ target: 1 }); near.view.rel[1].z = -20000; near.view.pos.z = 0;
+    const near = scene({ target: 1 }); near.rel[1].z = -20000; near.pos.z = 0;
     const p = paint(near);
     const row = Array.from({ length: 21 }, (_, i) => p.c.at(160 - FULL.w + 6 + i, 6 + 5 + 3)?.glyph ?? ' ').join('');
     expect(row).toMatch(/\[◉\]/);
   });
   it('draws a stalk for what is above the ship, and none for what is level', () => {
     const above = scene({ target: -1, pos: v3() });
-    above.view.rel[3] = v3(0, 20000, -20000); above.view.rel[1] = v3(0, 0, -300000);
+    above.rel[3] = v3(0, 20000, -20000); above.rel[1] = v3(0, 0, -300000);
     const a = paint(above);
     expect(blockText(a.c, a.h)).toContain('┴'); expect(blockText(a.c, a.h)).toContain('│');
-    const below = scene({ target: -1, pos: v3() }); below.view.rel[3] = v3(0, -20000, -20000);
+    const below = scene({ target: -1, pos: v3() }); below.rel[3] = v3(0, -20000, -20000);
     const b = paint(below);
     expect(blockText(b.c, b.h)).toContain('┬');
-    const flat = scene({ target: -1, pos: v3() }); flat.view.rel[3] = v3(0, 0, -20000);
+    const flat = scene({ target: -1, pos: v3() }); flat.rel[3] = v3(0, 0, -20000);
     const f = paint(flat);
     expect(blockText(f.c, f.h)).not.toContain('┴'); expect(blockText(f.c, f.h)).not.toContain('┬');
   });
@@ -197,7 +197,7 @@ describe('painting', () => {
     const c = new CellCanvas();
     for (let k = 0; k < 200; k++) { c.begin(160, 50); v.hud.update(0.016); v.hud.paint(c, false, 42); }   // warm up
     const t0 = performance.now();
-    for (let k = 0; k < 2000; k++) { v.view.pos.x = k * 40; c.begin(160, 50); v.hud.update(0.016); v.hud.paint(c, false, 42); }
+    for (let k = 0; k < 2000; k++) { v.pos.x = k * 40; c.begin(160, 50); v.hud.update(0.016); v.hud.paint(c, false, 42); }
     expect((performance.now() - t0) / 2000).toBeLessThan(0.5);
   });
 });
