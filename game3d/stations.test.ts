@@ -1,0 +1,174 @@
+import { describe, expect, it } from 'vitest';
+import { Galaxy, N_SYS, Poi } from '../src/sim/galaxy';
+import { WREN } from '../src/sim/ships';
+import { STATION_NAMES as NAMES2D } from '../src/sim/world';
+import { stationName } from '../src/game/contracts';
+import { qRotate, v3 } from './math';
+import { keepOut, placeSites } from './sites';
+import {
+  CRUISE_DROP, DOCK_RANGE, DOCK_SIT, DOCK_SPEED, KEEP_OUT, LAUNCH_OUT, LAUNCH_SPEED, PROMPT_RANGE, STATION_BODY_CLEAR, STATION_HAZARD_CLEAR,
+  STATION_SITE_CLEAR, Station, StationType, canDockAt, cruiseCap, dockedPose, firstWealth, hasStation, launchPose, poseQ, stationOf,
+  stationTable, stationTypeOf,
+} from './stations';
+import { makeSystem } from './system';
+
+const systemsOf = (seed: number) => { const g = new Galaxy(seed); return { g, systems: g.systems.map(s => (s.id === 0 && seed === 1 ? makeSystem() : makeSystem(s, seed))) }; };
+const { g, systems } = systemsOf(1);
+
+describe('which systems have a station', () => {
+  it('reads the galaxy\'s first wealth exactly', () => {
+    for (const seed of [1, 7, 12345]) {
+      const fresh = new Galaxy(seed).state().sys;
+      for (let i = 0; i < N_SYS; i++) expect(firstWealth(seed, i)).toBeCloseTo(fresh[i].wealth, 12);
+    }
+  });
+  it('HELIX always; about half of the 40 in each galaxy; one in range of HELIX', () => {
+    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8, 99, 4242]) {
+      const t = stationTable(seed), gal = new Galaxy(seed);
+      expect(t.length).toBe(N_SYS);
+      expect(t[0]).toBe(true);
+      const n = t.filter(Boolean).length;
+      expect(n).toBeGreaterThanOrEqual(12); expect(n).toBeLessThanOrEqual(28);
+      const others = gal.systems.filter(s => s.id !== 0), inRange = others.filter(s => gal.dist(0, s.id) <= WREN.jumpRange);
+      if (inRange.length) expect(inRange.some(s => t[s.id])).toBe(true);
+      else expect(t[others.sort((a, b) => gal.dist(0, a.id) - gal.dist(0, b.id))[0].id]).toBe(true);   // galaxy 5: none in range
+    }
+  });
+  it('richer and larger systems have them more', () => {
+    const t = stationTable(1), rich = g.systems.filter(s => s.id && firstWealth(1, s.id) > 0.7), poor = g.systems.filter(s => s.id && firstWealth(1, s.id) < 0.4);
+    const share = (l: typeof rich) => l.filter(s => t[s.id]).length / Math.max(1, l.length);
+    expect(share(rich)).toBeGreaterThan(share(poor));
+  });
+  it('is deterministic', () => {
+    expect(stationTable(3)).toEqual([...stationTable(3)]);
+    expect(hasStation(1, 0)).toBe(true);
+  });
+});
+
+describe('type and name', () => {
+  it('HELIX has a depot; the others in the 2D shares', () => {
+    expect(stationTypeOf(1, 0)).toBe(StationType.Depot);
+    const n = [0, 0, 0];
+    for (let seed = 1; seed <= 25; seed++) for (let i = 1; i < N_SYS; i++) n[stationTypeOf(seed, i)]++;
+    const all = n[0] + n[1] + n[2];
+    expect(n[0] / all).toBeGreaterThan(0.33); expect(n[0] / all).toBeLessThan(0.47);
+    expect(n[1] / all).toBeGreaterThan(0.28); expect(n[1] / all).toBeLessThan(0.42);
+    expect(n[2] / all).toBeGreaterThan(0.18); expect(n[2] / all).toBeLessThan(0.32);
+  });
+  it('is named by the 2D stationName with the 2D type names', () => {
+    const d = stationOf(systems[0])!;
+    expect(d.name).toBe(stationName(0, 0, 0, 0, 'DEPOT'));
+    expect(d.name.endsWith(' DEPOT')).toBe(true);
+    for (const sys of systems) {
+      const s = stationOf(sys);
+      if (!s) continue;
+      const gs = g.systems[sys.id];
+      expect(s.name).toBe(stationName(gs.saltX, gs.saltY, 0, 0, NAMES2D[s.type]));
+    }
+  });
+});
+
+describe('placement over all 40 systems', () => {
+  for (const seed of [1, 2, 3]) it(`galaxy ${seed}: every station placed clear of bodies, rings, moons and sites`, () => {
+    const { systems: list } = seed === 1 ? { systems } : systemsOf(seed);
+    let n = 0;
+    for (const sys of list) {
+      const s = stationOf(sys);
+      expect(!!s).toBe(hasStation(seed, sys.id));
+      if (!s) continue;
+      n++;
+      for (const b of sys.bodies) expect(Math.hypot(s.pos.x - b.pos.x, s.pos.y - b.pos.y, s.pos.z - b.pos.z)).toBeGreaterThanOrEqual(keepOut(b) + STATION_BODY_CLEAR - 1);
+      for (const t of placeSites(sys)) {
+        const hz = t.kind === Poi.Pulsar || t.kind === Poi.IonStorm || t.kind === Poi.Comet || t.kind === Poi.OreBelt;
+        expect(Math.hypot(s.pos.x - t.pos.x, s.pos.y - t.pos.y, s.pos.z - t.pos.z)).toBeGreaterThanOrEqual((hz ? STATION_HAZARD_CLEAR : STATION_SITE_CLEAR) - 1);
+      }
+      // near its anchor body: within a short cruise
+      const a = sys.bodies[s.anchor];
+      expect(Math.hypot(s.pos.x - a.pos.x, s.pos.y - a.pos.y, s.pos.z - a.pos.z)).toBeLessThan(keepOut(a) + 40_000);
+      expect(Math.hypot(s.axis.x, s.axis.y, s.axis.z)).toBeCloseTo(1, 6);
+      expect(Math.abs(s.axis.x * s.up.x + s.axis.y * s.up.y + s.axis.z * s.up.z)).toBeLessThan(1e-6);
+    }
+    expect(n).toBeGreaterThan(10);
+  });
+  it('HELIX\'s stands by the home world', () => {
+    expect(stationOf(systems[0])!.anchor).toBe(0);
+  });
+  it('is the same for a new galaxy of the same seed', () => {
+    const g2 = new Galaxy(1);
+    for (const s of g2.systems) expect(stationOf(s.id === 0 ? makeSystem() : makeSystem(s, 1))).toEqual(stationOf(systems[s.id]));
+  });
+});
+
+describe('poses', () => {
+  const d = stationOf(systems[0])!, origin = v3(10, 20, 30);
+  it('docked: out along the bay facing in; launched: farther out facing away with a short speed', () => {
+    const p = dockedPose(d, origin), l = launchPose(d, origin);
+    const c = v3(d.pos.x - origin.x, d.pos.y - origin.y, d.pos.z - origin.z);
+    expect(Math.hypot(p.pos.x - c.x, p.pos.y - c.y, p.pos.z - c.z)).toBeCloseTo(DOCK_SIT, 3);
+    expect(Math.hypot(l.pos.x - c.x, l.pos.y - c.y, l.pos.z - c.z)).toBeCloseTo(LAUNCH_OUT, 3);
+    expect(LAUNCH_OUT).toBeGreaterThan(KEEP_OUT); expect(DOCK_SIT).toBeGreaterThan(KEEP_OUT);
+    expect(p.fwd.x * d.axis.x + p.fwd.y * d.axis.y + p.fwd.z * d.axis.z).toBeCloseTo(-1, 6);
+    expect(l.fwd.x * d.axis.x + l.fwd.y * d.axis.y + l.fwd.z * d.axis.z).toBeCloseTo(1, 6);
+    expect(l.speed).toBe(LAUNCH_SPEED); expect(p.speed).toBe(0);
+    const q = poseQ(l, { x: 0, y: 0, z: 0, w: 1 }), nose = qRotate(v3(), q, v3(0, 0, -1));
+    expect(nose.x).toBeCloseTo(l.fwd.x, 5); expect(nose.y).toBeCloseTo(l.fwd.y, 5); expect(nose.z).toBeCloseTo(l.fwd.z, 5);
+  });
+  it('the launch pose can dock again at once (slow, in range)', () => {
+    expect(canDockAt(LAUNCH_OUT, LAUNCH_SPEED, false)).toBe(true);
+    expect(canDockAt(DOCK_RANGE + 1, 0, false)).toBe(false);
+    expect(canDockAt(100, DOCK_SPEED + 1, false)).toBe(false);
+    expect(canDockAt(100, 0, true)).toBe(false);
+  });
+});
+
+describe('the approach', () => {
+  const d = stationOf(systems[0])!;
+  const ship = () => ({ pos: v3(), prevPos: v3(), vel: v3(), cruising: false });
+  function station() { const s = new Station(d); s.enabled = true; s.look(v3()); return s; }
+  it('prompts: slow down, then E to dock; nothing far, in a fight or when off', () => {
+    const s = station(), r = s.rel;
+    s.update(v3(r.x + 3000, r.y, r.z), v3(400, 0, 0), false, false);
+    expect(s.canDock).toBe(false); expect(s.prompt).toContain('SLOW');
+    s.update(v3(r.x + 3000, r.y, r.z), v3(40, 0, 0), false, false);
+    expect(s.canDock).toBe(true); expect(s.prompt).toBe(`${d.name} - E TO DOCK`);
+    s.update(v3(r.x + PROMPT_RANGE + 10, r.y, r.z), v3(), false, false);
+    expect(s.prompt).toBe('');
+    s.update(v3(r.x + 3000, r.y, r.z), v3(), false, true);
+    expect(s.canDock).toBe(false); expect(s.prompt).toBe('');
+    s.enabled = false; s.update(v3(r.x + 3000, r.y, r.z), v3(), false, false);
+    expect(s.canDock).toBe(false); expect(s.prompt).toBe('');
+    const none = new Station(null); none.enabled = true; none.update(v3(), v3(), false, false);
+    expect(none.shown).toBe(false); expect(none.prompt).toBe('');
+  });
+  it('a cruise heading for it slows with the gap and ends by it; one passing by is left alone', () => {
+    const s = station(), r = s.rel, sh = ship();
+    // cruise straight at it from 70 000 out, at the cruise top speed
+    sh.pos.x = r.x + 70_000; sh.pos.y = r.y; sh.pos.z = r.z; sh.cruising = true;
+    let t = 0;
+    while (sh.cruising && t < 60) {
+      Object.assign(sh.prevPos, sh.pos);
+      sh.vel.x = -20_000; sh.vel.y = 0; sh.vel.z = 0;
+      sh.pos.x += sh.vel.x / 60;
+      s.afterStep(sh);
+      t += 1 / 60;
+    }
+    expect(sh.cruising).toBe(false);
+    const d1 = sh.pos.x - r.x;
+    expect(d1).toBeGreaterThan(KEEP_OUT); expect(d1).toBeLessThanOrEqual(CRUISE_DROP);
+    expect(Math.hypot(sh.vel.x, sh.vel.y, sh.vel.z)).toBeLessThanOrEqual(WREN.maxSpeed + 1e-6);
+    expect(t).toBeLessThan(20);   // a short approach, not a crawl
+    expect(cruiseCap(DOCK_RANGE * 0.5)).toBe(WREN.maxSpeed);
+    // passing across it: untouched
+    const p = ship(); p.pos.x = r.x + 30_000; p.pos.y = r.y; p.pos.z = r.z + 10_000; p.cruising = true;
+    Object.assign(p.prevPos, p.pos); p.vel.z = -20_000; p.pos.z += p.vel.z / 60;
+    s.afterStep(p);
+    expect(p.cruising).toBe(true); expect(p.vel.z).toBe(-20_000);
+  });
+  it('the keep-out pushes the ship to its surface and takes the speed going in, no more', () => {
+    const s = station(), r = s.rel, sh = ship();
+    sh.pos.x = r.x + 500; sh.pos.y = r.y; sh.pos.z = r.z; sh.vel.x = -50; sh.vel.y = 30;
+    s.afterStep(sh);
+    expect(Math.hypot(sh.pos.x - r.x, sh.pos.y - r.y, sh.pos.z - r.z)).toBeCloseTo(KEEP_OUT, 3);
+    expect(sh.vel.x).toBeCloseTo(0, 9); expect(sh.vel.y).toBe(30);
+  });
+});

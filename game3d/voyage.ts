@@ -9,9 +9,10 @@ export const SAVE_KEY = 'asterion3d.voyage.v1';
 export const BACKUP_PREFIX = 'asterion3d.voyage.v1.bak.';
 /** 2: data, scrap, hull and shield (M4 D1); a version 1 save has none and loads with 0 and a whole ship. 3: the names given
  *  to discoveries and the order systems were last scanned in (M4 D3); an older save has none and loads with none. */
-export const SAVE_VERSION = 4;
+export const SAVE_VERSION = 5;
 /** (Version 4, M4 F: per site progress that outlives a visit, `Voyage.taken`: derelict pieces 'p', belt scrap 'b'; an
- *  older save loads with none.) */
+ *  older save loads with none.) (Version 5, M5 E2: `docked` at the current system's station and `docks`, the systems
+ *  whose station was docked at; an older save loads flying, with none.) */
 /** The most names a save keeps. */
 export const NAMES_MAX = 500;
 /** The most site progress entries a save keeps. */
@@ -42,6 +43,11 @@ export class Voyage {
   /** Per site progress that outlives a visit, by `${system}:${tag}${site}`: a derelict's pieces taken (tag 'p'), the scrap a
    *  belt has given for good (tag 'b'). */
   readonly taken = new Map<string, number>();
+  /** Docked at the station of the current system (stations.ts): Continue opens there. A new voyage begins docked at
+   *  HELIX's (blueprint A4). */
+  docked = false;
+  /** The systems whose station has been docked at, in the order first docked. */
+  readonly docks: number[] = [];
   /** Counts the changes of `names`, for the page's flight to see (not saved). */
   namesRev = 0;
   private last = -1;
@@ -54,6 +60,13 @@ export class Voyage {
   setTaken(system: number, tag: 'p' | 'b', site: number, n: number): void {
     const k = `${system}:${tag}${site}`;
     if (n > (this.taken.get(k) ?? 0)) this.taken.set(k, n);
+  }
+
+  /** Docked at the station of the current system: kept, and the station noted as visited. */
+  dock(): void {
+    this.docked = true;
+    const at = this.galaxy.st.current;
+    if (!this.docks.includes(at)) this.docks.push(at);
   }
 
   /** A scan was made in `system`: it is now the last scanned in. */
@@ -83,11 +96,13 @@ export class Voyage {
   }
 }
 
-export function newVoyage(seed = DEFAULT_SEED): Voyage { return new Voyage(seed); }
+/** A new voyage begins docked at HELIX's station (blueprint A4). */
+export function newVoyage(seed = DEFAULT_SEED): Voyage { const v = new Voyage(seed); v.dock(); return v; }
 
 export function serialiseVoyage(v: Voyage): string {
   return JSON.stringify({ v: SAVE_VERSION, seed: v.galaxy.seed, galaxy: v.galaxy.state(), fuel: v.fuel, ship: v.ship, clock: v.clock,
-    data: v.data, scrap: v.scrap, hull: v.hull.hull, shield: v.hull.shield, names: Object.fromEntries(v.names), recent: v.recent, taken: Object.fromEntries(v.taken) });
+    data: v.data, scrap: v.scrap, hull: v.hull.hull, shield: v.hull.shield, names: Object.fromEntries(v.names), recent: v.recent, taken: Object.fromEntries(v.taken),
+    docked: v.docked, docks: v.docks });
 }
 
 export type Parsed = { kind: 'ok'; voyage: Voyage } | { kind: 'corrupt' } | { kind: 'newer' };
@@ -98,6 +113,7 @@ function migrate(old: Record<string, unknown>): Record<string, unknown> {
   if (o.v === 1) o = { ...o, v: 2, data: 0, scrap: 0, hull: HULL_MAX, shield: SHIELD_MAX };
   if (o.v === 2) o = { ...o, v: 3, names: {}, recent: null };
   if (o.v === 3) o = { ...o, v: 4, taken: {} };
+  if (o.v === 4) o = { ...o, v: 5, docked: false, docks: [] };
   return o;
 }
 
@@ -154,6 +170,8 @@ export function parseVoyage(text: string): Parsed {
   v.hull.shield = typeof m.shield === 'number' && Number.isFinite(m.shield) ? Math.min(SHIELD_MAX, Math.max(0, m.shield)) : SHIELD_MAX;
   v.hull.calm = 0; // loading heals nothing: the waits start again
   loadNames(v, m.names); loadRecent(v, m.recent); loadTaken(v, m.taken);
+  v.docked = m.docked === true;
+  if (Array.isArray(m.docks)) for (const id of m.docks) if (Number.isInteger(id) && id >= 0 && id < v.galaxy.systems.length && !v.docks.includes(id)) v.docks.push(id);
   return { kind: 'ok', voyage: v };
 }
 
@@ -213,12 +231,13 @@ export function onScan(v: Voyage, s: VoyageStorage, nowMs: number): boolean { v.
 export function onPause(v: Voyage, s: VoyageStorage, nowMs: number): boolean { v.stamp(nowMs); return saveVoyage(s, v); }
 export function onLeave(v: Voyage, s: VoyageStorage, nowMs: number): boolean { v.stamp(nowMs); return saveVoyage(s, v); }
 
-/** The ship is destroyed: unsold data is lost (scrap and everything else stay), the ship is back at HELIX with hull and
- *  shield refilled and a reserve tank, and the voyage is saved at once. */
+/** The ship is destroyed: unsold data is lost (scrap and everything else stay), the ship is back at HELIX, docked at its
+ *  station, with hull and shield refilled and a reserve tank, and the voyage is saved at once. */
 export function onDestroyed(v: Voyage, s: VoyageStorage, nowMs: number): boolean {
   v.data = 0;
   v.fuel = relaunch(v.hull, v.fuel);
   v.galaxy.arrive(0); // HELIX (system.ts HOME_SYSTEM, not imported to keep this module light)
+  v.dock();
   v.stamp(nowMs);
   return saveVoyage(s, v);
 }

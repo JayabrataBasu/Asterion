@@ -275,7 +275,7 @@ describe('names and scan order in the save (v3)', () => {
   };
 
   it('is version 3, and loads a version 2 save (no names, no order) with none, its scans untouched', () => {
-    expect(SAVE_VERSION).toBe(4);
+    expect(SAVE_VERSION).toBe(5);
     const o = JSON.parse(serialiseVoyage(made()));
     delete o.names; delete o.recent; o.v = 2;
     const r = parseVoyage(JSON.stringify(o));
@@ -350,5 +350,35 @@ describe('site progress (version 4)', () => {
     const p = parseVoyage(JSON.stringify(o));
     if (p.kind !== 'ok') throw new Error('bad');
     expect(p.voyage.taken.size).toBe(0);
+  });
+});
+
+describe('stations (version 5)', () => {
+  it('a new voyage begins docked at HELIX; the place and the stations docked at are saved and checked on load', () => {
+    const v = newVoyage(1);
+    expect(v.docked).toBe(true); expect(v.docks).toEqual([0]);
+    v.docked = false; v.galaxy.arrive(4); v.dock(); v.dock();
+    expect(v.docks).toEqual([0, 4]);
+    const p = parseVoyage(serialiseVoyage(v));
+    if (p.kind !== 'ok') throw new Error('bad');
+    expect(p.voyage.docked).toBe(true); expect(p.voyage.docks).toEqual([0, 4]);
+    const o = JSON.parse(serialiseVoyage(v)); o.docked = 'yes'; o.docks = [1, 1, -2, 99, 2.5, 'x', 3];
+    const q = parseVoyage(JSON.stringify(o));
+    if (q.kind !== 'ok') throw new Error('bad');
+    expect(q.voyage.docked).toBe(false); expect(q.voyage.docks).toEqual([1, 3]);
+  });
+  it('a version 4 save loads flying, with none docked at', () => {
+    const o = JSON.parse(serialiseVoyage(newVoyage(1))); o.v = 4; delete o.docked; delete o.docks;
+    const p = parseVoyage(JSON.stringify(o));
+    if (p.kind !== 'ok') throw new Error('bad');
+    expect(p.voyage.docked).toBe(false); expect(p.voyage.docks).toEqual([]);
+  });
+  it('a destroyed ship relaunches docked at HELIX\'s station', () => {
+    const v = newVoyage(1), s = store();
+    v.docked = false; v.galaxy.arrive(5);
+    onDestroyed(v, s, 1000);
+    const p = parseVoyage(s.data[SAVE_KEY]);
+    if (p.kind !== 'ok') throw new Error('bad');
+    expect(p.voyage.galaxy.st.current).toBe(0); expect(p.voyage.docked).toBe(true);
   });
 });
