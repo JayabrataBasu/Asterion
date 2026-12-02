@@ -47,12 +47,58 @@ function setup(root: 'title' | 'pause' = 'title') {
 }
 
 describe('the title screen', () => {
-  it('offers flying, the dogfight, the place, the options and the controls, flying selected', () => {
+  it('offers a new voyage, free flying, the dogfight, the place, the options and the controls, the voyage selected', () => {
     const t = setup();
     expect(t.menu.screen).toBe('title');
     expect(t.at().panel.title).toBe('ASTERION');
-    expect(t.ids()).toEqual(['fly', 'dogfight', 'dest', 'start', 'options', 'help']);
-    expect(t.at().state.sel).toBe('fly');
+    expect(t.ids()).toEqual(['new', 'fly', 'dogfight', 'dest', 'start', 'options', 'help']);
+    expect(t.at().state.sel).toBe('new');
+    expect(t.words()).toContain('FREE FLIGHT (nothing is saved)');
+  });
+
+  it('begins a voyage at once when there is no save', () => {
+    const t = setup();
+    expect(t.enter('new')).toEqual({ type: 'voyage', mode: 'new' });
+  });
+
+  it('with a save offers Continue first and selected, and asks before a new voyage erases it', () => {
+    const t = setup();
+    t.view.voyage = { saved: true, note: null }; t.menu.open('title', 0);
+    expect(t.ids()).toEqual(['continue', 'new', 'fly', 'dogfight', 'dest', 'start', 'options', 'help']);
+    expect(t.at().state.sel).toBe('continue');
+    expect(t.key('Enter')).toEqual({ type: 'voyage', mode: 'continue' });
+    expect(t.enter('new')).toBeNull();
+    expect(t.menu.screen).toBe('erase');
+    expect(t.at().state.sel).toBe('back'); // the safe choice is the one selected
+    expect(t.words()).toContain('erased');
+    // Esc and Keep return to the title with the save untouched
+    expect(t.key('Escape')).toBeNull();
+    expect(t.menu.screen).toBe('title');
+    t.enter('new');
+    expect(t.enter('back')).toBeNull();
+    expect(t.menu.screen).toBe('title');
+    t.enter('new');
+    expect(t.enter('erase')).toEqual({ type: 'voyage', mode: 'new' });
+    expect(t.menu.screen).toBe('title');
+  });
+
+  it('says what became of a save that could not be used, and offers a new voyage', () => {
+    const t = setup();
+    t.view.voyage = { saved: false, note: 'The saved voyage could not be read; a copy is kept.' }; t.menu.open('title', 0);
+    expect(t.words()).toContain('a copy is kept');
+    expect(t.ids()).not.toContain('continue');
+    expect(t.ids()).toContain('new');
+  });
+
+  it('shows no continue without a save, and the erase screen uses atlas characters', () => {
+    const p = panelOf('erase', setup().view);
+    for (const ch of p.rows.map(r => r.kind === 'text' ? r.text : r.kind === 'action' ? r.label : '').join('') + p.title + (p.footer ?? '')) {
+      expect(CHARSET.includes(ch), ch).toBe(true);
+    }
+    const v = setup().view; v.voyage = { saved: true, note: 'x y' };
+    for (const ch of panelOf('title', v).rows.map(r => r.kind === 'text' ? r.text : r.kind === 'action' ? r.label : '').join('')) {
+      expect(CHARSET.includes(ch), ch).toBe(true);
+    }
   });
 
   it('flies from every start of every destination, with keys alone', () => {
@@ -200,11 +246,11 @@ describe('keys the menu takes', () => {
   it('moves with arrows and WASD; a held letter does not run on, a held arrow does', () => {
     const t = setup();
     t.key('KeyS');
-    expect(t.at().state.sel).toBe('dogfight');
+    expect(t.at().state.sel).toBe('fly');
     t.key('KeyS', true);
-    expect(t.at().state.sel).toBe('dogfight');
+    expect(t.at().state.sel).toBe('fly');
     t.key('ArrowDown', true);
-    expect(t.at().state.sel).toBe('dest');
+    expect(t.at().state.sel).toBe('dogfight');
     expect(t.menu.key('Enter', true, false, false, LATE)).toEqual({ taken: true, command: null });
   });
 

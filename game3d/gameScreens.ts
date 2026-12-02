@@ -12,7 +12,7 @@ import {
 } from './uiPanel';
 
 /** The screens that are panels of rows. */
-export type PanelScreen = 'title' | 'pause' | 'places' | 'options' | 'help';
+export type PanelScreen = 'title' | 'pause' | 'places' | 'options' | 'help' | 'erase';
 export type Screen = PanelScreen | 'map';
 /** The screen under the others: the title, or the pause screen of a flight. */
 export type Root = 'title' | 'pause';
@@ -30,11 +30,15 @@ export interface MenuView {
   refused: boolean;
   /** What the system map shows: asked for only while it is laid out. */
   chart(): Chart;
+  /** The Voyage save (voyage.ts): `saved` a usable one exists; `note` says what became of one that could not be used. */
+  voyage?: { saved: boolean; note: string | null };
 }
 
 export type Command =
   /** From the title: fly from here; `fight`: with a dogfight on. */
   | { type: 'launch'; dest: DestId; start: StartId; fight: boolean }
+  /** From the title: the Voyage, carried on from its save or begun anew (erasing the save, which was asked about). */
+  | { type: 'voyage'; mode: 'continue' | 'new' }
   /** The title's choice changed. */
   | { type: 'pick'; dest: DestId; start: StartId }
   | { type: 'resume' } | { type: 'fight' } | { type: 'restart' } | { type: 'title' }
@@ -110,11 +114,18 @@ const MOVE = 'Arrows or WASD move   Enter select';
 /** A screen as it now reads. `root`: what is under it (the controls differ). */
 export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause'): Panel {
   const { here, pick, options, fighting } = view;
+  const saved = !!view.voyage?.saved;
   switch (screen) {
     case 'title': return {
       title: 'ASTERION',
       rows: [
         ...(view.refused ? [text(REFUSED), BLANK] : []),
+        text('VOYAGE'),
+        ...(view.voyage?.note ? [text(view.voyage.note)] : []),
+        ...(saved ? [action('continue', 'Continue')] : []),
+        action('new', saved ? 'New voyage (replaces the saved one)' : 'New voyage'),
+        BLANK,
+        text('FREE FLIGHT (nothing is saved)'),
         action('fly', 'Fly'),
         action('dogfight', 'Dogfight (open space)'),
         BLANK,
@@ -168,6 +179,16 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
       ],
       footer: 'Arrows or WASD move and change   Esc back',
     };
+    case 'erase': return {
+      title: 'NEW VOYAGE',
+      rows: [
+        text('Your saved voyage will be erased and a new one begun.'),
+        BLANK,
+        action('erase', 'Erase it and begin anew'),
+        action('back', 'Keep my voyage'),
+      ],
+      footer: `${MOVE}   Esc back`,
+    };
     case 'help': return {
       title: 'CONTROLS',
       rows: [text(root === 'title' ? HELP.title : fighting ? HELP.fight : HELP.free), BLANK, BACK],
@@ -196,7 +217,7 @@ export class Menu {
 
   /** A root screen anew, its first action selected. `now`: the page's clock in ms. */
   open(root: Root, now: number): void {
-    this.stack = [{ screen: root, state: newState(root === 'title' ? 'fly' : 'resume') }];
+    this.stack = [{ screen: root, state: newState(root === 'title' ? (this.view().voyage?.saved ? 'continue' : 'new') : 'resume') }];
     this.openedAt = now;
     this.invalidate();
   }
@@ -326,6 +347,16 @@ export class Menu {
     }
     const id = event.id;
     switch (id) {
+      case 'continue': return { type: 'voyage', mode: 'continue' };
+      case 'new':
+        if (!view.voyage?.saved) return { type: 'voyage', mode: 'new' };
+        this.stack.push({ screen: 'erase', state: newState('back') });
+        this.invalidate();
+        return null;
+      case 'erase':
+        this.stack = [{ screen: this.root, state: newState('new') }];
+        this.invalidate();
+        return { type: 'voyage', mode: 'new' };
       case 'fly': return { type: 'launch', ...view.pick, fight: false };
       // the fight starts in open space; F starts one anywhere else
       case 'dogfight': return { type: 'launch', dest: view.pick.dest, start: 'space', fight: true };

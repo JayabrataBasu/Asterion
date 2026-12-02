@@ -15,6 +15,9 @@ import { len } from './math';
 import { element, intParam, params, watchScreen } from './page';
 import { destOf, makeSystem } from './system';
 import { cellAt } from './uiPanel';
+import {
+  type Voyage, type VoyageStorage, eraseVoyage, loadVoyage, newVoyage, onArrive, onLeave, onPause,
+} from './voyage';
 
 const READOUT_MS = 250;
 /** How long the screen says that a dogfight has no system map. */
@@ -48,11 +51,28 @@ function play(): void {
   game.title = titled;
   if (!titled && params.get('fight') === '1') game.startFight();
 
+  // ---- the Voyage (voyage.ts): saved only while one is being flown; Free flight touches nothing of it
+  let store: VoyageStorage | null = null;
+  try { store = window.localStorage; } catch { /* storage refused: no voyage can be saved */ }
+  let kept: Voyage | null = null, voyageNote: string | null = null;
+  /** The Voyage being flown, or null in Free flight and at the title. */
+  let active: Voyage | null = null;
+  function readSave(): void {
+    kept = null; voyageNote = null;
+    const got = store ? loadVoyage(store) : { kind: 'none' as const };
+    if (got.kind === 'ok') kept = got.voyage;
+    else if (got.kind === 'aside') {
+      voyageNote = got.reason === 'newer' ? 'The saved voyage is from a newer game; a copy is kept.'
+        : 'The saved voyage could not be read; a copy is kept.';
+    }
+  }
+  readSave();
+
   /** The browser refused the mouse (gameInput.ts); the menu says so. */
   let refused = false;
   const menu = new Menu(() => ({
     here: { dest: destOf(game.flight.body), start: game.start }, pick, options, fighting: !!game.dog, refused,
-    chart: () => game.chart(),
+    chart: () => game.chart(), voyage: { saved: !!kept, note: voyageNote },
   }), titled ? 'title' : 'pause', performance.now());
 
   const cover = new Cover<Jump>();
@@ -133,13 +153,29 @@ function play(): void {
     if (controls.paused === wasPaused) return;
     wasPaused = controls.paused;
     if (wasPaused && menu.root === 'pause') menu.open('pause', performance.now());
+    if (wasPaused && active && store) onPause(active, store, performance.now());
   }
 
   function run(command: Command): void {
     switch (command.type) {
       case 'resume': capture(); break;
       case 'pick': pick = { dest: command.dest, start: command.start }; remember(pick); break;
+      case 'voyage': {
+        // for now both start at the home orbit, as Free flight's default does (the chart and jumps come in T3-T6)
+        const v = command.mode === 'new' ? newVoyage() : kept ?? newVoyage();
+        if (command.mode === 'new' && store) eraseVoyage(store);
+        active = v;
+        voyageNote = null;
+        game.title = false;
+        menu.open('pause', performance.now());
+        refresh();
+        jump({ dest: 'home', start: 'orbit', once: true });
+        if (store) onArrive(v, store, performance.now());
+        capture();
+        break;
+      }
       case 'launch':
+        active = null; // Free flight: nothing is saved
         game.title = false;
         menu.open('pause', performance.now());
         refresh();
@@ -151,6 +187,9 @@ function play(): void {
       case 'fight': act('fight'); break;
       case 'restart': act('restart'); break;
       case 'title':
+        if (active && store) onLeave(active, store, performance.now());
+        active = null;
+        readSave();
         game.endFight();
         game.title = true;
         refused = false;
@@ -199,6 +238,8 @@ function play(): void {
       },
     },
   });
+  // closing the page leaves the Voyage
+  addEventListener('pagehide', () => { if (active && store) onLeave(active, store, performance.now()); });
   canvas.addEventListener('mousemove', e => {
     if (!menuUp()) return;
     const { col, row } = cellUnder(e);
