@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Galaxy } from '../src/sim/galaxy';
 import { isDry, surfaceRadius } from './planet';
 import { v3 } from './math';
-import { newVoyage, parseVoyage, serialiseVoyage } from './voyage';
+import { SAVE_VERSION, newVoyage, parseVoyage, serialiseVoyage } from './voyage';
 import {
   COLLECT_RANGE, DETECT_RANGE, DETECT_TIME, COLLECT_TIME, LOG_SHIP, LOW_SHARE, SIGNALS_PER_WORLD, SHORE_CLEAR, SPREAD, SignalKind, Signals,
   carriesSignals, describeSignal, isLow, placeSignals, signalKey,
@@ -118,7 +118,7 @@ describe('finding', () => {
     const text = serialiseVoyage(v), back = parseVoyage(text);
     expect(back.kind).toBe('ok');
     if (back.kind === 'ok') expect(back.voyage.galaxy.scannedIn(0)).toEqual(v.galaxy.scannedIn(0));
-    expect(JSON.parse(text).v).toBe(3);
+    expect(JSON.parse(text).v).toBe(SAVE_VERSION);
     // the 2D survey formula counts only keys above -1000: finds are kept apart from it
     expect(v.galaxy.survey(0, 4)).toBe(0);
   });

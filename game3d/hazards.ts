@@ -74,6 +74,8 @@ const TAU = Math.PI * 2;
 
 /** What a site's seed gives, kept once made so that a frame makes no generator: two orthonormal axes by salt, and a
  *  number in [0, 1) by salt. */
+/** The most entries the seed caches hold before they start over (they are pure functions of the seed). */
+const CACHE_CAP = 512;
 const axesMade = new Map<number, readonly [Vec3, Vec3]>(), drawsMade = new Map<number, number>();
 const keyOf = (seed: number, salt: number): number => Math.floor(seed * 0x7fffffff) * 16 + salt;
 /** Two orthonormal axes from a site's seed (`e1`, `e2` are set). */
@@ -87,6 +89,7 @@ export function axes(seed: number, salt: number, e1: Vec3, e2: Vec3): void {
     const d = p.x * q.x + p.y * q.y + p.z * q.z;
     q.x -= p.x * d; q.y -= p.y * d; q.z -= p.z * d;
     norm(q, q);
+    if (axesMade.size >= CACHE_CAP) axesMade.clear();   // bounded; the axes are a pure function of the seed
     axesMade.set(keyOf(seed, salt), a = [p, q]);
   }
   e1.x = a[0].x; e1.y = a[0].y; e1.z = a[0].z; e2.x = a[1].x; e2.y = a[1].y; e2.z = a[1].z;
@@ -94,7 +97,7 @@ export function axes(seed: number, salt: number, e1: Vec3, e2: Vec3): void {
 /** The first draw of the generator seeded by (seed, salt). */
 export function draw(seed: number, salt: number): number {
   let d = drawsMade.get(keyOf(seed, salt));
-  if (d === undefined) drawsMade.set(keyOf(seed, salt), d = rngOf(seed, salt).next());
+  if (d === undefined) { if (drawsMade.size >= CACHE_CAP) drawsMade.clear(); drawsMade.set(keyOf(seed, salt), d = rngOf(seed, salt).next()); }
   return d;
 }
 
@@ -218,7 +221,7 @@ export class Hazards {
   /** A rock stopped the ship: put it at `push` and take its speed down. */
   bounced = false;
   readonly push = v3();
-  /** Scrap chipped this step and, so far, in this visit to the belt. */
+  /** Scrap chipped this step. */
   scrap = 0;
   alert = ''; alertLevel: AlertLevel = 'low';
   /** The comets' heads from the active body, by site index (drawn from these). */
@@ -232,7 +235,9 @@ export class Hazards {
   /** Per site: in range (made and drawn). */
   readonly live: Uint8Array;
   private readonly chipped: (Uint8Array | null)[];
-  private readonly gathered: Int32Array;
+  /** Per belt site: scrap it has given for good (the Voyage's record, loaded once a visit; at most CHIP_SCRAP_MAX ever). */
+  readonly gathered: Int32Array;
+  private loaded = false;
   private readonly prev = v3(); private havePrev = false;
   private readonly near = v3(); private readonly scratch = v3();
   private cometCool = 0; private rockCool = 0; private lastT = -1e9;
@@ -252,8 +257,16 @@ export class Hazards {
   /** Nothing happens this step (a pause, a fight, a menu): the outputs are clear. */
   idle(): void { this.radiation = 0; this.storm = 0; this.contact = 0; this.bounced = false; this.scrap = 0; this.alert = ''; this.alertLevel = 'low'; this.havePrev = false; }
 
+  /** Takes up what the belts have given in earlier visits (once a visit; `saved(site)` is the Voyage's record). */
+  load(saved: (site: number) => number): void {
+    if (this.loaded) return;
+    this.loaded = true;
+    for (let i = 0; i < this.gathered.length; i++) if (this.sites.list[i].kind === Poi.OreBelt) this.gathered[i] = Math.max(this.gathered[i], Math.min(CHIP_SCRAP_MAX, saved(i)));
+  }
+
   /** Lets go of every site's data (the Game ends: a jump). */
   dispose(): void {
+    this.loaded = false;
     for (let i = 0; i < this.points.length; i++) { this.points[i] = null; this.rocks[i] = null; this.chipped[i] = null; this.live[i] = 0; }
   }
 
@@ -329,7 +342,7 @@ export class Hazards {
   private belt(i: number, seed: number, d: number, pos: Readonly<Vec3>, speed: number): void {
     if (this.live[i] && !this.rocks[i]) {
       const a = new Float32Array(BELT_ROCKS * 4);
-      this.gathered[i] = 0; this.rockCount[i] = beltRocks(seed, a); this.rocks[i] = a; this.chipped[i] = new Uint8Array(BELT_ROCKS);
+      this.rockCount[i] = beltRocks(seed, a); this.rocks[i] = a; this.chipped[i] = new Uint8Array(BELT_ROCKS);
     }
     if (d < BELT_RADIUS * 3) this.offer(d < BELT_RADIUS * 1.2 ? ALERT.beltIn : ALERT.beltNear, 'low');
     const a = this.rocks[i];

@@ -71,6 +71,22 @@ describe('derelict', () => {
     for (let k = 0; k < 100; k++) { sv.step(20 + k * 0.016, 0.016, v3(0, 0, -3000)); scrap += sv.scrap; expect(sv.derelict).toBe(-1); }
     expect(scrap).toBe(DERELICT_SCRAP);
   });
+  it('keeps pieces taken for good: a return, a reload or a jump does not start the hull again', () => {
+    const saved = new Map<number, number>();
+    let scrap = 0;
+    for (let visit = 0; visit < 4; visit++) {
+      const { sv } = world([], site(0, Poi.Derelict, 0, 0, -3000));   // a new Game each visit
+      sv.loadPieces(i => saved.get(i) ?? 0);
+      for (let t = 0; t < 2; t += 0.016) {   // 2 s along the hull: 4 pieces a visit
+        sv.step(t, 0.016, v3(0, 0, -3000 + 200)); scrap += sv.scrap;
+        saved.set(0, Math.max(saved.get(0) ?? 0, sv.pieces[0]));
+      }
+    }
+    expect(scrap).toBe(DERELICT_SCRAP);
+    // the reset of a new voyage in the same Game loads again
+    const { sv } = world([], site(0, Poi.Derelict, 0, 0, -3000));
+    sv.loadPieces(() => 5); sv.reset(); expect(sv.pieces[0]).toBe(0); sv.loadPieces(() => 5); expect(sv.pieces[0]).toBe(5);
+  });
   it('gives nothing away from the hull, and the hull is a long segment', () => {
     const c = v3(0, 0, -3000), s = 0.37;
     expect(hullDistance(s, c, c)).toBeLessThan(1);

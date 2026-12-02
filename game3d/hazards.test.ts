@@ -216,6 +216,21 @@ describe('ore belt', () => {
     expect(dist(hz.push, v3(rocks[4], rocks[5], rocks[6]))).toBeGreaterThan(rocks[7]);
     expect(CHIP_SCRAP_MAX).toBeLessThan(BELT_ROCKS * 3);
   });
+  it('gives at most CHIP_SCRAP_MAX for good: a return, a reload or a jump does not refill the belt', () => {
+    const rocks = new Float32Array(BELT_ROCKS * 4); beltRocks(0.37, rocks);
+    const saved = new Map<number, number>();   // the Voyage's record
+    let total = 0;
+    for (let visit = 0; visit < 4; visit++) {
+      const { hz } = world(site(0, Poi.OreBelt));   // a new Game each visit
+      hz.load(i => saved.get(i) ?? 0);
+      hz.step(0, 0.016, v3(BELT_RADIUS * 1.1, 0, 0), 0);
+      for (let k = 0; k < BELT_ROCKS; k++) {
+        hz.step(1 + k * 0.1, 0.016, v3(rocks[k * 4] + rocks[k * 4 + 3] + 0.5, rocks[k * 4 + 1], rocks[k * 4 + 2]), 5);
+        total += hz.scrap; saved.set(0, Math.max(saved.get(0) ?? 0, hz.gathered[0]));
+      }
+    }
+    expect(total).toBe(CHIP_SCRAP_MAX);
+  });
   it('lets the rocks go beyond its range and on a dispose', () => {
     const { hz } = world(site(0, Poi.OreBelt));
     hz.step(0, 0.016, v3(BELT_RADIUS * 2, 0, 0), 0);

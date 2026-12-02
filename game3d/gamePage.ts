@@ -24,7 +24,7 @@ import { cross, len, qFromBasis, v3 } from './math';
 import { finishScan } from './scan';
 import { resolveSite, resolvedKey } from './sites';
 import { DETECTED_TEXT, SignalKind, carriesSignals, signalKey } from './surfaceSignals';
-import { ALERT as SALVAGE_ALERT, AMBUSH_FOES, BEACON_SCRAP, DERELICT_SCRAP, ambushAt, cacheKey, hullAxes, salvagedKey, tradeStub } from './salvage';
+import { ALERT as SALVAGE_ALERT, AMBUSH_FOES, BEACON_SCRAP, CACHE_SCRAP, DERELICT_SCRAP, ambushAt, cacheKey, hullAxes, salvagedKey, tradeStub } from './salvage';
 import { Poi } from '../src/sim/galaxy';
 import { element, intParam, params, watchScreen } from './page';
 import { HOME_SYSTEM, type LocalSystem, bodyName, bodyStartLabel, makeSystem } from './system';
@@ -249,20 +249,25 @@ function play(): void {
   // ---- the Voyage's hull (voyageHull.ts): damage from the flight's counters, recovery, destruction. A dogfight keeps
   // its own hull; when it ends the Voyage keeps the worse of the two (afterFight) and is never killed by it.
   const seen = newSeen();
-  let seenFor: unknown = null, fought: { hull: number; shield: number } | null = null;
+  let seenFor: unknown = null;
+  const fought = { on: false, hull: 0, shield: 0 };   // one object, reused: no allocation per frame of a fight
   /** The ship is destroyed and the DESTROYED screen is up; `lostData`: the unsold data it cost. */
   let dead = false, lostData = 0;
+  /** A fight is on: the Voyage's hull takes the fight's damage so far (before any save; the fight's end applies it again). */
+  function settleFight(): void {
+    if (active && game.dog) { const p = game.dog.sim.player; afterFight(active.hull, p.hull, p.shield); }
+  }
   function hullTick(seconds: number): void {
     if (!active || dead || game.title || controls.paused || cover.up || hyperBusy(hyper)) { game.hazards.idle(); game.salvage.idle(); game.large.idle(); return; }
     const ship = game.session.ship;
     if (game.dog) {
       game.hazards.idle(); game.salvage.idle(); game.large.idle();
       const p = game.dog.sim.player;
-      fought = { hull: p.hull, shield: p.shield };
+      fought.on = true; fought.hull = p.hull; fought.shield = p.shield;
       syncSeen(seen, ship); seenFor = ship;   // the fight's own sim counted these
       return;
     }
-    if (fought) { afterFight(active.hull, fought.hull, fought.shield); fought = null; syncSeen(seen, ship); }
+    if (fought.on) { afterFight(active.hull, fought.hull, fought.shield); fought.on = false; syncSeen(seen, ship); }
     if (ship !== seenFor) { seenFor = ship; syncSeen(seen, ship); }   // a new flight's ship starts afresh
     intake(active.hull, ship, seen);
     hazardTick(seconds, ship);
@@ -275,12 +280,14 @@ function play(): void {
     const v = active!, hz = game.hazards;
     v.stamp(performance.now());
     game.hazardClock = v.clock;
+    hz.load(savedBelt);
     hz.step(v.clock, seconds, ship.pos, len(ship.vel));
     // radiation in the beam (the EM resist is in the figure), a comet's head, a rock struck hard
     if (hz.radiation > 0) hurt(v.hull, hz.radiation * seconds);
     if (hz.contact > 0) { hurt(v.hull, hz.contact); abandon(); }
     // an ion storm: shields out, no recharge, the boost's recharge cut (the scan's slowing is in scanTick)
     stormOut(v.hull, hz.storm);
+    if (destroyed(v.hull)) return;   // the ship is lost on this frame: no jump, no ambush, nothing more (hullTick destroys it)
     if (hz.storm > STORM_LEVEL) {
       if (boostSeen === boostSeen && ship.boostE > boostSeen) ship.boostE = boostSeen + (ship.boostE - boostSeen) * STORM_BOOST_K;
       boostSeen = ship.boostE;
@@ -292,7 +299,11 @@ function play(): void {
       ship.vel.x *= 0.15; ship.vel.y *= 0.15; ship.vel.z *= 0.15; ship.cruising = false;
       game.session.moved();
     }
-    if (hz.scrap > 0) { v.scrap += hz.scrap; game.scanned.announce(`+${hz.scrap} SCRAP CHIPPED`); }
+    if (hz.scrap > 0) {
+      v.scrap += hz.scrap;
+      for (let i = 0; i < hz.gathered.length; i++) if (hz.gathered[i] > 0) v.setTaken(game.system.id, 'b', i, hz.gathered[i]);
+      game.scanned.announce(`+${hz.scrap} SCRAP CHIPPED`);
+    }
     salvageTick(seconds, ship);
     largeTick(seconds, ship);
   }
@@ -333,14 +344,20 @@ function play(): void {
     const idle = (window as unknown as { requestIdleCallback?: (f: () => void) => void }).requestIdleCallback;
     if (idle) idle(open); else setTimeout(open, 200);
   }
+  const savedPieces = (i: number): number => active ? active.takenAt(game.system.id, 'p', i) : 0;
+  const savedBelt = (i: number): number => active ? active.takenAt(game.system.id, 'b', i) : 0;
   function salvageTick(seconds: number, ship: typeof game.session.ship): void {
     const v = active!, sv = game.salvage;
+    sv.loadPieces(savedPieces);
     sv.step(v.clock, seconds, ship.pos);
     if (!audioWarm && sv.alert === SALVAGE_ALERT.beacon) warmAudio();
-    if (sv.scrap > 0) v.scrap += sv.scrap;
+    if (sv.scrap > 0) {
+      v.scrap += sv.scrap;
+      for (let i = 0; i < sv.pieces.length; i++) if (sv.pieces[i] > 0) v.setTaken(game.system.id, 'p', i, sv.pieces[i]);
+    }
     if (sv.heal > 0) v.hull.hull = Math.min(HULL_MAX, v.hull.hull + sv.heal);
     if (sv.cache >= 0) {
-      v.galaxy.recordScan(cacheKey(sv.cache));
+      if (!v.galaxy.recordScan(cacheKey(sv.cache))) v.scrap = Math.max(0, v.scrap - CACHE_SCRAP);   // no room in the record: no pay
       game.scanned.announce(`CARGO CACHE: +${sv.scrap} SCRAP`); saveNow();
     }
     if (sv.beacon >= 0) beaconReached(sv.beacon);
@@ -539,10 +556,10 @@ function play(): void {
   });
 
   /** The systems of the voyage flown as the codex reads them (made once per voyage). */
-  let systemsFor: Voyage | null = null, systemsMade = systemFrom(newVoyage().galaxy);
+  let systemsFor: Voyage | null = null, systemsMade: ReturnType<typeof systemFrom> | null = null;
   function systemsOf(): ReturnType<typeof systemFrom> {
     if (active && systemsFor !== active) { systemsFor = active; systemsMade = systemFrom(active.galaxy); }
-    return systemsMade;
+    return systemsMade ?? (systemsMade = systemFrom(newVoyage().galaxy));
   }
   /** The pilot's names for the worlds of the system flown go to the radar and the map; Free flight has none. */
   let namedGame: Game | null = null, namedVoyage: Voyage | null = null, namedRev = -1, namedHere = false;
@@ -634,6 +651,7 @@ function play(): void {
   }
 
   function act(a: Action): void {
+    if (dead && a !== 'readout') return;   // behind the DESTROYED screen only the readout key works
     if (game.title || ((cover.up || hyperBusy(hyper)) && a !== 'readout')) return; // one thing at a time
     if (a === 'map') { openMap(); return; }
     if (a === 'chart') { openMap(true); return; }
@@ -663,7 +681,7 @@ function play(): void {
     if (controls.paused === wasPaused) return;
     wasPaused = controls.paused;
     if (wasPaused && menu.root === 'pause') menu.open('pause', performance.now());
-    if (wasPaused && active && store) onPause(active, store, performance.now());
+    if (wasPaused && active && store) { settleFight(); onPause(active, store, performance.now()); }
   }
 
   function run(command: Command): void {
@@ -679,7 +697,7 @@ function play(): void {
         if (command.mode === 'new' && store) eraseVoyage(store);
         active = v;
         charge = IDLE; crushSeen = 0;
-        dead = false; fought = null; seenFor = null; ambush = -1; game.salvage.reset(); game.signals.reset(); game.hazards.dispose(); game.large.reset();
+        dead = false; fought.on = false; seenFor = null; ambush = -1; game.salvage.reset(); game.signals.reset(); game.hazards.dispose(); game.large.reset();
         voyageNote = null;
         game.title = false;
         menu.open('pause', performance.now());
@@ -695,7 +713,7 @@ function play(): void {
       case 'relaunch': {
         // after a destruction (already saved as relaunched): HELIX's orbit; the flight starts again as a Voyage's does
         if (!active) break;
-        dead = false; fought = null; seenFor = null; charge = IDLE; ambush = -1; game.salvage.reset(); game.signals.reset(); game.large.reset();
+        dead = false; fought.on = false; seenFor = null; charge = IDLE; ambush = -1; game.salvage.reset(); game.signals.reset(); game.large.reset();
         menu.open('pause', performance.now());
         refresh();
         jump({ dest: 'home', start: 'orbit', once: true });
@@ -729,8 +747,9 @@ function play(): void {
       case 'fight': act('fight'); break;
       case 'restart': act('restart'); break;
       case 'savequit': case 'title': {
+        settleFight();
         const failed = !!active && (!store || !onLeave(active, store, performance.now()));
-        active = null; charge = IDLE; dead = false; fought = null;
+        active = null; charge = IDLE; dead = false; fought.on = false;
         readSave();
         if (failed) voyageNote = 'The voyage could not be saved.';
         game.endFight();
@@ -796,7 +815,7 @@ function play(): void {
     },
   });
   // closing the page leaves the Voyage
-  addEventListener('pagehide', () => { if (active && store) onLeave(active, store, performance.now()); });
+  addEventListener('pagehide', () => { settleFight(); if (active && store) onLeave(active, store, performance.now()); });
   canvas.addEventListener('mousemove', e => {
     if (!menuUp()) return;
     const { col, row } = cellUnder(e);
@@ -827,7 +846,7 @@ function play(): void {
     const st = renderer.stats, s = game.session.ship, status = game.status(), dog = game.dog;
     if (warn.textContent !== status.warning) warn.textContent = status.warning;
     const over = !dog ? '' : !dog.alive ? 'B: fight again    F: back to free flight'
-      : now < noMapUntil ? 'No system map or chart in a dogfight (F ends it)' : '';
+      : now < noMapUntil ? 'No map, chart or codex in a dogfight (F ends it)' : '';
     if (hint.textContent !== over) hint.textContent = over;
     if (!debugOn) return;   // the figures are only made while they are shown
     const gpu = !renderer.hasTimer ? 'n/a' : st.gpuMs > 0 ? `${st.gpuMs.toFixed(2)} ms` : '--';
@@ -839,7 +858,7 @@ function play(): void {
       `mode ${modeLabel(game.frame.stab)}   level ${s.level ? 'on' : 'off'}\n` +
       `cruise ${s.cruising ? 'ON' : 'off'}${controls.paused ? '   PAUSED' : ''}   P hides or shows this\n` +
       `${bodyName(game.flight.body)}, ${bodyStartLabel(game.flight.body, game.start)}\n` +
-      'Tab map   M chart   T target   F dogfight   Esc: menu' +
+      'Tab map   M chart   N codex   T target   Q scan (hold)   F dogfight   H hud   Esc: menu' +
       (status.line ? '\n' + status.line : '') +
       (renderer.profile ? '\npasses ms: ' + renderer.passNames.map((n, i) => `${n} ${renderer.passMs[i].toFixed(2)}`).join('  ') : '');
   }

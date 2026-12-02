@@ -275,7 +275,7 @@ describe('names and scan order in the save (v3)', () => {
   };
 
   it('is version 3, and loads a version 2 save (no names, no order) with none, its scans untouched', () => {
-    expect(SAVE_VERSION).toBe(3);
+    expect(SAVE_VERSION).toBe(4);
     const o = JSON.parse(serialiseVoyage(made()));
     delete o.names; delete o.recent; o.v = 2;
     const r = parseVoyage(JSON.stringify(o));
@@ -329,5 +329,26 @@ describe('names and scan order in the save (v3)', () => {
     expect(onScan(v, s, 5)).toBe(true);
     const r = loadVoyage(s);
     expect(r.kind === 'ok' && r.voyage.names.get(`0:${keyOf(0)}`)).toBe('ZED');
+  });
+});
+
+describe('site progress (version 4)', () => {
+  it('is saved and loaded, never lowered, and checked on load', () => {
+    const v = newVoyage(1);
+    v.setTaken(3, 'p', 1, 5); v.setTaken(3, 'p', 1, 2); v.setTaken(7, 'b', 0, 80);
+    expect(v.takenAt(3, 'p', 1)).toBe(5); expect(v.takenAt(9, 'b', 0)).toBe(0);
+    const p = parseVoyage(serialiseVoyage(v));
+    if (p.kind !== 'ok') throw new Error('bad');
+    expect(p.voyage.takenAt(3, 'p', 1)).toBe(5); expect(p.voyage.takenAt(7, 'b', 0)).toBe(80);
+    const o = JSON.parse(serialiseVoyage(v)); o.taken = { 'x:y': 3, '1:p1': 99999, '2:b0': -4, '3:p0': 'a' };
+    const q = parseVoyage(JSON.stringify(o));
+    if (q.kind !== 'ok') throw new Error('bad');
+    expect([...q.voyage.taken.entries()]).toEqual([['1:p1', 1000], ['2:b0', 0]]);
+  });
+  it('a version 3 save loads with none', () => {
+    const o = JSON.parse(serialiseVoyage(newVoyage(1))); o.v = 3; delete o.taken;
+    const p = parseVoyage(JSON.stringify(o));
+    if (p.kind !== 'ok') throw new Error('bad');
+    expect(p.voyage.taken.size).toBe(0);
   });
 });

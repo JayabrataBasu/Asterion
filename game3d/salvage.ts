@@ -134,6 +134,8 @@ export class Salvage {
   readonly progress: Float32Array;
   /** Per site: its beacon or convoy already met this visit. */
   private readonly fired: Uint8Array;
+  /** The derelicts' pieces already loaded from the Voyage's record (once a visit). */
+  private loaded = false;
   /** A nomad fleet's ships from the active body, by site index: made in range, let go beyond it. */
   readonly ships: (Vec3[] | null)[];
   readonly liveCache: Uint8Array;
@@ -165,10 +167,17 @@ export class Salvage {
     for (let i = 0; i < this.salvaged.length; i++) this.salvaged[i] = scanned.includes(salvagedKey(i)) ? 1 : 0;
   }
 
+  /** Takes up the pieces of each derelict taken in earlier visits (once a visit; `saved(site)` is the Voyage's record). */
+  loadPieces(saved: (site: number) => number): void {
+    if (this.loaded) return;
+    this.loaded = true;
+    for (let i = 0; i < this.pieces.length; i++) if (this.sites.list[i].kind === Poi.Derelict) this.pieces[i] = Math.max(this.pieces[i], Math.min(DERELICT_PIECES, saved(i)));
+  }
+
   idle(): void { this.scrap = 0; this.heal = 0; this.beacon = this.derelict = this.nomad = this.cache = -1; this.alert = ''; this.alertLevel = 'low'; this.havePrev = false; }
 
   /** A new voyage in the same Game: this visit's progress is forgotten. */
-  reset(): void { this.fired.fill(0); this.pieces.fill(0); this.progress.fill(0); this.cacheTaken.fill(0); this.dispose(); this.idle(); }
+  reset(): void { this.loaded = false; this.fired.fill(0); this.pieces.fill(0); this.progress.fill(0); this.cacheTaken.fill(0); this.dispose(); this.idle(); }
 
   /** Lets go of every site's data (the Game ends: a jump). */
   dispose(): void { this.ships.fill(null); this.live.fill(0); this.liveCache.fill(0); }

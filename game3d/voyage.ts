@@ -9,9 +9,13 @@ export const SAVE_KEY = 'asterion3d.voyage.v1';
 export const BACKUP_PREFIX = 'asterion3d.voyage.v1.bak.';
 /** 2: data, scrap, hull and shield (M4 D1); a version 1 save has none and loads with 0 and a whole ship. 3: the names given
  *  to discoveries and the order systems were last scanned in (M4 D3); an older save has none and loads with none. */
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4;
+/** (Version 4, M4 F: per site progress that outlives a visit, `Voyage.taken`: derelict pieces 'p', belt scrap 'b'; an
+ *  older save loads with none.) */
 /** The most names a save keeps. */
 export const NAMES_MAX = 500;
+/** The most site progress entries a save keeps. */
+export const TAKEN_MAX = 2000;
 /** The Wren's tank: the 2D value (src/sim/ships.ts WREN.fuelMax, pinned by a test). */
 export const WREN_FUEL = 100;
 export const SHIPS: readonly string[] = ['wren'];
@@ -35,11 +39,22 @@ export class Voyage {
   readonly names = new Map<string, string>();
   /** The systems scanned in, the one scanned in last at the end (the codex lists the newest first). */
   readonly recent: number[] = [];
+  /** Per site progress that outlives a visit, by `${system}:${tag}${site}`: a derelict's pieces taken (tag 'p'), the scrap a
+   *  belt has given for good (tag 'b'). */
+  readonly taken = new Map<string, number>();
   /** Counts the changes of `names`, for the page's flight to see (not saved). */
   namesRev = 0;
   private last = -1;
 
   constructor(seed: number, saved?: unknown) { this.galaxy = new Galaxy(seed, saved); }
+
+  /** The progress held for a site (0 when none). */
+  takenAt(system: number, tag: 'p' | 'b', site: number): number { return this.taken.get(`${system}:${tag}${site}`) ?? 0; }
+  /** Keeps a site's progress (never lowered: what was given stays given). */
+  setTaken(system: number, tag: 'p' | 'b', site: number, n: number): void {
+    const k = `${system}:${tag}${site}`;
+    if (n > (this.taken.get(k) ?? 0)) this.taken.set(k, n);
+  }
 
   /** A scan was made in `system`: it is now the last scanned in. */
   noteScan(system: number): void {
@@ -72,16 +87,17 @@ export function newVoyage(seed = DEFAULT_SEED): Voyage { return new Voyage(seed)
 
 export function serialiseVoyage(v: Voyage): string {
   return JSON.stringify({ v: SAVE_VERSION, seed: v.galaxy.seed, galaxy: v.galaxy.state(), fuel: v.fuel, ship: v.ship, clock: v.clock,
-    data: v.data, scrap: v.scrap, hull: v.hull.hull, shield: v.hull.shield, names: Object.fromEntries(v.names), recent: v.recent });
+    data: v.data, scrap: v.scrap, hull: v.hull.hull, shield: v.hull.shield, names: Object.fromEntries(v.names), recent: v.recent, taken: Object.fromEntries(v.taken) });
 }
 
 export type Parsed = { kind: 'ok'; voyage: Voyage } | { kind: 'corrupt' } | { kind: 'newer' };
 
-/** Older versions are brought up to the current one here (none exist yet). */
+/** Older versions are brought up to the current one here, one step at a time. */
 function migrate(old: Record<string, unknown>): Record<string, unknown> {
   let o = old;
   if (o.v === 1) o = { ...o, v: 2, data: 0, scrap: 0, hull: HULL_MAX, shield: SHIELD_MAX };
   if (o.v === 2) o = { ...o, v: 3, names: {}, recent: null };
+  if (o.v === 3) o = { ...o, v: 4, taken: {} };
   return o;
 }
 
@@ -106,6 +122,15 @@ function loadRecent(v: Voyage, raw: unknown): void {
   v.recent.unshift(...missing);
 }
 
+/** The progress of a save: only well formed keys and whole, bounded counts. */
+function loadTaken(v: Voyage, raw: unknown): void {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+  for (const [k, n] of Object.entries(raw)) {
+    if (v.taken.size >= TAKEN_MAX) return;
+    if (/^\d+:[pb]\d+$/.test(k) && typeof n === 'number' && Number.isFinite(n)) v.taken.set(k, Math.min(1000, Math.max(0, Math.floor(n))));
+  }
+}
+
 export function parseVoyage(text: string): Parsed {
   let raw: unknown;
   try { raw = JSON.parse(text); } catch { return { kind: 'corrupt' }; }
@@ -128,7 +153,7 @@ export function parseVoyage(text: string): Parsed {
   v.hull.hull = typeof m.hull === 'number' && Number.isFinite(m.hull) ? Math.min(HULL_MAX, Math.max(1, m.hull)) : HULL_MAX;
   v.hull.shield = typeof m.shield === 'number' && Number.isFinite(m.shield) ? Math.min(SHIELD_MAX, Math.max(0, m.shield)) : SHIELD_MAX;
   v.hull.calm = 0; // loading heals nothing: the waits start again
-  loadNames(v, m.names); loadRecent(v, m.recent);
+  loadNames(v, m.names); loadRecent(v, m.recent); loadTaken(v, m.taken);
   return { kind: 'ok', voyage: v };
 }
 
