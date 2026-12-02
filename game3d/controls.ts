@@ -16,7 +16,7 @@ export function modeLabel(stab: number): string { return `${MODE_NAMES[stab]} (k
 /** Prototype keys, which act when pressed; they also work while paused. */
 export type Action = 'level' | 'mode0' | 'mode1' | 'mode2' | 'restart' | 'readout' | 'target' | 'mute' | GameAction;
 /** The joined game's own: start or end a dogfight, the next start place, and the system map. */
-export type GameAction = 'fight' | 'place' | 'map' | 'chart' | 'cancel';
+export type GameAction = 'fight' | 'place' | 'map' | 'chart' | 'cancel' | 'hud';
 
 const ACTIONS = new Map<string, Action>([
   ['KeyH', 'level'], ['Digit1', 'mode0'], ['Digit2', 'mode1'], ['Digit3', 'mode2'], ['KeyB', 'restart'], ['KeyP', 'readout'],
@@ -26,6 +26,7 @@ const DOG_ACTIONS = new Map<string, Action>([['KeyT', 'target'], ['KeyM', 'mute'
 /** The joined game's: these count only while `Controls.gameKeys` is set. */
 const GAME_ACTIONS = new Map<string, Action>([
   ['KeyF', 'fight'], ['KeyK', 'place'], ['Tab', 'map'], ['KeyM', 'chart'], ['KeyJ', 'cancel'], // M is the dogfight's sound first (DOG_ACTIONS), so in a fight only that
+  ['KeyH', 'hud'], ['KeyL', 'level'], // H hides or shows the HUD; the level horizon, H elsewhere, is L here
   ['KeyT', 'target'], // in free flight the body headed for; in a fight, as the dogfight's, the next enemy
 ]);
 /** The trigger, held: the left mouse button or this key. */
@@ -78,7 +79,9 @@ export class Controls {
    *  from a press made while flying, so one held across a pause does nothing until pressed again. */
   keyDown(code: string, repeat = false, modified = false): Action | null {
     if (repeat || modified) return null;
-    const action = ACTIONS.get(code) ?? (this.dogKeys ? DOG_ACTIONS.get(code) : undefined) ??
+    // the game's own keys first: H is the HUD's here, and level horizon's on the other pages
+    const action = (this.gameKeys && (code === 'KeyH' || code === 'KeyL') ? GAME_ACTIONS.get(code) : undefined) ??
+      ACTIONS.get(code) ?? (this.dogKeys ? DOG_ACTIONS.get(code) : undefined) ??
       (this.gameKeys ? GAME_ACTIONS.get(code) : undefined);
     if (action) return action;
     if (this.paused || !(FLIGHT_KEYS.has(code) || (this.dogKeys && code === FIRE_KEY))) return null;

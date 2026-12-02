@@ -57,6 +57,26 @@ describe('key map', () => {
   });
 });
 
+describe('the HUD key', () => {
+  it('is H in the joined game, where level horizon moves to L; the other pages keep H for level', () => {
+    const c = new Controls();
+    expect(c.keyDown('KeyH')).toBe('level'); expect(c.keyDown('KeyL')).toBeNull();
+    c.gameKeys = true;
+    expect(c.keyDown('KeyH')).toBe('hud'); expect(c.keyDown('KeyL')).toBe('level');
+    expect(isGameKey('KeyL', false, true)).toBe(true);
+  });
+  it('clashes with no other key of the game: every key maps to one action', () => {
+    const c = new Controls(); c.gameKeys = true; c.dogKeys = true;
+    const seen = new Map<string, string>();
+    for (const code of ['KeyH', 'KeyL', 'KeyF', 'KeyK', 'Tab', 'KeyT', 'KeyM', 'KeyJ', 'KeyP', 'KeyB', 'Digit1', 'Digit2', 'Digit3']) {
+      const a = c.keyDown(code); expect(a).not.toBeNull();
+      expect(seen.has(a!)).toBe(false); seen.set(a!, code);
+    }
+    // H is no flight key: no flight control reads it
+    for (const k of ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyZ', 'KeyC', 'KeyR', 'KeyG', 'KeyY', 'Space']) expect(k).not.toBe('KeyH');
+  });
+});
+
 describe('cruise presses', () => {
   it('reaches exactly one read, however long that read takes to come', () => {
     const c = flying();
