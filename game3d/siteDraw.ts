@@ -47,7 +47,11 @@ export class SitePainter extends HazardPainter {
       if (pk.life[i] <= 0) continue;
       const k = pk.kind[i], fade = pk.life[i] < 5 && Math.sin(t * 14) < 0 ? 0.3 : 1;
       this.q.x = pk.x[i]; this.q.y = pk.y[i]; this.q.z = pk.z[i];
-      if (this.p.project(this.q, at)) this.put(at.x, at.y, k === PickKind.Repair ? '+' : k === PickKind.Ammo ? '▲' : '◆', k === PickKind.Repair ? P_REPAIR : k === PickKind.Ammo ? P_AMMO : P_SCRAP, 1.4 * fade, at.depth, Pri.Hull, Role.Flare, CRISP);
+      if (!this.p.project(this.q, at)) continue;
+      const rgb = k === PickKind.Repair ? P_REPAIR : k === PickKind.Ammo ? P_AMMO : P_SCRAP, x = at.x, y = at.y, d = at.depth;
+      this.put(x, y, k === PickKind.Repair ? '+' : k === PickKind.Ammo ? '▲' : '◆', rgb, 2.6 * fade, d, Pri.Hull, Role.Flare, CRISP);
+      this.put(x - 1, y, '[', rgb, 1.0 * fade, d, Pri.Hull, Role.Flare, CRISP);   // a bracket round it: findable from afar
+      this.put(x + 1, y, ']', rgb, 1.0 * fade, d, Pri.Hull, Role.Flare, CRISP);
     }
   }
 

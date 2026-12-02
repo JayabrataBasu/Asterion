@@ -640,7 +640,8 @@ function play(): void {
     asterionPickups: (op?: string, a = 0, b = 0, c = 0, d = 0) => {
       const pk = game.pickups;
       if (op === 'spawn' && active) { const sp = game.session.ship.pos; pk.spawn(a === 1 ? PickKind.Repair : PickKind.Scrap, sp.x + b, sp.y + c, sp.z + d, 8); }
-      return `count ${pk.count} scrap ${active?.scrap} stat ${active?.stats.scrap} hull ${active?.hull.hull.toFixed(1)} magnet ${MODS.magnet} toast '${game.scanned.news}'`;
+      const sp = game.session.ship.pos, i0 = pk.life.findIndex(l => l > 0), d0 = i0 < 0 ? -1 : Math.hypot(pk.x[i0] - sp.x, pk.y[i0] - sp.y, pk.z[i0] - sp.z);
+      return `count ${pk.count} nearest ${d0.toFixed(0)} fight ${!!game.dog} held ${controls.paused} scrap ${active?.scrap} stat ${active?.stats.scrap} hull ${active?.hull.hull.toFixed(1)} magnet ${MODS.magnet} toast '${game.scanned.news}'`;
     },
     asterionToCache: (n: number, by: number) => { const r = game.salvage.cacheRel[n], ship = game.session.ship; if (!r) return false; ship.pos.x = r.x; ship.pos.y = r.y; ship.pos.z = r.z + by; Object.assign(ship.prevPos, ship.pos); ship.vel.x = ship.vel.y = ship.vel.z = 0; game.session.moved(); return true; },
     asterionToHull: (i: number, off: number) => { const r = game.sites.rel[i], e1 = { x: 0, y: 0, z: 0 }, e2 = { x: 0, y: 0, z: 0 }, ship = game.session.ship; if (!r) return false; hullAxes(game.sites.list[i].seed, e1, e2); ship.pos.x = r.x + e2.x * off - e1.x * 1200; ship.pos.y = r.y + e2.y * off - e1.y * 1200; ship.pos.z = r.z + e2.z * off - e1.z * 1200; Object.assign(ship.prevPos, ship.pos); ship.vel.x = ship.vel.y = ship.vel.z = 0; game.session.moved(); return true; },

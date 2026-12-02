@@ -14,7 +14,7 @@ export const enum PickKind { Scrap = 0, Repair = 1, Ammo = 2 }
 /** Pool size, lifetime (2D), the magnet's base reach and the distance a pickup is taken at, the range beyond which one is
  *  banked, the drag (2D) and the pull's strength near and far. */
 export const MAX_PICKUPS = 64, PICK_LIFE = 25, MAGNET_BASE = 600, TAKE_RANGE = 110, LEAVE_RANGE = 30_000, DRAG = 1.5;
-export const PULL_NEAR = 150, PULL_FAR = 900;
+export const PULL_NEAR = 400, PULL_FAR = 1500;
 /** Kill drops: scrap a kill leaves, the most a fight leaves, the chance of a repair (below 80% hull), its hull, and the most
  *  repairs a fight leaves. Ammunition drops wait for missiles (M6): none is spawned. */
 export const KILL_SCRAP = 5, FIGHT_SCRAP_CAP = 30, KILL_REPAIR_CHANCE = 0.14, KILL_REPAIR = 3, FIGHT_REPAIR_CAP = 2;
