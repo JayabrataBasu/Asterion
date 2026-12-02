@@ -4,6 +4,7 @@
 import { type ChartLayout, type GalaxyChart, clickChart, engageRefusal, isReserveJump, layoutChart, pressChart } from './chart';
 import type { DogParams } from './dogConfig';
 import { DOG_LEGEND } from './dogFlying';
+import { HOME_SYSTEM, type LocalSystem, bodyName, bodyStartLabel } from './system';
 import { DESTS, DEST_IDS, type DestId, type StartId, parseDest, parseStartId, startLabel } from './gameDest';
 import { CHOICES, type Choice, choiceOf, withChoice } from './gameOptions';
 import { type Chart, type MapLayout, type MapResult, clickMap, layoutMap, pressMap } from './systemMap';
@@ -35,6 +36,15 @@ export interface MenuView {
   galaxy?(): GalaxyChart | null;
   /** The Voyage save (voyage.ts): `saved` a usable one exists; `note` says what became of one that could not be used. */
   voyage?: { saved: boolean; note: string | null };
+  /** A system other than HELIX (a voyage's, after a jump): its bodies are the places, and `here` is ignored. */
+  system?: SystemPlaces;
+}
+
+/** The places of a system other than HELIX: its bodies and their starts, and where the flight is. */
+export interface SystemPlaces {
+  readonly bodies: readonly { readonly name: string; readonly starts: readonly { readonly id: StartId; readonly label: string }[] }[];
+  readonly body: number;
+  readonly start: StartId;
 }
 
 export type Command =
@@ -45,12 +55,22 @@ export type Command =
   /** The title's choice changed. */
   | { type: 'pick'; dest: DestId; start: StartId }
   | { type: 'resume' } | { type: 'fight' } | { type: 'restart' } | { type: 'title' }
-  | { type: 'jump'; dest: DestId; start: StartId }
+  /** A place: a HELIX destination, or a body (by index) of the system flown. */
+  | { type: 'jump'; dest: DestId | number; start: StartId }
   /** The galaxy chart's ENGAGE, accepted (in range, fuel enough): T5 makes the jump. */
   | { type: 'engage'; system: number; reserve: boolean }
   /** The system map's: head for this body. */
   | { type: 'course'; body: number }
   | { type: 'options'; options: DogParams };
+
+/** The places of a system flown other than HELIX (HELIX: undefined, its destinations are the places). */
+export function placesOf(system: LocalSystem, body: number, start: StartId): SystemPlaces | undefined {
+  if (system.id === HOME_SYSTEM) return undefined;
+  return {
+    bodies: system.bodies.map(b => ({ name: bodyName(b), starts: b.starts.map(id => ({ id, label: bodyStartLabel(b, id) })) })),
+    body, start,
+  };
+}
 
 /** Whether the menu used a key or click (then it must not reach the game), and what it asks for. */
 export interface Taken { taken: boolean; command: Command | null }
@@ -147,7 +167,7 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
     case 'pause': return {
       title: 'PAUSED',
       rows: [
-        text(`${DESTS[here.dest].name}: ${fighting ? 'dogfight' : 'free flight'}`),
+        text(`${view.system ? view.system.bodies[view.system.body].name : DESTS[here.dest].name}: ${fighting ? 'dogfight' : 'free flight'}`),
         ...(view.refused ? [text(REFUSED)] : []),
         BLANK,
         action('resume', 'Resume'),
@@ -176,12 +196,17 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
     case 'places': return {
       title: 'JUMP TO',
       rows: [
-        ...DEST_IDS.flatMap(dest => [
+        ...(view.system ? view.system.bodies.flatMap((b, i) => [
+          text(b.name),
+          ...b.starts.map(st => action(`go:${i}:${st.id}`,
+            `  ${st.label}${i === view.system!.body && st.id === view.system!.start ? ' (here)' : ''}`)),
+          BLANK,
+        ]) : DEST_IDS.flatMap(dest => [
           text(DESTS[dest].name),
           ...DESTS[dest].starts.map(start => action(`go:${dest}:${start}`,
             `  ${startLabel(dest, start)}${dest === here.dest && start === here.start ? ' (here)' : ''}`)),
           BLANK,
-        ]),
+        ])),
         BACK,
       ],
       footer: `${MOVE}   Esc back`,
@@ -430,7 +455,7 @@ export class Menu {
       case 'map': this.showMap(false); return null;
       case 'chart': this.showChart(false); return null;
       case 'options': case 'help': case 'places': {
-        const sel = id === 'places' ? `go:${view.here.dest}:${view.here.start}` : '';
+        const sel = id !== 'places' ? '' : view.system ? `go:${view.system.body}:${view.system.start}` : `go:${view.here.dest}:${view.here.start}`;
         this.stack.push({ screen: id, state: newState(sel) });
         this.invalidate();
         return null;
@@ -439,6 +464,10 @@ export class Menu {
     const [, dest, start] = id.split(':');
     this.stack = [{ screen: this.root, state: newState('resume') }];
     this.invalidate();
+    if (view.system && /^\d+$/.test(dest)) {
+      const i = Number(dest), b = view.system.bodies[i];
+      return { type: 'jump', dest: i, start: b?.starts.find(st => st.id === start)?.id ?? b?.starts[0].id ?? 'orbit' };
+    }
     return { type: 'jump', dest: parseDest(dest), start: parseStartId(parseDest(dest), start) };
   }
 }

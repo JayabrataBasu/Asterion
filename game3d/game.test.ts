@@ -510,3 +510,31 @@ describe('the view behind the title', () => {
     expect(log.last!.camQ).toBe(g.camera.q);
   });
 });
+
+describe('arrival in another system by hyperspace', () => {
+  it('flies a generated system from deep space: nose to the star, the first body targeted, cruise ready', async () => {
+    const { Galaxy } = await import('../src/sim/galaxy');
+    const { SUN_DIR } = await import('./terrain/sun');
+    const { ARRIVE_RADII } = await import('./hyperspace');
+    const { qRotate } = await import('./math');
+    const galaxy = new Galaxy(1), system = makeSystem(galaxy.systems[5], 1), { renderer, log } = fake();
+    const controls = new Controls();
+    const g = new Game(renderer, controls, options(), 0, null, new URLSearchParams(), system);
+    g.arriveDeep();
+    expect(log.systems[0].s).toBe(system);
+    expect(g.flight.active).toBe(0);
+    const ship = g.session.ship, r = system.bodies[0].radius;
+    expect(len(ship.pos) / r).toBeCloseTo(ARRIVE_RADII, 3);
+    const nose = qRotate(v3(), ship.q, v3(0, 0, -1));
+    expect(nose.x * SUN_DIR.x + nose.y * SUN_DIR.y + nose.z * SUN_DIR.z).toBeCloseTo(1, 5);
+    expect(g.target.index).toBe(0);
+    expect(g.jumpFor('place')).toEqual({ dest: 0, start: g.nextStart() });
+    controls.resume();
+    g.tick(DT);
+    expect(g.target.index).toBe(0);     // not reached: the target stays
+    // out of every well: cruise may be switched on at once (flight.ts ends it only below cruiseExit, at most a radius)
+    expect(len(ship.pos) - r).toBeGreaterThan(r);
+    g.jump(1);
+    expect(g.flight.active).toBe(1);
+  });
+});

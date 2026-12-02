@@ -205,6 +205,23 @@ describe('the pause screen', () => {
     }
   });
 
+  it('in another system lists its bodies, opens on the one flown and jumps to a body by index', async () => {
+    const { Galaxy } = await import('../src/sim/galaxy');
+    const { placesOf } = await import('./gameScreens');
+    const sys = makeSystem(new Galaxy(1).systems[3], 1);
+    expect(placesOf(makeSystem(), 0, 'orbit')).toBeUndefined();
+    const t = setup('pause');
+    t.view.system = placesOf(sys, 1, sys.bodies[1].starts[0]);
+    expect(t.words()).toContain(`${sys.bodies[1].name} ${sys.bodies[1].label}: free flight`);
+    t.enter('places');
+    expect(t.at().state.sel).toBe(`go:1:${sys.bodies[1].starts[0]}`);
+    for (const b of sys.bodies) expect(t.words()).toContain(`${b.name} ${b.label}`);
+    expect(t.words()).not.toContain(DESTS.home.name);
+    expect(t.words().match(/\(here\)/g)).toHaveLength(1);
+    const last = sys.bodies.length - 1, st = sys.bodies[last].starts.at(-1)!;
+    expect(t.enter(`go:${last}:${st}`)).toEqual({ type: 'jump', dest: last, start: st });
+  });
+
   it('opens the jumps on the place being flown, and marks it', () => {
     const t = setup('pause');
     t.view.here = { dest: 'ringed', start: 'coast' };

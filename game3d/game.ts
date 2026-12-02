@@ -8,13 +8,15 @@ import { CellCanvas, Projector } from './dogCells';
 import { DogFlight } from './dogFlying';
 import { easeFlare, newFlare, newSwish, resetSwish, stepSwish } from './flare';
 import { type DestId, type Destination, type StartId, parseStartId } from './gameDest';
+import { SUN_DIR } from './terrain/sun';
 import { makeGround } from './gameGround';
 import type { GameRenderer } from './gameRenderer';
-import { len, qIdentity, sub, v3 } from './math';
+import { arrivalPose } from './hyperspace';
+import { cross, len, qFromBasis, qIdentity, sub, v3 } from './math';
 import { FOV_Y, type Frame3 } from './render';
 import type { FlightSession } from './session';
 import { type SceneStatus, sceneStatus } from './status';
-import { type LocalSystem, destOf, makeSystem } from './system';
+import { type LocalSystem, makeSystem, parseBodyStart } from './system';
 import { SystemFlight } from './systemFlight';
 import { type Chart, chartOf } from './systemMap';
 import { type Clear, newTarget, nextTarget, paintTarget, reached, setTarget, settleTarget } from './target';
@@ -59,11 +61,11 @@ export class Game {
 
   /** `system`: absent, a new one; a caller may pass one whose first destination it has built beforehand. */
   constructor(private readonly renderer: GameRenderer, private readonly controls: Controls, private options: DogParams,
-    dest: DestId, start?: string | null, private readonly params = new URLSearchParams(),
+    dest: DestId | number, start?: string | null, private readonly params = new URLSearchParams(),
     readonly system: LocalSystem = makeSystem()) {
     controls.gameKeys = true;
     this.names = system.bodies.map(b => `${b.name} ${b.label}`);
-    this.flight = new SystemFlight(system, dest, parseStartId(dest, start), {
+    this.flight = new SystemFlight(system, dest, startOf(system, dest, start), {
       beforeStep: (ship, input) => this.dog?.beforeStep(ship, input),
       afterStep: (ship, input, dt) => this.dog?.afterStep(ship, input, dt),
       // no snap: the picture goes on through a change of body
@@ -84,8 +86,8 @@ export class Game {
 
   /** Goes to a destination's start (its first, unless one of its own is named). A running fight ends. Within the
    *  active destination the flight only moves. */
-  jump(dest: DestId, start?: string | null): void {
-    const to = parseStartId(dest, start), i = this.system.index(dest);
+  jump(dest: DestId | number, start?: string | null): void {
+    const to = startOf(this.system, dest, start), i = typeof dest === 'number' ? dest : this.system.index(dest);
     this.endFight();
     if (i === this.flight.active) { this.flight.start = to; this.restartFlight(); return; }
     this.controls.neutral();
@@ -173,8 +175,25 @@ export class Game {
   }
 
   /** Where a key jumps to; null for any other key. */
-  jumpFor(a: Action): { dest: DestId; start: StartId } | null {
-    return a === 'place' ? { dest: destOf(this.flight.body), start: this.nextStart() } : null;
+  jumpFor(a: Action): { dest: DestId | number; start: StartId } | null {
+    return a === 'place' ? { dest: this.flight.body.dest ?? this.flight.active, start: this.nextStart() } : null;
+  }
+
+  /** Arrived by hyperspace (hyperspace.ts): the ship in deep space off the active body, nose to the star, slow, that
+   *  body the target; cruise can be switched on at once. */
+  arriveDeep(): void {
+    this.endFight();
+    const ship = this.session.ship, a = arrivalPose(this.flight.body.radius, SUN_DIR);
+    Object.assign(ship.pos, a.pos); Object.assign(ship.prevPos, a.pos);
+    const back = v3(-a.fwd.x, -a.fwd.y, -a.fwd.z), right = cross(v3(), a.up, back);
+    Object.assign(ship.q, qFromBasis(right, a.up, back)); Object.assign(ship.prevQ, ship.q);
+    ship.vel.x = ship.vel.y = ship.vel.z = 0;
+    ship.cruising = false;
+    ship.alt = len(a.pos) - this.flight.body.radius;
+    this.target.index = this.target.first = -1;
+    setTarget(this.target, this.flight.active, -1);
+    this.session.moved();
+    this.snap();
   }
 
   /** What the system map shows now. */
@@ -288,6 +307,11 @@ export class Game {
     this.drawnTime = s.time;
     this.renderer.resetHistory();
   }
+}
+
+/** A start of the body `dest` names (a HELIX destination or a body's index); anything else: its first. */
+function startOf(system: LocalSystem, dest: DestId | number, start?: string | null): StartId {
+  return typeof dest === 'number' ? parseBodyStart(system.bodies[dest], start) : parseStartId(dest, start);
 }
 
 function stabOf(params: URLSearchParams): 0 | 1 | 2 {

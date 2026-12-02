@@ -7,7 +7,7 @@
  *  origin: the system's coordinates only say how far apart they are (systemFlight.ts moves the flight between them). */
 import { Rng } from '../src/core/util';
 import { Galaxy, STAR_NAME, STAR_TINT, type StarSystem } from '../src/sim/galaxy';
-import { DESTS, DEST_IDS, DEST_SEEDS, type DestId, type Destination, type StartId, destinationOf, makeDestWorld } from './gameDest';
+import { DESTS, DEST_IDS, DEST_SEEDS, type DestId, type Destination, type StartId, START_LABELS, destinationOf, makeDestWorld, startLabel } from './gameDest';
 import { GAS_RADIUS2D } from './gas';
 import { type Vec3, v3 } from './math';
 import { type Biome, makePlanet } from './planet';
@@ -56,6 +56,21 @@ export function destOf(b: Body): DestId {
   if (!b.dest) throw new Error(`${b.name}: not a destination of the menus`);
   return b.dest;
 }
+
+/** A start of body `b`; anything it does not have: its first. */
+export function parseBodyStart(b: Body, v: string | null | undefined): StartId {
+  return (b.starts as readonly string[]).includes(v ?? '') ? v as StartId : b.starts[0];
+}
+
+/** How a start of body `b` is named in the menus: as its HELIX destination's, else by its kind's words. */
+export function bodyStartLabel(b: Body, start: StartId): string {
+  if (b.dest) return startLabel(b.dest, start);
+  const like = b.kind === 'ice' || b.kind === 'desert' || b.kind === 'lava' ? b.kind : null;
+  return (like && DESTS[like].labels?.[start]) || START_LABELS[start];
+}
+
+/** A body as the menus and the cover name it: HELIX's by their destination, any other by name and kind. */
+export function bodyName(b: Body): string { return b.dest ? DESTS[b.dest].name : `${b.name} ${b.label}`; }
 
 // ------------------------------------------------------------------ HELIX
 
