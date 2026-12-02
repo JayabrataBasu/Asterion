@@ -1,6 +1,8 @@
 /** The joined game's menu (blueprint A13): the title, the pause screen, the jumps, the options and the controls as
  *  character panels (uiPanel.ts) and the system map (systemMap.ts), and what keys and the mouse do on them. Pure:
  *  gamePage.ts gives it what the game is at (`MenuView`) and carries out the commands it gives back. */
+import { type Codex, entryLabel, entryLines, findEntry } from './codex';
+import { NAME_MAX, entryKey, typeInto } from './naming';
 import { type ChartLayout, type GalaxyChart, clickChart, engageRefusal, isReserveJump, layoutChart, pressChart } from './chart';
 import type { DogParams } from './dogConfig';
 import { DOG_LEGEND } from './dogFlying';
@@ -14,7 +16,10 @@ import {
 } from './uiPanel';
 
 /** The screens that are panels of rows. */
-export type PanelScreen = 'title' | 'pause' | 'places' | 'options' | 'help' | 'erase' | 'nochart' | 'destroyed';
+export type PanelScreen = 'title' | 'pause' | 'places' | 'options' | 'help' | 'erase' | 'nochart' | 'destroyed'
+  | 'codex' | 'entry' | 'naming' | 'nocodex';
+/** The codex's screens: the list, one discovery, the name being typed, and the note Free flight gets. */
+const CODEX_SCREENS: ReadonlySet<Screen> = new Set<Screen>(['codex', 'entry', 'naming', 'nocodex']);
 export type Screen = PanelScreen | 'map' | 'chart';
 /** The screen under the others: the title, or the pause screen of a flight. */
 export type Root = 'title' | 'pause' | 'destroyed';
@@ -38,6 +43,8 @@ export interface MenuView {
   chart(): Chart;
   /** The galaxy chart of the Voyage flown: null in Free flight, which has none. */
   galaxy?(): GalaxyChart | null;
+  /** The codex of the Voyage flown (codex.ts): null in Free flight, which has none. */
+  codex?(): Codex | null;
   /** The Voyage save (voyage.ts): `saved` a usable one exists; `note` says what became of one that could not be used. */
   /** The hyperdrive is charging (a second ENGAGE is refused, J cancels). */
   charging?: boolean;
@@ -81,6 +88,8 @@ export type Command =
   | { type: 'resume' } | { type: 'fight' } | { type: 'restart' } | { type: 'title' }
   /** A Voyage's pause screen: save, then the title. */
   | { type: 'savequit' }
+  /** The codex's: the pilot named a discovery (the name is already clean and not empty). */
+  | { type: 'name'; system: number; key: number; name: string }
   /** The DESTROYED screen's: back to HELIX's orbit with a reserve tank (voyage.ts onDestroyed). */
   | { type: 'relaunch' }
   /** A place: a HELIX destination, or a body (by index) of the system flown. */
@@ -158,6 +167,8 @@ T       choose a body to fly to: first the one nearest the nose,
         then round the others, then none
 Q       hold to scan the nearest unscanned body in range (a Voyage
         only): data, a catalogue name, the survey on the M chart
+N       codex (a Voyage only): what you scanned, by system, and a
+        name for each world you choose to give one
 F       start a dogfight here
 B       back to the start place
 Y       cruise on / off: fast travel high above a planet or the
@@ -196,6 +207,9 @@ const BLANK = text('');
 const BACK = action('back', 'Back');
 
 const MOVE = 'Arrows or WASD move   Enter select';
+const pct = (x: number): string => `${Math.round(x * 100)}%`;
+/** The codex's rows: `e:` and the entry's id. */
+const entryRow = (id: string): string => `e:${id}`;
 
 /** The pause screen's first line: in a Voyage, the system flown; else the place, as free flight. */
 export function pauseHeader(view: MenuView): string {
@@ -205,7 +219,7 @@ export function pauseHeader(view: MenuView): string {
 }
 
 /** A screen as it now reads. `root`: what is under it (the controls differ). */
-export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause'): Panel {
+export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause', arg = '', buf = ''): Panel {
   const { here, pick, options, fighting } = view;
   const saved = !!view.voyage?.saved;
   const far = farOf(view), farBody = far ? view.visited?.find(v => v.id === far.system)?.bodies[far.dest] : undefined;
@@ -245,6 +259,7 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
         fighting ? text('Restart a fight with B while flying.') : action('restart', 'Restart at this place (B)'),
         fighting ? text('No system map in a dogfight.') : action('map', 'System map (Tab)'),
         ...(!view.voyaging ? [] : [fighting ? text('No galaxy chart in a dogfight.') : action('chart', 'Galaxy chart (M)')]),
+        ...(!view.voyaging ? [] : [action('codex', 'Codex (N)')]),
         action('places', 'Jump to a place'),
         action('options', 'Options'),
         action('help', 'Controls'),
@@ -263,6 +278,68 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
       ],
       footer: 'Enter or Esc back   M closes',
     };
+    case 'nocodex': return {
+      title: 'CODEX',
+      rows: [
+        text('Free flight has no codex.'),
+        text('Start a voyage from the main menu and scan worlds (hold Q) to fill it.'),
+        BLANK,
+        BACK,
+      ],
+      footer: 'Enter or Esc back   N closes',
+    };
+    case 'codex': {
+      const c = view.codex?.() ?? null;
+      if (!c || c.total === 0) return {
+        title: 'CODEX',
+        rows: [text('Nothing scanned yet.'), text('Hold Q near a world in range to scan it.'), BLANK, BACK],
+        footer: 'Enter or Esc back   N closes',
+      };
+      return {
+        title: 'CODEX',
+        rows: [
+          text(`DISCOVERIES ${c.total}   NAMED ${c.named}   SURVEY ${pct(c.survey)}`),
+          BLANK,
+          ...c.groups.flatMap(g => [
+            text(`${g.name}   ${g.scanned} OF ${g.bodies} SCANNED   ${pct(g.survey)}`),
+            ...g.entries.map(e => action(entryRow(e.id), `  ${entryLabel(e)}`)),
+            BLANK,
+          ]),
+          BACK,
+        ],
+        footer: `${MOVE}   Esc back   N closes`,
+      };
+    }
+    case 'entry': {
+      const c = view.codex?.() ?? null, e = c ? findEntry(c, arg) : null;
+      if (!c || !e) return { title: 'DISCOVERY', rows: [text('Nothing here.'), BLANK, BACK], footer: 'Enter or Esc back' };
+      const g = c.groups.find(x => x.system === e.system);
+      const [head, ...rest] = entryLines(e, g?.survey ?? 0);
+      return {
+        title: 'DISCOVERY',
+        rows: [
+          text(head), ...rest.map(text), BLANK,
+          action('name', e.given ? 'Rename this world' : 'Name this world'),
+          BACK,
+        ],
+        footer: `${MOVE}   Esc back`,
+      };
+    }
+    case 'naming': {
+      const c = view.codex?.() ?? null, e = c ? findEntry(c, arg) : null;
+      return {
+        title: 'NAME THIS WORLD',
+        rows: [
+          text(e ? `${e.catalogue}   ${e.body}` : ''),
+          BLANK,
+          text(`NAME  ${buf}_   ${buf.length}/${NAME_MAX}`),
+          BLANK,
+          action('confirm', 'Confirm the name'),
+          action('back', 'Keep the catalogue name'),
+        ],
+        footer: 'Type A-Z 0-9 space -   Enter confirm   Esc keep',
+      };
+    }
     case 'places': return {
       title: 'JUMP TO',
       rows: [
@@ -341,7 +418,7 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
 
 /** The screens open, the root first, and what keys and the mouse do on the top one. */
 export class Menu {
-  private stack: { screen: Screen; state: PanelState }[] = [];
+  private stack: { screen: Screen; state: PanelState; arg?: string; buf?: string }[] = [];
   /** The top screen as laid out: a panel, or the map. */
   private shown: Layout | null = null;
   private chart: MapLayout | null = null;
@@ -360,7 +437,7 @@ export class Menu {
   get screen(): Screen { return this.top.screen; }
   /** The system selected on the galaxy chart while it is up, else null. */
   chartSystem(): number | null { return this.top.screen === 'chart' ? Number(this.top.state.sel) : null; }
-  private get top(): { screen: Screen; state: PanelState } { return this.stack[this.stack.length - 1]; }
+  private get top(): { screen: Screen; state: PanelState; arg?: string; buf?: string } { return this.stack[this.stack.length - 1]; }
 
   /** A root screen anew, its first action selected. `now`: the page's clock in ms. */
   open(root: Root, now: number): void {
@@ -382,6 +459,15 @@ export class Menu {
     this.showChart(true);
   }
 
+  /** The codex straight from flight (just paused), over the pause screen: a Voyage's, or the note that Free flight has none. */
+  openCodex(now: number): void {
+    this.open('pause', now);
+    this.showCodex(true);
+  }
+
+  /** The name being typed, while the naming screen is up (else null). */
+  get typing(): string | null { return this.top.screen === 'naming' ? this.top.buf ?? '' : null; }
+
   /** What the screens read from has changed. */
   invalidate(): void { this.shown = null; this.chart = null; this.galaxyShown = null; }
 
@@ -395,7 +481,7 @@ export class Menu {
     this.sized(cols, rows);
     if (!this.shown) {
       const top = this.top;
-      this.shown = layoutPanel(panelOf(top.screen as PanelScreen, this.view(), this.root), top.state, cols, rows);
+      this.shown = layoutPanel(panelOf(top.screen as PanelScreen, this.view(), this.root, top.arg, top.buf), top.state, cols, rows);
       top.state = this.shown.state;
     }
     return this.shown;
@@ -420,8 +506,18 @@ export class Menu {
   }
 
   /** A key (KeyboardEvent.code). `modified`: Ctrl, Alt or Meta is down. `locked`: the mouse was captured. */
-  key(code: string, repeat: boolean, modified: boolean, locked: boolean, now: number): Taken {
+  key(code: string, repeat: boolean, modified: boolean, locked: boolean, now: number, ch = ''): Taken {
     const taken = (command: Command | null = null): Taken => ({ taken: true, command });
+    // a name being typed: every key is the entry's, none reaches the flight
+    // (Ctrl, Alt, Meta and the function keys stay the browser's)
+    if (this.screen === 'naming') return modified || /^F\d+$/.test(code) ? { taken: false, command: null } : taken(this.typeName(code, repeat, ch));
+    // the codex key: as M does for the chart
+    if (code === 'KeyN' && !modified) {
+      if (repeat) return taken();
+      if (CODEX_SCREENS.has(this.screen)) return taken(this.closeCodex());
+      if (this.screen === 'pause') this.showCodex(false);
+      return taken();
+    }
     // the map key: opens it from the pause screen of a free flight and closes it; never moves the browser's focus
     if (code === 'Tab' && !modified) {
       if (repeat) return taken();
@@ -468,6 +564,39 @@ export class Menu {
     this.fromFlight = fromFlight;
     this.stack.push({ screen: 'map', state: newState(String(course >= 0 ? course : you.at)) });
     this.invalidate();
+  }
+
+  private showCodex(fromFlight: boolean): void {
+    this.fromFlight = fromFlight;
+    const c = this.view().codex?.() ?? null;
+    this.stack.push(c ? { screen: 'codex', state: newState('') } : { screen: 'nocodex', state: newState('back') });
+    this.invalidate();
+  }
+
+  /** N on a codex screen: back to where it was opened from. */
+  private closeCodex(): Command | null {
+    while (this.stack.length > 1 && CODEX_SCREENS.has(this.top.screen)) this.stack.pop();
+    this.invalidate();
+    return this.fromFlight ? { type: 'resume' } : null;
+  }
+
+  /** A key while a name is typed: characters and Backspace edit it, Enter keeps it, Esc leaves it. Never a command but
+   *  the name itself. */
+  private typeName(code: string, repeat: boolean, ch: string): Command | null {
+    const top = this.top;
+    if (code === 'Escape') { if (!repeat) { this.stack.pop(); this.invalidate(); } return null; }
+    if (code === 'Enter' || code === 'NumpadEnter') return repeat ? null : this.confirmName();
+    const key = entryKey(code, ch), buf = top.buf ?? '', next = key ? typeInto(buf, key) : buf;
+    if (next !== buf) { top.buf = next; this.invalidate(); }
+    return null;
+  }
+
+  /** The name typed is kept (an empty one: the catalogue name stays), and the entry shows again. */
+  private confirmName(): Command | null {
+    const top = this.top, name = (top.buf ?? '').trim(), id = top.arg ?? '';
+    this.stack.pop(); this.invalidate();
+    const [system, key] = id.split(':').map(Number);
+    return name && Number.isInteger(system) && Number.isInteger(key) ? { type: 'name', system, key, name } : null;
   }
 
   private showChart(fromFlight: boolean): void {
@@ -547,6 +676,11 @@ export class Menu {
       return this.root === 'pause' ? { type: 'resume' } : null; // the title and the DESTROYED screen have nothing behind them
     }
     const id = event.id;
+    if (id.startsWith('e:') && this.screen === 'codex') {
+      this.stack.push({ screen: 'entry', state: newState('name'), arg: id.slice(2) });
+      this.invalidate();
+      return null;
+    }
     switch (id) {
       case 'continue': return { type: 'voyage', mode: 'continue' };
       case 'new':
@@ -573,6 +707,15 @@ export class Menu {
       case 'relaunch': return { type: 'relaunch' };
       case 'map': this.showMap(false); return null;
       case 'chart': this.showChart(false); return null;
+      case 'codex': this.showCodex(false); return null;
+      case 'name': {
+        const e = findEntry(this.view().codex?.() ?? { groups: [], total: 0, named: 0, survey: 0 }, this.top.arg ?? '');
+        if (!e) return null;
+        this.stack.push({ screen: 'naming', state: newState('confirm'), arg: e.id, buf: e.given });
+        this.invalidate();
+        return null;
+      }
+      case 'confirm': return this.confirmName();
       case 'options': case 'help': case 'places': {
         const sel = id !== 'places' ? '' : view.system
           ? (view.voyaging ? `go:${view.system.body}:${view.system.start}` : goId(view.system.id, view.system.body, view.system.start))

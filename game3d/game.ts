@@ -66,7 +66,9 @@ export class Game {
   private readonly cells = new CellCanvas();
   private readonly proj = new Projector();
   /** Each body's name as the marker writes it. */
-  private readonly names: readonly string[];
+  private readonly names: string[];
+  /** The pilot's names for the bodies (''/absent: none), which the marker and the system map use instead of the catalogue's. */
+  private given: readonly string[] = [];
   /** The changes of body the renderer has been told of, and where the active one then was in the system. */
   private switched = 0;
   private readonly origin = v3();
@@ -194,7 +196,7 @@ export class Game {
       case 'hud': this.extras.visible = !this.extras.visible; break;
       case 'fight': this.toggleFight(); break;
       // the page's own: the readout, the next start (jumpFor) and the map
-      case 'readout': case 'place': case 'map': case 'chart': case 'cancel': break;
+      case 'readout': case 'place': case 'map': case 'chart': case 'codex': case 'cancel': break;
       default: a satisfies never;
     }
   }
@@ -222,7 +224,14 @@ export class Game {
   }
 
   /** What the system map shows now. */
-  chart(): Chart { return chartOf(this.flight, this.target.index); }
+  chart(): Chart { return chartOf(this.flight, this.target.index, this.given); }
+
+  /** The pilot's names for the bodies, by index ('' for none; an empty list: none at all). The radar's readout and the
+   *  target marker read the names array, which is changed in place. */
+  setGiven(given: readonly string[]): void {
+    this.given = given;
+    this.system.bodies.forEach((b, i) => { this.names[i] = given[i] || `${b.name} ${b.label}`; });
+  }
 
   /** Sets the course from the system map, paused as the flight then is: the target T uses. False for a body already
    *  reached. */

@@ -12,9 +12,11 @@ import { SystemFlight } from './systemFlight';
 import { galaxyChartOf } from './chart';
 import { chartOf } from './systemMap';
 import { newVoyage } from './voyage';
+import { codexOf, givenNames } from './codex';
+import { Scanner, finishScan } from './scan';
 
 const SCREENS: readonly PanelScreen[] = ['title', 'pause', 'places', 'options', 'help'];
-const ALL_SCREENS: readonly PanelScreen[] = [...SCREENS, 'erase', 'nochart', 'destroyed'];
+const ALL_SCREENS: readonly PanelScreen[] = [...SCREENS, 'erase', 'nochart', 'destroyed', 'codex', 'entry', 'naming', 'nocodex'];
 const LATE = ESC_GUARD_MS + 1;
 const FLIGHT = new SystemFlight(makeSystem(), 'home', 'valley');
 const chart = () => chartOf(FLIGHT, -1);
@@ -187,7 +189,7 @@ describe('the pause screen', () => {
     t.view.fighting = true; t.menu.invalidate();
     expect(t.ids()).toEqual(['resume', 'fight', 'places', 'options', 'help', 'menu']);
     t.view.voyaging = true; t.menu.invalidate();
-    expect(t.ids()).toEqual(['resume', 'fight', 'places', 'options', 'help', 'savequit']);
+    expect(t.ids()).toEqual(['resume', 'fight', 'codex', 'places', 'options', 'help', 'savequit']);
     t.view.voyaging = false; t.menu.invalidate();
     expect(t.words()).toContain('End the dogfight (F)');
     expect(t.words()).toContain('Restart a fight with B while flying');
@@ -703,7 +705,7 @@ describe('the Voyage pause screen and the visited places of Free flight', () => 
   it('has CHART and SAVE AND QUIT, which gives the savequit command (and no Main menu)', () => {
     const t = setup('pause');
     t.view.voyaging = true; t.view.galaxy = () => galaxyChartOf(newVoyage(1)); t.menu.invalidate();
-    expect(t.ids()).toEqual(['resume', 'fight', 'restart', 'map', 'chart', 'places', 'options', 'help', 'savequit']);
+    expect(t.ids()).toEqual(['resume', 'fight', 'restart', 'map', 'chart', 'codex', 'places', 'options', 'help', 'savequit']);
     expect(t.words()).toContain('Save and quit');
     expect(t.enter('savequit')).toEqual({ type: 'savequit' });
   });
@@ -806,5 +808,165 @@ describe('the DESTROYED screen (M4 D1)', () => {
       const l = t.menu.layout(c, r);
       expect(l.box.w).toBeLessThanOrEqual(c); expect(l.box.h).toBeLessThanOrEqual(r);
     }
+  });
+});
+
+describe('the codex (M4 D3)', () => {
+  const helix = makeSystem();
+  const voyaging = (scans: number[] = [0, 2]) => {
+    const t = setup('pause');
+    const v = newVoyage(1);
+    for (const i of scans) {
+      const r = finishScan(v, new Scanner(helix), i);
+      if (r) v.noteScan(0);
+    }
+    t.view.voyaging = true; t.view.codex = () => codexOf(v);
+    t.menu.invalidate();
+    return { ...t, v };
+  };
+  /** Types `text` as the page does: the key and the code of each character. */
+  const type = (t: ReturnType<typeof voyaging>, text: string): void => {
+    for (const c of text) {
+      const code = c === ' ' ? 'Space' : c === '-' ? 'Minus' : /\d/.test(c) ? `Digit${c}` : `Key${c.toUpperCase()}`;
+      t.at(); t.menu.key(code, false, false, false, LATE, c);
+      t.menu.invalidate();
+    }
+  };
+  const openEntry = (t: ReturnType<typeof voyaging>) => { t.enter('codex'); t.enter(t.at().state.sel); };
+
+  it('has a pause row in a Voyage only, and Free flight gets a note instead', () => {
+    const t = setup('pause');
+    expect(t.ids()).not.toContain('codex');
+    t.menu.openCodex(0);
+    expect(t.menu.screen).toBe('nocodex');
+    expect(t.words()).toContain('Free flight has no codex.');
+    expect(t.key('Escape')).toBeNull();
+    expect(t.menu.screen).toBe('pause');
+  });
+
+  it('says so when nothing is scanned', () => {
+    const t = voyaging([]);
+    t.enter('codex');
+    expect(t.menu.screen).toBe('codex');
+    expect(t.words()).toContain('Nothing scanned yet.');
+  });
+
+  it('lists the discoveries by system, newest first, the newest selected, with the totals', () => {
+    const t = voyaging([0, 2]);
+    t.enter('codex');
+    const rows = t.at().panel.rows, ids = t.ids();
+    expect(ids).toHaveLength(3);   // two discoveries and Back
+    const first = rows.find(r => r.kind === 'action' && r.id === ids[0])!;
+    expect(first.kind === 'action' && first.label).toContain(codexOf(t.v).groups[0].entries[0].catalogue);
+    expect(t.at().state.sel).toBe(ids[0]);
+    expect(t.words()).toContain('DISCOVERIES 2   NAMED 0');
+    expect(t.words()).toMatch(/HELIX {3}2 OF \d+ SCANNED/);
+  });
+
+  it('opens a discovery with its card data, and N or Esc go back', () => {
+    const t = voyaging();
+    openEntry(t);
+    expect(t.menu.screen).toBe('entry');
+    expect(t.words()).toMatch(/TEMPERATURE \d+ K/);
+    expect(t.words()).toContain('COMPOSITION');
+    expect(t.words()).toContain('Name this world');
+    expect(t.key('Escape')).toBeNull();
+    expect(t.menu.screen).toBe('codex');
+    t.enter(t.at().state.sel);
+    expect(t.menu.screen).toBe('entry');
+    expect(t.key('KeyN')).toBeNull();   // from the pause screen, N closes it all
+    expect(t.menu.screen).toBe('pause');
+  });
+
+  it('opens from flight with N and N resumes the flight', () => {
+    const t = voyaging();
+    t.menu.openCodex(0);
+    expect(t.menu.screen).toBe('codex');
+    expect(t.key('KeyN')).toEqual({ type: 'resume' });
+  });
+
+  it('names a world: Enter keeps the typed name as a command, Esc leaves the catalogue name', () => {
+    const t = voyaging([2]);
+    openEntry(t);
+    const e = codexOf(t.v).groups[0].entries[0];
+    t.enter('name');
+    expect(t.menu.screen).toBe('naming');
+    expect(t.menu.typing).toBe('');
+    type(t, 'new eden-2');
+    expect(t.menu.typing).toBe('NEW EDEN-2');
+    expect(t.words()).toContain('NEW EDEN-2_');
+    expect(t.key('Enter')).toEqual({ type: 'name', system: 0, key: e.key, name: 'NEW EDEN-2' });
+    expect(t.menu.screen).toBe('entry');
+    // a second go, left with Esc
+    t.enter('name'); type(t, 'x');
+    expect(t.key('Escape')).toBeNull();
+    expect(t.menu.screen).toBe('entry');
+  });
+
+  it('keeps the catalogue name when nothing is typed, and Rename starts from the name given', () => {
+    const t = voyaging([2]);
+    openEntry(t); t.enter('name');
+    expect(t.key('Enter')).toBeNull();
+    expect(t.menu.screen).toBe('entry');
+    const e = codexOf(t.v).groups[0].entries[0];
+    t.v.rename(0, e.key, 'rocky'); t.menu.invalidate();
+    expect(t.words()).toContain('Rename this world');
+    t.enter('name');
+    expect(t.menu.typing).toBe('ROCKY');
+    expect(t.key('Backspace')).toBeNull();
+    expect(t.menu.typing).toBe('ROCK');
+  });
+
+  it('takes every key while typing: no flight key, no other screen, nothing reaches the game', () => {
+    const t = voyaging([2]);
+    openEntry(t); t.enter('name');
+    for (const code of ['KeyF', 'KeyK', 'KeyM', 'KeyN', 'Tab', 'KeyH', 'KeyL', 'KeyB', 'KeyP', 'Digit1', 'KeyQ', 'KeyW', 'KeyJ', 'ArrowUp', 'Space', 'ShiftLeft']) {
+      t.at();
+      const r = t.menu.key(code, false, false, false, LATE, code.length === 4 && code.startsWith('Key') ? code[3].toLowerCase() : '');
+      expect(r.taken, code).toBe(true);
+      expect(r.command, code).toBeNull();
+      expect(t.menu.screen, code).toBe('naming');
+    }
+    // Ctrl or Alt down, and the function keys, are the browser's: no typing
+    const before = t.menu.typing;
+    t.at(); expect(t.menu.key('KeyA', false, true, false, LATE, 'a').taken).toBe(false);
+    expect(t.menu.key('F5', false, false, false, LATE, 'F5').taken).toBe(false);
+    expect(t.menu.typing).toBe(before);
+  });
+
+  it('allows only letters, digits, space and hyphen, 16 at most, no leading space', () => {
+    const t = voyaging([2]);
+    openEntry(t); t.enter('name');
+    type(t, ' !@#$%.é');
+    expect(t.menu.typing).toBe('');
+    type(t, 'abcdefghij klmnopqrstu');
+    expect(t.menu.typing).toBe('ABCDEFGHIJ KLMNO');
+    expect(t.menu.typing!.length).toBeLessThanOrEqual(16);
+  });
+
+  it('can be done with the mouse: Confirm gives the name, the other row keeps the catalogue', () => {
+    const t = voyaging([2]);
+    openEntry(t); t.enter('name'); type(t, 'abc');
+    const l = t.at(), h = l.hits.find(x => x.id === 'confirm')!;
+    const c = t.menu.click(h.x + 1, h.y).command;
+    expect(c).toMatchObject({ type: 'name', name: 'ABC' });
+    expect(t.menu.screen).toBe('entry');
+    t.enter('name');
+    const l2 = t.at(), h2 = l2.hits.find(x => x.id === 'back')!;
+    expect(t.menu.click(h2.x + 1, h2.y).command).toBeNull();
+    expect(t.menu.screen).toBe('entry');
+  });
+
+  it('shows a name given in the codex list and the system map', () => {
+    const t = voyaging([2]);
+    const e = codexOf(t.v).groups[0].entries[0];
+    t.v.rename(0, e.key, 'rocky'); t.menu.invalidate();
+    t.enter('codex');
+    expect(t.words()).toContain('ROCKY');
+    expect(t.words()).toContain('NAMED 1');
+    const map = chartOf(FLIGHT, -1, givenNames(t.v, helix));
+    expect(map.bodies[e.index].given).toBe('ROCKY');
+    expect(map.bodies.filter(b => b.given)).toHaveLength(1);
+    expect(chartOf(FLIGHT, -1).bodies.every(b => b.given === undefined)).toBe(true);
   });
 });

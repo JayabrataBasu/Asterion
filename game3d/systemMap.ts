@@ -12,6 +12,8 @@ import { type Box, type Painted, type PanelKey, type Rgb, type Run, STYLE, UI } 
 
 export interface ChartBody {
   readonly name: string; readonly label: string; readonly kind: BodyKind; readonly ring: boolean;
+  /** The pilot's name for it (codex.ts), which the map shows in place of the name: absent when there is none. */
+  readonly given?: string;
   /** System coordinates, seen from above. */
   readonly x: number; readonly z: number;
   /** From the ship to the datum, whole units, as the target's marker reads. */
@@ -35,14 +37,14 @@ export interface Chart {
 const NOSE: Readonly<Vec3> = v3(0, 0, -1);
 
 /** The chart of a flight as it stands. Changes nothing in it. */
-export function chartOf(flight: SystemFlight, course: number): Chart {
+export function chartOf(flight: SystemFlight, course: number, given: readonly string[] = []): Chart {
   const { system, rel, active, session } = flight, ship = session.ship, at = ship.pos;
   const nose = qRotate(v3(), ship.q, NOSE);
   const home = system.bodies.findIndex(b => b.moon), moon = home < 0 ? undefined : system.world(home).moon;
   return {
     system: system.name, star: system.starName,
     bodies: system.bodies.map((b, i): ChartBody => ({
-      name: b.name, label: b.label, kind: b.kind, ring: b.ring, x: b.pos.x, z: b.pos.z,
+      name: b.name, label: b.label, ...(given[i] ? { given: given[i] } : {}), kind: b.kind, ring: b.ring, x: b.pos.x, z: b.pos.z,
       distance: Math.max(0, Math.round(Math.hypot(rel[i].x - at.x, rel[i].y - at.y, rel[i].z - at.z) - b.radius)),
       here: i === active && reached(b.radius, at),
     })),
@@ -209,7 +211,7 @@ export function layoutMap(chart: Chart, selected: number, cols: number, rows: nu
 
   // the names: on the side away from the star, else over, under or on the other side, further out if need be
   chart.bodies.forEach((b, i) => {
-    const text = `${b.name} ${b.label}`, len = text.length, p = bodies[i], e = wide[i];
+    const text = b.given ?? `${b.name} ${b.label}`, len = text.length, p = bodies[i], e = wide[i];
     const out = b.x < 0 ? -1 : 1;
     const fits = (x: number, y: number): boolean => {
       for (let k = -1; k <= len; k++) {
@@ -246,7 +248,7 @@ export function layoutMap(chart: Chart, selected: number, cols: number, rows: nu
 
   // ---- the selected body, the set course row and the footer
   const at = chart.bodies[selected], infoY = sep + 1, setY = sep + 2, footY = sep + 3;
-  if (at && infoY > box.y + 1) centred(infoY, `${at.name}   ${at.label}   distance ${at.distance}`.slice(0, inner), STYLE.sel);
+  if (at && infoY > box.y + 1) centred(infoY, `${at.given ?? at.name}   ${at.label}   distance ${at.distance}`.slice(0, inner), STYLE.sel);
   if (at && setY > box.y + 1) {
     const label = at.here ? '[ you are here ]' : selected === chart.course ? '[ course set ]' : '[ set course ]';
     centred(setY, label.slice(0, inner), at.here ? STYLE.text : selected === chart.course ? MAP.course : STYLE.sel);

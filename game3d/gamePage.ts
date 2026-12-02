@@ -5,6 +5,7 @@
 import { type Action, Controls, modeLabel } from './controls';
 import { CHOICES, load, reloadWhenRestored, remember } from './gameOptions';
 import { galaxyChartOf } from './chart';
+import { codexOf, givenNames, systemFrom } from './codex';
 import { Cover, Game } from './game';
 import {
   type Charge, IDLE, SCOOP_RATE, WREN_DRIVE, jumpCost, chargeRefusal, fuelAfter, inScoopBand, scoop, startCharge, stepCharge,
@@ -269,6 +270,22 @@ function play(): void {
     if (store) onScan(active, store, performance.now());
   }
 
+  /** The systems of the voyage flown as the codex reads them (made once per voyage). */
+  let systemsFor: Voyage | null = null, systemsMade = systemFrom(newVoyage().galaxy);
+  function systemsOf(): ReturnType<typeof systemFrom> {
+    if (active && systemsFor !== active) { systemsFor = active; systemsMade = systemFrom(active.galaxy); }
+    return systemsMade;
+  }
+  /** The pilot's names for the worlds of the system flown go to the radar and the map; Free flight has none. */
+  let namedGame: Game | null = null, namedVoyage: Voyage | null = null, namedRev = -1, namedHere = false;
+  function applyNames(): void {
+    const v = active && !dead ? active : null, here = !!v && game.system.id === v.galaxy.st.current;
+    if (namedGame === game && namedVoyage === v && namedRev === (v?.namesRev ?? -1) && namedHere === here) return;
+    namedGame = game; namedVoyage = v; namedRev = v?.namesRev ?? -1; namedHere = here;
+    game.setGiven(v && here ? givenNames(v, game.system) : []);
+    menu.invalidate();
+  }
+
   /** Free flight's places beyond HELIX: the systems the save (read only) has visited, made once per save read. */
   let visitedOf: Voyage | null = null, visitedList: SystemPlaces[] = [];
   function visitedNow(): SystemPlaces[] | undefined {
@@ -291,7 +308,7 @@ function play(): void {
     debug: debugOn, hints: extras.showHints, here: game.flight.body.dest ? { dest: game.flight.body.dest, start: game.start } : pick, pick, options, fighting: !!game.dog, refused,
     system: placesOf(game.system, game.flight.active, game.start), voyaging: !!active, charging: charge.kind === 'charging', visited: visitedNow(), far,
     lost: dead ? { data: lostData } : undefined,
-    chart: () => game.chart(), galaxy: () => (active ? galaxyChartOf(active) : null), voyage: { saved: !!kept, note: voyageNote, aside: asideSave, uncopied },
+    chart: () => game.chart(), galaxy: () => (active ? galaxyChartOf(active) : null), codex: () => (active ? codexOf(active, systemsOf()) : null), voyage: { saved: !!kept, note: voyageNote, aside: asideSave, uncopied },
   }), titled ? 'title' : 'pause', performance.now());
 
   const cover = new Cover<Jump>();
@@ -339,19 +356,20 @@ function play(): void {
   /** The map key in flight (in a menu, the menu has it): the flight stands as in a pause, the mouse is freed, and
    *  the map is up. Not in a fight. */
   let noMapUntil = 0;
-  function openMap(galaxy = false): void {
+  function openMap(galaxy = false, codex = false): void {
     if (controls.paused) return;
     if (game.dog) { noMapUntil = performance.now() + NO_MAP_MS; nextReadout = 0; return; }
     game.halt();
     if (document.pointerLockElement) document.exitPointerLock();
     sync(); // the pause is seen to here, so that it does not open the pause screen over the map
-    if (galaxy) menu.openChart(performance.now()); else menu.openMap(performance.now());
+    if (codex) menu.openCodex(performance.now()); else if (galaxy) menu.openChart(performance.now()); else menu.openMap(performance.now());
   }
 
   function act(a: Action): void {
     if (game.title || ((cover.up || hyperBusy(hyper)) && a !== 'readout')) return; // one thing at a time
     if (a === 'map') { openMap(); return; }
     if (a === 'chart') { openMap(true); return; }
+    if (a === 'codex') { openMap(false, true); return; }
     if (a === 'cancel') { abandon(); nextReadout = 0; return; }
     const to = game.jumpFor(a);
     if (to) { jump(to); return; }
@@ -426,6 +444,10 @@ function play(): void {
         break;
       case 'jump': jump({ dest: command.dest, start: command.start, system: command.system }); break;
       case 'course': game.setCourse(command.body); break;
+      case 'name':
+        // a name for a world scanned: kept in the voyage and saved; flights read it (applyNames)
+        if (active && active.rename(command.system, command.key, command.name) && store) onScan(active, store, performance.now());
+        break;
       case 'engage': {
         if (charge.kind === 'charging') break; // the chart said so; the old charge runs on
         // the chart has checked; check again against the Voyage as it stands, then charge (hyperspace at its end)
@@ -492,7 +514,7 @@ function play(): void {
       key(e, locked) {
         sync();
         if (!menuUp() || lost()) return false;
-        const { taken, command } = menu.key(e.code, e.repeat, e.ctrlKey || e.metaKey || e.altKey, locked, performance.now());
+        const { taken, command } = menu.key(e.code, e.repeat, e.ctrlKey || e.metaKey || e.altKey, locked, performance.now(), e.key);
         if (command) run(command);
         return taken;
       },
@@ -582,6 +604,7 @@ function play(): void {
     driveTick(seconds);
     hullTick(seconds);
     scanTick(seconds);
+    applyNames();
     driveHud();
     if (draw) game.tick(seconds);
     // flown to another body: the address, the menu and the remembered choice follow (a fight has ended with it)
