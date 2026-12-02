@@ -445,7 +445,7 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
           action('help', 'Controls'),
           action('savequit', 'Save and quit'),
         ],
-        footer: `${MOVE}   Enter choose`,
+        footer: MOVE,
       };
     }
     case 'sell': {
