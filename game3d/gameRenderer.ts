@@ -12,7 +12,10 @@ export type GameRenderer = Pick<Renderer3,
   'setWorld' |
   // the star system the worlds belong to, once, before the first frame; a change of body in flight, without a cover;
   // and a body made ready for one off the main thread
-  'setSystem' | 'changeWorld' | 'prepare'>;
+  'setSystem' | 'changeWorld' | 'prepare' |
+  // hyperspace (hyperspace.ts): the new system is whole behind the tunnel once its first body is prepared, the picture
+  // settled and every world warm; what is held, for the memory checks over jumps
+  'prepared' | 'warmed' | 'held'>;
 
 export interface GameRendererOptions {
   sync: boolean; timers: number;

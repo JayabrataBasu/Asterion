@@ -38,6 +38,7 @@ import {
 import { BIOME_ID, TERRAIN_FOG, reliefGain } from './terrain/look';
 import { SUN_DIR, sunLevel } from './terrain/sun';
 import { FrameTimer, type QueryApi, shownGpuMs } from './timing';
+import { staleWorlds } from './hyperspace';
 import { type FarFrame, FarLayer, type TerrainProg, FS_FAR, VS_FAR } from './farLayer';
 import type { LocalSystem } from './system';
 import type { TileReply, TileRequest } from './worker';
@@ -484,13 +485,26 @@ export class Renderer3 {
     this.far.setSystem(system);
     const t = system ? system.tint : [1, 1, 1];
     this.tint[0] = t[0]; this.tint[1] = t[1]; this.tint[2] = t[2];
+    // a jump to another system (hyperspace.ts): every layer of a world not in the new system is freed, the scene's too
+    const next = new Set(system ? system.bodies.map((_, i) => system.world(i)) : []);
+    const keepScene = !!this.scene && !!this.sceneWorld && (!system || next.has(this.sceneWorld));
     for (const l of this.layers.values()) if (l !== this.scene) l?.dispose();
     this.layers.clear();
-    if (this.scene && this.sceneWorld) this.layers.set(this.sceneWorld, this.scene);
-    this.cold = system ? system.bodies.map((_, i) => system.world(i)) : [];
+    if (keepScene) this.layers.set(this.sceneWorld!, this.scene);
+    else if (this.sceneWorld && staleWorlds([this.sceneWorld], next).length) {
+      this.scene?.dispose(); this.scene = null; this.sceneWorld = null;
+      this.releaseTiles(); this.scatter = null; this.rocksFor = ''; this.hist = null; this.worldDrawn = false;
+    }
+    this.cold = [...next];
     this.warming = null;
   }
 
+  /** Every world of the system made ready (warm): nothing is left to compile or make when the flight changes body. */
+  get warmed(): boolean { return this.cold.length === 0 && !this.warming; }
+  /** What the renderer holds, for the memory checks over jumps: world layers kept, tiles cached, far bodies. */
+  get held(): { layers: number; tiles: number; far: number } {
+    return { layers: this.layers.size + (this.scene && ![...this.layers.values()].includes(this.scene) ? 1 : 0), tiles: this.cache.size, far: this.system ? this.system.bodies.length : 0 };
+  }
   /** The system's worlds not yet made ready, and the one whose programs are compiling. */
   private cold: World[] = [];
   private warming: { world: World; programs: WebGLProgram[] } | null = null;
