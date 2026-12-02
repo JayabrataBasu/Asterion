@@ -3,7 +3,7 @@ import { N_SYS } from '../src/sim/galaxy';
 import { CHARSET } from '../src/gfx/atlas';
 import { CellCanvas } from './dogCells';
 import {
-  type ChartLayout, type GalaxyChart, clickChart, engageRefusal, galaxyChartOf, layoutChart, neighbour, pressChart,
+  type ChartLayout, type GalaxyChart, chartReserve, clickChart, engageRefusal, isReserveJump, galaxyChartOf, layoutChart, neighbour, pressChart,
 } from './chart';
 import { UI, paintPanel } from './uiPanel';
 import { newVoyage } from './voyage';
@@ -87,9 +87,22 @@ describe('engage', () => {
     expect(engageRefusal(fresh, 0)).toMatch(/HERE/);
     expect(engageRefusal(fresh, out.id)).toMatch(/RANGE/);
     expect(engageRefusal(fresh, unknown.id)).toMatch(/NO FIX/);
-    expect(engageRefusal({ ...fresh, fuel: inRange.cost - 1 }, inRange.id)).toMatch(/FUEL/);
+    const far = fresh.systems.filter(x => x.id !== 0 && x.fog > 0 && x.inRange).sort((a, b) => b.cost - a.cost)[0];
+    expect(engageRefusal({ ...fresh, fuel: far.cost - 1 }, far.id)).toMatch(/FUEL/);
     expect(engageRefusal({ ...fresh, fuel: inRange.cost }, inRange.id)).toBeNull();
     expect(engageRefusal(fresh, 99)).not.toBeNull();
+  });
+
+  it('with no system affordable, the nearest signal is a reserve jump (free, slow); not before', () => {
+    expect(chartReserve(fresh)).toBeNull();
+    const dry = { ...fresh, fuel: 0 };
+    const nearest = dry.systems.filter(s => s.id !== 0 && s.fog > 0).sort((a, b) => a.distance - b.distance)[0];
+    expect(chartReserve(dry)).toBe(nearest.id);
+    expect(engageRefusal(dry, nearest.id)).toBeNull();
+    expect(isReserveJump(dry, nearest.id)).toBe(true);
+    expect(isReserveJump(fresh, inRange.id)).toBe(false);
+    const other = dry.systems.find(s => s.id !== 0 && s.id !== nearest.id && s.fog > 0)!;
+    expect(engageRefusal(dry, other.id)).toMatch(/RESERVE JUMP/);
   });
 });
 
@@ -134,9 +147,9 @@ describe('the layout', () => {
 
   it('puts the note and the news in the picture', () => {
     const c: GalaxyChart = { ...fresh, news: 'PIRATE ACTIVITY RISING' };
-    const t = text(layoutChart(c, 0, 120, 45, 'HYPERDRIVE NOT YET BUILT'));
+    const t = text(layoutChart(c, 0, 120, 45, 'CHARGING'));
     expect(t).toContain('NEWS: PIRATE ACTIVITY RISING');
-    expect(t).toContain('HYPERDRIVE NOT YET BUILT');
+    expect(t).toContain('CHARGING');
   });
 
   it('draws the range ring round the current system', () => {

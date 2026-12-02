@@ -6,6 +6,7 @@
  *  of the Wren (src/sim/ships.ts), cost `Galaxy.jumpFuel`. Zoom, routes, filters and shading wait for M8. */
 import { CHART, Galaxy, STAR_NAME } from '../src/sim/galaxy';
 import { WREN } from '../src/sim/ships';
+import { reserveTarget } from './hyperdrive';
 import { makeSystem } from './system';
 import { type Box, type Painted, type PanelKey, type Rgb, type Run, STYLE, UI } from './uiPanel';
 import type { Voyage } from './voyage';
@@ -54,6 +55,17 @@ export function galaxyChartOf(voyage: Voyage): GalaxyChart {
 
 /** Why an engage is refused, or null when it is accepted: in range, known, fuel enough. */
 export function engageRefusal(chart: GalaxyChart, id: number): string | null {
+  const bad = plainRefusal(chart, id);
+  if (bad && chartReserve(chart) === id && id !== chart.current && chart.systems[id]?.fog) return null;
+  return bad && chartReserve(chart) !== null && /FUEL|RANGE/.test(bad) ? `${bad} - RESERVE JUMP TO NEAREST SIGNAL AVAILABLE` : bad;
+}
+
+/** The system a reserve jump (slow, free) reaches, when no system can be jumped to; else null. */
+export function chartReserve(chart: GalaxyChart): number | null { return reserveTarget(chart.systems, chart.current, chart.fuel); }
+/** Whether ENGAGE on `id` would be the reserve jump (it is the reserve target and the plain jump is not possible). */
+export function isReserveJump(chart: GalaxyChart, id: number): boolean { return plainRefusal(chart, id) !== null && chartReserve(chart) === id; }
+
+function plainRefusal(chart: GalaxyChart, id: number): string | null {
   const s = chart.systems[id];
   if (!s) return 'NO SUCH SYSTEM';
   if (id === chart.current) return 'ALREADY HERE';

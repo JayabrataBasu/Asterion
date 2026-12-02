@@ -606,8 +606,8 @@ describe('the galaxy chart', () => {
     let c = cell(inRange);
     t.menu.click(c.x, c.y);
     expect(t.menu.galaxy(160, 45).selected).toBe(inRange);
-    expect(on(t, 'Enter')).toEqual({ taken: true, command: { type: 'engage', system: inRange } });
-    expect(JSON.stringify(t.menu.galaxy(160, 45).runs)).toContain('HYPERDRIVE NOT YET BUILT');
+    expect(on(t, 'Enter')).toEqual({ taken: true, command: { type: 'engage', system: inRange, reserve: false } });
+    expect(JSON.stringify(t.menu.galaxy(160, 45).runs)).toContain('CHARGING');
     c = cell(outOfRange);
     t.menu.click(c.x, c.y);
     expect(on(t, 'Enter')).toEqual({ taken: true, command: null });
@@ -615,8 +615,10 @@ describe('the galaxy chart', () => {
     voyage.fuel = 0;
     c = cell(inRange);
     t.menu.click(c.x, c.y);
-    expect(on(t, 'Enter').command).toBeNull();
-    expect(JSON.stringify(t.menu.galaxy(160, 45).runs)).toContain('NOT ENOUGH FUEL');
+    // an empty tank: the nearest signal is offered as the reserve jump (slow, free); any other is refused
+    const cmd = on(t, 'Enter').command as { reserve?: boolean } | null;
+    if (cmd) { expect(cmd.reserve).toBe(true); expect(JSON.stringify(t.menu.galaxy(160, 45).runs)).toContain('RESERVE JUMP'); }
+    else expect(JSON.stringify(t.menu.galaxy(160, 45).runs)).toContain('NOT ENOUGH FUEL');
     voyage.fuel = 100;
   });
 

@@ -7,6 +7,9 @@ import { DOG_INFO } from './dogFlying';
 import { CHOICES, load, reloadWhenRestored, remember } from './gameOptions';
 import { galaxyChartOf } from './chart';
 import { Cover, Game } from './game';
+import {
+  type Charge, DONE_SHOWN, IDLE, WREN_DRIVE, chargeRefusal, fuelAfter, hudLine, inScoopBand, scoop, startCharge, stepCharge,
+} from './hyperdrive';
 import { DESTS, type DestId, type StartId, parseDest, startLabel } from './gameDest';
 import { bindInput } from './gameInput';
 import { makeGameRenderer } from './gameRenderer';
@@ -17,7 +20,7 @@ import { element, intParam, params, watchScreen } from './page';
 import { destOf, makeSystem } from './system';
 import { cellAt } from './uiPanel';
 import {
-  type Voyage, type VoyageStorage, eraseVoyage, loadVoyage, newVoyage, onArrive, onLeave, onPause,
+  type Voyage, type VoyageStorage, eraseVoyage, loadVoyage, newVoyage, onArrive, onJump, onLeave, onPause,
 } from './voyage';
 
 const READOUT_MS = 250;
@@ -68,6 +71,39 @@ function play(): void {
     }
   }
   readSave();
+
+  // ---- the hyperdrive (hyperdrive.ts): a charge counts down while flying; at its end T5's jump is a stub for now
+  let charge: Charge = IDLE;
+  let doneUntil = 0;
+  const abandon = (): void => { charge = IDLE; };
+  /** TEMPORARY STUB until T5 (flash, tunnel, arrival): spends the fuel, records the jump in the Voyage, and says so. */
+  function jumpStub(to: number, reserve: boolean): void {
+    if (!active) return;
+    const d = active.galaxy.dist(active.galaxy.st.current, to);
+    active.fuel = fuelAfter(WREN_DRIVE, active.fuel, d, reserve);
+    if (store) onJump(active, store, to, performance.now()); else active.galaxy.arrive(to);
+    doneUntil = performance.now() + DONE_SHOWN * 1000;
+    menu.invalidate();
+  }
+  /** Everything of the drive that follows flight time: the charge, the scoop. */
+  function driveTick(seconds: number): void {
+    if (!active || game.title || controls.paused || cover.up) return;
+    if (game.dog) { abandon(); return; }
+    const ship = game.session.ship;
+    if (charge.kind === 'charging' && ship.crushDamage > crushSeen) abandon(); // hull damage cancels
+    crushSeen = ship.crushDamage;
+    const was = charge, r = stepCharge(charge, seconds);
+    charge = r.charge;
+    if (r.done && was.kind === 'charging') jumpStub(was.to, was.reserve);
+    const scooping = inScoopBand(game.flight.world.planet, ship.pos);
+    active.fuel = scoop(WREN_DRIVE, active.fuel, seconds, scooping);
+  }
+  let crushSeen = 0;
+  function driveLine(): string {
+    if (!active) return '';
+    if (performance.now() < doneUntil) return 'JUMP COMPLETE (arrival is T5)';
+    return hudLine(WREN_DRIVE, active.fuel, charge);
+  }
 
   /** The browser refused the mouse (gameInput.ts); the menu says so. */
   let refused = false;
@@ -132,6 +168,7 @@ function play(): void {
     if (game.title || (cover.up && a !== 'readout')) return; // one thing at a time
     if (a === 'map') { openMap(); return; }
     if (a === 'chart') { openMap(true); return; }
+    if (a === 'cancel') { abandon(); nextReadout = 0; return; }
     const to = game.jumpFor(a);
     if (to) { jump(to); return; }
     if (a === 'readout') {
@@ -167,6 +204,7 @@ function play(): void {
         const v = command.mode === 'new' ? newVoyage() : kept ?? newVoyage();
         if (command.mode === 'new' && store) eraseVoyage(store);
         active = v;
+        charge = IDLE; doneUntil = 0; crushSeen = 0;
         voyageNote = null;
         game.title = false;
         menu.open('pause', performance.now());
@@ -177,7 +215,7 @@ function play(): void {
         break;
       }
       case 'launch':
-        active = null; // Free flight: nothing is saved
+        active = null; charge = IDLE; // Free flight: nothing is saved
         game.title = false;
         menu.open('pause', performance.now());
         refresh();
@@ -186,13 +224,20 @@ function play(): void {
         break;
       case 'jump': jump({ dest: command.dest, start: command.start }); break;
       case 'course': game.setCourse(command.body); break;
-      case 'engage': break; // the hyperdrive is T5's: the chart shows that it is not built
+      case 'engage': {
+        // the chart has checked; check again against the Voyage as it stands, then charge (the jump itself is a stub, T5)
+        if (!active || game.dog) break;
+        const d = active.galaxy.dist(active.galaxy.st.current, command.system);
+        if (chargeRefusal(WREN_DRIVE, active.fuel, d, command.reserve)) break;
+        charge = startCharge(WREN_DRIVE, active.fuel, d, command.system, command.reserve);
+        break;
+      }
 
       case 'fight': act('fight'); break;
       case 'restart': act('restart'); break;
       case 'title':
         if (active && store) onLeave(active, store, performance.now());
-        active = null;
+        active = null; charge = IDLE;
         readSave();
         game.endFight();
         game.title = true;
@@ -271,7 +316,7 @@ function play(): void {
     }
     const st = renderer.stats, s = game.session.ship, status = game.status(), dog = game.dog;
     if (warn.textContent !== status.warning) warn.textContent = status.warning;
-    const over = !dog ? '' : !dog.alive ? 'B: fight again    F: back to free flight'
+    const over = !dog ? driveLine() : !dog.alive ? 'B: fight again    F: back to free flight'
       : now < noMapUntil ? 'No system map or chart in a dogfight (F ends it)' : '';
     if (hint.textContent !== over) hint.textContent = over;
     const gpu = !renderer.hasTimer ? 'n/a' : st.gpuMs > 0 ? `${st.gpuMs.toFixed(2)} ms` : '--';
@@ -314,6 +359,7 @@ function play(): void {
     game.holding = cover.up;
     game.panel = menuUp() ? menu.picture(renderer.cols, renderer.rows) : null;
     game.tick(seconds);
+    driveTick(seconds);
     // flown to another body: the address, the menu and the remembered choice follow (a fight has ended with it)
     if (game.flight.switches !== switches) {
       switches = game.flight.switches;

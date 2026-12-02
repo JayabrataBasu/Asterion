@@ -1,7 +1,7 @@
 /** The joined game's menu (blueprint A13): the title, the pause screen, the jumps, the options and the controls as
  *  character panels (uiPanel.ts) and the system map (systemMap.ts), and what keys and the mouse do on them. Pure:
  *  gamePage.ts gives it what the game is at (`MenuView`) and carries out the commands it gives back. */
-import { type ChartLayout, type GalaxyChart, clickChart, engageRefusal, layoutChart, pressChart } from './chart';
+import { type ChartLayout, type GalaxyChart, clickChart, engageRefusal, isReserveJump, layoutChart, pressChart } from './chart';
 import type { DogParams } from './dogConfig';
 import { DOG_LEGEND } from './dogFlying';
 import { DESTS, DEST_IDS, type DestId, type StartId, parseDest, parseStartId, startLabel } from './gameDest';
@@ -47,7 +47,7 @@ export type Command =
   | { type: 'resume' } | { type: 'fight' } | { type: 'restart' } | { type: 'title' }
   | { type: 'jump'; dest: DestId; start: StartId }
   /** The galaxy chart's ENGAGE, accepted (in range, fuel enough): T5 makes the jump. */
-  | { type: 'engage'; system: number }
+  | { type: 'engage'; system: number; reserve: boolean }
   /** The system map's: head for this body. */
   | { type: 'course'; body: number }
   | { type: 'options'; options: DogParams };
@@ -360,10 +360,10 @@ export class Menu {
     if (event !== 'engage') return null;
     const g = this.view().galaxy?.();
     const refusal = g ? engageRefusal(g, selected) : 'NO CHART';
-    // TEMPORARY until T5 builds the hyperdrive
-    this.note = refusal ?? 'HYPERDRIVE NOT YET BUILT';
+    const reserve = !!g && isReserveJump(g, selected);
+    this.note = refusal ?? (reserve ? 'RESERVE JUMP: SLOW CHARGE, NO FUEL' : 'CHARGING');
     this.invalidate();
-    return refusal ? null : { type: 'engage', system: selected };
+    return refusal ? null : { type: 'engage', system: selected, reserve };
   }
 
   /** Tab on the map: back to where it was opened from. */
