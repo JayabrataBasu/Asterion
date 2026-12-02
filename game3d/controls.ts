@@ -16,7 +16,7 @@ export function modeLabel(stab: number): string { return `${MODE_NAMES[stab]} (k
 /** Prototype keys, which act when pressed; they also work while paused. */
 export type Action = 'level' | 'mode0' | 'mode1' | 'mode2' | 'restart' | 'readout' | 'target' | 'mute' | GameAction;
 /** The joined game's own: start or end a dogfight, the next start place, and the system map. */
-export type GameAction = 'fight' | 'place' | 'map';
+export type GameAction = 'fight' | 'place' | 'map' | 'chart';
 
 const ACTIONS = new Map<string, Action>([
   ['KeyH', 'level'], ['Digit1', 'mode0'], ['Digit2', 'mode1'], ['Digit3', 'mode2'], ['KeyB', 'restart'], ['KeyP', 'readout'],
@@ -25,7 +25,7 @@ const ACTIONS = new Map<string, Action>([
 const DOG_ACTIONS = new Map<string, Action>([['KeyT', 'target'], ['KeyM', 'mute']]);
 /** The joined game's: these count only while `Controls.gameKeys` is set. */
 const GAME_ACTIONS = new Map<string, Action>([
-  ['KeyF', 'fight'], ['KeyK', 'place'], ['Tab', 'map'],
+  ['KeyF', 'fight'], ['KeyK', 'place'], ['Tab', 'map'], ['KeyM', 'chart'], // M is the dogfight's sound first (DOG_ACTIONS), so in a fight only that
   ['KeyT', 'target'], // in free flight the body headed for; in a fight, as the dogfight's, the next enemy
 ]);
 /** The trigger, held: the left mouse button or this key. */

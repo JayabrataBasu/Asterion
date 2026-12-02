@@ -1,6 +1,7 @@
 /** The joined game's menu (blueprint A13): the title, the pause screen, the jumps, the options and the controls as
  *  character panels (uiPanel.ts) and the system map (systemMap.ts), and what keys and the mouse do on them. Pure:
  *  gamePage.ts gives it what the game is at (`MenuView`) and carries out the commands it gives back. */
+import { type ChartLayout, type GalaxyChart, clickChart, engageRefusal, layoutChart, pressChart } from './chart';
 import type { DogParams } from './dogConfig';
 import { DOG_LEGEND } from './dogFlying';
 import { DESTS, DEST_IDS, type DestId, type StartId, parseDest, parseStartId, startLabel } from './gameDest';
@@ -12,8 +13,8 @@ import {
 } from './uiPanel';
 
 /** The screens that are panels of rows. */
-export type PanelScreen = 'title' | 'pause' | 'places' | 'options' | 'help' | 'erase';
-export type Screen = PanelScreen | 'map';
+export type PanelScreen = 'title' | 'pause' | 'places' | 'options' | 'help' | 'erase' | 'nochart';
+export type Screen = PanelScreen | 'map' | 'chart';
 /** The screen under the others: the title, or the pause screen of a flight. */
 export type Root = 'title' | 'pause';
 
@@ -30,6 +31,8 @@ export interface MenuView {
   refused: boolean;
   /** What the system map shows: asked for only while it is laid out. */
   chart(): Chart;
+  /** The galaxy chart of the Voyage flown: null in Free flight, which has none. */
+  galaxy?(): GalaxyChart | null;
   /** The Voyage save (voyage.ts): `saved` a usable one exists; `note` says what became of one that could not be used. */
   voyage?: { saved: boolean; note: string | null };
 }
@@ -43,6 +46,8 @@ export type Command =
   | { type: 'pick'; dest: DestId; start: StartId }
   | { type: 'resume' } | { type: 'fight' } | { type: 'restart' } | { type: 'title' }
   | { type: 'jump'; dest: DestId; start: StartId }
+  /** The galaxy chart's ENGAGE, accepted (in range, fuel enough): T5 makes the jump. */
+  | { type: 'engage'; system: number }
   /** The system map's: head for this body. */
   | { type: 'course'; body: number }
   | { type: 'options'; options: DogParams };
@@ -68,7 +73,8 @@ Esc     free the mouse and pause
 
 K       next start place here`;
 
-const FREE_KEYS = `Tab     system map: choose a body there and set the course
+const FREE_KEYS = `M       galaxy chart (a Voyage only): systems, range, fuel; Esc closes
+Tab     system map: choose a body there and set the course
         (from flight: Tab flies on, Esc goes to the pause screen)
 T       choose a body to fly to: first the one nearest the nose,
         then round the others, then none
@@ -149,12 +155,23 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
         // paused, a fight cannot restart (dogFlying.ts act)
         fighting ? text('Restart a fight with B while flying.') : action('restart', 'Restart at this place (B)'),
         fighting ? text('No system map in a dogfight.') : action('map', 'System map (Tab)'),
+        fighting ? text('No galaxy chart in a dogfight.') : action('chart', 'Galaxy chart (M)'),
         action('places', 'Jump to a place'),
         action('options', 'Options'),
         action('help', 'Controls'),
         action('menu', 'Main menu'),
       ],
       footer: `${MOVE}   Esc fly`,
+    };
+    case 'nochart': return {
+      title: 'GALAXY CHART',
+      rows: [
+        text('Free flight has no chart.'),
+        text('Start a voyage from the main menu to chart the galaxy.'),
+        BLANK,
+        BACK,
+      ],
+      footer: 'Enter or Esc back   M closes',
     };
     case 'places': return {
       title: 'JUMP TO',
@@ -203,6 +220,9 @@ export class Menu {
   /** The top screen as laid out: a panel, or the map. */
   private shown: Layout | null = null;
   private chart: MapLayout | null = null;
+  private galaxyShown: ChartLayout | null = null;
+  /** The galaxy chart's line under the news: why ENGAGE was refused, or that it is not built. */
+  private note = '';
   private cols = 80;
   private rows = 24;
   private openedAt = 0;
@@ -228,12 +248,19 @@ export class Menu {
     this.showMap(true);
   }
 
+  /** The galaxy chart straight from flight (just paused), over the pause screen: a Voyage's chart, or the note that
+   *  Free flight has none. */
+  openChart(now: number): void {
+    this.open('pause', now);
+    this.showChart(true);
+  }
+
   /** What the screens read from has changed. */
-  invalidate(): void { this.shown = null; this.chart = null; }
+  invalidate(): void { this.shown = null; this.chart = null; this.galaxyShown = null; }
 
   /** What to paint: the top screen for a grid of this size, made anew only after a change. */
   picture(cols = this.cols, rows = this.rows): Painted {
-    return this.screen === 'map' ? this.map(cols, rows) : this.layout(cols, rows);
+    return this.screen === 'map' ? this.map(cols, rows) : this.screen === 'chart' ? this.galaxy(cols, rows) : this.layout(cols, rows);
   }
 
   /** The top screen, which is a panel, for a grid of this size: made anew only after a change. */
@@ -253,6 +280,12 @@ export class Menu {
     return this.chart ??= layoutMap(this.view().chart(), Number(this.top.state.sel), cols, rows);
   }
 
+  /** The top screen, which is the galaxy chart, likewise. Its state's `sel` is the selected system's id. */
+  galaxy(cols = this.cols, rows = this.rows): ChartLayout {
+    this.sized(cols, rows);
+    return this.galaxyShown ??= layoutChart(this.view().galaxy?.() as GalaxyChart, Number(this.top.state.sel), cols, rows, this.note);
+  }
+
   private sized(cols: number, rows: number): void {
     if (cols === this.cols && rows === this.rows) return;
     this.cols = cols; this.rows = rows;
@@ -265,28 +298,37 @@ export class Menu {
     // the map key: opens it from the pause screen of a free flight and closes it; never moves the browser's focus
     if (code === 'Tab' && !modified) {
       if (repeat) return taken();
-      if (this.screen === 'map') return taken(this.closeMap());
+      if (this.screen === 'map' || this.screen === 'chart' || this.screen === 'nochart') return taken(this.closeMap());
       if (this.screen === 'pause' && !this.view().fighting) this.showMap(false);
       return taken();
     }
+    // the chart key: as Tab does for the map, and not in a fight (there the key is the sound's)
+    if (code === 'KeyM' && !modified && !this.view().fighting) {
+      if (repeat) return taken();
+      if (this.screen === 'chart' || this.screen === 'nochart') return taken(this.closeMap());
+      if (this.screen === 'pause') this.showChart(false);
+      return taken();
+    }
     const key = modified ? null : keyOf(code);
-    if (!key) return { taken: !modified && this.screen === 'map' && NOT_UNDER_MAP.has(code), command: null };
+    if (!key) return { taken: !modified && (this.screen === 'map' || this.screen === 'chart') && NOT_UNDER_MAP.has(code), command: null };
     // held down, only the arrows run on: a letter held for thrust when the flight paused must not
     if (repeat && (key === 'enter' || key === 'back' || !code.startsWith('Arrow'))) return taken();
     if (this.screen === 'map') return taken(this.takeMap(pressMap(this.map(), key)));
+    if (this.screen === 'chart') return taken(this.takeChart(pressChart(this.galaxy(), key)));
     if (key === 'back' && this.stack.length === 1 && (locked || now - this.openedAt < ESC_GUARD_MS)) return taken();
     const { state, event } = press(this.layout(), key);
     return taken(this.take(state, event));
   }
 
   /** The mouse over a cell. On the map it chooses nothing: a click does. */
-  hover(col: number, row: number): void { if (this.screen !== 'map') this.move(hover(this.layout(), col, row)); }
+  hover(col: number, row: number): void { if (this.screen !== 'map' && this.screen !== 'chart') this.move(hover(this.layout(), col, row)); }
 
-  wheel(dir: -1 | 1): void { if (this.screen !== 'map') this.move(wheel(this.layout(), dir)); }
+  wheel(dir: -1 | 1): void { if (this.screen !== 'map' && this.screen !== 'chart') this.move(wheel(this.layout(), dir)); }
 
   /** A click at a cell. Not taken: one on the picture beside the pause screen, which is a click to fly. */
   click(col: number, row: number): Taken {
     if (this.screen === 'map') return { taken: true, command: this.takeMap(clickMap(this.map(), col, row)) };
+    if (this.screen === 'chart') return { taken: true, command: this.takeChart(clickChart(this.galaxy(), col, row)) };
     const layout = this.layout(), { x, y, w, h } = layout.box;
     const inside = (col >= x && col < x + w && row >= y && row < y + h) || !!hitAt(layout, col, row);
     if (!inside) return { taken: !(this.stack.length === 1 && this.root === 'pause'), command: null };
@@ -299,6 +341,29 @@ export class Menu {
     this.fromFlight = fromFlight;
     this.stack.push({ screen: 'map', state: newState(String(course >= 0 ? course : you.at)) });
     this.invalidate();
+  }
+
+  private showChart(fromFlight: boolean): void {
+    this.fromFlight = fromFlight;
+    this.note = '';
+    const g = this.view().galaxy?.();
+    this.stack.push(g ? { screen: 'chart', state: newState(String(g.current)) } : { screen: 'nochart', state: newState('back') });
+    this.invalidate();
+  }
+
+  /** What a key or click did on the galaxy chart. ENGAGE is accepted only in range with fuel enough; the jump itself is
+   *  T5's, so for now the chart says so. */
+  private takeChart({ selected, event }: { selected: number; event: 'engage' | 'back' | null }): Command | null {
+    if (event === 'back') { this.closeMap(); return null; }
+    const sel = String(selected);
+    if (sel !== this.top.state.sel) { this.top.state = newState(sel); this.note = ''; this.invalidate(); }
+    if (event !== 'engage') return null;
+    const g = this.view().galaxy?.();
+    const refusal = g ? engageRefusal(g, selected) : 'NO CHART';
+    // TEMPORARY until T5 builds the hyperdrive
+    this.note = refusal ?? 'HYPERDRIVE NOT YET BUILT';
+    this.invalidate();
+    return refusal ? null : { type: 'engage', system: selected };
   }
 
   /** Tab on the map: back to where it was opened from. */
@@ -363,6 +428,7 @@ export class Menu {
       case 'resume': case 'fight': case 'restart': return { type: id };
       case 'menu': return { type: 'title' };
       case 'map': this.showMap(false); return null;
+      case 'chart': this.showChart(false); return null;
       case 'options': case 'help': case 'places': {
         const sel = id === 'places' ? `go:${view.here.dest}:${view.here.start}` : '';
         this.stack.push({ screen: id, state: newState(sel) });

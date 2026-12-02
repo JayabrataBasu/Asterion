@@ -430,7 +430,7 @@ describe('the game keys', () => {
     const c = new Controls();
     for (const k of ['KeyF', 'KeyK', 'Tab', 'KeyT']) { expect(c.keyDown(k)).toBeNull(); expect(isGameKey(k)).toBe(false); }
     c.gameKeys = true;
-    expect(['KeyF', 'KeyK', 'Tab', 'KeyT'].map(k => c.keyDown(k))).toEqual(['fight', 'place', 'map', 'target']);
+    expect(['KeyF', 'KeyK', 'Tab', 'KeyT', 'KeyM'].map(k => c.keyDown(k))).toEqual(['fight', 'place', 'map', 'target', 'chart']);
     // no key jumps to another body
     for (const k of ['Digit7', 'Digit8', 'Digit9']) { expect(c.keyDown(k)).toBeNull(); expect(isGameKey(k, true, true)).toBe(false); }
     expect(isGameKey('KeyF', false, true)).toBe(true);

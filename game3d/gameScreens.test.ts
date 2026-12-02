@@ -8,7 +8,9 @@ import { CHOICES, choiceOf } from './gameOptions';
 import { type Command, ESC_GUARD_MS, Menu, type MenuView, type PanelScreen, panelOf } from './gameScreens';
 import { makeSystem } from './system';
 import { SystemFlight } from './systemFlight';
+import { galaxyChartOf } from './chart';
 import { chartOf } from './systemMap';
+import { newVoyage } from './voyage';
 
 const SCREENS: readonly PanelScreen[] = ['title', 'pause', 'places', 'options', 'help'];
 const LATE = ESC_GUARD_MS + 1;
@@ -155,7 +157,7 @@ describe('the title screen', () => {
 describe('the pause screen', () => {
   it('in free flight offers resuming, a fight, a restart, jumps, options, controls and the title', () => {
     const t = setup('pause');
-    expect(t.ids()).toEqual(['resume', 'fight', 'restart', 'map', 'places', 'options', 'help', 'menu']);
+    expect(t.ids()).toEqual(['resume', 'fight', 'restart', 'map', 'chart', 'places', 'options', 'help', 'menu']);
     expect(t.words()).toContain(`${DESTS.home.name}: free flight`);
     expect(t.words()).toContain('Start a dogfight here (F)');
     expect(t.enter('fight')).toEqual({ type: 'fight' });
@@ -552,3 +554,91 @@ describe('the other bodies in the menu', () => {
   });
 });
 
+
+describe('the galaxy chart', () => {
+  const voyage = newVoyage(1);
+  const galaxy = () => galaxyChartOf(voyage);
+  const withVoyage = (root: 'pause' = 'pause') => { const t = setup(root); t.view.galaxy = galaxy; return t; };
+  const on = (t: ReturnType<typeof setup>, code: string, repeat = false) => {
+    t.menu.picture(160, 45);
+    return t.menu.key(code, repeat, false, false, LATE);
+  };
+  const inRange = galaxy().systems.find(s => s.id !== 0 && s.fog > 0 && s.inRange)!.id;
+  const outOfRange = galaxy().systems.find(s => s.fog === 1 && !s.inRange)!.id;
+
+  it('opens from the pause screen by its row and by M, and Esc, M and Tab close it back to the pause screen', () => {
+    for (const close of ['Escape', 'KeyM', 'Tab']) {
+      const t = withVoyage();
+      expect(t.enter('chart')).toBeNull();
+      expect(t.menu.screen).toBe('chart');
+      expect(on(t, close)).toEqual({ taken: true, command: null });
+      expect(t.menu.screen).toBe('pause');
+      expect(t.at().state.sel).toBe('chart');
+      expect(on(t, 'KeyM')).toEqual({ taken: true, command: null });
+      expect(t.menu.screen).toBe('chart');
+    }
+  });
+
+  it('opened from flight, M closes it and flies on, Esc goes to the pause screen', () => {
+    const t = withVoyage();
+    t.menu.openChart(0);
+    expect(t.menu.screen).toBe('chart');
+    expect(on(t, 'KeyM')).toEqual({ taken: true, command: { type: 'resume' } });
+    t.menu.openChart(0);
+    expect(on(t, 'Escape')).toEqual({ taken: true, command: null });
+    expect(t.menu.screen).toBe('pause');
+  });
+
+  it('starts on the current system and arrows move the selection among known systems', () => {
+    const t = withVoyage();
+    t.enter('chart');
+    expect(t.menu.galaxy(160, 45).selected).toBe(0);
+    on(t, 'ArrowRight'); on(t, 'ArrowUp');
+    const sel = t.menu.galaxy(160, 45).selected;
+    expect(galaxy().systems[sel].fog).toBeGreaterThan(0);
+  });
+
+  it('ENGAGE gives the command only in range with fuel, and says what is not built', () => {
+    const t = withVoyage();
+    t.enter('chart');
+    // select by click on the system's cell, then Enter
+    const cell = (id: number) => t.menu.galaxy(160, 45).cells[id]!;
+    let c = cell(inRange);
+    t.menu.click(c.x, c.y);
+    expect(t.menu.galaxy(160, 45).selected).toBe(inRange);
+    expect(on(t, 'Enter')).toEqual({ taken: true, command: { type: 'engage', system: inRange } });
+    expect(JSON.stringify(t.menu.galaxy(160, 45).runs)).toContain('HYPERDRIVE NOT YET BUILT');
+    c = cell(outOfRange);
+    t.menu.click(c.x, c.y);
+    expect(on(t, 'Enter')).toEqual({ taken: true, command: null });
+    expect(JSON.stringify(t.menu.galaxy(160, 45).runs)).toContain('OUT OF RANGE');
+    voyage.fuel = 0;
+    c = cell(inRange);
+    t.menu.click(c.x, c.y);
+    expect(on(t, 'Enter').command).toBeNull();
+    expect(JSON.stringify(t.menu.galaxy(160, 45).runs)).toContain('NOT ENOUGH FUEL');
+    voyage.fuel = 100;
+  });
+
+  it('in Free flight there is no chart: it says so, and closes the same ways', () => {
+    const t = setup('pause'); // no voyage
+    expect(t.enter('chart')).toBeNull();
+    expect(t.menu.screen).toBe('nochart');
+    expect(t.words()).toContain('Free flight has no chart');
+    expect(on(t, 'KeyM').taken).toBe(true);
+    expect(t.menu.screen).toBe('pause');
+    t.menu.openChart(0);
+    expect(t.menu.screen).toBe('nochart');
+    expect(on(t, 'Escape').taken).toBe(true);
+    expect(t.menu.screen).toBe('pause');
+  });
+
+  it('in a dogfight there is no chart and M is left to the sound', () => {
+    const t = withVoyage();
+    t.view.fighting = true;
+    t.menu.open('pause', 0);
+    t.menu.picture(160, 45);
+    expect(t.ids()).not.toContain('chart');
+    expect(t.menu.key('KeyM', false, false, false, LATE)).toEqual({ taken: false, command: null });
+  });
+});

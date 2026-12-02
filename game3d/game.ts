@@ -167,7 +167,7 @@ export class Game {
       case 'mute': this.dog?.audio?.mute(); break;
       case 'fight': this.toggleFight(); break;
       // the page's own: the readout, the next start (jumpFor) and the map
-      case 'readout': case 'place': case 'map': break;
+      case 'readout': case 'place': case 'map': case 'chart': break;
       default: a satisfies never;
     }
   }

@@ -155,7 +155,7 @@ describe('input', () => {
       expect(fresh.systems[r.selected].fog).toBeGreaterThan(0);
       expect(r.event).toBeNull();
     }
-    const there = near.map(i => neighbour(fresh, 0, [1, 0]));
+    const there = near.map(() => neighbour(fresh, 0, [1, 0]));
     expect(new Set(there).size).toBe(1);
     // walking one way never reaches an unknown system, from any known one
     for (const s of fresh.systems.filter(s => s.fog > 0)) {

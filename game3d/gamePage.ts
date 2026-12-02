@@ -5,6 +5,7 @@
 import { type Action, Controls, modeLabel } from './controls';
 import { DOG_INFO } from './dogFlying';
 import { CHOICES, load, reloadWhenRestored, remember } from './gameOptions';
+import { galaxyChartOf } from './chart';
 import { Cover, Game } from './game';
 import { DESTS, type DestId, type StartId, parseDest, startLabel } from './gameDest';
 import { bindInput } from './gameInput';
@@ -72,7 +73,7 @@ function play(): void {
   let refused = false;
   const menu = new Menu(() => ({
     here: { dest: destOf(game.flight.body), start: game.start }, pick, options, fighting: !!game.dog, refused,
-    chart: () => game.chart(), voyage: { saved: !!kept, note: voyageNote },
+    chart: () => game.chart(), galaxy: () => (active ? galaxyChartOf(active) : null), voyage: { saved: !!kept, note: voyageNote },
   }), titled ? 'title' : 'pause', performance.now());
 
   const cover = new Cover<Jump>();
@@ -118,18 +119,19 @@ function play(): void {
   /** The map key in flight (in a menu, the menu has it): the flight stands as in a pause, the mouse is freed, and
    *  the map is up. Not in a fight. */
   let noMapUntil = 0;
-  function openMap(): void {
+  function openMap(galaxy = false): void {
     if (controls.paused) return;
     if (game.dog) { noMapUntil = performance.now() + NO_MAP_MS; nextReadout = 0; return; }
     game.halt();
     if (document.pointerLockElement) document.exitPointerLock();
     sync(); // the pause is seen to here, so that it does not open the pause screen over the map
-    menu.openMap(performance.now());
+    if (galaxy) menu.openChart(performance.now()); else menu.openMap(performance.now());
   }
 
   function act(a: Action): void {
     if (game.title || (cover.up && a !== 'readout')) return; // one thing at a time
     if (a === 'map') { openMap(); return; }
+    if (a === 'chart') { openMap(true); return; }
     const to = game.jumpFor(a);
     if (to) { jump(to); return; }
     if (a === 'readout') {
@@ -184,6 +186,8 @@ function play(): void {
         break;
       case 'jump': jump({ dest: command.dest, start: command.start }); break;
       case 'course': game.setCourse(command.body); break;
+      case 'engage': break; // the hyperdrive is T5's: the chart shows that it is not built
+
       case 'fight': act('fight'); break;
       case 'restart': act('restart'); break;
       case 'title':
@@ -268,7 +272,7 @@ function play(): void {
     const st = renderer.stats, s = game.session.ship, status = game.status(), dog = game.dog;
     if (warn.textContent !== status.warning) warn.textContent = status.warning;
     const over = !dog ? '' : !dog.alive ? 'B: fight again    F: back to free flight'
-      : now < noMapUntil ? 'No system map in a dogfight (F ends it)' : '';
+      : now < noMapUntil ? 'No system map or chart in a dogfight (F ends it)' : '';
     if (hint.textContent !== over) hint.textContent = over;
     const gpu = !renderer.hasTimer ? 'n/a' : st.gpuMs > 0 ? `${st.gpuMs.toFixed(2)} ms` : '--';
     if (dog) { info.textContent = dog.infoText(figures, `graphics ${gpu}`, controls.paused); return; }
@@ -279,7 +283,7 @@ function play(): void {
       `mode ${modeLabel(game.frame.stab)}   level ${s.level ? 'on' : 'off'}\n` +
       `cruise ${s.cruising ? 'ON' : 'off'}${controls.paused ? '   PAUSED' : ''}   P hides this\n` +
       `${DESTS[destOf(game.flight.body)].name}, ${startLabel(destOf(game.flight.body), game.start)}\n` +
-      'Tab map   T target   F dogfight   Esc: menu' +
+      'Tab map   M chart   T target   F dogfight   Esc: menu' +
       (status.line ? '\n' + status.line : '') +
       (renderer.profile ? '\npasses ms: ' + renderer.passNames.map((n, i) => `${n} ${renderer.passMs[i].toFixed(2)}`).join('  ') : '');
   }
