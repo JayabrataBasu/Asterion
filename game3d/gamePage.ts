@@ -22,7 +22,7 @@ import { HudExtras } from './hudExtras';
 import { len } from './math';
 import { finishScan } from './scan';
 import { resolveSite } from './sites';
-import { AMBUSH_FOES, BEACON_SCRAP, DERELICT_SCRAP, ambushAt, cacheKey, hullAxes, salvagedKey, tradeStub } from './salvage';
+import { ALERT as SALVAGE_ALERT, AMBUSH_FOES, BEACON_SCRAP, DERELICT_SCRAP, ambushAt, cacheKey, hullAxes, salvagedKey, tradeStub } from './salvage';
 import { Poi } from '../src/sim/galaxy';
 import { element, intParam, params, watchScreen } from './page';
 import { HOME_SYSTEM, type LocalSystem, bodyName, bodyStartLabel, makeSystem } from './system';
@@ -279,11 +279,23 @@ function play(): void {
   // ---- the salvage and story sites (salvage.ts): the beacon's salvage and ambush, the derelict's hull, the caches, the nomads
   const AMBUSH_ON = 'AMBUSH - DESTROY THE RAIDERS (F LEAVES)', AMBUSH_CLEARED = 'AMBUSH CLEARED - F LEAVES THE FIGHT';
   /** The beacon whose ambush is on (-1 none), the system it is in, and whether its raiders are down. `ambushMs`: the last start's cost. */
-  let ambush = -1, ambushSys = -1, ambushDone = false, ambushMs = 0;
+  let ambush = -1, ambushSys = -1, ambushDone = false, ambushMs = 0, ambushParts = '';
   const saveNow = (): void => { if (store && active) onScan(active, store, performance.now()); };
+  /** The first audio context of a page costs about 60 ms to open, which an ambush's start must not pay: one is opened and
+   *  closed in an idle moment on the way to a beacon, so the fight's own opens at once. */
+  let audioWarm = false;
+  function warmAudio(): void {
+    audioWarm = true;
+    const AC = (window as unknown as { AudioContext?: typeof AudioContext }).AudioContext;
+    if (!AC) return;
+    const open = (): void => { try { void new AC().close(); } catch { /* none */ } };
+    const idle = (window as unknown as { requestIdleCallback?: (f: () => void) => void }).requestIdleCallback;
+    if (idle) idle(open); else setTimeout(open, 200);
+  }
   function salvageTick(seconds: number, ship: typeof game.session.ship): void {
     const v = active!, sv = game.salvage;
     sv.step(v.clock, seconds, ship.pos);
+    if (!audioWarm && sv.alert === SALVAGE_ALERT.beacon) warmAudio();
     if (sv.scrap > 0) v.scrap += sv.scrap;
     if (sv.heal > 0) v.hull.hull = Math.min(HULL_MAX, v.hull.hull + sv.heal);
     if (sv.cache >= 0) {
@@ -307,8 +319,8 @@ function play(): void {
     if (first && ambushAt(game.sites.list[i].seed) && idle) {
       // half the time the beacon was bait: raiders, by the existing fight (F's own start)
       const t0 = performance.now();
-      game.startFight(); game.dog?.audio?.unlock(); refresh();
-      ambushMs = performance.now() - t0;
+      game.startFight(); const t1 = performance.now(); game.dog?.audio?.unlock(); const t2 = performance.now(); refresh();
+      ambushMs = performance.now() - t0; ambushParts = `${(t1 - t0).toFixed(1)}/${(t2 - t1).toFixed(1)}/${(performance.now() - t2).toFixed(1)}`;
       ambush = i; ambushSys = game.system.id; ambushDone = false;
       saveNow();
       return;
@@ -406,7 +418,7 @@ function play(): void {
       ship.vel.x = ship.vel.y = ship.vel.z = 0; ship.cruising = false;
       game.session.moved();
     },
-    asterionSalvage: () => { const sv = game.salvage; return `scrap ${active?.scrap} hull ${active?.hull.hull.toFixed(1)} beaconSalvaged ${[...sv.salvaged].join('')} pieces ${[...sv.pieces].join(',')} caches ${sv.caches.map(c => c.n + (sv.cacheTaken[c.n] ? 'x' : '')).join(',')} live ${[...sv.live].join('')} alert '${sv.alert}' ambush ${ambush} done ${ambushDone} ms ${ambushMs.toFixed(1)} fight ${!!game.dog} scanned ${active?.galaxy.scannedIn(game.system.id).join(',')} frags ${active?.galaxy.st.frags.length} logs ${active?.galaxy.st.logs.length}`; },
+    asterionSalvage: () => { const sv = game.salvage; return `scrap ${active?.scrap} hull ${active?.hull.hull.toFixed(1)} beaconSalvaged ${[...sv.salvaged].join('')} pieces ${[...sv.pieces].join(',')} caches ${sv.caches.map(c => c.n + (sv.cacheTaken[c.n] ? 'x' : '')).join(',')} live ${[...sv.live].join('')} alert '${sv.alert}' ambush ${ambush} done ${ambushDone} ms ${ambushMs.toFixed(1)} (${ambushParts}) fight ${!!game.dog} scanned ${active?.galaxy.scannedIn(game.system.id).join(',')} frags ${active?.galaxy.st.frags.length} logs ${active?.galaxy.st.logs.length}`; },
     // the ship put by cache n (index in the list), alongside a hull (site i) and by a convoy's lead ship
     asterionToCache: (n: number, by: number) => { const r = game.salvage.cacheRel[n], ship = game.session.ship; if (!r) return false; ship.pos.x = r.x; ship.pos.y = r.y; ship.pos.z = r.z + by; Object.assign(ship.prevPos, ship.pos); ship.vel.x = ship.vel.y = ship.vel.z = 0; game.session.moved(); return true; },
     asterionToHull: (i: number, off: number) => { const r = game.sites.rel[i], e1 = { x: 0, y: 0, z: 0 }, e2 = { x: 0, y: 0, z: 0 }, ship = game.session.ship; if (!r) return false; hullAxes(game.sites.list[i].seed, e1, e2); ship.pos.x = r.x + e2.x * off - e1.x * 1200; ship.pos.y = r.y + e2.y * off - e1.y * 1200; ship.pos.z = r.z + e2.z * off - e1.z * 1200; Object.assign(ship.prevPos, ship.pos); ship.vel.x = ship.vel.y = ship.vel.z = 0; game.session.moved(); return true; },
