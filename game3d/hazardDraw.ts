@@ -17,11 +17,11 @@ const HEAD: Rgb = [2.6, 3.0, 3.2], TAIL: Rgb = [0.9, 1.7, 2.7], ROCK: Rgb = [1.2
 const at = { x: 0, y: 0, depth: 0 }, at2 = { x: 0, y: 0, depth: 0 };
 
 export class HazardPainter {
-  private used = 0;
-  private cols = 1; private rows = 1; private tanY = 1;
-  private c!: CellCanvas; private p!: Projector;
-  private readonly a = v3(); private readonly b = v3(); private readonly e1 = v3(); private readonly e2 = v3();
-  private readonly side = v3(); private readonly n = v3();
+  protected used = 0;
+  protected cols = 1; protected rows = 1; protected tanY = 1;
+  protected c!: CellCanvas; protected p!: Projector;
+  protected readonly a = v3(); protected readonly b = v3(); protected readonly e1 = v3(); protected readonly e2 = v3();
+  protected readonly side = v3(); protected readonly n = v3();
 
   /** Cells taken this frame (for the check). */
   get taken(): number { return this.used; }
@@ -42,14 +42,14 @@ export class HazardPainter {
     }
   }
 
-  private put(x: number, y: number, g: string, rgb: Rgb, k: number, depth: number, pri: Pri, role: Role, flags: number): void {
+  protected put(x: number, y: number, g: string, rgb: Rgb, k: number, depth: number, pri: Pri, role: Role, flags: number): void {
     if (this.used >= BUDGET) return;
     this.used++;
     this.c.put(x, y, g, pri, role, rgb, k, depth, flags);
   }
 
   /** A world blob of `radius` at `p`, as a filled ellipse of cells. */
-  private blob(p: Vec3, radius: number, hmax: number, inner: string, edge: string, rgb: Rgb, k: number, pri: Pri, role: Role, flags: number): boolean {
+  protected blob(p: Vec3, radius: number, hmax: number, inner: string, edge: string, rgb: Rgb, k: number, pri: Pri, role: Role, flags: number): boolean {
     if (!this.p.project(p, at)) return false;
     const h = Math.min(hmax, radius * this.rows / (at.depth * 2 * this.tanY));
     if (at.x < -hmax * 3 || at.x > this.cols + hmax * 3 || at.y < -hmax || at.y > this.rows + hmax) return true;
@@ -76,7 +76,7 @@ export class HazardPainter {
 
   /** A world line of cells from A to B (the near plane clips it, the screen's edges too), `k0` bright at A to `k1` at B;
    *  every other cell takes `g2`. */
-  private line(ax: number, ay: number, az: number, bx: number, by: number, bz: number, g: string, g2: string, rgb: Rgb, k0: number, k1: number,
+  protected line(ax: number, ay: number, az: number, bx: number, by: number, bz: number, g: string, g2: string, rgb: Rgb, k0: number, k1: number,
     pri: Pri, role: Role, flags: number, thick: boolean): void {
     const p = this.p, A = this.a, B = this.b;
     A.x = ax; A.y = ay; A.z = az; B.x = bx; B.y = by; B.z = bz;
