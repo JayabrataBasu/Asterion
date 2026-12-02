@@ -104,6 +104,13 @@ export function paintBox(canvas: CellCanvas, x: number, w: number, h: number): v
   for (let y = 1; y < h - 1; y++) { canvas.put(x, y, '║', P, R, b, 1, 0, FLAGS); canvas.put(x + w - 1, y, '║', P, R, b, 1, 0, FLAGS); }
 }
 
+/** A whole number as text, the common ones made once (the speed and altitude rows change nearly every frame). */
+const DIGITS: string[] = [];
+function digits(n: number): string {
+  if (n < 0 || n >= 8192 || !Number.isInteger(n)) return String(n);
+  return DIGITS[n] ??= String(n);
+}
+
 export class FlightHud {
   readonly input = newFlightHudInput();
   private lines: HudLine[] = [];
@@ -120,10 +127,14 @@ export class FlightHud {
     n[8] = Math.round(i.jump); n[9] = Math.round(i.scoop); n[10] = i.charge < 0 ? -1 : Math.ceil(i.charge);
     n[11] = i.reserve ? 1 : 0; n[12] = Math.round(i.speed); n[13] = Math.round(i.alt);
     n[14] = Math.round(i.data); n[15] = Math.round(i.scrap);
-    let same = true;
-    for (let j = 0; j < 16; j++) if (k[j] !== n[j]) { same = false; k[j] = n[j]; }
+    let same = true, shape = false;
+    for (let j = 0; j < 16; j++) if (k[j] !== n[j]) { same = false; if (j !== 12 && j !== 13) shape = true; k[j] = n[j]; }
     if (same) return false;
-    this.lines = linesOf(i);
+    if (shape || this.lines.length < 2) this.lines = linesOf(i);
+    else {   // only speed and altitude moved (every frame in flight): the last two rows take new words in place
+      const L = this.lines;
+      L[L.length - 2].value = digits(n[12]); L[L.length - 1].value = digits(n[13]);
+    }
     let w = MIN_WIDTH;
     for (const l of this.lines) w = Math.max(w, l.bar >= 0 ? LABEL + 1 + BAR_CELLS + 1 + l.value.length : l.label ? LABEL + 1 + l.value.length : LABEL + 1 + l.note.length);
     this.cols = w + 4; this.rows = this.lines.length + 2;

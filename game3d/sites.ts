@@ -1,5 +1,5 @@
 /** Sites (blueprint A9, M4 D4): the galaxy's points of interest of a system (2D `StarSystem.pois`), placed in 3D among
- *  its bodies, with what a Voyage knows of each. The framework only: each kind's staging and effects come in D5-D8.
+ *  its bodies, with what a Voyage knows of each. The sites themselves; each kind's staging and effects are in hazards, salvage, largeSites and surfaceSignals.
  *
  *  Placement is deterministic from the galaxy seed, the system and the site's own seed: the 2D bearing of the site from
  *  the star, its 2D distance read as a share of the system's extent (the farthest body), a height off the plane from
@@ -198,7 +198,7 @@ export class Sites {
     return Math.min(1, f);
   }
 
-  /** A known or scanned site the ship at `pos` has reached, not yet resolved, else -1. Wormholes are left to D7 (a
+  /** A known or scanned site the ship at `pos` has reached, not yet resolved, else -1. Wormholes are left to largeSites (a
    *  wormhole throws the ship on). Allocates nothing. */
   reached(pos: Readonly<Vec3>): number {
     if (!this.enabled) return -1;

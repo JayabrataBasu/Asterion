@@ -389,7 +389,7 @@ export class Game {
     this.hazardPaint.paintSignals(this.signals, this.hazardClock);
   }
 
-  /** The sites' markers in the world (D4 placeholders; their staging comes in D5-D8): each kind's glyph, lit, where the
+  /** The sites' markers in the world (the staging of each kind is drawn apart, D5-D8): each kind's glyph, lit, where the
    *  site is, hidden by what stands before it; dimmer once scanned and once resolved, faint for a quiet signal. */
   private siteMarks(): void {
     const { proj, camera, renderer, sites } = this;

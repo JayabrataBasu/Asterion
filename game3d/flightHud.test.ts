@@ -104,3 +104,17 @@ describe('painting', () => {
     expect((performance.now() - t0) / 2000).toBeLessThan(0.5);
   });
 });
+
+describe('speed and altitude change in place', () => {
+  it('keep the rows when only they move, and rebuild when a bar does', () => {
+    const h = new FlightHud(); Object.assign(h.input, full());
+    h.update();
+    const rows = h.text, speed = rows[rows.length - 2], first = rows[0];
+    h.input.speed += 7; h.input.alt += 3;
+    expect(h.update()).toBe(true);
+    expect(h.text).toBe(rows); expect(h.text[rows.length - 2]).toBe(speed);
+    expect(speed.value).toBe(String(Math.round(h.input.speed))); expect(h.text[rows.length - 1].value).toBe(String(Math.round(h.input.alt)));
+    h.input.hull -= 20; h.update();
+    expect(h.text[0]).not.toBe(first);
+  });
+});

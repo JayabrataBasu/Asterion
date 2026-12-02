@@ -168,8 +168,9 @@ Tab     system map: choose a body there and set the course
         (from flight: Tab flies on, Esc goes to the pause screen)
 T       choose a body to fly to: first the one nearest the nose,
         then round the others, then none
-Q       hold to scan the nearest unscanned body in range (a Voyage
-        only): data, a catalogue name, the survey on the M chart
+Q       hold to scan (a Voyage only): the nearest unscanned body or
+        site in range, or, low over a world, to listen for its quiet
+        signals (surface finds); data, names, the survey on the M chart
 N       codex (a Voyage only): what you scanned, by system, and a
         name for each world you choose to give one
 F       start a dogfight here

@@ -76,7 +76,7 @@ export interface Codex {
   readonly finds?: readonly CodexWorldFinds[];
 }
 
-/** A way to the system's local bodies, made once per system by the caller (a page keeps them). */
+/** A way to the system's local bodies, made once per system by the caller (a page keeps them, the last 16). */
 export type SystemOf = (id: number) => LocalSystem;
 
 /** The usual way: HELIX the fixed one, the rest by the galaxy's own. */
@@ -84,7 +84,7 @@ export function systemFrom(g: Galaxy): SystemOf {
   const made = new Map<number, LocalSystem>();
   return id => {
     let s = made.get(id);
-    if (!s) { s = id === HOME_SYSTEM ? makeSystem() : makeSystem(g.systems[id], g.seed); made.set(id, s); }
+    if (!s) { if (made.size >= 16) made.clear(); s = id === HOME_SYSTEM ? makeSystem() : makeSystem(g.systems[id], g.seed); made.set(id, s); }
     return s;
   };
 }

@@ -113,6 +113,7 @@ export function megaPieces(seed: number): Float32Array {
     p[k * 2] = a; p[k * 2 + 1] = a + len;
     a += len + gap;
   }
+  if (piecesMade.size >= 256) piecesMade.clear();   // bounded; the pieces are a pure function of the seed
   piecesMade.set(key, p);
   return p;
 }

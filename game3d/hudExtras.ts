@@ -77,16 +77,16 @@ export function hintSpec(h: KeyHints, mode: HintMode): { code: string; text: str
 export interface Warning { text: string; level: Level }
 export class Warnings {
   list: readonly Warning[] = [];
-  private key = '';
+  private kAlert = '\u0000'; private kLevel = ''; private kHull = ''; private kFuel = ''; private kCharge = -2;
 
   /** Reads the figures; the list is made anew only when a warning appears, goes or changes its words. */
   update(i: Readonly<FlightHudInput>): void {
     const hull = i.hullMax > 0 ? levelOf(i.hull / i.hullMax, LEVELS.hull[0], LEVELS.hull[1]) : 'ok';
     const fuel = i.fuelMax > 0 ? levelOf(i.fuel / i.fuelMax, LEVELS.fuel[0], LEVELS.fuel[1]) : 'ok';
     const charge = i.charge < 0 ? -1 : Math.ceil(i.charge);
-    const alert = i.alert, key = `${alert}|${i.alertLevel}|${hull}|${fuel}|${charge}`;
-    if (key === this.key) return;
-    this.key = key;
+    const alert = i.alert;
+    if (alert === this.kAlert && i.alertLevel === this.kLevel && hull === this.kHull && fuel === this.kFuel && charge === this.kCharge) return;
+    this.kAlert = alert; this.kLevel = i.alertLevel; this.kHull = hull; this.kFuel = fuel; this.kCharge = charge;
     const out: Warning[] = [];
     if (alert) out.push({ text: alert, level: i.alertLevel });
     if (hull !== 'ok') out.push({ text: `${hull === 'critical' ? 'CRITICAL' : 'LOW'} HULL`, level: hull });
