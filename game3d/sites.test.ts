@@ -3,7 +3,7 @@ import { Galaxy, N_SYS, Poi } from '../src/sim/galaxy';
 import { v3 } from './math';
 import {
   FAR_SHARE, LISTEN_RANGE, LISTEN_TIME, SITE_APART, SITE_CLEAR, SITE_GLYPH, SITE_HEIGHT, Sites, VISIT_RANGE, extentOf, keepOut,
-  placeSites, resolvedKey, siteKey, siteOfKey, stateFrom,
+  placeSites, resolveSite, resolvedKey, siteKey, siteOfKey, stateFrom,
 } from './sites';
 import { makeSystem } from './system';
 import { SystemFlight } from './systemFlight';
@@ -119,5 +119,36 @@ describe('in a flight', () => {
     expect(s.reached(s.rel[1])).toBe(-1);   // hidden
     s.sync([resolvedKey(0)]);
     expect(s.reached(p)).toBe(-1);
+  });
+});
+
+describe('reaching a site', () => {
+  it('records it resolved once, and a quiet signal gives a fragment the save keeps', () => {
+    const v = newVoyage();
+    const r = resolveSite(v.galaxy, systems[0], 1)!;
+    expect(r.frag).toBeGreaterThanOrEqual(0); expect(r.text).toBe('FRAGMENT RECOVERED 1 OF 8');
+    expect(v.galaxy.scannedIn(0)).toContain(resolvedKey(1));
+    expect(resolveSite(v.galaxy, systems[0], 1)).toBeNull();
+    const b = resolveSite(v.galaxy, systems[0], 0)!;
+    expect(b.frag).toBe(-1); expect(b.text).toBe('DISTRESS BEACON REACHED');
+    const back = parseVoyage(serialiseVoyage(v));
+    expect(back.kind === 'ok' && back.voyage.galaxy.st.frags).toEqual([r.frag]);
+  });
+  it('does nothing for another system than the galaxy\'s', () => {
+    const v = newVoyage();
+    expect(resolveSite(v.galaxy, systems[3], 0)).toBeNull();
+  });
+  it('gives a derelict\'s log', () => {
+    const v = newVoyage();
+    for (const sys of systems) {
+      const i = sys.pois.findIndex(p => p.kind === Poi.Derelict);
+      if (i < 0) continue;
+      v.galaxy.st.current = sys.id;
+      const r = resolveSite(v.galaxy, sys, i)!;
+      expect(r.log.startsWith('LOG ')).toBe(true);
+      expect(v.galaxy.st.logs).toContain(r.log);
+      return;
+    }
+    throw new Error('no derelict in the galaxy');
   });
 });

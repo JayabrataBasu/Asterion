@@ -19,13 +19,16 @@ export function reached(radius: number, pos: Readonly<Vec3>): boolean {
 
 const NOSE = v3(0, 0, -1), nose = v3();
 
+/** Which of the points may be a target (a site not yet known may not); absent: all. */
+export type Usable = (i: number) => boolean;
+
 /** The body whose centre is closest to the nose of a ship at `pos` turned `q`, leaving out `skip`. `rel`: every
- *  body's centre, in the coordinates of `pos`. */
-export function closestToNose(rel: readonly Readonly<Vec3>[], pos: Readonly<Vec3>, q: Quat, skip: number): number {
+ *  body's centre (and after them the sites'), in the coordinates of `pos`. */
+export function closestToNose(rel: readonly Readonly<Vec3>[], pos: Readonly<Vec3>, q: Quat, skip: number, usable?: Usable): number {
   qRotate(nose, q, NOSE);
   let best = -1, most = -Infinity;
   for (let i = 0; i < rel.length; i++) {
-    if (i === skip) continue;
+    if (i === skip || (usable && !usable(i))) continue;
     const x = rel[i].x - pos.x, y = rel[i].y - pos.y, z = rel[i].z - pos.z;
     const along = (x * nose.x + y * nose.y + z * nose.z) / (Math.hypot(x, y, z) || 1);
     if (along > most) { best = i; most = along; }
@@ -35,12 +38,12 @@ export function closestToNose(rel: readonly Readonly<Vec3>[], pos: Readonly<Vec3
 
 /** A press of T: with no target, the body closest to the nose; then round the others in the system's order; after
  *  the last, none. `done`: a body already reached, which cannot be chosen (-1: none). */
-export function nextTarget(t: Target, rel: readonly Readonly<Vec3>[], pos: Readonly<Vec3>, q: Quat, done: number): void {
-  if (t.index < 0) { t.index = t.first = closestToNose(rel, pos, q, done); return; }
+export function nextTarget(t: Target, rel: readonly Readonly<Vec3>[], pos: Readonly<Vec3>, q: Quat, done: number, usable?: Usable): void {
+  if (t.index < 0) { t.index = t.first = closestToNose(rel, pos, q, done, usable); return; }
   for (let k = 1; k < rel.length; k++) {
     const i = (t.index + k) % rel.length;
     if (i === t.first) break;
-    if (i !== done) { t.index = i; return; }
+    if (i !== done && (!usable || usable(i))) { t.index = i; return; }
   }
   t.index = t.first = -1;
 }

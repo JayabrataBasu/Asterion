@@ -5,10 +5,11 @@ import { ARRIVE_RADII } from './hyperspace';
 import { v3 } from './math';
 import { newNavView, type NavView } from './navHud';
 import {
-  MOON, PROMPT_MAX, SCAN_COOLDOWN, SCAN_DECAY, SCAN_TIME, Scanner, bodiesIn, bodyKey, bodyValue, factsOf, finishScan, moonKey,
+  MOON, PROMPT_MAX, SITE, SITES_SCANNABLE, SCAN_COOLDOWN, SCAN_DECAY, SCAN_TIME, Scanner, bodiesIn, bodyKey, bodyValue, factsOf, finishScan, moonKey,
   sensorRange, surveyOf,
 } from './scan';
 import { SCALE } from './scale';
+import { SITE_SCAN_RANGE, Sites, siteKey } from './sites';
 import { makeSystem } from './system';
 import { newVoyage, parseVoyage, serialiseVoyage } from './voyage';
 
@@ -175,16 +176,18 @@ describe('keys and survey', () => {
   it('counts planets and moons', () => {
     expect(bodiesIn(sys)).toBe(sys.bodies.length + sys.bodies.filter(b => b.moon).length);
   });
-  it('is Galaxy.survey once sites can be scanned, and bodies only until then', () => {
-    const g = new Galaxy(1), n = bodiesIn(sys);
+  it('is Galaxy.survey now that sites can be scanned (bodies and sites), and bodies only when asked', () => {
+    const g = new Galaxy(1), n = bodiesIn(sys), all = n + g.systems[0].pois.length;
+    expect(SITES_SCANNABLE).toBe(true);
     expect(surveyOf(g, 0, n)).toBe(0);
     g.recordScan(123); g.recordScan(456);
-    expect(surveyOf(g, 0, n)).toBeCloseTo(2 / n, 12);
-    expect(surveyOf(g, 0, n, true)).toBe(g.survey(0, n));
-    expect(g.systems[0].pois.length).toBeGreaterThanOrEqual(0);
+    expect(surveyOf(g, 0, n)).toBeCloseTo(2 / all, 12);
+    expect(surveyOf(g, 0, n)).toBe(g.survey(0, n));
+    expect(surveyOf(g, 0, n, false)).toBeCloseTo(2 / n, 12);
     g.recordScan(-1000);   // a resolved site is no scan
-    expect(surveyOf(g, 0, n)).toBeCloseTo(2 / n, 12);
-    expect(surveyOf(g, 0, 0)).toBe(1);
+    expect(surveyOf(g, 0, n)).toBeCloseTo(2 / all, 12);
+    g.recordScan(-1);      // a scanned site is
+    expect(surveyOf(g, 0, n)).toBeCloseTo(3 / all, 12);
   });
   it('does not make the scanned list of a system it only reads', () => {
     const g = new Galaxy(1);
@@ -202,7 +205,7 @@ describe('a finished scan', () => {
     expect(r.name).toBe(v.galaxy.discoveryName(0, sc.keyOf(0)));
     expect(r.name).toContain(`[${v.galaxy.pilot}]`); expect(r.name.startsWith('HELIX-')).toBe(true);
     expect(v.galaxy.scannedIn(0)).toEqual([sc.keyOf(0)]);
-    expect(r.survey).toBeCloseTo(1 / n, 12); expect(r.fully).toBe(false);
+    expect(r.survey).toBeCloseTo(1 / (n + v.galaxy.systems[0].pois.length), 12); expect(r.fully).toBe(false);
     expect(r.body).toBe('HELIX I TERRAN'); expect(r.kind).toBe('terran');
     expect(finishScan(v, sc, 0)).toBeNull();           // twice: nothing
     expect(v.data).toBe(r.value);
@@ -215,10 +218,11 @@ describe('a finished scan', () => {
     expect(m.kind).toBe('moon'); expect(m.value).toBe(15 + 8); expect(m.body).toBe(sys.bodies[home].name + ' MOON');
     expect(m.ring).toBe(false);
   });
-  it('announces 100% once, in the galaxy\'s news', () => {
-    const v = newVoyage(1), sc = new Scanner(sys);
+  it('announces 100% once, in the galaxy\'s news, the sites counted', () => {
+    const v = newVoyage(1), sc = new Scanner(sys, undefined, undefined, new Sites(sys));
     const ids: number[] = [];
     sys.bodies.forEach((b, i) => { ids.push(i); if (b.moon) ids.push(MOON + i); });
+    sys.pois.forEach((_, i) => ids.push(SITE + i));
     const out = ids.map(id => finishScan(v, sc, id, 1500)!);
     expect(out.every(r => r !== null)).toBe(true);
     expect(out.filter(r => r.fully).length).toBe(1); expect(out.at(-1)!.fully).toBe(true); expect(out.at(-1)!.survey).toBe(1);
@@ -249,3 +253,30 @@ describe('a finished scan', () => {
   });
 });
 
+describe('scanning a site', () => {
+  const sites = new Sites(sys);
+  sites.enabled = true;
+  const near = (i: number, by: number): NavView => {
+    const v = viewAt(0, 0);
+    sites.look(sys.bodies[0].pos);
+    const r = sites.rel[i];
+    Object.assign(v, { pos: v3(r.x + by, r.y, r.z), sites });
+    return v;
+  };
+  it('scans a known site from nearer than SITE_SCAN_RANGE only, and reports its name and value', () => {
+    expect(SITE_SCAN_RANGE).toBeLessThan(RANGE);
+    const sc = new Scanner(sys, undefined, undefined, sites);
+    expect(hold(sc, near(0, SITE_SCAN_RANGE * 1.2), 5)[0]).toBe(-1);
+    const [id] = hold(sc, near(0, SITE_SCAN_RANGE * 0.5), 5);
+    expect(id).toBe(SITE + 0);
+    expect(sc.keyOf(id)).toBe(siteKey(0));
+    const v = newVoyage(1), r = finishScan(v, sc, id)!;
+    expect(r.kind).toBe('site'); expect(r.site).toBe(0); expect(r.body).toBe('DISTRESS BEACON'); expect(r.value).toBe(20);
+    expect(v.data).toBe(20); expect(v.galaxy.scannedIn(0)).toEqual([-1]);
+  });
+  it('does not scan a hidden quiet signal', () => {
+    const sc = new Scanner(sys, undefined, undefined, sites);
+    sites.sync([]);
+    expect(hold(sc, near(1, 100), 5)[0]).toBe(-1);
+  });
+});

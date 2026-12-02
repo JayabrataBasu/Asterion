@@ -12,7 +12,7 @@
  *  resolved (visited). A quiet signal is hidden until heard: hold the scan key near it (LISTEN_RANGE) for LISTEN_TIME.
  *  Pure: no DOM, no graphics; nothing is made per frame. */
 import { Rng } from '../src/core/util';
-import { POI_NAME, POI_VALUE, Poi, type PoiDef } from '../src/sim/galaxy';
+import { FRAGMENTS, type Galaxy, POI_NAME, POI_VALUE, Poi, type PoiDef } from '../src/sim/galaxy';
 import { type Vec3, v3 } from './math';
 import { MOON_RADIUS2D, ORBIT_RADII } from './moon';
 import { OUTER_RADII } from './ring';
@@ -203,4 +203,19 @@ export class Sites {
     const r = this.rel[i];
     return Math.hypot(r.x - pos.x, r.y - pos.y, r.z - pos.z);
   }
+}
+
+/** What reaching a site gave: a lore fragment (its index, -1 none), a ship log ('' none), and the line to show. */
+export interface Resolved { frag: number; log: string; text: string }
+
+/** Site `i` of the flown system reached in a Voyage: recorded as resolved (it stays so on later visits, 2D's -1000 - i),
+ *  and its lore taken (Galaxy.lore: quiet signals and some derelicts give fragments, derelicts logs; both kept in the
+ *  galaxy's state, which the save holds). Null when the galaxy is elsewhere or the site was already resolved. */
+export function resolveSite(g: Galaxy, system: LocalSystem, i: number): Resolved | null {
+  const def = system.pois[i];
+  if (!def || g.st.current !== system.id || !g.recordScan(resolvedKey(i))) return null;
+  const lore = g.lore(def, system.id);
+  const text = lore.frag >= 0 ? `FRAGMENT RECOVERED ${g.st.frags.length} OF ${FRAGMENTS.length}`
+    : lore.log ? 'SHIP LOG RECOVERED' : `${siteName(def.kind)} REACHED`;
+  return { frag: lore.frag, log: lore.log, text };
 }

@@ -27,6 +27,8 @@ export interface ChartSystem {
   readonly inRange: boolean;
   /** 0..1, shown only for visited systems. */
   readonly piracy: number; readonly surveyed: number;
+  /** Sites in the system and those not yet resolved (reached): only for visited systems (0 otherwise). */
+  readonly sites: number; readonly unresolved: number;
 }
 
 export interface GalaxyChart {
@@ -48,10 +50,19 @@ export function galaxyChartOf(voyage: Voyage): GalaxyChart {
       distance: d, cost: Galaxy.jumpFuel(d, WREN.fuelBurn), inRange: d <= range,
       piracy: g.st.sys[s.id].piracy,
       surveyed: seen ? surveyOf(g, s.id, bodiesIn(makeSystem(s, g.seed))) : 0,
+      sites: seen ? s.pois.length : 0, unresolved: seen ? unresolvedIn(g, s.id) : 0,
     };
   });
   const news = g.st.news.length ? g.st.news[g.st.news.length - 1] : null;
   return { systems, current: here, range, fuel: voyage.fuel, fuelMax: WREN.fuelMax, news };
+}
+
+/** Sites of system `id` the Voyage has not resolved (2D: -1000 - i in its scan list). */
+export function unresolvedIn(g: Galaxy, id: number): number {
+  const sc = g.st.scanned[id] ?? [];
+  let n = 0;
+  for (let i = 0; i < g.systems[id].pois.length; i++) if (!sc.includes(-1000 - i)) n++;
+  return n;
 }
 
 /** Why an engage is refused, or null when it is accepted: in range, known, fuel enough. */
@@ -81,8 +92,11 @@ function plainRefusal(chart: GalaxyChart, id: number): string | null {
 export const CH = {
   maxWidth: 110, maxHeight: 40, info: 34,
   here: [0.4, 2.0, 1.4], visited: [0.5, 1.4, 1.6], far: [0.25, 0.7, 0.8], signal: [0.5, 0.6, 0.65], ring: [0.15, 0.4, 0.4],
-  bad: [2.0, 0.9, 0.5],
+  bad: [2.0, 0.9, 0.5], sites: [0.7, 1.8, 1.6],
 } as const satisfies Record<string, Rgb | number>;
+
+/** The mark of a visited system with sites to resolve. */
+export const SIGNAL = '¤';
 
 export interface ChartHit extends Box { readonly system: number }
 export interface Cell { readonly x: number; readonly y: number }
@@ -172,6 +186,12 @@ export function layoutChart(chart: GalaxyChart, selected: number, cols: number, 
     put(c.x, c.y, mk, rgb);
     hits.push({ system: i, x: c.x - 1, y: c.y, w: 3, h: 1 });
   });
+  // the signal mark: a visited system with sites not yet resolved, over its mark where that cell is free
+  chart.systems.forEach((s, i) => {
+    const c = cells[i];
+    if (!c || !shown.has(i) || s.fog !== 2 || s.unresolved <= 0) return;
+    mark(c.x, c.y - 1, SIGNAL, CH.sites);
+  });
   if (sc) { mark(sc.x - 1, sc.y, '[', STYLE.sel); mark(sc.x + 1, sc.y, ']', STYLE.sel); }
   // the names of visited systems, to the right of their marks where the room is free
   chart.systems.forEach((s, i) => {
@@ -193,7 +213,7 @@ export function layoutChart(chart: GalaxyChart, selected: number, cols: number, 
     }
   }
   if (h > under + 3) {
-    const legend = ' @ you  ◆ visited  * known in range  ? signal  · jump range '.slice(0, Math.max(0, mapW));
+    const legend = ` @ you  ◆ visited  ${SIGNAL} sites  * known in range  ? signal  · jump range `.slice(0, Math.max(0, mapW));
     put(mapLeft + Math.max(0, (mapW - legend.length) >> 1), bottom, legend, STYLE.footer);
   }
 
@@ -216,6 +236,7 @@ export function layoutChart(chart: GalaxyChart, selected: number, cols: number, 
         !here && chart.fuel < s.cost ? CH.bad : STYLE.row);
       line(seen ? `SURVEYED ${bar(s.surveyed)} ${Math.round(s.surveyed * 100)}%` : 'SURVEYED --');
       line(seen ? `PIRACY   ${bar(s.piracy)}` : 'PIRACY   --');
+      line(seen ? `SITES    ${s.sites}   ${s.unresolved} UNRESOLVED` : 'SITES    --', seen && s.unresolved > 0 ? CH.sites : STYLE.row);
       line('');
     }
     line(chart.news ? `NEWS: ${chart.news}` : 'NEWS: NOTHING YET', STYLE.text);

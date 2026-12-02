@@ -4,7 +4,7 @@ import { WREN } from '../src/sim/ships';
 import { ChaseCamera, swayCamera } from './camera';
 import type { Action, Controls } from './controls';
 import { parseSwish, type DogParams } from './dogConfig';
-import { CellCanvas, Projector } from './dogCells';
+import { CRISP, CellCanvas, Pri, Projector, Role } from './dogCells';
 import { DogFlight } from './dogFlying';
 import { FlightHud, fromShip } from './flightHud';
 import { type HintMode, HudExtras } from './hudExtras';
@@ -15,9 +15,10 @@ import type { GameRenderer } from './gameRenderer';
 import { arrivalPose } from './hyperspace';
 import { type Arc, NavHud, newNavView } from './navHud';
 import { Scanner } from './scan';
+import { SITE_GLYPH, SITE_RGB, Sites } from './sites';
 import { ScanDisplay } from './scanCard';
 import { ORBIT_RADII, orbitOf } from './moon';
-import { cross, len, qFromBasis, qIdentity, sub, v3 } from './math';
+import { type Vec3, cross, len, qFromBasis, qIdentity, sub, v3 } from './math';
 import { FOV_Y, type Frame3 } from './render';
 import type { FlightSession } from './session';
 import { type SceneStatus, sceneStatus } from './status';
@@ -28,6 +29,7 @@ import { type Clear, newTarget, nextTarget, paintTarget, reached, setTarget, set
 import { type Painted, paintPanel } from './uiPanel';
 
 const TAN_Y = Math.tan(FOV_Y / 2);
+const siteAt = { x: 0, y: 0, depth: 0 };
 
 export class Game {
   /** The flight among the system's bodies: one for the whole game. */
@@ -55,6 +57,12 @@ export class Game {
   /** The scan in progress (scan.ts) and what a finished one shows (scanCard.ts): the page runs them in a Voyage only. */
   readonly scan: Scanner;
   readonly scanned = new ScanDisplay();
+  /** The system's sites (sites.ts): the page enables them in a Voyage of this system; off, nothing of them shows. */
+  readonly sites: Sites;
+  /** Every body's centre, then every site's, from the active body: what T picks among (the same vectors as
+   *  `flight.rel` and `sites.rel`). */
+  private readonly points: Vec3[];
+  private readonly usable = (i: number): boolean => i < this.system.bodies.length || this.sites.shown(i - this.system.bodies.length);
   /** The key hints, the warnings and H, the HUD's switch (hudExtras.ts): the page's, kept across systems. */
   readonly extras: HudExtras;
   frame!: Frame3;
@@ -86,6 +94,8 @@ export class Game {
     this.extras = extras;
     extras.input = this.hud.input;
     this.names = system.bodies.map(b => `${b.name} ${b.label}`);
+    this.sites = new Sites(system);
+    this.names.push(...this.sites.names);
     this.flight = new SystemFlight(system, dest, startOf(system, dest, start), {
       beforeStep: (ship, input) => this.dog?.beforeStep(ship, input),
       afterStep: (ship, input, dt) => this.dog?.afterStep(ship, input, dt),
@@ -94,7 +104,10 @@ export class Game {
       camera: this.camera,
     });
     this.nav = new NavHud(newNavView(this.names, system.bodies.map(b => b.radius), system.name, system.starName, this.flight.rel));
-    this.scan = new Scanner(system);
+    this.nav.view.sites = this.sites;
+    this.points = [...this.flight.rel, ...this.sites.rel];
+    this.sites.look(this.flight.origin);
+    this.scan = new Scanner(system, undefined, undefined, this.sites);
     renderer.setSystem(system, this.flight.rel, this.flight.active);
     this.arrive();
     // every body's land built off the main thread, however the flight goes: the nearest first
@@ -188,8 +201,8 @@ export class Game {
         if (this.dog) this.dog.act(a, ship, now);
         else if (!this.controls.paused) {
           const { rel, active, body } = this.flight;
-          nextTarget(this.target, rel, ship.pos, ship.q, reached(body.radius, ship.pos) ? active : -1);
-          if (this.target.index >= 0) void this.renderer.prepare(this.target.index);
+          nextTarget(this.target, this.sites.enabled ? this.points : rel, ship.pos, ship.q, reached(body.radius, ship.pos) ? active : -1, this.usable);
+          if (this.target.index >= 0 && this.target.index < rel.length) void this.renderer.prepare(this.target.index);
         }
         break;
       case 'mute': this.dog?.audio?.mute(); break;
@@ -224,7 +237,7 @@ export class Game {
   }
 
   /** What the system map shows now. */
-  chart(): Chart { return chartOf(this.flight, this.target.index, this.given); }
+  chart(): Chart { return chartOf(this.flight, this.target.index, this.given, this.sites); }
 
   /** The pilot's names for the bodies, by index ('' for none; an empty list: none at all). The radar's readout and the
    *  target marker read the names array, which is changed in place. */
@@ -250,6 +263,10 @@ export class Game {
     if (flight.switches !== this.switched) this.changed();
     const dog = this.dog, { planet, moon, ring } = flight.world;
     settleTarget(this.target, flight.active, reached(flight.body.radius, session.ship.pos));
+    // the sites from the active body; a site target that is no longer shown (Free flight, another system) is dropped
+    this.sites.look(flight.origin);
+    const n = this.system.bodies.length;
+    if (this.target.index >= n && !this.sites.shown(this.target.index - n)) this.target.index = this.target.first = -1;
     const passed = session.time - this.drawnTime;
     camera.update(session.pos, session.q, planet, passed, moon?.body, ring);
     easeFlare(this.flare, session.ship.burn, passed);
@@ -286,6 +303,7 @@ export class Game {
       this.cells.begin(renderer.cols, renderer.rows);
       frame.overlay = this.cells;
     }
+    if (!dog && !this.title && !this.holding && !this.panel && this.sites.enabled) this.siteMarks();
     if (marked) this.mark();
     if (!dog && shown && hudOn) {
       this.hud.paint(this.cells); this.clear.cols = this.hud.cols + 1; this.clear.rows = this.hud.rows + 1;
@@ -316,10 +334,22 @@ export class Game {
     v.ring = ring ? { center: ring.center, e1: ring.e1, e2: ring.e2, radius: (ring.inner + ring.outer) / 2 } : null;
   }
 
+  /** The sites' markers in the world (D4 placeholders; their staging comes in D5-D8): each kind's glyph, lit, where the
+   *  site is, hidden by what stands before it; dimmer once scanned and once resolved, faint for a quiet signal. */
+  private siteMarks(): void {
+    const { proj, camera, renderer, sites } = this;
+    proj.set(camera.pos, camera.q, renderer.cols, renderer.rows, TAN_Y);
+    for (let i = 0; i < sites.count; i++) {
+      if (!sites.shown(i) || !proj.project(sites.rel[i], siteAt)) continue;
+      const s = sites.list[i], k = (s.state === 'resolved' ? 0.4 : s.state === 'scanned' ? 0.7 : 1) * (s.kind === 10 ? 0.6 : 1);
+      this.cells.put(siteAt.x, siteAt.y, SITE_GLYPH[s.kind] ?? '?', Pri.Blast, Role.Flare, SITE_RGB[s.kind] ?? SITE_RGB[10], k, siteAt.depth, CRISP);
+    }
+  }
+
   /** The target's marker into this frame's cells. */
   private mark(): void {
-    const { proj, camera, renderer } = this, i = this.target.index;
-    const centre = this.flight.rel[i], radius = this.system.bodies[i].radius, at = this.session.ship.pos;
+    const { proj, camera, renderer } = this, i = this.target.index, n = this.system.bodies.length;
+    const centre = this.points[i], radius = i < n ? this.system.bodies[i].radius : 0, at = this.session.ship.pos;
     // from the ship to the datum, as the altitude is read
     const away = Math.hypot(centre.x - at.x, centre.y - at.y, centre.z - at.z) - radius;
     proj.set(camera.pos, camera.q, renderer.cols, renderer.rows, TAN_Y);

@@ -14,9 +14,10 @@ import { chartOf } from './systemMap';
 import { newVoyage } from './voyage';
 import { codexOf, givenNames } from './codex';
 import { Scanner, finishScan } from './scan';
+import { resolveSite } from './sites';
 
 const SCREENS: readonly PanelScreen[] = ['title', 'pause', 'places', 'options', 'help'];
-const ALL_SCREENS: readonly PanelScreen[] = [...SCREENS, 'erase', 'nochart', 'destroyed', 'codex', 'entry', 'naming', 'nocodex'];
+const ALL_SCREENS: readonly PanelScreen[] = [...SCREENS, 'erase', 'nochart', 'destroyed', 'codex', 'entry', 'naming', 'nocodex', 'lore'];
 const LATE = ESC_GUARD_MS + 1;
 const FLIGHT = new SystemFlight(makeSystem(), 'home', 'valley');
 const chart = () => chartOf(FLIGHT, -1);
@@ -861,6 +862,23 @@ describe('the codex (M4 D3)', () => {
     expect(t.at().state.sel).toBe(ids[0]);
     expect(t.words()).toContain('DISCOVERIES 2   NAMED 0');
     expect(t.words()).toMatch(/HELIX {3}2 OF \d+ SCANNED/);
+  });
+
+  it('lists sites and lane fragments, and reads a fragment', () => {
+    const t = voyaging([]);
+    resolveSite(t.v.galaxy, helix, 1); t.v.noteScan(0);
+    t.menu.invalidate();
+    t.enter('codex');
+    expect(t.words()).toContain('SITES 1');
+    expect(t.words()).toContain('QUIET SIGNAL  HELIX  REACHED');
+    expect(t.words()).toContain('LANE FRAGMENTS 1 OF 8');
+    t.enter('f:0');
+    expect(t.menu.screen).toBe('lore');
+    expect(t.words()).toContain('LANE FRAGMENT 1 OF 8');
+    expect(t.key('Escape')).toBeNull();
+    expect(t.menu.screen).toBe('codex');
+    t.enter('s:0:1');
+    expect(t.words()).toContain('SYSTEM HELIX');
   });
 
   it('opens a discovery with its card data, and N or Esc go back', () => {

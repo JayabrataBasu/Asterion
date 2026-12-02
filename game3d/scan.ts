@@ -16,6 +16,7 @@ import { WREN } from '../src/sim/ships';
 import type { Galaxy } from '../src/sim/galaxy';
 import type { NavView } from './navHud';
 import { SCALE } from './scale';
+import { SITE_SCAN_RANGE, type Sites, siteKey, siteName, siteValue } from './sites';
 import type { BodyKind, LocalSystem } from './system';
 
 /** 2D: seconds of a scan at scan rate 1. */
@@ -25,9 +26,8 @@ export const SCAN_DECAY = 2;
 export const SCAN_COOLDOWN = 0.8;
 /** 2D: half speed in nebulae and ion storms. */
 export const SLOW_FACTOR = 0.5;
-/** Sites are scannable from D4 on; until then the survey counts bodies only (2D counts the sites too, and they cannot
- *  yet be scanned here, so 100% would never come). Set when sites arrive. */
-export const SITES_SCANNABLE = false;
+/** Sites are scannable from D4 on (sites.ts): the survey counts them, as 2D's does. Off, it counts bodies only. */
+export const SITES_SCANNABLE = true;
 
 /** The sensor range in 3D units, from the surface of a body. */
 export function sensorRange(radiusK = SCALE.radiusK, range2d = WREN.sensorRange): number { return range2d * radiusK; }
@@ -77,7 +77,9 @@ export interface ScanReport {
   name: string;
   /** The body as the map names it (`HELIX I TERRAN`). */
   body: string;
-  kind: BodyKind | 'moon';
+  kind: BodyKind | 'moon' | 'site';
+  /** A site's kind (Poi), else -1. */
+  site: number;
   ring: boolean;
   seed: number;
   value: number;
@@ -92,6 +94,8 @@ export interface ScanReport {
 
 /** A candidate is a body of the system (its index), or the moon of the body flown (`MOON + index`). */
 export const MOON = 1000;
+/** A site of the system (sites.ts): `SITE + index`. */
+export const SITE = 2000;
 const NONE = -1;
 /** The longest prompt the nav cluster's border takes (navHud.ts FULL: 32 wide, 2 each side). */
 export const PROMPT_MAX = 26;
@@ -112,21 +116,22 @@ export class Scanner {
   private promptFor = NONE;
   private promptHeld = false;
 
-  constructor(readonly system: LocalSystem, readonly scanRate = WREN.scanRate, readonly range = sensorRange()) {
-    const bodies = system.bodies.map(b => `${b.name} ${b.label}`), n = bodies.length, size = 2 * n;
+  constructor(readonly system: LocalSystem, readonly scanRate = WREN.scanRate, readonly range = sensorRange(), readonly sites: Sites | null = null) {
+    const bodies = system.bodies.map(b => `${b.name} ${b.label}`), n = bodies.length, size = 2 * n + (sites?.count ?? 0);
     this.idle = new Array<string>(size); this.held = new Array<string>(size); this.names = new Array<string>(size);
     for (let i = 0; i < size; i++) {
-      const nm = i < n ? bodies[i] : system.bodies[i - n].name + ' MOON';
+      const nm = i < n ? bodies[i] : i < 2 * n ? system.bodies[i - n].name + ' MOON' : sites!.names[i - 2 * n];
       this.names[i] = nm;
       // the nav box's border holds PROMPT_MAX cells; the longest names are cut here, once, not each frame
       this.idle[i] = ('Q SCAN ' + nm).slice(0, PROMPT_MAX); this.held[i] = ('SCANNING ' + nm).slice(0, PROMPT_MAX);
     }
   }
 
-  private slot(id: number): number { return id >= MOON ? id - MOON + this.system.bodies.length : id; }
+  private slot(id: number): number { return id >= SITE ? id - SITE + 2 * this.system.bodies.length : id >= MOON ? id - MOON + this.system.bodies.length : id; }
 
   /** The recorded key of a candidate. */
   keyOf(id: number): number {
+    if (id >= SITE) return siteKey(id - SITE);
     return id >= MOON ? moonKey(this.system.bodies[id - MOON].seed) : bodyKey(this.system.bodies[id].seed, this.radius2d(id));
   }
   /** The radius, in 2D units, a candidate counts as: a body's (system.ts rounds it as the world is made) and a moon's
@@ -134,7 +139,7 @@ export class Scanner {
   radius2d(id: number, moonRadius = 0): number {
     return id >= MOON ? Math.round(moonRadius / SCALE.radiusK) : Math.round(this.system.bodies[id].radius / SCALE.radiusK);
   }
-  kindOf(id: number): BodyKind | 'moon' { return id >= MOON ? 'moon' : this.system.bodies[id].kind; }
+  kindOf(id: number): BodyKind | 'moon' | 'site' { return id >= SITE ? 'site' : id >= MOON ? 'moon' : this.system.bodies[id].kind; }
   name(id: number): string { return this.names[this.slot(id)]; }
 
   /** Back to nothing in progress (the page is not scanning: paused, in a fight, in another system's tunnel). */
@@ -156,6 +161,13 @@ export class Scanner {
     if (m && bodies[a]?.moon && !done.includes(moonKey(bodies[a].seed))) {
       const d = Math.hypot(m.center.x - p.x, m.center.y - p.y, m.center.z - p.z) - m.radius;
       if (d < bd) { bd = d; best = MOON + a; }
+    }
+    // the sites shown (sites.ts), from nearer than a body's range
+    const st = this.sites;
+    if (st && st.enabled) for (let i = 0; i < st.count; i++) {
+      if (!st.shown(i) || done.includes(siteKey(i))) continue;
+      const d = st.distance(i, p);
+      if (d < SITE_SCAN_RANGE && d < bd) { bd = d; best = SITE + i; }
     }
     this.near = best;
     if (best !== NONE && held && this.cooldown <= 0) {
@@ -190,10 +202,19 @@ export function finishScan(v: { galaxy: Galaxy; data: number }, sc: Scanner, id:
   if (g.st.current !== sys.id) return null;
   const n = bodiesIn(sys), before = surveyOf(g, sys.id, n);
   if (!g.recordScan(key)) return null;
-  const kind = sc.kindOf(id), r2 = sc.radius2d(id, moonRadius), value = bodyValue(r2, kind === 'gas');
+  const kind = sc.kindOf(id);
+  if (kind === 'site') {
+    const s = sc.sites!.list[id - SITE], value = siteValue(s.kind);
+    v.data += value;
+    const survey = surveyOf(g, sys.id, n), fully = survey >= 1 && before < 1;
+    if (fully) g.news('SURVEY OF ' + sys.name + ' COMPLETE');
+    return { name: g.discoveryName(sys.id, key), body: siteName(s.kind), kind, site: s.kind, ring: false, seed: Math.floor(s.seed * 0x7fffffff),
+      value, temp: 0, comp: '', km: 0, survey, fully };
+  }
+  const r2 = sc.radius2d(id, moonRadius), value = bodyValue(r2, kind === 'gas');
   v.data += value;
   const survey = surveyOf(g, sys.id, n), fully = survey >= 1 && before < 1, f = factsOf(kind, key, r2);
   if (fully) g.news('SURVEY OF ' + sys.name + ' COMPLETE');
   const b = sys.bodies[id >= MOON ? id - MOON : id];
-  return { name: g.discoveryName(sys.id, key), body: sc.name(id), kind, ring: id < MOON && b.ring, seed: b.seed ^ (id >= MOON ? 0x6d6f6f : 0), value, temp: f.temp, comp: f.comp, km: f.km, survey, fully };
+  return { name: g.discoveryName(sys.id, key), body: sc.name(id), kind, site: -1, ring: id < MOON && b.ring, seed: b.seed ^ (id >= MOON ? 0x6d6f6f : 0), value, temp: f.temp, comp: f.comp, km: f.km, survey, fully };
 }

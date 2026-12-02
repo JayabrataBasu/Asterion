@@ -21,6 +21,7 @@ import { guardedFrame, noStartText } from './lost';
 import { HudExtras } from './hudExtras';
 import { len } from './math';
 import { finishScan } from './scan';
+import { resolveSite } from './sites';
 import { element, intParam, params, watchScreen } from './page';
 import { HOME_SYSTEM, type LocalSystem, bodyName, bodyStartLabel, makeSystem } from './system';
 import { cellAt } from './uiPanel';
@@ -251,9 +252,14 @@ function play(): void {
     document.exitPointerLock?.();
   }
 
+  const LISTENING = 'LISTENING...';
   // ---- scanning (scan.ts): hold Q in a Voyage; nothing of it exists in Free flight or a fight
   function scanTick(seconds: number): void {
-    const v = game.nav.view, sc = game.scan;
+    const v = game.nav.view, sc = game.scan, sites = game.sites;
+    // the sites (sites.ts) show in a Voyage of the system flown, as its record has them
+    const here = !!active && !dead && game.system.id === active.galaxy.st.current;
+    sites.enabled = here;
+    if (here) sites.sync(active!.galaxy.scannedIn(game.system.id));
     if (!active || dead || game.title || game.holding || game.dog || controls.paused || cover.up || hyperBusy(hyper) ||
       game.system.id !== active.galaxy.st.current) {
       if (sc.progress > 0 || sc.prompt) sc.reset();
@@ -262,6 +268,16 @@ function play(): void {
     }
     const id = sc.step(seconds, controls.scanning, v, active.galaxy.scannedIn(game.system.id));
     v.scanPrompt = sc.prompt; v.scanProgress = sc.progress;
+    // listening for quiet signals: the key held near one, with nothing else to scan, fills the ring
+    const heard = sites.listen(seconds, controls.scanning, v.pos), listen = sites.listening();
+    if (!sc.prompt && listen > 0) { v.scanPrompt = LISTENING; v.scanProgress = listen; }
+    if (heard >= 0) game.scanned.announce('QUIET SIGNAL FOUND - HOLD Q CLOSER TO SCAN');
+    // a site reached: resolved for good, its lore kept
+    const at = sites.reached(v.pos);
+    if (at >= 0) {
+      const r = resolveSite(active.galaxy, game.system, at);
+      if (r) { game.scanned.announce(r.text); active.noteScan(game.system.id); if (store) onScan(active, store, performance.now()); }
+    }
     if (id < 0) return;
     const r = finishScan(active, sc, id, v.moon?.radius ?? 0);
     if (!r) return;

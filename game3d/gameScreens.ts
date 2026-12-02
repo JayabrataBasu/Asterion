@@ -1,7 +1,9 @@
 /** The joined game's menu (blueprint A13): the title, the pause screen, the jumps, the options and the controls as
  *  character panels (uiPanel.ts) and the system map (systemMap.ts), and what keys and the mouse do on them. Pure:
  *  gamePage.ts gives it what the game is at (`MenuView`) and carries out the commands it gives back. */
-import { type Codex, entryLabel, entryLines, findEntry } from './codex';
+import { type Codex, entryLabel, entryLines, findEntry, findSite, siteLabel, siteLines } from './codex';
+import { wrap } from './scanCard';
+import { FRAGMENTS } from '../src/sim/galaxy';
 import { NAME_MAX, entryKey, typeInto } from './naming';
 import { type ChartLayout, type GalaxyChart, clickChart, engageRefusal, isReserveJump, layoutChart, pressChart } from './chart';
 import type { DogParams } from './dogConfig';
@@ -17,9 +19,10 @@ import {
 
 /** The screens that are panels of rows. */
 export type PanelScreen = 'title' | 'pause' | 'places' | 'options' | 'help' | 'erase' | 'nochart' | 'destroyed'
-  | 'codex' | 'entry' | 'naming' | 'nocodex';
-/** The codex's screens: the list, one discovery, the name being typed, and the note Free flight gets. */
-const CODEX_SCREENS: ReadonlySet<Screen> = new Set<Screen>(['codex', 'entry', 'naming', 'nocodex']);
+  | 'codex' | 'entry' | 'naming' | 'nocodex' | 'lore';
+/** The codex's screens: the list, one discovery, the name being typed, the note Free flight gets, and a site, lane
+ *  fragment or ship log read. */
+const CODEX_SCREENS: ReadonlySet<Screen> = new Set<Screen>(['codex', 'entry', 'naming', 'nocodex', 'lore']);
 export type Screen = PanelScreen | 'map' | 'chart';
 /** The screen under the others: the title, or the pause screen of a flight. */
 export type Root = 'title' | 'pause' | 'destroyed';
@@ -207,6 +210,7 @@ const BLANK = text('');
 const BACK = action('back', 'Back');
 
 const MOVE = 'Arrows or WASD move   Enter select';
+const FRAGMENT_COUNT = FRAGMENTS.length;
 const pct = (x: number): string => `${Math.round(x * 100)}%`;
 /** The codex's rows: `e:` and the entry's id. */
 const entryRow = (id: string): string => `e:${id}`;
@@ -290,7 +294,8 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
     };
     case 'codex': {
       const c = view.codex?.() ?? null;
-      if (!c || c.total === 0) return {
+      const sites = c?.sites ?? [], frags = c?.frags ?? [], logs = c?.logs ?? [];
+      if (!c || (c.total === 0 && !sites.length && !frags.length && !logs.length)) return {
         title: 'CODEX',
         rows: [text('Nothing scanned yet.'), text('Hold Q near a world in range to scan it.'), BLANK, BACK],
         footer: 'Enter or Esc back   N closes',
@@ -305,10 +310,22 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
             ...g.entries.map(e => action(entryRow(e.id), `  ${entryLabel(e)}`)),
             BLANK,
           ]),
+          ...(!sites.length ? [] : [text(`SITES ${sites.length}`), ...sites.map(s => action(`s:${s.id}`, `  ${siteLabel(s)}`)), BLANK]),
+          ...(!frags.length ? [] : [text(`LANE FRAGMENTS ${frags.length} OF ${FRAGMENT_COUNT}`), ...frags.map((_, i) => action(`f:${i}`, `  FRAGMENT ${i + 1}`)), BLANK]),
+          ...(!logs.length ? [] : [text(`SHIP LOGS ${logs.length}`), ...logs.map((l, i) => action(`l:${i}`, `  ${l.slice(0, l.indexOf(':') > 0 ? l.indexOf(':') : 24)}`)), BLANK]),
           BACK,
         ],
         footer: `${MOVE}   Esc back   N closes`,
       };
+    }
+    case 'lore': {
+      const c = view.codex?.() ?? null, kind = arg.slice(0, 1), at = arg.slice(2);
+      const site = c && kind === 's' ? findSite(c, at) : null;
+      const body = site ? siteLines(site)
+        : kind === 'f' && c?.frags?.[Number(at)] ? [`LANE FRAGMENT ${Number(at) + 1} OF ${FRAGMENT_COUNT}`, '', ...wrap(c.frags[Number(at)], 60)]
+        : kind === 'l' && c?.logs?.[Number(at)] ? ['SHIP LOG', '', ...wrap(c.logs[Number(at)], 60)]
+        : ['Nothing here.'];
+      return { title: site ? 'SITE' : kind === 'f' ? 'FRAGMENT' : kind === 'l' ? 'SHIP LOG' : 'CODEX', rows: [...body.map(text), BLANK, BACK], footer: 'Enter or Esc back' };
     }
     case 'entry': {
       const c = view.codex?.() ?? null, e = c ? findEntry(c, arg) : null;
@@ -676,6 +693,11 @@ export class Menu {
       return this.root === 'pause' ? { type: 'resume' } : null; // the title and the DESTROYED screen have nothing behind them
     }
     const id = event.id;
+    if ((id.startsWith('s:') || id.startsWith('f:') || id.startsWith('l:')) && this.screen === 'codex') {
+      this.stack.push({ screen: 'lore', state: newState('back'), arg: id });
+      this.invalidate();
+      return null;
+    }
     if (id.startsWith('e:') && this.screen === 'codex') {
       this.stack.push({ screen: 'entry', state: newState('name'), arg: id.slice(2) });
       this.invalidate();

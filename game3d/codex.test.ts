@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { CodexEntry, codexOf, entryLabel, entryLines, findEntry, givenNames, systemFrom } from './codex';
+import { FRAGMENTS } from '../src/sim/galaxy';
+import { resolveSite, siteKey } from './sites';
+import { CodexEntry, codexOf, entryLabel, entryLines, findEntry, findSite, givenNames, siteLabel, siteLines, systemFrom } from './codex';
 import { MOON, Scanner, bodiesIn, bodyKey, finishScan, moonKey } from './scan';
 import { SCALE } from './scale';
 import { makeSystem } from './system';
@@ -20,7 +22,7 @@ function scan(v: ReturnType<typeof newVoyage>, id: number) {
 describe('the codex of a voyage', () => {
   it('is empty before any scan', () => {
     const c = codexOf(newVoyage(1));
-    expect(c).toEqual({ groups: [], total: 0, named: 0, survey: 0 });
+    expect(c).toEqual({ groups: [], total: 0, named: 0, survey: 0, sites: [], frags: [], logs: [] });
   });
 
   it('lists what was scanned, newest first, with the card data', () => {
@@ -36,7 +38,7 @@ describe('the codex of a voyage', () => {
       expect(e.kind).toBe(r.kind); expect(e.body).toBe(r.body); expect(e.title).toBe(r.name);
     }
     expect(c.groups[0].name).toBe('HELIX');
-    expect(c.groups[0].scanned).toBe(2); expect(c.groups[0].bodies).toBe(bodiesIn(helix));
+    expect(c.groups[0].scanned).toBe(2); expect(c.groups[0].bodies).toBe(bodiesIn(helix) + helix.pois.length);
   });
 
   it('finds a moon with the numbers the scan gave it', () => {
@@ -68,11 +70,11 @@ describe('the codex of a voyage', () => {
 
   it('counts the survey of every visited system together', () => {
     const v = newVoyage(1);
-    const n = bodiesIn(helix);
+    const n = bodiesIn(helix) + helix.pois.length;
     scan(v, 0);
     expect(codexOf(v).survey).toBeCloseTo(1 / n);
     v.galaxy.arrive(5);
-    const n5 = bodiesIn(systemFrom(v.galaxy)(5));
+    const s5 = systemFrom(v.galaxy)(5), n5 = bodiesIn(s5) + s5.pois.length;
     expect(codexOf(v).survey).toBeCloseTo(1 / (n + n5));
   });
 
@@ -131,5 +133,22 @@ describe('naming a discovery', () => {
     expect(r.voyage.galaxy.st.named).toBe(1);
     expect(r.voyage.recent).toEqual([0]);
     expect(codexOf(r.voyage).groups[0].entries.map((e: CodexEntry) => e.title)).toEqual(['HOME TWO', codexOf(v).groups[0].entries[1].title]);
+  });
+});
+
+describe('the codex\'s sites and lore', () => {
+  it('lists a site scanned and one reached, with the fragment and its text', () => {
+    const v = newVoyage(1);
+    v.galaxy.recordScan(siteKey(0)); v.noteScan(0);
+    const r = resolveSite(v.galaxy, helix, 1)!;
+    const c = codexOf(v);
+    expect(c.total).toBe(1);   // the scan; reaching is no scan
+    expect(c.sites!.map(s => [s.name, s.scanned, s.resolved])).toEqual([['DISTRESS BEACON', true, false], ['QUIET SIGNAL', false, true]]);
+    expect(c.sites![0].catalogue).toBe(v.galaxy.discoveryName(0, siteKey(0)));
+    expect(findSite(c, '0:1')!.kind).toBe(10);
+    expect(siteLabel(c.sites![1])).toBe('QUIET SIGNAL  HELIX  REACHED');
+    expect(siteLines(c.sites![0])).toContain('DATA 20');
+    expect(c.frags).toEqual([FRAGMENTS[r.frag]]);
+    expect(c.logs).toEqual([]);
   });
 });

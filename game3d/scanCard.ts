@@ -8,6 +8,7 @@ import { FLAGS } from './flightHud';
 import type { ScanReport } from './scan';
 import { STYLE } from './uiPanel';
 import { FAR_LOOK } from './bodyLook';
+import { SITE_GLYPH, SITE_RGB } from './sites';
 
 /** Seconds the card stays, the last second fading; the toast and the news. */
 export const CARD_S = 9, FADE_S = 1, TOAST_S = 5, NEWS_S = 9;
@@ -30,8 +31,24 @@ function hash(a: number, b: number, c: number): number {
 const GAS_A: Rgb = [0.95, 0.66, 0.38], GAS_B: Rgb = [0.62, 0.38, 0.22], RING_RGB: Rgb = [0.85, 0.65, 0.4];
 const OCEAN: Rgb = [0.12, 0.3, 0.8], LAND: Rgb = [0.2, 0.62, 0.28];
 
+/** The picture of a site: its glyph at the middle of rings of dots, as a signal is drawn (`site`: its Poi kind). */
+export function siteDisc(site: number): Disc {
+  const dx: number[] = [], dy: number[] = [], glyph: string[] = [], rgb: Rgb[] = [];
+  const c = SITE_RGB[site] ?? SITE_RGB[10], g = SITE_GLYPH[site] ?? '?';
+  for (let y = DISC_RY; y >= -DISC_RY; y--) for (let x = -DISC_RX; x <= DISC_RX; x++) {
+    const r = Math.hypot(x / DISC_RX, y / DISC_RY);
+    if (x === 0 && y === 0) { dx.push(0); dy.push(0); glyph.push(g); rgb.push(c); continue; }
+    const band = r * 3;
+    if (r > 1.0001 || Math.abs(band - Math.round(band)) > 0.18 || Math.round(band) === 0) continue;
+    const k = 1.1 - 0.3 * Math.round(band);
+    dx.push(x); dy.push(y); glyph.push('·'); rgb.push([c[0] * k * 0.6, c[1] * k * 0.6, c[2] * k * 0.6]);
+  }
+  return { n: dx.length, dx: Int8Array.from(dx), dy: Int8Array.from(dy), glyph, rgb };
+}
+
 /** The picture of a world: shading from the upper left, texture by kind. */
-export function discOf(kind: ScanReport['kind'], ring: boolean, seed: number): Disc {
+export function discOf(kind: ScanReport['kind'], ring: boolean, seed: number, site = -1): Disc {
+  if (kind === 'site') return siteDisc(site);
   const dx: number[] = [], dy: number[] = [], glyph: string[] = [], rgb: Rgb[] = [];
   const put = (x: number, y: number, g: string, c: Rgb, k: number): void => { dx.push(x); dy.push(y); glyph.push(g); rgb.push([c[0] * k, c[1] * k, c[2] * k]); };
   const base = FAR_LOOK[kind].col, s1 = hash(seed, 1, 7) * 6.28, s2 = hash(seed, 2, 7) * 6.28;
@@ -84,6 +101,10 @@ const clip = (s: string, n: number): string => s.length > n ? s.slice(0, n) : s;
 /** The card's lines of text, top to bottom: name, body, then temperature, radius, composition, data and survey. */
 export function cardLines(r: ScanReport): string[] {
   const out = [clip(r.name, TEXT_W), clip(r.body, TEXT_W)];
+  if (r.kind === 'site') {
+    out.push('SITE OF INTEREST', `+${r.value} DATA   SURVEY ${Math.round(r.survey * 100)}%`);
+    return out;
+  }
   out.push(`TEMPERATURE ${r.temp} K`, `RADIUS ${r.km.toLocaleString('en-US')} KM`, ...wrap(r.comp, TEXT_W));
   out.push(`+${r.value} DATA   SURVEY ${Math.round(r.survey * 100)}%`);
   return out;
@@ -115,7 +136,7 @@ export class ScanDisplay {
   /** A scan has finished: the card, and the toast under the hints. */
   show(r: ScanReport): void {
     this.report = r; this.age = 0;
-    this.disc = discOf(r.kind, r.ring, r.seed);
+    this.disc = discOf(r.kind, r.ring, r.seed, r.site);
     this.lines = cardLines(r);
     this.toastText = `SCANNED ${r.name}   +${r.value} DATA   SURVEY ${Math.round(r.survey * 100)}%`; this.toastAge = 0;
   }

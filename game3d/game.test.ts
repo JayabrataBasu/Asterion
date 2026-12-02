@@ -666,3 +666,29 @@ describe('the HUD helpers in the game', () => {
     run(2); expect(g.target.index).toBe(t);
   });
 });
+
+describe('sites in the flight (M4 D4)', () => {
+  it('T reaches a known site only while the sites are on (a Voyage), and the target is dropped when they go off', () => {
+    const { g, controls, run } = game('home', 'space');
+    controls.resume(); run(0.05);
+    const n = g.system.bodies.length, seen = new Set<number>();
+    for (let k = 0; k < 20; k++) { g.act('target', 0); seen.add(g.target.index); }
+    expect([...seen].some(i => i >= n)).toBe(false);   // Free flight: bodies only
+    g.sites.enabled = true;
+    seen.clear();
+    for (let k = 0; k < 20; k++) { g.act('target', 0); seen.add(g.target.index); }
+    expect(seen.has(n)).toBe(true);                     // the beacon
+    expect(seen.has(n + 1)).toBe(false);                // the quiet signal, not heard
+    while (g.target.index !== n) g.act('target', 0);
+    g.tick(DT);
+    expect(g.nav.view.names[g.target.index]).toBe('DISTRESS BEACON');
+    g.sites.enabled = false; g.tick(DT);
+    expect(g.target.index).toBe(-1);
+  });
+  it('keeps the sites in the active body\'s coordinates', () => {
+    const { g, run, controls } = game('home', 'space');
+    controls.resume(); run(0.05);
+    const o = g.flight.origin, p = g.sites.list[0].pos, r = g.sites.rel[0];
+    expect([r.x, r.y, r.z]).toEqual([p.x - o.x, p.y - o.y, p.z - o.z]);
+  });
+});

@@ -11,6 +11,7 @@
 import { COLOUR, type CellCanvas, Pri, type Rgb, Role } from './dogCells';
 import { FLAGS, paintBox } from './flightHud';
 import { type Quat, type Vec3, qRotate, v3 } from './math';
+import { SITE_GLYPH, SITE_RGB, type Sites } from './sites';
 import { STYLE } from './uiPanel';
 
 // ------------------------------------------------------------------ the model
@@ -99,10 +100,13 @@ export interface NavView {
   system: string; star: string;
   /** The scan (scan.ts): the line for the box's bottom border ('' none) and the progress ring, 0..1. */
   scanPrompt: string; scanProgress: number;
+  /** The system's sites (sites.ts), shown when enabled and known; null where there are none. A target from
+   *  `rel.length` on is a site (`target - rel.length`), named in `names` after the bodies. */
+  sites: Sites | null;
 }
 export function newNavView(names: readonly string[], radii: readonly number[], system: string, star: string, rel: readonly Readonly<Vec3>[]): NavView {
   const zero = v3(), q: Quat = { x: 0, y: 0, z: 0, w: 1 };
-  return { rel, radii, names, active: 0, target: -1, pos: zero, q, vel: zero, moon: null, orbit: null, ring: null, system, star, scanPrompt: '', scanProgress: 0 };
+  return { rel, radii, names, active: 0, target: -1, pos: zero, q, vel: zero, moon: null, orbit: null, ring: null, system, star, scanPrompt: '', scanProgress: 0, sites: null };
 }
 
 /** Closing speed on a point `d` away (the offset from the ship) at velocity `vel`: positive when the gap shrinks. */
@@ -148,11 +152,11 @@ export class NavHud {
     this.toActive = Math.hypot(p.x, p.y, p.z);
     let far = 0;
     for (let i = 0; i < v.rel.length; i++) far = Math.max(far, Math.hypot(v.rel[i].x - p.x, v.rel[i].y - p.y, v.rel[i].z - p.z));
-    const t = v.target;
-    if (t >= 0 && t < v.rel.length) {
-      const c = v.rel[t], dx = c.x - p.x, dy = c.y - p.y, dz = c.z - p.z;
+    const t = v.target, c = targetAt(v);
+    if (c) {
+      const dx = c.x - p.x, dy = c.y - p.y, dz = c.z - p.z;
       this.toTarget = Math.hypot(dx, dy, dz);
-      this.toTargetEdge = Math.max(0, this.toTarget - v.radii[t]);
+      this.toTargetEdge = Math.max(0, this.toTarget - (t < v.rel.length ? v.radii[t] : 0));
       this.closeSpeed = closing(dx, dy, dz, v.vel);
     } else { this.toTarget = -1; this.toTargetEdge = 0; this.closeSpeed = 0; }
     this.goal = rangeFor(this.toActive, v.radii[v.active] ?? 1, far, this.toTarget);
@@ -234,11 +238,16 @@ export class NavHud {
       this.blip(canvas, v.rel[i].x - p.x, v.rel[i].y - p.y, v.rel[i].z - p.z, q, '●', COLOUR.hud, D_BLIP, cx, cy, rx, ry, range, false);
     }
     if (v.moon) this.blip(canvas, v.moon.center.x - p.x, v.moon.center.y - p.y, v.moon.center.z - p.z, q, '○', MOON_RGB, D_BLIP, cx, cy, rx, ry, range, false);
-    const t = v.target;
-    if (t >= 0 && t < v.rel.length) {
-      const c = v.rel[t];
-      this.blip(canvas, c.x - p.x, c.y - p.y, c.z - p.z, q, '◉', STYLE.sel, D_TARGET, cx, cy, rx, ry, range, true);
+    // the sites known: each kind's glyph, dimmer once scanned and once resolved
+    const st = v.sites, n = v.rel.length;
+    if (st && st.enabled) for (let i = 0; i < st.count; i++) {
+      if (!st.shown(i) || n + i === v.target) continue;
+      const s = st.list[i], c = st.rel[i];
+      this.blip(canvas, c.x - p.x, c.y - p.y, c.z - p.z, q, SITE_GLYPH[s.kind] ?? '?', SITE_RGB[s.kind] ?? FAR_RGB, D_BLIP, cx, cy, rx, ry, range, false,
+        s.state === 'resolved' ? 0.45 : s.state === 'scanned' ? 0.7 : 1);
     }
+    const t = v.target, c = targetAt(v);
+    if (c) this.blip(canvas, c.x - p.x, c.y - p.y, c.z - p.z, q, t < n ? '◉' : SITE_GLYPH[st!.list[t - n].kind] ?? '?', STYLE.sel, D_TARGET, cx, cy, rx, ry, range, true);
     // the scan's ring: the rim fills clockwise from the top
     const f = v.scanProgress;
     if (f > 0) for (let i = 0; i < s.rim.dx.length; i++) if (s.turn[i] < f) canvas.put(cx + s.rim.dx[i], cy + s.rim.dy[i], '●', P, R, STYLE.sel, 1, D_TARGET, FLAGS);
@@ -246,12 +255,12 @@ export class NavHud {
   }
 
   private blip(canvas: CellCanvas, dx: number, dy: number, dz: number, q: Quat, glyph: string, rgb: Rgb, depth: number,
-    cx: number, cy: number, rx: number, ry: number, range: number, target: boolean): void {
+    cx: number, cy: number, rx: number, ry: number, range: number, target: boolean, dim = 1): void {
     toRadar(plot, dx, dy, dz, q);
     const h = plot.h, far = onDisc(plot, range);
     const col = cx + Math.round(plot.x * rx), base = cy + Math.round(plot.y * ry);
     const n = far ? 0 : stalkOf(h, range, ry), top = base + n;
-    const k = far && !target ? 0.7 : 1;
+    const k = (far && !target ? 0.7 : 1) * dim;
     if (target) {
       // the course marker, on the rim toward the target; the blip itself is bracketed when it is in range
       const d = Math.hypot(plot.x, plot.y) || 1, mx = cx + Math.round(plot.x / d * rx), my = cy + Math.round(plot.y / d * ry);
@@ -265,7 +274,9 @@ export class NavHud {
       const step = n > 0 ? 1 : -1;
       for (let y = base + step; y !== top; y += step) canvas.put(col, y, '│', P, R, rgb, 0.6, D_STALK, FLAGS);
     }
-    canvas.put(col, top, far ? '▪' : glyph, P, R, far ? FAR_RGB : rgb, k, depth, FLAGS);
+    // past the range a body or moon is a small square on the rim; a site keeps its glyph, dimmed
+    const square = far && (glyph === '●' || glyph === '○' || glyph === '◉');
+    canvas.put(col, top, square ? '▪' : glyph, P, R, square ? FAR_RGB : rgb, far && !square && !target ? k * 0.8 : k, depth, FLAGS);
   }
 
   /** A dotted circle in space, the points inside the disc only. */
@@ -280,6 +291,14 @@ export class NavHud {
       canvas.put(cx + Math.round(plot.x * rx), cy + Math.round(plot.y * ry), glyph, P, R, rgb, 0.8, depth, FLAGS);
     }
   }
+}
+
+/** The target's centre (a body's, or a site's from `rel.length` on), or null for none. */
+export function targetAt(v: Readonly<NavView>): Readonly<Vec3> | null {
+  const t = v.target, n = v.rel.length;
+  if (t >= 0 && t < n) return v.rel[t];
+  const s = v.sites;
+  return s && t >= n && t - n < s.count ? s.rel[t - n] : null;
 }
 
 function fits(canvas: CellCanvas, z: Size, reserve: number): boolean { return canvas.cols >= z.w + reserve + 2 && canvas.rows >= heightOf(z); }

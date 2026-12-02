@@ -5,7 +5,8 @@
  *  A scan is recorded as a bare key (scan.ts bodyKey, moonKey) in the galaxy's list for its system; the codex finds the
  *  body again by making the system's bodies (cheap, no land) and matching keys. A key no body of the system matches (a
  *  site's, from D4 on) is left out for now. */
-import type { Galaxy } from '../src/sim/galaxy';
+import { FRAGMENTS, type Galaxy } from '../src/sim/galaxy';
+import { resolvedKey, siteKey, siteName, siteValue } from './sites';
 import { HOME_SYSTEM, type BodyKind, type LocalSystem, makeSystem } from './system';
 import { bodiesIn, bodyKey, bodyValue, factsOf, moonKey, surveyOf } from './scan';
 import { SCALE } from './scale';
@@ -32,9 +33,20 @@ export interface CodexEntry {
   readonly temp: number; readonly comp: string; readonly km: number;
 }
 
+/** A site scanned or reached (sites.ts). */
+export interface CodexSite {
+  /** Unique: `<system>:<site index>`. */
+  readonly id: string;
+  readonly system: number; readonly systemName: string; readonly index: number; readonly kind: number;
+  /** POI_NAME, and the catalogue name of its scan ('' when only reached). */
+  readonly name: string; readonly catalogue: string;
+  readonly scanned: boolean; readonly resolved: boolean;
+  readonly value: number;
+}
+
 export interface CodexGroup {
   readonly system: number; readonly name: string;
-  /** Bodies scanned, bodies in all and the share (0..1). */
+  /** Bodies and sites scanned, in all, and the share (0..1). */
   readonly scanned: number; readonly bodies: number; readonly survey: number;
   /** Newest first. */
   readonly entries: readonly CodexEntry[];
@@ -45,6 +57,11 @@ export interface Codex {
   readonly groups: readonly CodexGroup[];
   /** Discoveries in all, how many are named, and the survey of every visited system together (0..1). */
   readonly total: number; readonly named: number; readonly survey: number;
+  /** The sites scanned or reached, the systems in the groups' order; the lane fragments found (their text, in the
+   *  order found) and the ship logs. */
+  readonly sites?: readonly CodexSite[];
+  readonly frags?: readonly string[];
+  readonly logs?: readonly string[];
 }
 
 /** A way to the system's local bodies, made once per system by the caller (a page keeps them). */
@@ -83,7 +100,7 @@ export function entryOf(v: Voyage, sys: LocalSystem, key: number): CodexEntry | 
 
 /** The codex of a Voyage as it stands. */
 export function codexOf(v: Voyage, systemOf: SystemOf = systemFrom(v.galaxy)): Codex {
-  const g = v.galaxy, groups: CodexGroup[] = [];
+  const g = v.galaxy, groups: CodexGroup[] = [], sites: CodexSite[] = [];
   let total = 0, named = 0;
   for (let n = v.recent.length - 1; n >= 0; n--) {
     const id = v.recent[n], sys = systemOf(id), keys = g.st.scanned[id] ?? [], entries: CodexEntry[] = [];
@@ -91,17 +108,25 @@ export function codexOf(v: Voyage, systemOf: SystemOf = systemFrom(v.galaxy)): C
       const e = entryOf(v, sys, keys[k]);
       if (e) { entries.push(e); if (e.given) named++; }
     }
-    if (!entries.length) continue;
+    let found = 0;
+    sys.pois.forEach((p, i) => {
+      const scanned = keys.includes(siteKey(i)), resolved = keys.includes(resolvedKey(i));
+      if (!scanned && !resolved) return;
+      if (scanned) found++;
+      sites.push({ id: `${id}:${i}`, system: id, systemName: sys.name, index: i, kind: p.kind, name: siteName(p.kind),
+        catalogue: scanned ? g.discoveryName(id, siteKey(i)) : '', scanned, resolved, value: siteValue(p.kind) });
+    });
+    if (!entries.length && !found) continue;
     const bodies = bodiesIn(sys);
-    total += entries.length;
-    groups.push({ system: id, name: sys.name, scanned: entries.length, bodies, survey: surveyOf(g, id, bodies), entries });
+    total += entries.length + found;
+    groups.push({ system: id, name: sys.name, scanned: entries.length + found, bodies: bodies + sys.pois.length, survey: surveyOf(g, id, bodies), entries });
   }
   let have = 0, all = 0;
   for (const id of g.st.visited) {
-    const sys = systemOf(id), n = bodiesIn(sys);
-    all += n; have += Math.round(surveyOf(g, id, n) * n);
+    const sys = systemOf(id), n = bodiesIn(sys), m = n + sys.pois.length;
+    all += m; have += Math.round(surveyOf(g, id, n) * m);
   }
-  return { groups, total, named, survey: all ? have / all : 0 };
+  return { groups, total, named, survey: all ? have / all : 0, sites, frags: g.st.frags.map(f => FRAGMENTS[f] ?? ''), logs: [...g.st.logs] };
 }
 
 /** The entry with this id, or null. */
@@ -114,6 +139,20 @@ export function findEntry(c: Codex, id: string): CodexEntry | null {
  *  them. A moon's name is not among them (no marker reads it). */
 export function givenNames(v: Voyage, sys: LocalSystem): string[] {
   return sys.bodies.map(b => v.names.get(nameId(sys.id, bodyKey(b.seed, Math.round(b.radius / SCALE.radiusK)))) ?? '');
+}
+
+/** The site with this id, or null. */
+export function findSite(c: Codex, id: string): CodexSite | null { return c.sites?.find(s => s.id === id) ?? null; }
+
+/** One row of the codex's sites: its name and system, and what was done there. */
+export function siteLabel(s: CodexSite): string {
+  return `${s.name}  ${s.systemName}  ${s.resolved ? 'REACHED' : 'SCANNED'}`;
+}
+
+/** The lines of one site, top to bottom. */
+export function siteLines(s: CodexSite): string[] {
+  return [s.name, ...(s.catalogue ? [`CATALOGUE ${s.catalogue}`] : []), `SYSTEM ${s.systemName}`,
+    s.resolved ? 'REACHED' : 'SCANNED, NOT YET REACHED', `DATA ${s.scanned ? s.value : 0}`];
 }
 
 /** One row of the codex list: the title, then the body. */

@@ -4,7 +4,7 @@ import type { ScanReport } from './scan';
 import { CARD_S, CARD_W, DISC_RX, DISC_RY, PIC_H, ScanDisplay, TEXT_W, cardLines, discOf, wrap } from './scanCard';
 
 const report = (over: Partial<ScanReport> = {}): ScanReport => ({
-  name: 'HELIX-417 [AB42]', body: 'HELIX I TERRAN', kind: 'terran', ring: false, seed: 7, value: 45, temp: 288,
+  name: 'HELIX-417 [AB42]', body: 'HELIX I TERRAN', kind: 'terran', site: -1, ring: false, seed: 7, value: 45, temp: 288,
   comp: 'N2 78% O2 21% AR 1%  OCEANS', km: 4940, survey: 0.25, fully: false, ...over,
 });
 const rowText = (c: CellCanvas, y: number): string => { let s = ''; for (let x = 0; x < c.cols; x++) s += c.at(x, y)?.glyph ?? ' '; return s; };
@@ -86,5 +86,17 @@ describe('the card', () => {
     const d = new ScanDisplay(); d.show(report({ kind: 'gas', ring: true, comp: 'H2 82% HE 15% CH4 2%  STORMS' }));
     const c = new CellCanvas(); c.begin(160, 60); d.paint(c, 18);
     expect(d.rows).toBeLessThanOrEqual(22);
+  });
+});
+
+describe('a site\'s card', () => {
+  it('shows the site\'s name, value and survey, with its glyph in the picture', () => {
+    const r = report({ kind: 'site', site: 10, body: 'QUIET SIGNAL', value: 60, temp: 0, comp: '', km: 0 });
+    expect(cardLines(r)).toEqual(['HELIX-417 [AB42]', 'QUIET SIGNAL', 'SITE OF INTEREST', '+60 DATA   SURVEY 25%']);
+    const d = discOf('site', false, 1, 10);
+    expect(d.glyph).toContain('?');
+    const c = new CellCanvas(); c.begin(100, 40);
+    const s = new ScanDisplay(); s.show(r); s.paint(c, 12);
+    expect(screen(c)).toContain('QUIET SIGNAL');
   });
 });

@@ -5,6 +5,7 @@
 import { type Vec3, qRotate, v3 } from './math';
 import type { BodyKind } from './system';
 import type { SystemFlight } from './systemFlight';
+import { SITE_GLYPH, SITE_RGB, type Sites } from './sites';
 import { reached } from './target';
 import { type Box, type Painted, type PanelKey, type Rgb, type Run, STYLE, UI } from './uiPanel';
 
@@ -32,12 +33,16 @@ export interface Chart {
   readonly you: { readonly x: number; readonly z: number; readonly hx: number; readonly hz: number; readonly at: number };
   /** The target body, -1 for none. */
   readonly course: number;
+  /** The sites known (sites.ts), seen from above: absent or empty where none shows. */
+  readonly sites?: readonly ChartSite[];
 }
+
+export interface ChartSite { readonly index: number; readonly kind: number; readonly x: number; readonly z: number; readonly glyph: string; readonly dim: boolean }
 
 const NOSE: Readonly<Vec3> = v3(0, 0, -1);
 
 /** The chart of a flight as it stands. Changes nothing in it. */
-export function chartOf(flight: SystemFlight, course: number, given: readonly string[] = []): Chart {
+export function chartOf(flight: SystemFlight, course: number, given: readonly string[] = [], sites: Sites | null = null): Chart {
   const { system, rel, active, session } = flight, ship = session.ship, at = ship.pos;
   const nose = qRotate(v3(), ship.q, NOSE);
   const home = system.bodies.findIndex(b => b.moon), moon = home < 0 ? undefined : system.world(home).moon;
@@ -51,6 +56,9 @@ export function chartOf(flight: SystemFlight, course: number, given: readonly st
     moon: moon ? { of: home, x: moon.body.center.x, z: moon.body.center.z } : null,
     you: { x: flight.origin.x + at.x, z: flight.origin.z + at.z, hx: nose.x, hz: nose.z, at: active },
     course,
+    sites: !sites ? [] : sites.list.filter((_, i) => sites.shown(i)).map(st => ({
+      index: st.index, kind: st.kind, x: st.pos.x, z: st.pos.z, glyph: SITE_GLYPH[st.kind] ?? '?', dim: st.state === 'resolved',
+    })),
   };
 }
 
@@ -97,6 +105,7 @@ export function layoutMap(chart: Chart, selected: number, cols: number, rows: nu
   // the system, scaled to the room beside the names: the same scale both ways (a cell is twice as tall as wide)
   let farX = 1, farZ = 1;
   for (const b of chart.bodies) { farX = Math.max(farX, Math.abs(b.x)); farZ = Math.max(farZ, Math.abs(b.z)); }
+  for (const t of chart.sites ?? []) { farX = Math.max(farX, Math.abs(t.x)); farZ = Math.max(farZ, Math.abs(t.z)); }
   const half = Math.max(0, (inner - 1) / 2), across = Math.max(half - MAP.names, half * 0.4);
   const perRow = Math.max(0, Math.min((most - mapTop - under - 1) / 2 / farZ, across / (2 * farX)));
   const mapH = Math.max(0, Math.min(most - mapTop - under, 2 * Math.ceil(farZ * perRow) + 3));
@@ -127,7 +136,7 @@ export function layoutMap(chart: Chart, selected: number, cols: number, rows: nu
       runs.push({ x: box.x + w - 1, y, text: joint ? '╣' : '║', rgb: STYLE.border });
     }
     if (bar) {
-      const legend = ` ★ ${chart.star.toLowerCase()}   ○ moon   @▶ you   ··· course `.slice(0, Math.max(0, w - 4));
+      const legend = ` ★ ${chart.star.toLowerCase()}   ○ moon   @▶ you   ··· course${chart.sites?.length ? '   ! ? sites' : ''} `.slice(0, Math.max(0, w - 4));
       const lead = (w - 2 - legend.length) >> 1;
       put(box.x + 1, sep, '═'.repeat(lead), STYLE.border);
       put(box.x + 1 + lead, sep, legend, STYLE.footer);
@@ -172,6 +181,14 @@ export function layoutMap(chart: Chart, selected: number, cols: number, rows: nu
     for (let d = -e - 1; d <= e + 1; d++) claim(x + d, y);
     hits.push({ body: i, x: x - e - 1, y, w: 2 * e + 3, h: 1 });
   });
+
+  // the sites known: each kind's glyph where it is (a cell already taken: the next free one beside it)
+  for (const t of chart.sites ?? []) {
+    const x = clamp(Math.round(colOf(t.x)), left, left + inner - 1), y = clamp(Math.round(rowOf(t.z)), top, top + mapH - 1);
+    const c = SITE_RGB[t.kind] ?? SITE_RGB[10], k = t.dim ? 0.45 : 0.9, rgb: Rgb = [c[0] * k, c[1] * k, c[2] * k];
+    const at = [0, 1, -1, 2, -2].map(d => x + d).find(xx => free(xx, y));
+    if (at !== undefined) mark(at, y, t.glyph, rgb);
+  }
 
   // the moon: beside its planet, on the side it is on (the next side round if that is taken)
   let moon: Cell | null = null;
