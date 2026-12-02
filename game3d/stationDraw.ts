@@ -23,10 +23,7 @@ const at = { x: 0, y: 0, depth: 0 };
 export class StationPainter extends HazardPainter {
   private readonly u1 = v3(); private readonly u2 = v3(); private readonly ctr = v3(); private readonly o = v3();
 
-  protected override put(x: number, y: number, g: string, rgb: Rgb, k: number, depth: number, pri: Pri, role: Role, flags: number): void {
-    if (this.used >= STATION_BUDGET) return;
-    super.put(x, y, g, rgb, k, depth, pri, role, flags);
-  }
+  constructor() { super(); this.budget = STATION_BUDGET; }
 
   /** Paints the station `st` (shown, within STATION_LIVE) at clock `t` (seconds), the projector set for this frame. */
   paintStation(canvas: CellCanvas, proj: Projector, st: Station, t: number): void {

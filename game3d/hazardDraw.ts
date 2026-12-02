@@ -18,6 +18,8 @@ const at = { x: 0, y: 0, depth: 0 }, at2 = { x: 0, y: 0, depth: 0 };
 
 export class HazardPainter {
   protected used = 0;
+  /** The most cells a frame takes (a station's painter has its own, stationDraw.ts). */
+  protected budget = BUDGET;
   protected cols = 1; protected rows = 1; protected tanY = 1;
   protected c!: CellCanvas; protected p!: Projector;
   protected readonly a = v3(); protected readonly b = v3(); protected readonly e1 = v3(); protected readonly e2 = v3();
@@ -43,7 +45,7 @@ export class HazardPainter {
   }
 
   protected put(x: number, y: number, g: string, rgb: Rgb, k: number, depth: number, pri: Pri, role: Role, flags: number): void {
-    if (this.used >= BUDGET) return;
+    if (this.used >= this.budget) return;
     this.used++;
     this.c.put(x, y, g, pri, role, rgb, k, depth, flags);
   }

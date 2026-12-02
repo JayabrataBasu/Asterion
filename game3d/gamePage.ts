@@ -236,7 +236,7 @@ function play(): void {
     if (!active) { i.fuelMax = 0; i.data = 0; i.scrap = 0; i.alert = ''; return; }
     const hz = game.hazards, sv = game.salvage;
     if (hz.alert) { i.alert = hz.alert; i.alertLevel = hz.alertLevel; }
-    else if (game.station.prompt && !game.dog) { i.alert = game.station.prompt; i.alertLevel = 'low'; }
+    else if (game.station.prompt && !game.dog && !active.docked) { i.alert = game.station.prompt; i.alertLevel = 'low'; }
     else if (ambush >= 0 && game.dog) { i.alert = ambushDone ? AMBUSH_CLEARED : AMBUSH_ON; i.alertLevel = ambushDone ? 'low' : 'critical'; }
     else if (sv.alert) { i.alert = sv.alert; i.alertLevel = sv.alertLevel; }
     else { i.alert = game.large.alert; i.alertLevel = 'low'; }
@@ -640,7 +640,7 @@ function play(): void {
     capture();
   }
   Object.assign(window, { // for the harness
-    asterionStation: () => { const s = game.station; return `name '${s.name}' enabled ${s.enabled} dist ${s.distance.toFixed(0)} canDock ${s.canDock} prompt '${s.prompt}' docked ${active?.docked} docks ${active?.docks.join(',')} docking ${!!docking} dockMs ${dockMs.toFixed(2)} cells ${game.stationCells} hull ${active?.hull.hull.toFixed(1)} shield ${active?.hull.shield.toFixed(1)} boost ${game.session.ship.boostE.toFixed(0)} root ${menu.root} system ${game.system.id} body ${game.flight.active} speed ${len(game.session.ship.vel).toFixed(0)} cruising ${game.session.ship.cruising}`; },
+    asterionStation: () => { const s = game.station; return `name '${s.name}' enabled ${s.enabled} dist ${s.distance.toFixed(0)} canDock ${s.canDock} prompt '${s.prompt}' docked ${active?.docked} docks ${active?.docks.join(',')} docking ${!!docking} dockMs ${dockMs.toFixed(2)} cells ${game.stationCells} hull ${active?.hull.hull.toFixed(1)} shield ${active?.hull.shield.toFixed(1)} boost ${game.session.ship.boostE.toFixed(0)} root ${menu.root} system ${game.system.id} body ${game.flight.active} speed ${len(game.session.ship.vel).toFixed(0)} cruising ${game.session.ship.cruising} target ${game.target.index}/${game.stationIndex} alert '${game.hud.input.alert}'`; },
     // the ship `by` units out along the bay's axis, facing the station, moving toward it at `speed` (cruising when asked)
     asterionToStation: (by: number, speed = 0, cruise = false) => {
       const d = game.station.def; if (!d) return false;
