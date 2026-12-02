@@ -4,15 +4,18 @@
 import { Galaxy } from '../src/sim/galaxy';
 import { type Hull, HULL_MAX, SHIELD_MAX, newHull, relaunch } from './voyageHull';
 import { NAME_MAX, cleanName, nameId } from './naming';
+import { type LifeStats, newLifeStats, parseLifeStats } from './economy';
 
 export const SAVE_KEY = 'asterion3d.voyage.v1';
 export const BACKUP_PREFIX = 'asterion3d.voyage.v1.bak.';
 /** 2: data, scrap, hull and shield (M4 D1); a version 1 save has none and loads with 0 and a whole ship. 3: the names given
  *  to discoveries and the order systems were last scanned in (M4 D3); an older save has none and loads with none. */
-export const SAVE_VERSION = 5;
+export const SAVE_VERSION = 6;
 /** (Version 4, M4 F: per site progress that outlives a visit, `Voyage.taken`: derelict pieces 'p', belt scrap 'b'; an
  *  older save loads with none.) (Version 5, M5 E2: `docked` at the current system's station and `docks`, the systems
  *  whose station was docked at; an older save loads flying, with none.) */
+/** (Version 6, M5 E3: `stats`, the lifetime figures the ship unlocks read, with the jumps made; an older save has them
+ *  worked out from what it holds: systems visited and scans recorded, the rest 0. E4 adds module levels and parts.) */
 /** The most names a save keeps. */
 export const NAMES_MAX = 500;
 /** The most site progress entries a save keeps. */
@@ -24,6 +27,10 @@ export const SHIPS: readonly string[] = ['wren'];
 export const CLOCK_STRETCH = 120;
 /** The galaxy a new voyage has unless the page asks for another. */
 export const DEFAULT_SEED = 1;
+
+/** The lifetime stats of a Voyage (economy.ts) and the jumps made. */
+export type VoyageStats = LifeStats & { jumps: number };
+const pos0 = (n: unknown): number => (typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.min(1e9, Math.floor(n)) : 0);
 
 export class Voyage {
   readonly galaxy: Galaxy;
@@ -48,11 +55,19 @@ export class Voyage {
   docked = false;
   /** The systems whose station has been docked at, in the order first docked. */
   readonly docks: number[] = [];
+  /** Lifetime figures (scans, survey data sold, scrap collected, systems visited, jumps): kept and saved. */
+  readonly stats: VoyageStats = { ...newLifeStats(), systems: 1, jumps: 0 };
   /** Counts the changes of `names`, for the page's flight to see (not saved). */
   namesRev = 0;
   private last = -1;
 
   constructor(seed: number, saved?: unknown) { this.galaxy = new Galaxy(seed, saved); }
+
+  /** Scrap found (a pickup, a salvage, a find): added, and counted as collected. Selling data does not count. */
+  collect(n: number): void {
+    if (!(n > 0) || !Number.isFinite(n)) return;
+    this.scrap += n; this.stats.scrap += Math.floor(n);
+  }
 
   /** The progress held for a site (0 when none). */
   takenAt(system: number, tag: 'p' | 'b', site: number): number { return this.taken.get(`${system}:${tag}${site}`) ?? 0; }
@@ -102,7 +117,7 @@ export function newVoyage(seed = DEFAULT_SEED): Voyage { const v = new Voyage(se
 export function serialiseVoyage(v: Voyage): string {
   return JSON.stringify({ v: SAVE_VERSION, seed: v.galaxy.seed, galaxy: v.galaxy.state(), fuel: v.fuel, ship: v.ship, clock: v.clock,
     data: v.data, scrap: v.scrap, hull: v.hull.hull, shield: v.hull.shield, names: Object.fromEntries(v.names), recent: v.recent, taken: Object.fromEntries(v.taken),
-    docked: v.docked, docks: v.docks });
+    docked: v.docked, docks: v.docks, stats: v.stats });
 }
 
 export type Parsed = { kind: 'ok'; voyage: Voyage } | { kind: 'corrupt' } | { kind: 'newer' };
@@ -114,6 +129,7 @@ function migrate(old: Record<string, unknown>): Record<string, unknown> {
   if (o.v === 2) o = { ...o, v: 3, names: {}, recent: null };
   if (o.v === 3) o = { ...o, v: 4, taken: {} };
   if (o.v === 4) o = { ...o, v: 5, docked: false, docks: [] };
+  if (o.v === 5) o = { ...o, v: 6, stats: null };
   return o;
 }
 
@@ -172,6 +188,13 @@ export function parseVoyage(text: string): Parsed {
   loadNames(v, m.names); loadRecent(v, m.recent); loadTaken(v, m.taken);
   v.docked = m.docked === true;
   if (Array.isArray(m.docks)) for (const id of m.docks) if (Number.isInteger(id) && id >= 0 && id < v.galaxy.systems.length && !v.docks.includes(id)) v.docks.push(id);
+  // stats: as saved; a version 5 save (none) has them worked out from what it holds
+  const st = m.stats && typeof m.stats === 'object' && !Array.isArray(m.stats) ? m.stats : null;
+  Object.assign(v.stats, parseLifeStats(st), { jumps: pos0((st as Record<string, unknown> | null)?.jumps) });
+  if (!st) {
+    v.stats.systems = v.galaxy.st.visited.length;
+    v.stats.scans = Object.values(v.galaxy.st.scanned).reduce((n, a) => n + a.length, 0);
+  } else v.stats.systems = Math.max(1, v.stats.systems);
   return { kind: 'ok', voyage: v };
 }
 
@@ -222,6 +245,8 @@ export function eraseVoyage(s: VoyageStorage): void {
 // ---- save hooks: each stamps the clock, then writes. `nowMs`: the page's clock.
 export function onArrive(v: Voyage, s: VoyageStorage, nowMs: number): boolean { v.stamp(nowMs); return saveVoyage(s, v); }
 export function onJump(v: Voyage, s: VoyageStorage, to: number, nowMs: number): boolean {
+  if (!v.galaxy.st.visited.includes(to)) v.stats.systems++;
+  v.stats.jumps++;
   v.galaxy.arrive(to);
   v.stamp(nowMs);
   return saveVoyage(s, v);

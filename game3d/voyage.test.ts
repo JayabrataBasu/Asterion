@@ -275,7 +275,7 @@ describe('names and scan order in the save (v3)', () => {
   };
 
   it('is version 3, and loads a version 2 save (no names, no order) with none, its scans untouched', () => {
-    expect(SAVE_VERSION).toBe(5);
+    expect(SAVE_VERSION).toBe(6);
     const o = JSON.parse(serialiseVoyage(made()));
     delete o.names; delete o.recent; o.v = 2;
     const r = parseVoyage(JSON.stringify(o));
@@ -380,5 +380,41 @@ describe('stations (version 5)', () => {
     const p = parseVoyage(s.data[SAVE_KEY]);
     if (p.kind !== 'ok') throw new Error('bad');
     expect(p.voyage.galaxy.st.current).toBe(0); expect(p.voyage.docked).toBe(true);
+  });
+});
+
+describe('lifetime stats (save v6)', () => {
+  it('a new voyage has all zeros and they round trip', () => {
+    const v = newVoyage(1);
+    expect(v.stats).toEqual({ scans: 0, survey: 0, delivered: 0, systems: 1, kills: 0, bosses: 0, scrap: 0, maxTier: 0, jumps: 0 });
+    v.stats.scans = 7; v.stats.survey = 40; v.stats.jumps = 3;
+    const p = parseVoyage(serialiseVoyage(v));
+    if (p.kind !== 'ok') throw new Error('bad');
+    expect(p.voyage.stats).toEqual(v.stats);
+  });
+  it('collect adds scrap and counts it as collected; selling does not count', () => {
+    const v = newVoyage(1);
+    v.collect(30); v.collect(-5); v.collect(NaN);
+    expect(v.scrap).toBe(30); expect(v.stats.scrap).toBe(30);
+  });
+  it('a jump counts a jump, and a new system counts once', () => {
+    const v = newVoyage(1), s = store();
+    onJump(v, s, 3, 0); onJump(v, s, 0, 0); onJump(v, s, 3, 0);
+    expect(v.stats.jumps).toBe(3); expect(v.stats.systems).toBe(2);
+  });
+  it('a version 5 save migrates: stats from what the save holds, nothing else changed', () => {
+    const v = newVoyage(1);
+    v.galaxy.arrive(2); v.galaxy.recordScan(5); v.galaxy.recordScan(6); v.scrap = 12;
+    const o = JSON.parse(serialiseVoyage(v)); o.v = 5; delete o.stats;
+    const p = parseVoyage(JSON.stringify(o));
+    if (p.kind !== 'ok') throw new Error('bad');
+    expect(p.voyage.stats.systems).toBe(2); expect(p.voyage.stats.scans).toBe(2); expect(p.voyage.stats.jumps).toBe(0);
+    expect(p.voyage.scrap).toBe(12); expect(p.voyage.stats.scrap).toBe(0);
+  });
+  it('a hand-made stats object is cleaned', () => {
+    const o = JSON.parse(serialiseVoyage(newVoyage(1))); o.stats = { scans: -4, survey: 'x', jumps: 2.9, systems: 1e9 };
+    const p = parseVoyage(JSON.stringify(o));
+    if (p.kind !== 'ok') throw new Error('bad');
+    expect(p.voyage.stats.scans).toBe(0); expect(p.voyage.stats.survey).toBe(0); expect(p.voyage.stats.jumps).toBe(2);
   });
 });
