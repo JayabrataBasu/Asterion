@@ -265,6 +265,7 @@ function play(): void {
     if (id < 0) return;
     const r = finishScan(active, sc, id, v.moon?.radius ?? 0);
     if (!r) return;
+    active.noteScan(game.system.id);   // the codex lists the newest scans first
     game.scanned.show(r);
     if (r.fully) game.scanned.announce(`${game.system.name} FULLY SURVEYED`);
     if (store) onScan(active, store, performance.now());
