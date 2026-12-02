@@ -883,11 +883,11 @@ float ringHaze(vec3 d, float tmax, out vec3 col){
   if (disc > 0.0) { near_ = vec2(a, min(b, (-B - sqrt(disc)) / A)); far_ = vec2(max(a, (-B + sqrt(disc)) / A), b); }
   float through = 1.0, texel = (uRingOut - uRingIn) / 1024.0;
   float side = h0 * dot(uRingN, L) > 0.0 ? 1.0 : 0.55;   // the side away from the sun is dimmer
-  for (int piece = 0; piece < 2; piece++) {
+  for (int piece = 0; piece < 2 + DYN; piece++) {
     vec2 s = piece == 0 ? near_ : far_;
     if (s.y <= s.x) continue;
     float ds = (s.y - s.x) / 4.0;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 4 + DYN; i++) {
       float t = s.x + (float(i) + 0.5) * ds;
       vec3 p = uRingE.xyz + d * t;
       float rho = length(p - uRingN * dot(p, uRingN)), share = (rho - uRingIn) / (uRingOut - uRingIn);
@@ -924,6 +924,9 @@ export const FS_RESOLVE_T = FS_RESOLVE.slice(0, FS_RESOLVE.indexOf('void main(){
   'vec3 g = fam == FAM_HAZE ? vec3(G_COMMA, G_COLON, G_SEMI) :',
   'vec3 g = fam == FAM_RING ? vec3(G_DOT, G_DASH, G_EQ) : fam == FAM_HAZE ? vec3(G_COMMA, G_COLON, G_SEMI) :').replace(
   '#define FAM_HAZE 5', '#define FAM_HAZE 5\n#define FAM_RING 249   // the ring\'s haze, apart from the terrain\'s state families') + `
+// a loop bound the compiler cannot know (uCells is never negative): it then keeps the loops below as loops instead of
+// unrolling each, which made this program's link at the start about half a second longer; the bounds are unchanged
+#define DYN min(uCells.x, 0)
 uniform sampler2D uNrm;
 uniform float uFogK;
 const float AO_K = ${f1(AO_K)}, AO_STEP = ${f1(AO_STEP)};   // crevice darkening (terrain/look.ts)
@@ -1044,7 +1047,7 @@ float scatterSkyB(vec3 o, vec3 d, float R, float A, out float opt){
   float t0 = max(0.0, -b - s), t1 = -b + s;
   if (t1 <= t0) return 0.0;
   float dt = (t1 - t0) / 16.0, lit = 0.0;
-  for (int i = 0; i < 16; i++) {
+  for (int i = 0; i < 16 + DYN; i++) {
     vec3 p = o + d * (t0 + (float(i) + 0.5) * dt);
     float r = length(p);
     float h = max((r - R) / A, 0.0);
@@ -1084,7 +1087,7 @@ float scatterB(vec3 o, vec3 d, float tmax, float R, float A, out float opt){
   float t0 = max(0.0, -b - s), t1 = min(tmax, -b + s);
   if (t1 <= t0) return 0.0;
   float dt = (t1 - t0) / 10.0, lit = 0.0;
-  for (int i = 0; i < 10; i++) {
+  for (int i = 0; i < 10 + DYN; i++) {
     vec3 p = o + d * (t0 + (float(i) + 0.5) * dt);
     float r = length(p);
     float h = clamp((r - R) / A, 0.0, 1.0);
@@ -1162,7 +1165,7 @@ void main(){
   vec3 dir = uCamRot * (vd / vlen);
 
   float W[24];
-  for (int y = 0; y < 6; y++) for (int x = 0; x < 4; x++) {
+  for (int y = 0; y < 6 + DYN; y++) for (int x = 0; x < 4 + DYN; x++) {
     float d = texelFetch(uDep, clamp(base + ivec2(x - 1, y - 1), ivec2(0), lim), 0).r;
     W[y * 4 + x] = d >= 1.0 ? -1.0 : viewDepth(d);
   }
@@ -1170,7 +1173,7 @@ void main(){
   int mcount[16] = int[16](0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
   int nk[3] = int[3](0, 0, 0), nEdge = 0; vec2 kdir[3] = vec2[3](vec2(0.0), vec2(0.0), vec2(0.0));
   vec2 cov = vec2(0.0), sk = vec2(0.0); float wsum = 0.0;
-  for (int y = 0; y < 4; y++) for (int x = 0; x < 2; x++) {
+  for (int y = 0; y < 4 + DYN; y++) for (int x = 0; x < 2 + DYN; x++) {
     float w = W[(y + 1) * 4 + x + 1];
     vec2 sp = vec2(float(x) - 0.5, float(y) - 1.5);
     if (w < 0.0) { sk += sp; continue; }
@@ -1225,7 +1228,7 @@ void main(){
   float cv[4] = float[4](0.0, 0.0, 0.0, 0.0);                  // convexity across each line (item 5)
   if (n == 8 && !gas) {
     float ic = 1.0 / max(w, 1e-3), ao = 0.0;
-    for (int r = 0; r < 3; r++) for (int i = 0; i < 4; i++) {   // reaches of about 2, 5 and 12 cells (the last: valley floors)
+    for (int r = 0; r < 3 + DYN; r++) for (int i = 0; i < 4 + DYN; i++) {   // reaches of about 2, 5 and 12 cells (the last: valley floors)
       ivec2 o = (i == 0 ? ivec2(1, 0) : i == 1 ? ivec2(0, 1) : i == 2 ? ivec2(1, 1) : ivec2(1, -1)) * (r == 0 ? ivec2(4, 8) : r == 1 ? ivec2(10, 20) : ivec2(24, 48));
       ivec2 c0 = base + ivec2(1, 2);
       float da = texelFetch(uDep, clamp(c0 + o, ivec2(0), lim), 0).r, db = texelFetch(uDep, clamp(c0 - o, ivec2(0), lim), 0).r;
@@ -1244,7 +1247,7 @@ void main(){
   float lum = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
 
   int mat = 2;
-  for (int i = 1; i <= 15; i++) if (i != 8 && i != 9 && mcount[i] > mcount[mat]) mat = i;
+  for (int i = 1; i <= 15 + DYN; i++) if (i != 8 && i != 9 && mcount[i] > mcount[mat]) mat = i;
 
   // edges: part sky, or a step in depth whose near side is in this cell (held at half the step once shown)
   float was = uHold > 0.0 ? texelFetch(uPrev, cell, 0).b : 0.0;
@@ -1253,7 +1256,7 @@ void main(){
   if (n < 8) edge = sk / float(8 - n) - cov / float(n);
   else {
     float jump = 0.0;
-    for (int y = 1; y <= 4; y++) for (int x = 1; x <= 2; x++) {
+    for (int y = 1; y <= 4 + DYN; y++) for (int x = 1; x <= 2 + DYN; x++) {
       float c = W[y * 4 + x];
       float l = W[y * 4 + x - 1], r = W[y * 4 + x + 1], d = W[(y - 1) * 4 + x], u = W[(y + 1) * 4 + x];
       if (l > 0.0 && r > 0.0) jump = max(jump, (l + r - 2.0 * c) / c);
@@ -1262,10 +1265,10 @@ void main(){
     }
     if (jump > need) {
       float lo = 1e30, hi = 0.0;
-      for (int i = 0; i < 24; i++) { float q = W[i] < 0.0 ? 1e30 : W[i]; lo = min(lo, q); hi = max(hi, q); }
+      for (int i = 0; i < 24 + DYN; i++) { float q = W[i] < 0.0 ? 1e30 : W[i]; lo = min(lo, q); hi = max(hi, q); }
       float mid = hi >= 1e29 ? lo * 2.0 : (lo + hi) * 0.5;
       vec2 fa = vec2(0.0), ne = vec2(0.0); float nf = 0.0, nn = 0.0;
-      for (int y = 0; y < 6; y++) for (int x = 0; x < 4; x++) {
+      for (int y = 0; y < 6 + DYN; y++) for (int x = 0; x < 4 + DYN; x++) {
         float q = W[y * 4 + x] < 0.0 ? 1e30 : W[y * 4 + x];
         vec2 sp = vec2(float(x) - 1.5, float(y) - 2.5);
         if (q > mid) { fa += sp; nf += 1.0; } else { ne += sp; nn += 1.0; }
@@ -1281,7 +1284,7 @@ void main(){
     int ps = uHold > 0.0 ? int(texelFetch(uPrev, cell, 0).a * 255.0 + 0.5) - 1 : -1;   // | - \ / are slots 2 0 3 1
     int pi = was > 0.5 ? (ps == 2 ? 0 : ps == 0 ? 1 : ps == 3 ? 2 : ps == 1 ? 3 : -1) : -1;
     if (pi >= 0 && cv[pi] > CREST * 0.25) crestI = pi;
-    else for (int i = 0; i < 4; i++) if (cv[i] > CREST && (crestI < 0 || cv[i] > cv[crestI])) crestI = i;
+    else for (int i = 0; i < 4 + DYN; i++) if (cv[i] > CREST && (crestI < 0 || cv[i] > cv[crestI])) crestI = i;
     if (crestI >= 0) edge = crestI == 0 ? vec2(1.0, 0.0) : crestI == 1 ? vec2(0.0, 1.0) : crestI == 2 ? vec2(1.0, 1.0) : vec2(1.0, -1.0);
   }
   bool isEdge = dot(edge, edge) > 1e-4 && lum >= 0.02;
