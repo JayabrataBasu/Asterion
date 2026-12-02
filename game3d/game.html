@@ -10,7 +10,7 @@
   canvas{display:block;width:100vw;height:100vh}
   [hidden]{display:none !important}
   pre{margin:0;font-family:monospace}
-  #info{position:fixed;left:6px;bottom:6px;padding:4px 6px;font-size:11px;line-height:1.25;color:#7f7;background:#000a;
+  #info{position:fixed;right:6px;top:6px;padding:4px 6px;font-size:11px;line-height:1.25;color:#7f7;background:#000a;
         pointer-events:none;white-space:pre;z-index:2}
   #reticle,#centre{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);font:bold 22px/1 monospace;
         pointer-events:none;user-select:none;z-index:1;text-shadow:0 0 3px #000,0 0 3px #000}
@@ -43,7 +43,7 @@
 </head>
 <body>
 <canvas id="c"></canvas>
-<pre id="info"></pre>
+<pre id="info" hidden></pre>
 <div id="warn" role="status"></div>
 <div id="hint" role="status"></div>
 <div id="centre" hidden>&middot;</div>

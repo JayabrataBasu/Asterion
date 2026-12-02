@@ -52,4 +52,10 @@ describe('a page brought back by the browser (Back, Forward)', () => {
     page.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
     expect(loads).toBe(1);
   });
+
+  it('the debug readout is off unless chosen, and remembered', () => {
+    expect(parseSaved(null).debug).toBe(false);
+    expect(parseSaved(serialise({ ...parseSaved(null), debug: true })).debug).toBe(true);
+    expect(parseSaved(null, null, new URLSearchParams('debug=1')).debug).toBe(true);
+  });
 });

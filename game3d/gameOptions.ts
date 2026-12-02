@@ -10,7 +10,8 @@ export const OLD_STORE_KEY = 'asterion3d.menu';
 /** The camera's most trail in turns when "keep the camera close behind" is on. */
 export const CLOSE_LAG = 0.12;
 
-export interface Saved { options: DogParams; dest: DestId; start: StartId }
+/** `debug`: the old figures block (fps, tiles, triangles...) is shown; off unless chosen. */
+export interface Saved { options: DogParams; dest: DestId; start: StartId; debug: boolean }
 
 const KEYS = ['steer', 'cam', 'lag', 'hud', 'foes', 'assist', 'blast', 'sound', 'seed'] as const;
 type Plain = Record<string, string>;
@@ -57,12 +58,12 @@ export function parseSaved(raw: string | null, old: string | null = null, url = 
     if (v !== undefined) q.set(key, v);
   }
   const dest = parseDest(url.get('game') ?? stored.dest);
-  return { options: parseDog(q)!, dest, start: parseStartId(dest, url.get('start') ?? stored.start) };
+  return { options: parseDog(q)!, dest, start: parseStartId(dest, url.get('start') ?? stored.start), debug: (url.get('debug') ?? stored.debug) === '1' };
 }
 
 export function serialise(s: Saved): string {
   const { seed: _seed, ...options } = s.options; // the seed is only ever the address's
-  return JSON.stringify({ ...options, dest: s.dest, start: s.start });
+  return JSON.stringify({ ...options, dest: s.dest, start: s.start, debug: s.debug });
 }
 
 export function load(url = new URLSearchParams()): Saved {

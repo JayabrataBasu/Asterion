@@ -10,6 +10,7 @@ import { DOG, type DogParams, parseDog } from './dogConfig';
 import { paintDust } from './dogDust';
 import { DogFx } from './dogFx';
 import { newHudState, paintHud } from './dogHud';
+import { type FlightHud, fromShip } from './flightHud';
 import type { DogFrame } from './dogLayer';
 import { fillSwarm, newMarkState, paintMarks } from './dogMarks';
 import { angleS, noseOf, normS, qLookS } from './dogMath';
@@ -111,6 +112,8 @@ export class DogFlight {
   camOffset: Vec3; camLag: number | null;
   private readonly marks = newMarkState();
   private readonly hud = newHudState();
+  /** The joined game's status block (flightHud.ts), which then holds the shield and hull bars; null: the bars here. */
+  hudBlock: FlightHud | null = null;
   private fx: DogFx;
   /** When the last B was pressed while alive (seconds of the page clock). */
   private bAt = -Infinity;
@@ -222,7 +225,14 @@ export class DogFlight {
     paintDust(canvas, proj, v);
     this.fx.paint(canvas, proj, v);
     paintMarks(canvas, proj, v, this.marks);
-    paintHud(canvas, proj, v, this.hud, this.params.hud);
+    const block = this.hudBlock;
+    paintHud(canvas, proj, v, this.hud, this.params.hud, !block);
+    if (block) {
+      const i = block.input;
+      i.hull = v.player.hull; i.hullMax = DOG.hull; i.shield = v.player.shield; i.shieldMax = DOG.shield;
+      fromShip(i, ship);
+      block.paint(canvas);
+    }
     if (this.steer && v.player.alive) this.aimMark(ship);
     this.edge(time);
     this.gunLight();

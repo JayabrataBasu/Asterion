@@ -220,7 +220,8 @@ describe('the game in the star system', () => {
       g.tick(DT);
       const o = log.last!.overlay;
       if (!o) return false;
-      for (let r = 0; r < o.rows; r++) for (let c = 0; c < o.cols; c++) if (o.at(c, r)?.pri === Pri.Hud) return true;
+      // the marker: instruments outside the status block
+      for (let r = 0; r < o.rows; r++) for (let c = 0; c < o.cols; c++) if (o.at(c, r)?.pri === Pri.Hud && (c >= g.hud.cols || r >= g.hud.rows)) return true;
       return false;
     };
     expect(marked()).toBe(true);
@@ -229,6 +230,28 @@ describe('the game in the star system', () => {
     g.panel = layoutPanel({ title: 'PAUSED', rows: [] }, newState(), 160, 45);
     expect(marked()).toBe(false);
     g.panel = null; g.target.index = -1; expect(marked()).toBe(false);
+  });
+});
+
+describe('the status block', () => {
+  it('is in free flight with boost, speed and altitude only, and in a fight with one set of hull and shield bars', () => {
+    const { g, log, controls, run } = game('home', 'space');
+    controls.resume(); run(0.2);
+    const labels = () => g.hud.text.map(l => l.label).filter(Boolean);
+    expect(labels()).toEqual(['BOOST', 'SPEED', 'ALTITUDE']);
+    expect(log.last!.overlay?.at(0, 0)?.glyph).toBe('╚');
+    g.act('fight', 0); run(0.2);
+    expect(labels()).toEqual(['HULL', 'SHIELD', 'BOOST', 'SPEED', 'ALTITUDE']);
+    const o = log.last!.overlay!;
+    // no second pair of bars: the old SH and HL labels at column 1 are gone
+    expect(o.at(1, 2)?.glyph).not.toBe('S'); expect(o.at(1, 1)?.glyph).not.toBe('H');
+    expect(g.hud.input.hull).toBeGreaterThan(0);
+  });
+  it('is gone behind the title and a cover', () => {
+    const { g, log, controls, run } = game('home', 'space');
+    controls.resume(); run(0.2);
+    g.title = true; g.tick(DT); expect(log.last!.overlay).toBeUndefined();
+    g.title = false; g.holding = true; g.tick(DT); expect(log.last!.overlay).toBeUndefined();
   });
 });
 
@@ -306,7 +329,7 @@ describe('the joined game', () => {
     expect(controls.fire).toBe(false);
     run(1 / 60);
     expect(log.last!.dog).toBeUndefined();
-    expect(log.last!.overlay).toBeUndefined();
+    expect(log.last!.overlay?.at(0, 0)?.glyph).toBe('╚'); // only the status block, no instruments
     expect(log.last!.ship).not.toBeNull();
     expect(len(sub(v3(), g.session.ship.pos, at))).toBeLessThan(10);
     run(1);
@@ -481,7 +504,7 @@ describe('a menu panel over the flight', () => {
     g.tick(DT); // painted afresh each frame
     expect(corner(log.last!)).toMatchObject({ glyph: '\u2554' });
     g.panel = null; g.tick(DT);
-    expect(log.last!.overlay).toBeUndefined();
+    expect(corner(log.last!)?.pri).not.toBe(Pri.Panel);
   });
 
   it('is painted over the fight\'s instruments, which stay without it', () => {

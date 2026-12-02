@@ -6,6 +6,7 @@ import type { Action, Controls } from './controls';
 import { parseSwish, type DogParams } from './dogConfig';
 import { CellCanvas, Projector } from './dogCells';
 import { DogFlight } from './dogFlying';
+import { FlightHud, fromShip } from './flightHud';
 import { easeFlare, newFlare, newSwish, resetSwish, stepSwish } from './flare';
 import { type DestId, type Destination, type StartId, parseStartId } from './gameDest';
 import { makeGround } from './gameGround';
@@ -39,6 +40,8 @@ export class Game {
   readonly target = newTarget();
   /** The cells at the bottom left the page's figures cover: the target's marker keeps out of them. */
   readonly clear: Clear = { cols: 0, rows: 0 };
+  /** The status block at the bottom left in every flight (flightHud.ts); the page sets its fuel figures. */
+  readonly hud = new FlightHud();
   frame!: Frame3;
   private swayed = 0;
   private readonly viewPos = v3();
@@ -107,6 +110,7 @@ export class Game {
     world.moon?.hold();
     this.controls.neutral();
     this.dog = new DogFlight(world.planet, this.options, this.controls, focus, makeGround(world));
+    this.dog.hudBlock = this.hud;
     this.dog.engage(ship);
     this.session.moved();
     this.camera.configure(this.dog.camOffset, this.dog.camLag);
@@ -236,11 +240,19 @@ export class Game {
     } else frame.overlay = undefined;
     // the marker: in free flight, with nothing over the picture
     const marked = !dog && !this.title && !this.holding && !this.panel && this.target.index >= 0;
-    if (!dog && (marked || this.panel)) {
+    const shown = !this.title && !this.holding;   // the status block: under the menu, over the world
+    if (!dog) {
+      const i = this.hud.input;
+      i.hullMax = 0; i.shieldMax = 0;            // free flight has neither
+      fromShip(i, session.ship);
+    }
+    if (!dog && (marked || this.panel || shown)) {
       this.cells.begin(renderer.cols, renderer.rows);
       frame.overlay = this.cells;
     }
     if (marked) this.mark();
+    if (!dog && shown) { this.hud.paint(this.cells); this.clear.cols = this.hud.cols + 1; this.clear.rows = this.hud.rows + 1; }
+    else if (!dog) { this.clear.cols = 0; this.clear.rows = 0; }
     if (this.panel) paintPanel(frame.overlay!, this.panel);
     renderer.render(frame);
   }

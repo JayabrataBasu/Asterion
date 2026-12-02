@@ -3,12 +3,11 @@
  *  are in game.ts and the menu in gameScreens.ts. The document's title is 'ready' whenever the picture of the place is
  *  whole. */
 import { type Action, Controls, modeLabel } from './controls';
-import { DOG_INFO } from './dogFlying';
 import { CHOICES, load, reloadWhenRestored, remember } from './gameOptions';
 import { galaxyChartOf } from './chart';
 import { Cover, Game } from './game';
 import {
-  type Charge, IDLE, WREN_DRIVE, chargeRefusal, fuelAfter, hudLine, inScoopBand, scoop, startCharge, stepCharge,
+  type Charge, IDLE, SCOOP_RATE, WREN_DRIVE, jumpCost, chargeRefusal, fuelAfter, inScoopBand, scoop, startCharge, stepCharge,
 } from './hyperdrive';
 import {
   HYPER_IDLE, type Hyper, hyperBusy, hyperCovers, startHyper, stepHyper, tunnelRows,
@@ -176,6 +175,7 @@ function play(): void {
   }
   /** Everything of the drive that follows flight time: the charge, the scoop. */
   function driveTick(seconds: number): void {
+    scooping = false;
     if (!active || game.title || controls.paused || cover.up || hyperBusy(hyper)) return;
     if (game.dog) { abandon(); return; }
     const ship = game.session.ship;
@@ -187,13 +187,23 @@ function play(): void {
       charge = r.charge;
       if (r.done) { beginJump(was.to, was.reserve); return; }
     }
-    const scooping = inScoopBand(game.flight.world.planet, ship.pos);
+    scooping = inScoopBand(game.flight.world.planet, ship.pos);
     active.fuel = scoop(WREN_DRIVE, active.fuel, seconds, scooping);
   }
   let crushSeen = 0, seenShip: unknown = null;
-  function driveLine(): string {
-    if (!active || hyperBusy(hyper)) return '';
-    return hudLine(WREN_DRIVE, active.fuel, charge);
+  let scooping = false, selSystem = -1;
+  /** The status block's fuel figures (flightHud.ts): only in a Voyage; the cost is of the system selected on the chart. */
+  function driveHud(): void {
+    const i = game.hud.input;
+    if (!active) { i.fuelMax = 0; return; }
+    const sel = menu.chartSystem();
+    if (sel !== null) selSystem = sel;
+    if (selSystem === active.galaxy.st.current || !active.galaxy.systems[selSystem]) selSystem = -1;
+    i.fuel = active.fuel; i.fuelMax = WREN_DRIVE.fuelMax;
+    i.jump = selSystem >= 0 ? jumpCost(WREN_DRIVE, active.galaxy.dist(active.galaxy.st.current, selSystem)) : -1;
+    i.scoop = scooping ? SCOOP_RATE : 0;
+    i.charge = charge.kind === 'charging' ? charge.left : -1;
+    i.reserve = charge.kind === 'charging' && charge.reserve;
   }
 
   /** Free flight's places beyond HELIX: the systems the save (read only) has visited, made once per save read. */
@@ -215,7 +225,7 @@ function play(): void {
   /** The title's choice when it is a body of a visited system (not remembered; the save is only read). */
   let far: FarPick | null = null;
   const menu = new Menu(() => ({
-    here: game.flight.body.dest ? { dest: game.flight.body.dest, start: game.start } : pick, pick, options, fighting: !!game.dog, refused,
+    debug: debugOn, here: game.flight.body.dest ? { dest: game.flight.body.dest, start: game.start } : pick, pick, options, fighting: !!game.dog, refused,
     system: placesOf(game.system, game.flight.active, game.start), voyaging: !!active, charging: charge.kind === 'charging', visited: visitedNow(), far,
     chart: () => game.chart(), galaxy: () => (active ? galaxyChartOf(active) : null), voyage: { saved: !!kept, note: voyageNote, aside: asideSave, uncopied },
   }), titled ? 'title' : 'pause', performance.now());
@@ -228,14 +238,13 @@ function play(): void {
   show(titled ? 'ASTERION' : bodyName(game.flight.body));
 
   /** The figures are shown in free flight and hidden in a fight, until P says otherwise. */
-  const infoOn = { free: true, fight: !DOG_INFO.startHidden };
+  /** The debug figures (fps, tiles, triangles...): hidden unless the option or P shows them; remembered. */
+  let debugOn = saved.debug;
   let nextReadout = 0;
 
   /** Everything on the page that follows the destination, the start, the fight and the title. */
   function refresh(): void {
     const fighting = !!game.dog;
-    // the shield and hull bars are bottom left
-    info.style.left = fighting ? 'auto' : '6px'; info.style.right = fighting ? '6px' : 'auto';
     nextReadout = 0; retX = NaN; paused = null;
     // the title's address names no place: a reload shows the title with the remembered choice; so does another
     // system's (its voyage continues from the title)
@@ -285,8 +294,9 @@ function play(): void {
     const to = game.jumpFor(a);
     if (to) { jump(to); return; }
     if (a === 'readout') {
-      const mode = game.dog ? 'fight' : 'free';
-      infoOn[mode] = !infoOn[mode];
+      debugOn = !debugOn;
+      remember({ debug: debugOn });
+      menu.invalidate();
       paused = null;
     } else game.act(a, performance.now() / 1000);
     if (a === 'fight') {
@@ -367,6 +377,11 @@ function play(): void {
         refresh();
         break;
       }
+      case 'debug':
+        debugOn = command.on;
+        remember({ debug: debugOn });
+        paused = null;
+        break;
       case 'options':
         options = command.options;
         remember({ options });
@@ -440,9 +455,10 @@ function play(): void {
     }
     const st = renderer.stats, s = game.session.ship, status = game.status(), dog = game.dog;
     if (warn.textContent !== status.warning) warn.textContent = status.warning;
-    const over = !dog ? driveLine() : !dog.alive ? 'B: fight again    F: back to free flight'
+    const over = !dog ? '' : !dog.alive ? 'B: fight again    F: back to free flight'
       : now < noMapUntil ? 'No system map or chart in a dogfight (F ends it)' : '';
     if (hint.textContent !== over) hint.textContent = over;
+    if (!debugOn) return;   // the figures are only made while they are shown
     const gpu = !renderer.hasTimer ? 'n/a' : st.gpuMs > 0 ? `${st.gpuMs.toFixed(2)} ms` : '--';
     if (dog) { info.textContent = dog.infoText(figures, `graphics ${gpu}`, controls.paused); return; }
     info.textContent =
@@ -450,19 +466,11 @@ function play(): void {
       `tiles ${st.tiles}   triangles ${st.tris}   pending builds ${st.pending}\n` +
       `altitude ${s.alt.toFixed(0)}   speed ${len(s.vel).toFixed(0)}   boost ${Math.max(0, s.boostE).toFixed(0)}\n` +
       `mode ${modeLabel(game.frame.stab)}   level ${s.level ? 'on' : 'off'}\n` +
-      `cruise ${s.cruising ? 'ON' : 'off'}${controls.paused ? '   PAUSED' : ''}   P hides this\n` +
+      `cruise ${s.cruising ? 'ON' : 'off'}${controls.paused ? '   PAUSED' : ''}   P hides or shows this\n` +
       `${bodyName(game.flight.body)}, ${bodyStartLabel(game.flight.body, game.start)}\n` +
       'Tab map   M chart   T target   F dogfight   Esc: menu' +
       (status.line ? '\n' + status.line : '') +
       (renderer.profile ? '\npasses ms: ' + renderer.passNames.map((n, i) => `${n} ${renderer.passMs[i].toFixed(2)}`).join('  ') : '');
-  }
-
-  /** The cells the figures cover at the bottom left (in a fight they are elsewhere, and there is no marker). */
-  function keepClear(): void {
-    const box = info.getBoundingClientRect(), shown = box.width > 0 && !game.dog;
-    const corner = cellAt(box.right, box.top, devicePixelRatio, renderer);
-    game.clear.cols = shown ? corner.col + 1 : 0;
-    game.clear.rows = shown ? renderer.rows - corner.row : 0;
   }
 
   function tick(now: number): void {
@@ -490,8 +498,9 @@ function play(): void {
     const draw = hyperTick(seconds);
     game.holding = cover.up || hyperBusy(hyper);
     game.panel = menuUp() ? menu.picture(renderer.cols, renderer.rows) : null;
-    if (draw) game.tick(seconds);
     driveTick(seconds);
+    driveHud();
+    if (draw) game.tick(seconds);
     // flown to another body: the address, the menu and the remembered choice follow (a fight has ended with it)
     if (game.flight.switches !== switches) {
       switches = game.flight.switches;
@@ -503,7 +512,7 @@ function play(): void {
     if (paused !== controls.paused) {
       paused = controls.paused;
       // paused, the menu is in the picture: nothing of the page may lie over it
-      info.hidden = paused || !(game.dog ? infoOn.fight : infoOn.free);
+      info.hidden = paused || !debugOn;
       warn.hidden = hint.hidden = reticle.hidden = paused;
       centre.hidden = paused || !!game.dog;
       retX = NaN;
@@ -517,7 +526,7 @@ function play(): void {
       reticle.hidden = paused || (!!dog && (!!dog.steer || (x === 0 && y === 0)));
       reticle.style.transform = `translate(-50%, -50%) translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
     }
-    if (now >= nextReadout) { nextReadout = now + READOUT_MS; readout(now); keepClear(); }
+    if (now >= nextReadout) { nextReadout = now + READOUT_MS; readout(now); }
     requestAnimationFrame(loop);
     const took = performance.now() - t0; // the whole callback
     frames++; busy += took; worst = Math.max(worst, took);

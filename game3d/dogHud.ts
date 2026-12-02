@@ -101,7 +101,7 @@ export function inQuiet(q: Quiet, col: number, row: number): boolean {
 /** Whether enemy i is alive and in play. */
 const alive = (view: DogView, i: number): boolean => i >= 0 && i < view.foes && i < ROOM.enemies && view.enemies[i].state !== EState.Dead;
 
-export function paintHud(canvas: CellCanvas, proj: Projector, view: DogView, state: HudState, mode: HudMode): void {
+export function paintHud(canvas: CellCanvas, proj: Projector, view: DogView, state: HudState, mode: HudMode, ownBars = true): void {
   readEvents(view, state);
   watchBolts(view, state);
   const aim = view.aim, target = alive(view, aim.target) ? aim.target : -1;
@@ -138,7 +138,7 @@ export function paintHud(canvas: CellCanvas, proj: Projector, view: DogView, sta
     else arrow(canvas, proj, e.pos, isTarget || mode === 'full', isTarget, warm, aimRange(view, i));
   }
 
-  bars(canvas, view, state);
+  bars(canvas, view, state, ownBars);
 }
 
 /** The distance to enemy i (the target's from the aim record). */
@@ -282,15 +282,19 @@ function gaps(canvas: CellCanvas, c0: number, c1: number, row: number): void {
   for (let c = c0; c < c1; c++) canvas.gap(c, row, Pri.Hud, Role.Hud, FLAGS);
 }
 
-function bars(canvas: CellCanvas, view: DogView, state: HudState): void {
+/** `own`: the shield and hull bars here (the old pages); the joined game's status block (flightHud.ts) has them otherwise. */
+function bars(canvas: CellCanvas, view: DogView, state: HudState, own: boolean): void {
   const pl = view.player, n = HUD.barCells;
-  const sh = Math.round(n * Math.max(0, Math.min(1, pl.shield / DOG.shield)));
-  const hl = pl.hull > 0 ? Math.max(1, Math.round(n * Math.min(1, pl.hull / DOG.hull))) : 0;
-  canvas.text(1, 2, 'SH', Pri.Hud, Role.Hud, COLOUR.hud, 1, FLAGS);
-  canvas.text(1, 1, 'HL', Pri.Hud, Role.Hud, COLOUR.hud, 1, FLAGS);
-  for (let i = 0; i < n; i++) {
-    canvas.put(4 + i, 2, i < sh ? '█' : '░', Pri.Hud, Role.Hud, COLOUR.hud, i < sh ? 1 : 0.5, 0, FLAGS);
-    canvas.put(4 + i, 1, i < hl ? '█' : '░', Pri.Hud, Role.Hud, hl <= n * 0.3 ? COLOUR.hit : COLOUR.hud, i < hl ? 1 : 0.5, 0, FLAGS);
+  if (own) {
+    const sh = Math.round(n * Math.max(0, Math.min(1, pl.shield / DOG.shield)));
+    const hl = pl.hull > 0 ? Math.max(1, Math.round(n * Math.min(1, pl.hull / DOG.hull))) : 0;
+    canvas.text(1, 2, 'SH', Pri.Hud, Role.Hud, COLOUR.hud, 1, FLAGS);
+    canvas.text(1, 1, 'HL', Pri.Hud, Role.Hud, COLOUR.hud, 1, FLAGS);
+    for (let i = 0; i < n; i++) {
+      canvas.put(4 + i, 2, i < sh ? '█' : '░', Pri.Hud, Role.Hud, COLOUR.hud, i < sh ? 1 : 0.5, 0, FLAGS);
+      canvas.put(4 + i, 1, i < hl ? '█' : '░', Pri.Hud, Role.Hud, hl <= n * 0.3 ? COLOUR.hit : COLOUR.hud, i < hl ? 1 : 0.5, 0, FLAGS);
+    }
+  gaps(canvas, 1, 4 + n, 2); gaps(canvas, 1, 4 + n, 1);
   }
   const top = canvas.rows - 2;
   canvas.text(1, top, 'KILLS', Pri.Hud, Role.Hud, COLOUR.hud, 1, FLAGS);
@@ -299,7 +303,7 @@ function bars(canvas: CellCanvas, view: DogView, state: HudState): void {
   if (pl.alive) state.aliveFor = Math.max(0, view.time - pl.aliveSince);
   const tw = canvas.digits(14 + w, top, Math.floor(state.aliveFor), Pri.Hud, Role.Hud, COLOUR.hud, 1, FLAGS);
   // the gaps between words: dark, so the world does not show through them
-  gaps(canvas, 1, 4 + n, 2); gaps(canvas, 1, 4 + n, 1); gaps(canvas, 1, 14 + w + tw, top);
+  gaps(canvas, 1, 14 + w + tw, top);
   if (!pl.alive) {
     const s = HUD.death, c = Math.floor((canvas.cols - s.length) / 2), r = Math.floor(canvas.rows / 2) + 3;
     canvas.text(c, r, s, Pri.Hud, Role.Hit, COLOUR.hit, 1, FLAGS);

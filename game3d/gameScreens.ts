@@ -27,6 +27,8 @@ export interface MenuView {
   /** The title's choice of where to fly (remembered). */
   pick: Place;
   options: DogParams;
+  /** The debug readout is shown (an option, also P). */
+  debug?: boolean;
   fighting: boolean;
   /** The browser refused the last request for the mouse. */
   refused: boolean;
@@ -81,7 +83,8 @@ export type Command =
   | { type: 'engage'; system: number; reserve: boolean }
   /** The system map's: head for this body. */
   | { type: 'course'; body: number }
-  | { type: 'options'; options: DogParams };
+  | { type: 'options'; options: DogParams }
+  | { type: 'debug'; on: boolean };
 
 /** The places of a system flown other than HELIX (HELIX: undefined, its destinations are the places). */
 export function placesOf(system: LocalSystem, body: number, start: StartId): SystemPlaces | undefined {
@@ -286,6 +289,7 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
       rows: [
         ...CHOICES.map((c): Row => ({ kind: 'choice', id: c.field, label: c.note ? `${c.label} (${c.note})` : c.label,
           value: choiceOf(options, c.field), values: c.choices })),
+        { kind: 'choice', id: 'debug', label: 'Show debug readout', value: view.debug ? '1' : '0', values: [['0', 'off'], ['1', 'on']] },
         BLANK,
         BACK,
       ],
@@ -330,6 +334,8 @@ export class Menu {
 
   get root(): Root { return this.stack[0].screen as Root; }
   get screen(): Screen { return this.top.screen; }
+  /** The system selected on the galaxy chart while it is up, else null. */
+  chartSystem(): number | null { return this.top.screen === 'chart' ? Number(this.top.state.sel) : null; }
   private get top(): { screen: Screen; state: PanelState } { return this.stack[this.stack.length - 1]; }
 
   /** A root screen anew, its first action selected. `now`: the page's clock in ms. */
@@ -507,6 +513,7 @@ export class Menu {
         return { type: 'pickFar', system: far.system, dest: far.dest, start: b?.starts.find(st => st.id === event.value)?.id ?? far.start };
       }
       if (event.id === 'start') return { type: 'pick', dest: view.pick.dest, start: parseStartId(view.pick.dest, event.value) };
+      if (event.id === 'debug') return { type: 'debug', on: event.value === '1' };
       return { type: 'options', options: withChoice(view.options, event.id as Choice['field'], event.value) };
     }
     if (event.type === 'toggle') return null; // no screen has one
