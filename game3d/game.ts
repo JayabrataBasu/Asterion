@@ -254,7 +254,7 @@ export class Game {
       case 'hud': this.extras.visible = !this.extras.visible; break;
       case 'fight': this.toggleFight(); break;
       // the page's own: the readout, the next start (jumpFor) and the map
-      case 'readout': case 'place': case 'map': case 'chart': case 'codex': case 'cancel': break;
+      case 'readout': case 'place': case 'map': case 'chart': case 'codex': case 'cancel': case 'dock': break;
       default: a satisfies never;
     }
   }

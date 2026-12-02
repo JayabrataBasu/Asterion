@@ -20,7 +20,10 @@ import { makeGameRenderer } from './gameRenderer';
 import { type Command, type FarPick, Menu, type Place, type SystemPlaces, placesOf, visitedPlaces } from './gameScreens';
 import { guardedFrame, noStartText } from './lost';
 import { HudExtras } from './hudExtras';
-import { cross, len, qFromBasis, v3 } from './math';
+import { cross, len, qFromBasis, qSlerp, v3 } from './math';
+import { DOCK_TIME, dockedPose, launchPose, newPose, poseQ } from './stations';
+import { dockRepair } from './economy';
+import { WREN } from '../src/sim/ships';
 import { finishScan } from './scan';
 import { resolveSite, resolvedKey } from './sites';
 import { DETECTED_TEXT, SignalKind, carriesSignals, signalKey } from './surfaceSignals';
@@ -164,6 +167,7 @@ function play(): void {
     // thrown by a wormhole whose far end leads back: out of that one's eye
     const far = wormPartner >= 0 ? game.sites.list[wormPartner] : undefined;
     if (far) { const a = wormArrival(far.pos, far.seed, game.system.sun); game.arriveAt(a.pos, a.fwd, a.up); }
+    if (pendingDock) { pendingDock = false; placeDocked(); }
     switches = game.flight.switches;
     refresh();
     if (measuring) measuring.buildMs = performance.now() - t0;
@@ -209,7 +213,7 @@ function play(): void {
   /** Everything of the drive that follows flight time: the charge, the scoop. */
   function driveTick(seconds: number): void {
     scooping = false;
-    if (!active || game.title || controls.paused || cover.up || hyperBusy(hyper)) return;
+    if (!active || game.title || controls.paused || cover.up || hyperBusy(hyper) || docking) return;
     if (game.dog) { abandon(); return; }
     const ship = game.session.ship;
     if (ship !== seenShip) { seenShip = ship; crushSeen = ship.crushDamage; } // a new flight's ship starts afresh
@@ -232,6 +236,7 @@ function play(): void {
     if (!active) { i.fuelMax = 0; i.data = 0; i.scrap = 0; i.alert = ''; return; }
     const hz = game.hazards, sv = game.salvage;
     if (hz.alert) { i.alert = hz.alert; i.alertLevel = hz.alertLevel; }
+    else if (game.station.prompt && !game.dog) { i.alert = game.station.prompt; i.alertLevel = 'low'; }
     else if (ambush >= 0 && game.dog) { i.alert = ambushDone ? AMBUSH_CLEARED : AMBUSH_ON; i.alertLevel = ambushDone ? 'low' : 'critical'; }
     else if (sv.alert) { i.alert = sv.alert; i.alertLevel = sv.alertLevel; }
     else { i.alert = game.large.alert; i.alertLevel = 'low'; }
@@ -260,7 +265,7 @@ function play(): void {
     if (active && game.dog) { const p = game.dog.sim.player; afterFight(active.hull, p.hull, p.shield); }
   }
   function hullTick(seconds: number): void {
-    if (!active || dead || game.title || controls.paused || cover.up || hyperBusy(hyper)) { game.hazards.idle(); game.salvage.idle(); game.large.idle(); return; }
+    if (!active || dead || game.title || controls.paused || cover.up || hyperBusy(hyper) || docking || active.docked) { game.hazards.idle(); game.salvage.idle(); game.large.idle(); return; }
     const ship = game.session.ship;
     if (game.dog) {
       game.salvage.idle(); game.large.idle();
@@ -446,6 +451,7 @@ function play(): void {
     // the sites (sites.ts) show in a Voyage of the system flown, as its record has them
     const here = !!active && !dead && game.system.id === active.galaxy.st.current;
     sites.enabled = here;
+    game.station.enabled = here;
     const sg = game.signals;
     sg.enabled = here;
     if (here) {
@@ -563,6 +569,88 @@ function play(): void {
     },
   });
 
+  // ---- the station (stations.ts): E near its bay and slow docks: a short glide in, then the DOCKED screen with the scene
+  // behind it; docking repairs hull and shield and refills the boost (free), saves, and stands everything still (no hazards,
+  // no fight). Undock puts the ship in front of the bay, facing out, slow. A new voyage, a continued docked one and a
+  // relaunch begin docked (pendingDock: placed once the place is made).
+  /** The glide in: seconds so far (null: none), from where, to where. */
+  let docking: { t: number } | null = null, pendingDock = false, repairedNow = false;
+  const dockFrom = v3(), dockFromQ = { x: 0, y: 0, z: 0, w: 1 }, dockToQ = { x: 0, y: 0, z: 0, w: 1 }, dockTo = newPose();
+  let dockMs = 0;
+  function tryDock(): void {
+    const st = game.station;
+    if (!active || dead || game.dog || docking || active.docked || !st.def || !st.canDock || controls.paused || cover.up || hyperBusy(hyper)) return;
+    abandon();
+    const ship = game.session.ship;
+    Object.assign(dockFrom, ship.pos); Object.assign(dockFromQ, ship.q);
+    dockedPose(st.def, game.flight.origin, dockTo); poseQ(dockTo, dockToQ);
+    controls.neutral();
+    docking = { t: 0 };
+    game.scanned.announce(`DOCKING AT ${st.name}`);
+  }
+  /** Each frame of the glide: the ship eased from where it was to the docked pose, turned on the way; then docked. */
+  function dockTick(seconds: number): void {
+    if (!docking) return;
+    const t0 = performance.now();
+    docking.t += Math.min(seconds, 0.1);
+    const u = Math.min(1, docking.t / DOCK_TIME), k = u * u * (3 - 2 * u), ship = game.session.ship;
+    ship.pos.x = dockFrom.x + (dockTo.pos.x - dockFrom.x) * k; ship.pos.y = dockFrom.y + (dockTo.pos.y - dockFrom.y) * k; ship.pos.z = dockFrom.z + (dockTo.pos.z - dockFrom.z) * k;
+    qSlerp(ship.q, dockFromQ, dockToQ, k);
+    Object.assign(ship.prevPos, ship.pos); Object.assign(ship.prevQ, ship.q);
+    ship.vel.x = ship.vel.y = ship.vel.z = 0; ship.cruising = false;
+    game.session.moved();
+    if (u >= 1) { docking = null; finishDock(); }
+    dockMs = Math.max(dockMs, performance.now() - t0);
+  }
+  function finishDock(): void {
+    const v = active;
+    if (!v) return;
+    const ship = game.session.ship;
+    repairedNow = v.hull.hull < HULL_MAX || v.hull.shield < SHIELD_MAX || ship.boostE < WREN.boostCap;
+    v.dock();
+    dockRepair(v.hull, HULL_MAX, SHIELD_MAX);
+    ship.boostE = WREN.boostCap;
+    saveNow();
+    standDocked();
+  }
+  /** The ship at the docked pose of the system's station, still, under the DOCKED screen (a save that says docked where
+   *  there is no station flies on). */
+  function placeDocked(): void {
+    const v = active, st = game.station;
+    if (!v) return;
+    if (!st.def || game.system.id !== v.galaxy.st.current) { v.docked = false; return; }
+    if (!v.docks.includes(v.galaxy.st.current)) v.dock();
+    game.placeShip(dockedPose(st.def, game.flight.origin, dockTo));
+    standDocked();
+  }
+  function standDocked(): void {
+    game.halt();
+    if (document.pointerLockElement) document.exitPointerLock();
+    menu.open('docked', performance.now());
+    refresh();
+  }
+  function undock(): void {
+    const v = active, st = game.station;
+    if (!v || !v.docked) return;
+    v.docked = false; repairedNow = false;
+    if (st.def) game.placeShip(launchPose(st.def, game.flight.origin, dockTo));
+    saveNow();
+    menu.open('pause', performance.now());
+    refresh();
+    capture();
+  }
+  Object.assign(window, { // for the harness
+    asterionStation: () => { const s = game.station; return `name '${s.name}' enabled ${s.enabled} dist ${s.distance.toFixed(0)} canDock ${s.canDock} prompt '${s.prompt}' docked ${active?.docked} docks ${active?.docks.join(',')} docking ${!!docking} dockMs ${dockMs.toFixed(2)} cells ${game.stationCells} hull ${active?.hull.hull.toFixed(1)} shield ${active?.hull.shield.toFixed(1)} boost ${game.session.ship.boostE.toFixed(0)} root ${menu.root} system ${game.system.id} body ${game.flight.active} speed ${len(game.session.ship.vel).toFixed(0)} cruising ${game.session.ship.cruising}`; },
+    // the ship `by` units out along the bay's axis, facing the station, moving toward it at `speed` (cruising when asked)
+    asterionToStation: (by: number, speed = 0, cruise = false) => {
+      const d = game.station.def; if (!d) return false;
+      const p = dockedPose(d, game.flight.origin, newPose());
+      p.pos.x += d.axis.x * (by - 2000); p.pos.y += d.axis.y * (by - 2000); p.pos.z += d.axis.z * (by - 2000); p.speed = speed;
+      game.placeShip(p); game.session.ship.cruising = cruise; return true;
+    },
+    asterionDock: () => tryDock(),
+  });
+
   /** The systems of the voyage flown as the codex reads them (made once per voyage). */
   let systemsFor: Voyage | null = null, systemsMade: ReturnType<typeof systemFrom> | null = null;
   function systemsOf(): ReturnType<typeof systemFrom> {
@@ -600,7 +688,7 @@ function play(): void {
   const menu = new Menu(() => ({
     debug: debugOn, hints: extras.showHints, here: game.flight.body.dest ? { dest: game.flight.body.dest, start: game.start } : pick, pick, options, fighting: !!game.dog, refused,
     system: placesOf(game.system, game.flight.active, game.start), voyaging: !!active, charging: charge.kind === 'charging', visited: visitedNow(), far,
-    lost: dead ? { data: lostData } : undefined,
+    lost: dead ? { data: lostData } : undefined, docked: active?.docked ? { name: game.station.name, repaired: repairedNow } : undefined,
     chart: () => game.chart(), galaxy: () => (active ? galaxyChartOf(active) : null), codex: () => (active ? codexOf(active, systemsOf()) : null), voyage: { saved: !!kept, note: voyageNote, aside: asideSave, uncopied },
   }), titled ? 'title' : 'pause', performance.now());
 
@@ -661,6 +749,8 @@ function play(): void {
   function act(a: Action): void {
     if (dead && a !== 'readout') return;   // behind the DESTROYED screen only the readout key works
     if (game.title || ((cover.up || hyperBusy(hyper)) && a !== 'readout')) return; // one thing at a time
+    if ((docking || active?.docked) && a !== 'readout' && a !== 'hud') return;   // docked: no fight, no map, no jump
+    if (a === 'dock') { tryDock(); return; }
     if (a === 'map') { openMap(); return; }
     if (a === 'chart') { openMap(true); return; }
     if (a === 'codex') { openMap(false, true); return; }
@@ -706,7 +796,8 @@ function play(): void {
         active = v;
         charge = IDLE; crushSeen = 0;
         dead = false; fought.on = false; seenFor = null; ambush = -1; game.salvage.reset(); game.signals.reset(); game.hazards.dispose(); game.large.reset();
-        voyageNote = null;
+        voyageNote = null; docking = null; repairedNow = false;
+        pendingDock = v.docked;   // a new voyage, or one saved docked: opens docked at the station
         game.title = false;
         menu.open('pause', performance.now());
         refresh();
@@ -715,21 +806,23 @@ function play(): void {
           jump({ dest: 'home', start: 'orbit', once: true });
           if (store) onArrive(v, store, performance.now());
         } else beginJump(at, false, true);
-        capture();
+        if (!pendingDock) capture();
         break;
       }
       case 'relaunch': {
         // after a destruction (already saved as relaunched): HELIX's orbit; the flight starts again as a Voyage's does
         if (!active) break;
         dead = false; fought.on = false; seenFor = null; charge = IDLE; ambush = -1; game.salvage.reset(); game.signals.reset(); game.large.reset();
+        docking = null; repairedNow = false; pendingDock = active.docked;   // docked at HELIX's station (voyage.ts onDestroyed)
         menu.open('pause', performance.now());
         refresh();
         jump({ dest: 'home', start: 'orbit', once: true });
-        capture();
+        if (!pendingDock) capture();
         break;
       }
+      case 'undock': undock(); break;
       case 'launch':
-        active = null; charge = IDLE; dead = false; ambush = -1; // Free flight: nothing is saved
+        active = null; charge = IDLE; dead = false; ambush = -1; docking = null; pendingDock = false; // Free flight: nothing is saved
         game.title = false;
         menu.open('pause', performance.now());
         refresh();
@@ -757,7 +850,7 @@ function play(): void {
       case 'savequit': case 'title': {
         settleFight();
         const failed = !!active && (!store || !onLeave(active, store, performance.now()));
-        active = null; charge = IDLE; dead = false; fought.on = false;
+        active = null; charge = IDLE; dead = false; fought.on = false; docking = null; pendingDock = false;
         readSave();
         if (failed) voyageNote = 'The voyage could not be saved.';
         game.endFight();
@@ -891,10 +984,13 @@ function play(): void {
       if (to.fight) { game.startFight(); game.dog?.audio?.unlock(); }
       if (!to.once) rememberHere();
       refresh();
+      if (pendingDock && active && !hyperBusy(hyper)) { pendingDock = false; placeDocked(); }
     }
     sync();
     const draw = hyperTick(seconds);
-    game.holding = cover.up || hyperBusy(hyper);
+    dockTick(seconds);
+    game.holding = cover.up || hyperBusy(hyper) || !!docking;
+    game.stationClock = now / 1000;
     game.panel = menuUp() ? menu.picture(renderer.cols, renderer.rows) : null;
     driveTick(seconds);
     ambushTick();

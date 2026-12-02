@@ -18,14 +18,14 @@ import {
 } from './uiPanel';
 
 /** The screens that are panels of rows. */
-export type PanelScreen = 'title' | 'pause' | 'places' | 'options' | 'help' | 'erase' | 'nochart' | 'destroyed'
+export type PanelScreen = 'title' | 'pause' | 'places' | 'options' | 'help' | 'erase' | 'nochart' | 'destroyed' | 'docked'
   | 'codex' | 'entry' | 'naming' | 'nocodex' | 'lore';
 /** The codex's screens: the list, one discovery, the name being typed, the note Free flight gets, and a site, lane
  *  fragment or ship log read. */
 const CODEX_SCREENS: ReadonlySet<Screen> = new Set<Screen>(['codex', 'entry', 'naming', 'nocodex', 'lore']);
 export type Screen = PanelScreen | 'map' | 'chart';
 /** The screen under the others: the title, or the pause screen of a flight. */
-export type Root = 'title' | 'pause' | 'destroyed';
+export type Root = 'title' | 'pause' | 'destroyed' | 'docked';
 
 export interface Place { readonly dest: DestId; readonly start: StartId }
 
@@ -59,6 +59,8 @@ export interface MenuView {
   voyaging?: boolean;
   /** The Voyage ship was destroyed (voyageHull.ts): the DESTROYED screen says what was lost; `data` the unsold survey data. */
   lost?: { data: number };
+  /** Docked at a station (stations.ts): its name and what docking did. The station screen itself is E3's. */
+  docked?: { name: string; repaired: boolean };
   /** The systems other than HELIX the Voyage save has visited (read only): Free flight can fly to their bodies. At the
    *  title and in Free flight only; absent: none. */
   visited?: readonly SystemPlaces[];
@@ -95,6 +97,8 @@ export type Command =
   | { type: 'name'; system: number; key: number; name: string }
   /** The DESTROYED screen's: back to HELIX's orbit with a reserve tank (voyage.ts onDestroyed). */
   | { type: 'relaunch' }
+  /** The DOCKED screen's: out of the bay, flying. */
+  | { type: 'undock' }
   /** A place: a HELIX destination, or a body (by index) of the system flown. */
   | { type: 'jump'; dest: DestId | number; start: StartId; system?: number }
   /** The galaxy chart's ENGAGE, accepted (in range, fuel enough): the charge and then hyperspace make the jump. */
@@ -173,6 +177,8 @@ Q       hold to scan (a Voyage only): the nearest unscanned body or
         signals (surface finds); data, names, the survey on the M chart
 N       codex (a Voyage only): what you scanned, by system, and a
         name for each world you choose to give one
+E       dock at a station (a Voyage only): near its bay and slow;
+        cruise toward one slows by itself
 F       start a dogfight here
 B       back to the start place
 Y       cruise on / off: fast travel high above a planet or the
@@ -409,9 +415,22 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
         text('Your ship was lost.'),
         text(view.lost?.data ? `${Math.round(view.lost.data)} of unsold survey data and your cargo are gone.` : 'Unsold survey data and cargo are gone.'),
         text('Scrap, your discoveries and your ship systems are kept.'),
-        text('You relaunch at the HELIX orbit with a reserve tank and a whole hull.'),
+        text('You relaunch from the HELIX station with a reserve tank and a whole hull.'),
         BLANK,
         action('relaunch', 'Relaunch'),
+        action('savequit', 'Save and quit'),
+      ],
+      footer: MOVE,
+    };
+    case 'docked': return {
+      title: `DOCKED AT ${view.docked?.name ?? 'STATION'}`,
+      rows: [
+        text(view.docked?.repaired ? 'Hull and shield repaired, boost refilled. No charge.' : 'Hull, shield and boost are whole.'),
+        text('Voyage saved. Station services open soon.'),
+        BLANK,
+        action('undock', 'Undock'),
+        action('options', 'Options'),
+        action('help', 'Controls'),
         action('savequit', 'Save and quit'),
       ],
       footer: MOVE,
@@ -461,7 +480,7 @@ export class Menu {
 
   /** A root screen anew, its first action selected. `now`: the page's clock in ms. */
   open(root: Root, now: number): void {
-    this.stack = [{ screen: root, state: newState(root === 'title' ? (this.view().voyage?.saved ? 'continue' : 'new') : root === 'destroyed' ? 'relaunch' : 'resume') }];
+    this.stack = [{ screen: root, state: newState(root === 'title' ? (this.view().voyage?.saved ? 'continue' : 'new') : root === 'destroyed' ? 'relaunch' : root === 'docked' ? 'undock' : 'resume') }];
     this.openedAt = now;
     this.invalidate();
   }
@@ -730,6 +749,7 @@ export class Menu {
       case 'menu': return { type: 'title' };
       case 'savequit': return { type: 'savequit' };
       case 'relaunch': return { type: 'relaunch' };
+      case 'undock': return { type: 'undock' };
       case 'map': this.showMap(false); return null;
       case 'chart': this.showChart(false); return null;
       case 'codex': this.showCodex(false); return null;

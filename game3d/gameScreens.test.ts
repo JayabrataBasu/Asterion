@@ -17,13 +17,13 @@ import { Scanner, finishScan } from './scan';
 import { resolveSite } from './sites';
 
 const SCREENS: readonly PanelScreen[] = ['title', 'pause', 'places', 'options', 'help'];
-const ALL_SCREENS: readonly PanelScreen[] = [...SCREENS, 'erase', 'nochart', 'destroyed', 'codex', 'entry', 'naming', 'nocodex', 'lore'];
+const ALL_SCREENS: readonly PanelScreen[] = [...SCREENS, 'erase', 'nochart', 'destroyed', 'docked', 'codex', 'entry', 'naming', 'nocodex', 'lore'];
 const LATE = ESC_GUARD_MS + 1;
 const FLIGHT = new SystemFlight(makeSystem(), 'home', 'valley');
 const chart = () => chartOf(FLIGHT, -1);
 
 /** A menu over a view the test changes as the page would. */
-function setup(root: 'title' | 'pause' | 'destroyed' = 'title') {
+function setup(root: 'title' | 'pause' | 'destroyed' | 'docked' = 'title') {
   const view: MenuView = {
     here: { dest: 'home', start: 'orbit' }, pick: { dest: 'home', start: 'orbit' },
     options: parseDog(new URLSearchParams('scene=dogfight'))!, fighting: false, refused: false, chart,
@@ -809,6 +809,29 @@ describe('the DESTROYED screen (M4 D1)', () => {
       const l = t.menu.layout(c, r);
       expect(l.box.w).toBeLessThanOrEqual(c); expect(l.box.h).toBeLessThanOrEqual(r);
     }
+  });
+});
+
+describe('the DOCKED screen (M5 E2)', () => {
+  it('names the station, says what docking did, has Undock selected, and Esc stays docked', () => {
+    const t = setup('docked');
+    t.view.voyaging = true; t.view.docked = { name: 'HALCYON DEPOT', repaired: true };
+    t.menu.invalidate();
+    expect(t.at().panel.title).toBe('DOCKED AT HALCYON DEPOT');
+    expect(t.words()).toContain('repaired');
+    expect(t.ids()).toEqual(['undock', 'options', 'help', 'savequit']);
+    expect(t.at().state.sel).toBe('undock');
+    expect(t.key('Escape')).toBeNull();
+    expect(t.menu.root).toBe('docked');
+    expect(t.key('Enter')).toEqual({ type: 'undock' });
+  });
+  it('opens the controls over it and comes back; can save and quit', () => {
+    const t = setup('docked');
+    expect(t.enter('help')).toBeNull();
+    expect(t.menu.screen).toBe('help');
+    t.key('Escape');
+    expect(t.menu.screen).toBe('docked');
+    expect(t.enter('savequit')).toEqual({ type: 'savequit' });
   });
 });
 
