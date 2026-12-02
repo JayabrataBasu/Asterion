@@ -58,6 +58,8 @@ function play(): void {
   const { fit, lost } = watchScreen(canvas, renderer);
   fit();
   const controls = new Controls();
+  /** The debug figures (fps, tiles, triangles...): hidden unless the option or P shows them; remembered. */
+  let debugOn = saved.debug;
   let options = saved.options, pick: Place = { dest: saved.dest, start: saved.start };
   let game = new Game(renderer, controls, options, first, saved.start, params, system);
   game.title = titled;
@@ -238,8 +240,6 @@ function play(): void {
   show(titled ? 'ASTERION' : bodyName(game.flight.body));
 
   /** The figures are shown in free flight and hidden in a fight, until P says otherwise. */
-  /** The debug figures (fps, tiles, triangles...): hidden unless the option or P shows them; remembered. */
-  let debugOn = saved.debug;
   let nextReadout = 0;
 
   /** Everything on the page that follows the destination, the start, the fight and the title. */

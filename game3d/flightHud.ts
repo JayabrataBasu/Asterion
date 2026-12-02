@@ -6,7 +6,7 @@
  *  Amber is low, red critical; the words LOW and CRITICAL say it too, and nothing flashes (steady colours only).
  *  Pure model first (`FlightHud.update` builds the lines, and only when a rounded figure changed); `paint` writes
  *  them into a CellCanvas above the world and below the menu panels. Makes nothing per frame once the lines are built. */
-import { CRISP, type CellCanvas, DARK, NEVER_HIDDEN, Pri, type Rgb, Role, COLOUR } from './dogCells';
+import { COLOUR, CRISP, type CellCanvas, DARK, NEVER_HIDDEN, Pri, type Rgb, Role, SOLID } from './dogCells';
 import type { ShipState } from './flight';
 import { len } from './math';
 import { STYLE } from './uiPanel';
@@ -62,7 +62,7 @@ export interface HudLine {
 export const HUD_RGB: Readonly<Record<Level, Rgb>> = Object.freeze({
   ok: COLOUR.hud, low: STYLE.sel, critical: [2.2, 0.3, 0.25],
 });
-const FLAGS = NEVER_HIDDEN | CRISP | DARK;
+const FLAGS = NEVER_HIDDEN | CRISP | DARK | SOLID;
 const WORD: Record<Level, string> = { ok: '', low: ' LOW', critical: ' CRITICAL' };
 
 /** The lines of one frame's input. */
