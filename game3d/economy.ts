@@ -10,7 +10,6 @@ import { upCost, UP_MAX, UP_N } from '../src/sim/sim';
 import { UNLOCKS, unlockOf } from '../src/sim/unlocks';
 import type { Stats } from '../src/core/save';
 
-const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x);
 export interface Wallet { scrap: number; data: number; parts: number }
 
 // ------------------------------------------------------------------ stations and modules
