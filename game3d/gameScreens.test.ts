@@ -5,7 +5,7 @@ import { parseDog } from './dogConfig';
 import { DESTS, DEST_IDS, START_LABELS } from './gameDest';
 import { bindInput } from './gameInput';
 import { CHOICES, choiceOf } from './gameOptions';
-import { type Command, ESC_GUARD_MS, Menu, type MenuView, type PanelScreen, panelOf, visitedPlaces } from './gameScreens';
+import { type Command, ESC_GUARD_MS, Menu, type MenuView, type PanelScreen, pauseHeader, panelOf, visitedPlaces } from './gameScreens';
 import { Galaxy } from '../src/sim/galaxy';
 import { makeSystem } from './system';
 import { SystemFlight } from './systemFlight';
@@ -175,6 +175,7 @@ describe('the pause screen', () => {
     // Free flight: no Voyage-only rows (no chart, no save)
     expect(t.ids()).toEqual(['resume', 'fight', 'restart', 'map', 'places', 'options', 'help', 'menu']);
     expect(t.words()).toContain(`${DESTS.home.name}: free flight`);
+    expect(t.words()).not.toContain('Voyage');
     expect(t.words()).toContain('Start a dogfight here (F)');
     expect(t.enter('fight')).toEqual({ type: 'fight' });
     expect(t.enter('restart')).toEqual({ type: 'restart' });
@@ -232,7 +233,7 @@ describe('the pause screen', () => {
     const t = setup('pause');
     t.view.system = placesOf(sys, 1, sys.bodies[1].starts[0]);
     t.view.voyaging = true;
-    expect(t.words()).toContain(`${sys.bodies[1].name} ${sys.bodies[1].label}: free flight`);
+    expect(t.words()).toContain(`Voyage, ${sys.name}: ${sys.bodies[1].name}`);
     t.enter('places');
     expect(t.at().state.sel).toBe(`go:1:${sys.bodies[1].starts[0]}`);
     for (const b of sys.bodies) expect(t.words()).toContain(`${b.name} ${b.label}`);
@@ -744,11 +745,39 @@ describe('the Voyage pause screen and the visited places of Free flight', () => 
     expect(v.ids().some(id => id.includes('.'))).toBe(false);
   });
 
-  it('the title says what Free flight now offers, only when there is something', () => {
+  it('the title Where choice lists the visited bodies; Fly launches there, and the pick writes nothing', () => {
     const t = setup();
     expect(t.words()).not.toContain('More places');
     t.view.visited = visited; t.menu.invalidate();
-    expect(t.words()).toContain('More places on the pause screen');
-    expect(t.words()).toContain('of 2 visited systems');
+    const dest = t.at().panel.rows.find(r => r.kind === 'choice' && r.id === 'dest');
+    const values = dest && dest.kind === 'choice' ? dest.values : [];
+    expect(values.slice(0, DEST_IDS.length).map(v => v[0])).toEqual([...DEST_IDS]);
+    const far = values.slice(DEST_IDS.length);
+    expect(far.length).toBe(visited.reduce((a, s) => a + s.bodies.length, 0));
+    expect(far[0][0]).toBe(`${visited[0].id}.0`);
+    expect(far[0][1]).toContain(visited[0].name);
+    // choosing it: pickFar with the body's first start; Fly and Dogfight go there
+    t.select('dest');
+    let cmd: Command | null = null;
+    for (let i = 0; i < DEST_IDS.length && cmd?.type !== 'pickFar'; i++) cmd = t.key('ArrowRight');
+    expect(cmd).toEqual({ type: 'pickFar', system: visited[0].id, dest: 0, start: visited[0].bodies[0].starts[0].id });
+    t.view.far = { system: visited[0].id, dest: 0, start: visited[0].bodies[0].starts[0].id }; t.menu.invalidate();
+    expect(t.enter('fly')).toEqual({ type: 'launch', dest: 0, system: visited[0].id, start: visited[0].bodies[0].starts[0].id, fight: false });
+    expect(t.enter('dogfight')).toEqual({ type: 'launch', dest: 0, system: visited[0].id, start: 'space', fight: true });
+    // a stale far pick (system gone) falls back to HELIX's pick
+    t.view.pick = { dest: 'home', start: 'orbit' };
+    t.view.far = { system: 9999, dest: 0, start: 'orbit' }; t.menu.invalidate();
+    expect(t.enter('fly')).toEqual({ type: 'launch', dest: 'home', start: 'orbit', fight: false });
+  });
+
+  it('the pause screen names the Voyage and its system; Free flight keeps its wording', () => {
+    const t = setup('pause');
+    t.view.voyaging = true; t.view.system = { ...visited[0], body: 0 }; t.menu.invalidate();
+    expect(pauseHeader(t.view)).toBe(`Voyage, ${visited[0].name}: ${visited[0].bodies[0].name}`);
+    expect(t.words()).not.toContain('free flight');
+    t.view.system = undefined; t.menu.invalidate();
+    expect(pauseHeader(t.view)).toBe(`Voyage, HELIX: ${DESTS.home.name}`);
+    t.view.voyaging = false; t.menu.invalidate();
+    expect(pauseHeader(t.view)).toBe(`${DESTS.home.name}: free flight`);
   });
 });

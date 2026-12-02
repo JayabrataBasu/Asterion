@@ -16,7 +16,7 @@ import {
 import { type DestId, type StartId, addressDest, parseDest } from './gameDest';
 import { bindInput } from './gameInput';
 import { makeGameRenderer } from './gameRenderer';
-import { type Command, Menu, type Place, type SystemPlaces, placesOf, visitedPlaces } from './gameScreens';
+import { type Command, type FarPick, Menu, type Place, type SystemPlaces, placesOf, visitedPlaces } from './gameScreens';
 import { guardedFrame, noStartText } from './lost';
 import { len } from './math';
 import { element, intParam, params, watchScreen } from './page';
@@ -212,9 +212,11 @@ function play(): void {
 
   /** The browser refused the mouse (gameInput.ts); the menu says so. */
   let refused = false;
+  /** The title's choice when it is a body of a visited system (not remembered; the save is only read). */
+  let far: FarPick | null = null;
   const menu = new Menu(() => ({
     here: game.flight.body.dest ? { dest: game.flight.body.dest, start: game.start } : pick, pick, options, fighting: !!game.dog, refused,
-    system: placesOf(game.system, game.flight.active, game.start), voyaging: !!active, charging: charge.kind === 'charging', visited: visitedNow(),
+    system: placesOf(game.system, game.flight.active, game.start), voyaging: !!active, charging: charge.kind === 'charging', visited: visitedNow(), far,
     chart: () => game.chart(), galaxy: () => (active ? galaxyChartOf(active) : null), voyage: { saved: !!kept, note: voyageNote, aside: asideSave, uncopied },
   }), titled ? 'title' : 'pause', performance.now());
 
@@ -309,7 +311,8 @@ function play(): void {
   function run(command: Command): void {
     switch (command.type) {
       case 'resume': capture(); break;
-      case 'pick': pick = { dest: command.dest, start: command.start }; remember(pick); break;
+      case 'pick': far = null; pick = { dest: command.dest, start: command.start }; remember(pick); break;
+      case 'pickFar': far = { system: command.system, dest: command.dest, start: command.start }; break;
       case 'voyage': {
         // a new voyage starts at the home orbit; one continued where it was saved: at HELIX's home orbit, or in deep
         // space at the first body of another system (made ready under the cover as a jump's is), its fuel and fog
@@ -335,7 +338,7 @@ function play(): void {
         game.title = false;
         menu.open('pause', performance.now());
         refresh();
-        jump({ dest: command.dest, start: command.start, fight: command.fight, once: true });
+        jump({ dest: command.dest, start: command.start, system: command.system, fight: command.fight, once: true });
         capture(); // within the key or click: flying as soon as the cover lifts
         break;
       case 'jump': jump({ dest: command.dest, start: command.start, system: command.system }); break;

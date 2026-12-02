@@ -46,7 +46,12 @@ export interface MenuView {
   /** The systems other than HELIX the Voyage save has visited (read only): Free flight can fly to their bodies. At the
    *  title and in Free flight only; absent: none. */
   visited?: readonly SystemPlaces[];
+  /** The title's choice when it is a body of a visited system (not remembered across visits): else HELIX's `pick`. */
+  far?: FarPick | null;
 }
+
+/** A body (by index) of a system the Voyage save has visited, and the start there, picked at the title. */
+export interface FarPick { readonly system: number; readonly dest: number; readonly start: StartId }
 
 /** The places of a system other than HELIX: its bodies and their starts, and where the flight is. */
 export interface SystemPlaces {
@@ -60,11 +65,13 @@ export interface SystemPlaces {
 
 export type Command =
   /** From the title: fly from here; `fight`: with a dogfight on. */
-  | { type: 'launch'; dest: DestId; start: StartId; fight: boolean }
+  | { type: 'launch'; dest: DestId | number; start: StartId; fight: boolean; system?: number }
   /** From the title: the Voyage, carried on from its save or begun anew (erasing the save, which was asked about). */
   | { type: 'voyage'; mode: 'continue' | 'new' }
   /** The title's choice changed. */
   | { type: 'pick'; dest: DestId; start: StartId }
+  /** The title's choice is a body of a visited system (Free flight there, nothing written). */
+  | { type: 'pickFar'; system: number; dest: number; start: StartId }
   | { type: 'resume' } | { type: 'fight' } | { type: 'restart' } | { type: 'title' }
   /** A Voyage's pause screen: save, then the title. */
   | { type: 'savequit' }
@@ -96,10 +103,20 @@ export function visitedPlaces(visited: readonly number[], system: (id: number) =
  *  system flown, else a HELIX destination. */
 const goId = (sys: number, body: number, start: string): string => `go:${sys}.${body}:${start}`;
 
-/** How many bodies the systems have, in words. */
-function placeCount(systems: readonly SystemPlaces[]): string {
-  const n = systems.reduce((a, s) => a + s.bodies.length, 0);
-  return `${n} bod${n === 1 ? 'y' : 'ies'}`;
+const farId = (sys: number, body: number): string => `${sys}.${body}`;
+
+/** The pick as a body of a visited system, if the system and body are still there. */
+function farOf(view: MenuView): FarPick | null {
+  const f = view.far;
+  return f && view.visited?.find(v => v.id === f.system)?.bodies[f.dest] ? f : null;
+}
+
+/** The title's "Where": HELIX's six, then the bodies of the systems the Voyage save has visited. */
+function whereValues(view: MenuView): readonly (readonly [string, string])[] {
+  return [
+    ...DEST_IDS.map(id => [id, DESTS[id].name] as const),
+    ...(view.visited ?? []).flatMap(sys => sys.bodies.map((b, i) => [farId(sys.id, i), `${sys.name}: ${b.name}`] as const)),
+  ];
 }
 
 /** Whether the menu used a key or click (then it must not reach the game), and what it asks for. */
@@ -167,10 +184,18 @@ const BACK = action('back', 'Back');
 
 const MOVE = 'Arrows or WASD move   Enter select';
 
+/** The pause screen's first line: in a Voyage, the system flown; else the place, as free flight. */
+export function pauseHeader(view: MenuView): string {
+  const body = view.system ? view.system.bodies[view.system.body].name : DESTS[view.here.dest].name;
+  const what = view.fighting ? 'dogfight' : 'free flight';
+  return view.voyaging ? `Voyage, ${view.system?.name ?? 'HELIX'}: ${body}${view.fighting ? ' (dogfight)' : ''}` : `${body}: ${what}`;
+}
+
 /** A screen as it now reads. `root`: what is under it (the controls differ). */
 export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause'): Panel {
   const { here, pick, options, fighting } = view;
   const saved = !!view.voyage?.saved;
+  const far = farOf(view), farBody = far ? view.visited?.find(v => v.id === far.system)?.bodies[far.dest] : undefined;
   switch (screen) {
     case 'title': return {
       title: 'ASTERION',
@@ -185,10 +210,10 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
         action('fly', 'Fly'),
         action('dogfight', 'Dogfight (open space)'),
         BLANK,
-        { kind: 'choice', id: 'dest', label: 'Where', value: pick.dest, values: DEST_IDS.map(id => [id, DESTS[id].name] as const) },
-        { kind: 'choice', id: 'start', label: 'Start (free flight)', value: pick.start,
-          values: DESTS[pick.dest].starts.map(id => [id, startLabel(pick.dest, id)] as const) },
-        ...(view.visited?.length ? [text(`More places on the pause screen: ${placeCount(view.visited)} of ${view.visited.length} visited system${view.visited.length > 1 ? 's' : ''}`)] : []),
+        { kind: 'choice', id: 'dest', label: 'Where', value: far ? farId(far.system, far.dest) : pick.dest, values: whereValues(view) },
+        { kind: 'choice', id: 'start', label: 'Start (free flight)', value: far ? far.start : pick.start,
+          values: far ? (farBody?.starts ?? []).map(st => [st.id, st.label] as const)
+            : DESTS[pick.dest].starts.map(id => [id, startLabel(pick.dest, id)] as const) },
         BLANK,
         action('options', 'Options'),
         action('help', 'Controls'),
@@ -198,7 +223,7 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
     case 'pause': return {
       title: 'PAUSED',
       rows: [
-        text(`${view.system ? view.system.bodies[view.system.body].name : DESTS[here.dest].name}: ${fighting ? 'dogfight' : 'free flight'}`),
+        text(pauseHeader(view)),
         ...(view.refused ? [text(REFUSED)] : []),
         BLANK,
         action('resume', 'Resume'),
@@ -470,9 +495,16 @@ export class Menu {
     const view = this.view();
     if (event.type === 'set') {
       this.invalidate();
+      const far = farOf(view);
       if (event.id === 'dest') {
+        const o = /^(\d+)\.(\d+)$/.exec(event.value), b = o ? view.visited?.find(v => v.id === Number(o[1]))?.bodies[Number(o[2])] : undefined;
+        if (o && b) return { type: 'pickFar', system: Number(o[1]), dest: Number(o[2]), start: (far && far.system === Number(o[1]) && far.dest === Number(o[2]) ? b.starts.find(st => st.id === far.start) : undefined)?.id ?? b.starts[0].id };
         const dest = parseDest(event.value);
         return { type: 'pick', dest, start: parseStartId(dest, view.pick.start) };
+      }
+      if (event.id === 'start' && far) {
+        const b = view.visited?.find(v => v.id === far.system)?.bodies[far.dest];
+        return { type: 'pickFar', system: far.system, dest: far.dest, start: b?.starts.find(st => st.id === event.value)?.id ?? far.start };
       }
       if (event.id === 'start') return { type: 'pick', dest: view.pick.dest, start: parseStartId(view.pick.dest, event.value) };
       return { type: 'options', options: withChoice(view.options, event.id as Choice['field'], event.value) };
@@ -494,9 +526,15 @@ export class Menu {
         this.stack = [{ screen: this.root, state: newState('new') }];
         this.invalidate();
         return { type: 'voyage', mode: 'new' };
-      case 'fly': return { type: 'launch', ...view.pick, fight: false };
+      case 'fly': {
+        const far = farOf(view);
+        return far ? { type: 'launch', dest: far.dest, system: far.system, start: far.start, fight: false } : { type: 'launch', ...view.pick, fight: false };
+      }
       // the fight starts in open space; F starts one anywhere else
-      case 'dogfight': return { type: 'launch', dest: view.pick.dest, start: 'space', fight: true };
+      case 'dogfight': {
+        const far = farOf(view);
+        return far ? { type: 'launch', dest: far.dest, system: far.system, start: 'space', fight: true } : { type: 'launch', dest: view.pick.dest, start: 'space', fight: true };
+      }
       case 'resume': case 'fight': case 'restart': return { type: id };
       case 'menu': return { type: 'title' };
       case 'savequit': return { type: 'savequit' };
