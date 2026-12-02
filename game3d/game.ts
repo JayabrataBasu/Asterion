@@ -1,6 +1,5 @@
 /** The joined game without a browser: the flight through the star system, the camera, the target, and the dogfight
  *  when one is on. Jumps, starts, restarts and options all go through here; gamePage.ts binds it to the page. */
-import { WREN } from '../src/sim/ships';
 import { ChaseCamera, swayCamera } from './camera';
 import type { Action, Controls } from './controls';
 import { parseSwish, type DogParams } from './dogConfig';
@@ -35,6 +34,7 @@ import { SystemFlight } from './systemFlight';
 import { type Chart, chartOf } from './systemMap';
 import { type Clear, newTarget, nextTarget, paintTarget, reached, setTarget, settleTarget } from './target';
 import { type Painted, paintPanel } from './uiPanel';
+import { MODS } from './shipMods';
 
 const TAN_Y = Math.tan(FOV_Y / 2);
 const siteAt = { x: 0, y: 0, depth: 0 };
@@ -473,7 +473,7 @@ export class Game {
   /** The flight is back at the start place, the boost full. */
   private restartFlight(): void {
     this.session.restart(this.controls);
-    this.session.ship.boostE = WREN.boostCap;
+    this.session.ship.boostE = MODS.boostCap;
     this.snap();
   }
 

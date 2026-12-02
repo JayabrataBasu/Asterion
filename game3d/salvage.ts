@@ -16,6 +16,7 @@ import { axes, draw, segment } from './hazards';
 import { type Vec3, v3 } from './math';
 import { type Site, type Sites, VISIT_RANGE, extentOf, keepOut } from './sites';
 import type { LocalSystem } from './system';
+import { MODS } from './shipMods';
 
 /** Scrap a beacon gives (2D: four pieces of 8) and the raiders of an ambush (2D: three drones). */
 export const BEACON_SCRAP = 32, AMBUSH_FOES = 3;
@@ -249,7 +250,7 @@ export class Salvage {
       this.liveCache[i] = d2 < CACHE_LIVE * CACHE_LIVE ? 1 : 0;
       if (!this.liveCache[i]) continue;
       // swept, so a cruise step cannot skip it
-      if (segment(p.x, p.y, p.z, pos.x, pos.y, pos.z, r.x, r.y, r.z, this.nr) < CACHE_MAGNET * CACHE_MAGNET) {
+      if (segment(p.x, p.y, p.z, pos.x, pos.y, pos.z, r.x, r.y, r.z, this.nr) < (CACHE_MAGNET * MODS.magnet) * (CACHE_MAGNET * MODS.magnet)) {
         this.cacheTaken[c.n] = 1; this.cache = c.n; this.scrap += CACHE_SCRAP; this.heal += CACHE_HEAL;
       } else if (d2 < NEAR_CUE * NEAR_CUE) this.offer(ALERT.cache);
     }

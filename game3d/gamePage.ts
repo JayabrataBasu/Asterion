@@ -8,7 +8,7 @@ import { galaxyChartOf } from './chart';
 import { codexOf, givenNames, systemFrom } from './codex';
 import { Cover, Game } from './game';
 import {
-  type Charge, IDLE, SCOOP_RATE, WREN_DRIVE, jumpCost, chargeRefusal, fuelAfter, inScoopBand, scoop, startCharge, stepCharge,
+  type Charge, IDLE, SCOOP_RATE, jumpCost, chargeRefusal, fuelAfter, inScoopBand, scoop, startCharge, stepCharge,
 } from './hyperdrive';
 import {
   HYPER_IDLE, type Hyper, type HyperKind, hyperBusy, hyperCovers, spendsFuel, startHyper, stepHyper, tunnelRows,
@@ -24,7 +24,6 @@ import { cross, len, qFromBasis, qSlerp, v3 } from './math';
 import { DOCK_TIME, dockedPose, launchPose, newPose, poseQ } from './stations';
 import { doRefuel, doSell, quoteOf, stationRows } from './stationScreen';
 import { addScan, dockRepair, reserveJumpCost, selfRepairLimit } from './economy';
-import { WREN } from '../src/sim/ships';
 import { finishScan } from './scan';
 import { resolveSite, resolvedKey } from './sites';
 import { DETECTED_TEXT, SignalKind, carriesSignals, signalKey } from './surfaceSignals';
@@ -38,7 +37,9 @@ import {
 } from './voyage';
 import { FightHazards } from './dogHazards';
 import { STORM_BOOST_K, STORM_LEVEL, cometOffset } from './hazards';
-import { HULL_MAX, SHIELD_MAX, afterFight, destroyed, hurt, intake, newSeen, step as stepHull, stormOut, syncSeen } from './voyageHull';
+import { DRIVE, MODS, setMods } from './shipMods';
+import { modsFor, partsReward } from './modules';
+import { SHIELD_MAX, afterFight, destroyed, hurt, intake, newSeen, step as stepHull, stormOut, syncSeen } from './voyageHull';
 
 const READOUT_MS = 250;
 /** How long the screen says that a dogfight has no system map. */
@@ -145,9 +146,9 @@ function play(): void {
     void renderer.prepare(0).then(() => { nextPrepared = true; });
     if (spendsFuel(hyper)) {
       const d = active.galaxy.dist(active.galaxy.st.current, to);
-      active.fuel = fuelAfter(WREN_DRIVE, active.fuel, d, jumpReserve);
+      active.fuel = fuelAfter(DRIVE, active.fuel, d, jumpReserve);
       // the reserve jump is no longer free: 1 scrap for each unit of fuel the jump would have taken, as much as is held
-      if (jumpReserve) active.scrap -= reserveJumpCost(jumpCost(WREN_DRIVE, d), active.scrap, true);
+      if (jumpReserve) active.scrap -= reserveJumpCost(jumpCost(DRIVE, d), active.scrap, true);
     }
     if (wormFrom >= 0) {
       // the far end is known from here on (its record, before the save), and the news has the throw
@@ -232,7 +233,7 @@ function play(): void {
       if (r.done) { beginJump(was.to, was.reserve); return; }
     }
     scooping = inScoopBand(game.flight.world.planet, ship.pos);
-    active.fuel = scoop(WREN_DRIVE, active.fuel, seconds, scooping);
+    active.fuel = scoop(DRIVE, active.fuel, seconds, scooping);
   }
   let crushSeen = 0, seenShip: unknown = null;
   let scooping = false, selSystem = -1;
@@ -240,7 +241,7 @@ function play(): void {
   function driveHud(): void {
     const i = game.hud.input;
     game.showHull = !!active;
-    if (!active) { i.fuelMax = 0; i.data = 0; i.scrap = 0; i.alert = ''; return; }
+    if (!active) { i.fuelMax = 0; i.data = 0; i.scrap = 0; i.parts = 0; i.alert = ''; return; }
     const hz = game.hazards, sv = game.salvage;
     if (hz.alert) { i.alert = hz.alert; i.alertLevel = hz.alertLevel; }
     else if (game.station.prompt && !game.dog && !active.docked) { i.alert = game.station.prompt; i.alertLevel = 'low'; }
@@ -250,10 +251,10 @@ function play(): void {
     const sel = menu.chartSystem();
     if (sel !== null) selSystem = sel;
     if (selSystem === active.galaxy.st.current || !active.galaxy.systems[selSystem]) selSystem = -1;
-    i.fuel = active.fuel; i.fuelMax = WREN_DRIVE.fuelMax;
-    i.data = active.data; i.scrap = active.scrap;
-    if (!game.dog) { i.hull = active.hull.hull; i.hullMax = HULL_MAX; i.shield = active.hull.shield; i.shieldMax = SHIELD_MAX; }
-    i.jump = selSystem >= 0 ? jumpCost(WREN_DRIVE, active.galaxy.dist(active.galaxy.st.current, selSystem)) : -1;
+    i.fuel = active.fuel; i.fuelMax = DRIVE.fuelMax;
+    i.data = active.data; i.scrap = active.scrap; i.parts = active.parts;
+    if (!game.dog) { i.hull = active.hull.hull; i.hullMax = MODS.hullMax; i.shield = active.hull.shield; i.shieldMax = SHIELD_MAX; }
+    i.jump = selSystem >= 0 ? jumpCost(DRIVE, active.galaxy.dist(active.galaxy.st.current, selSystem)) : -1;
     i.scoop = scooping ? SCOOP_RATE : 0;
     i.charge = charge.kind === 'charging' ? charge.left : -1;
     i.reserve = charge.kind === 'charging' && charge.reserve;
@@ -291,7 +292,7 @@ function play(): void {
     if (ship !== seenFor) { seenFor = ship; syncSeen(seen, ship); }   // a new flight's ship starts afresh
     intake(active.hull, ship, seen);
     hazardTick(seconds, ship);
-    stepHull(active.hull, seconds, selfRepairLimit(HULL_MAX, true));   // a station exists in every Voyage: the hull mends to 25% only, the station does the rest
+    stepHull(active.hull, seconds, selfRepairLimit(MODS.hullMax, true));   // a station exists in every Voyage: the hull mends to 25% only, the station does the rest
     if (destroyed(active.hull)) destroy();
   }
   // ---- the hazard sites (hazards.ts): the sky is a function of the Voyage's clock, which runs with the frames here
@@ -375,7 +376,7 @@ function play(): void {
       v.collect(sv.scrap);
       for (let i = 0; i < sv.pieces.length; i++) if (sv.pieces[i] > 0) v.setTaken(game.system.id, 'p', i, sv.pieces[i]);
     }
-    if (sv.heal > 0) v.hull.hull = Math.min(HULL_MAX, v.hull.hull + sv.heal);
+    if (sv.heal > 0) v.hull.hull = Math.min(MODS.hullMax, v.hull.hull + sv.heal);
     if (sv.cache >= 0) {
       if (!v.galaxy.recordScan(cacheKey(sv.cache))) { v.scrap = Math.max(0, v.scrap - CACHE_SCRAP); v.stats.scrap = Math.max(0, v.stats.scrap - CACHE_SCRAP); }   // no room in the record: no pay
       game.scanned.announce(`CARGO CACHE: +${sv.scrap} SCRAP`); saveNow();
@@ -383,7 +384,9 @@ function play(): void {
     if (sv.beacon >= 0) beaconReached(sv.beacon);
     if (sv.derelict >= 0) {
       const r = resolveSite(v.galaxy, game.system, sv.derelict);
-      game.scanned.announce(`HULL SALVAGED +${DERELICT_SCRAP} SCRAP${r ? ' - ' + r.text : ''}`);
+      const np = r ? partsReward(game.sites.list[sv.derelict].seed) : 0;   // once per site: resolveSite is null after the first
+      v.findParts(np);
+      game.scanned.announce(`HULL SALVAGED +${DERELICT_SCRAP} SCRAP${np ? ` +${np} PARTS` : ''}${r ? ' - ' + r.text : ''}`);
       v.noteScan(game.system.id); saveNow();
     }
     if (sv.nomad >= 0) {
@@ -442,9 +445,11 @@ function play(): void {
     const v = active!, sg = game.signals, s = sg.list[i], g = v.galaxy, b = game.system.bodies[sg.body];
     if (!g.recordScan(signalKey(sg.body, s.n))) return;
     v.data += s.data; v.collect(s.scrap);
+    const np = s.kind === SignalKind.Wreck ? partsReward(s.seed) : 0;   // a wreck's parts, once: the scan record above refuses a second
+    v.findParts(np);
     let logged = false;
     if (s.log && !g.st.logs.includes(s.log)) { g.st.logs.push(s.log); if (g.st.logs.length > 24) g.st.logs.shift(); logged = true; }
-    const reward = s.kind === SignalKind.Wreck ? `+${s.scrap} SCRAP` : `+${s.data} DATA`, n = sg.collected();
+    const reward = s.kind === SignalKind.Wreck ? `+${s.scrap} SCRAP +${np} PARTS` : `+${s.data} DATA`, n = sg.collected();
     game.scanned.showFind(s.name, `${b.name} ${b.label}`, [s.line, reward, ...(logged ? ['SHIP LOG RECOVERED'] : []), `SURFACE FINDS HERE ${n}`],
       s.kind === SignalKind.Wreck ? '%' : '+', [0.5, 1.5, 1.3], `${s.name} COLLECTED   ${reward}`);
     v.noteScan(game.system.id);
@@ -507,6 +512,7 @@ function play(): void {
     game.scanned.show(r);
     if (r.site === Poi.Nomads) { const n = game.sites.list.find(x => x.kind === Poi.Nomads && Math.floor(x.seed * 0x7fffffff) === r.seed); if (n) game.scanned.announce(tradeStub(n.seed)); }
     if (r.fully) game.scanned.announce(`${game.system.name} FULLY SURVEYED`);
+    if (r.site === Poi.Mega) { const np = partsReward(r.seed / 0x7fffffff); active.findParts(np); game.scanned.announce(`+${np} SALVAGE PARTS`); }
     if (store) onScan(active, store, performance.now());
   }
 
@@ -614,10 +620,10 @@ function play(): void {
     const v = active;
     if (!v) return;
     const ship = game.session.ship;
-    repairedNow = v.hull.hull < HULL_MAX || v.hull.shield < SHIELD_MAX || ship.boostE < WREN.boostCap;
+    repairedNow = v.hull.hull < MODS.hullMax || v.hull.shield < SHIELD_MAX || ship.boostE < MODS.boostCap;
     v.dock();
-    dockRepair(v.hull, HULL_MAX, SHIELD_MAX);
-    ship.boostE = WREN.boostCap;
+    dockRepair(v.hull, MODS.hullMax, SHIELD_MAX);
+    ship.boostE = MODS.boostCap;
     saveNow();
     standDocked();
   }
@@ -644,9 +650,9 @@ function play(): void {
   function dockedView(): NonNullable<MenuView['docked']> {
     const v = active!, key = `${game.station.name}|${repairedNow}|${v.scrap}|${v.data}|${v.fuel}|${stationNote}`;
     if (dockedMemo && key === dockedKey) return dockedMemo;
-    const q = quoteOf(v, WREN_DRIVE.fuelMax);
+    const q = quoteOf(v, DRIVE.fuelMax);
     dockedKey = key;
-    return dockedMemo = { name: game.station.name, repaired: repairedNow, scrap: Math.floor(v.scrap), rows: stationRows(v, WREN_DRIVE.fuelMax), note: stationNote, sell: { units: q.dataUnits, scrap: q.dataScrap } };
+    return dockedMemo = { name: game.station.name, repaired: repairedNow, scrap: Math.floor(v.scrap), rows: stationRows(v, DRIVE.fuelMax), note: stationNote, sell: { units: q.dataUnits, scrap: q.dataScrap } };
   }
   function sellData(): void {
     const v = active;
@@ -659,8 +665,8 @@ function play(): void {
   function buyFuel(): void {
     const v = active;
     if (!v || !v.docked) return;
-    const r = doRefuel(v, WREN_DRIVE.fuelMax);
-    stationNote = r.units > 0 ? `BOUGHT ${r.units} FUEL FOR ${r.cost} SCRAP${v.fuel < WREN_DRIVE.fuelMax ? ' (TANK NOT FULL)' : ''}` : v.fuel >= WREN_DRIVE.fuelMax ? 'TANK FULL' : 'NO SCRAP FOR FUEL';
+    const r = doRefuel(v, DRIVE.fuelMax);
+    stationNote = r.units > 0 ? `BOUGHT ${r.units} FUEL FOR ${r.cost} SCRAP${v.fuel < DRIVE.fuelMax ? ' (TANK NOT FULL)' : ''}` : v.fuel >= DRIVE.fuelMax ? 'TANK FULL' : 'NO SCRAP FOR FUEL';
     if (r.units > 0) { game.scanned.announce(stationNote); saveNow(); }
     menu.invalidate();
   }
@@ -829,7 +835,7 @@ function play(): void {
         // as saved
         const v = command.mode === 'new' ? newVoyage() : kept ?? newVoyage();
         if (command.mode === 'new' && store) eraseVoyage(store);
-        active = v;
+        active = v; setMods(modsFor(v.levels));
         charge = IDLE; crushSeen = 0;
         dead = false; fought.on = false; seenFor = null; ambush = -1; game.salvage.reset(); game.signals.reset(); game.hazards.dispose(); game.large.reset();
         voyageNote = null; docking = null; repairedNow = false;
@@ -860,7 +866,7 @@ function play(): void {
       case 'sell': sellData(); break;
       case 'refuel': buyFuel(); break;
       case 'launch':
-        active = null; charge = IDLE; dead = false; ambush = -1; docking = null; pendingDock = false; // Free flight: nothing is saved
+        active = null; setMods(null); charge = IDLE; dead = false; ambush = -1; docking = null; pendingDock = false; // Free flight: nothing is saved, no module applies
         game.title = false;
         menu.open('pause', performance.now());
         refresh();
@@ -878,8 +884,8 @@ function play(): void {
         // the chart has checked; check again against the Voyage as it stands, then charge (hyperspace at its end)
         if (!active || game.dog || hyperBusy(hyper)) break;
         const d = active.galaxy.dist(active.galaxy.st.current, command.system);
-        if (chargeRefusal(WREN_DRIVE, active.fuel, d, command.reserve)) break;
-        charge = startCharge(WREN_DRIVE, active.fuel, d, command.system, command.reserve);
+        if (chargeRefusal(DRIVE, active.fuel, d, command.reserve)) break;
+        charge = startCharge(DRIVE, active.fuel, d, command.system, command.reserve);
         break;
       }
 
@@ -888,7 +894,7 @@ function play(): void {
       case 'savequit': case 'title': {
         settleFight();
         const failed = !!active && (!store || !onLeave(active, store, performance.now()));
-        active = null; charge = IDLE; dead = false; fought.on = false; docking = null; pendingDock = false;
+        active = null; setMods(null); charge = IDLE; dead = false; fought.on = false; docking = null; pendingDock = false;
         readSave();
         if (failed) voyageNote = 'The voyage could not be saved.';
         game.endFight();

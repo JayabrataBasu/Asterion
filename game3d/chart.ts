@@ -12,6 +12,7 @@ import { makeSystem } from './system';
 import { STATION_GLYPH, STATION_RGB, hasStation, nameOf, stationTypeOf } from './stations';
 import { type Box, type Painted, type PanelKey, type Rgb, type Run, STYLE, UI } from './uiPanel';
 import type { Voyage } from './voyage';
+import { MODS } from './shipMods';
 
 /** 0 unknown, 1 known (a signal), 2 visited. */
 export type Fog = 0 | 1 | 2;
@@ -65,7 +66,7 @@ export function galaxyChartOf(voyage: Voyage): GalaxyChart {
     };
   });
   const news = g.st.news.length ? g.st.news[g.st.news.length - 1] : null;
-  return { systems, current: here, range, fuel: voyage.fuel, fuelMax: WREN.fuelMax, news, links, scrap: voyage.scrap };
+  return { systems, current: here, range, fuel: voyage.fuel, fuelMax: MODS.fuelMax, news, links, scrap: voyage.scrap };
 }
 
 /** The wormhole links a Voyage knows: a wormhole scanned or flown through (its scan list's -1 - i or -1000 - i). */

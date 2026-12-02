@@ -20,6 +20,7 @@ import type { Ground } from './gameGround';
 import { type Quat, type Vec3, qIdentity, qRotate, v3 } from './math';
 import { CANNONS, RAIDER } from './meshes';
 import type { Planet } from './planet';
+import { MODS } from './shipMods';
 
 export { intercept, sweptHit } from './dogMath';
 
@@ -181,7 +182,7 @@ export class DogSim {
     if (this.shieldsOut) p.shield = 0;
     if (p.alive) {
       if (!this.shieldsOut && t1 - p.lastHitAt > DOG.shieldDelay) p.shield = Math.min(DOG.shield, p.shield + DOG.shieldRegen * dt);
-      if (t1 - p.lastHitAt > DOG.hullDelay) p.hull = Math.min(DOG.hull, p.hull + DOG.hullRegen * dt);
+      if (t1 - p.lastHitAt > DOG.hullDelay) p.hull = Math.min(MODS.hullMax, p.hull + DOG.hullRegen * dt);
     }
 
     w.playerAlive = p.alive;
@@ -255,7 +256,7 @@ export class DogSim {
   /** Everything back to the start of a fight at time t (the ship stays where it is). */
   private fresh(ship: ShipState, t: number): void {
     const p = this.player;
-    p.hull = DOG.hull; p.shield = DOG.shield; p.alive = true; p.hitFlash = 0; p.lastHitAt = -1e9;
+    p.hull = MODS.hullMax; p.shield = DOG.shield; p.alive = true; p.hitFlash = 0; p.lastHitAt = -1e9;
     p.hitFrom.x = 0; p.hitFrom.y = 0; p.hitFrom.z = -1; p.shieldHit = false;
     p.invulnUntil = t + DOG.protect; p.aliveSince = t; p.kills = 0; p.shots = 0; p.hits = 0;
     this.bolts.count = 0;

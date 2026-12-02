@@ -28,6 +28,7 @@ import { type Quat, type Vec3, addScaled, cross, dot, qIdentity, qRotate, scale,
 import { CANNONS } from './meshes';
 import type { Planet } from './planet';
 import { FOV_Y, type Frame3 } from './render';
+import { MODS } from './shipMods';
 
 /** A restart puts the ship no nearer to the ground than this. Under `dive` over it, a nose steeper down than
  *  `steep` (the cosine to straight up) is levelled too. */
@@ -155,7 +156,7 @@ export class DogFlight {
   engage(ship: ShipState): void {
     ship.cruising = false;
     const v = ship.vel, speed = Math.sqrt(dot(v, v));
-    if (speed > WREN.maxSpeed) scale(v, v, WREN.maxSpeed / speed);
+    if (speed > WREN.maxSpeed * MODS.top) scale(v, v, WREN.maxSpeed * MODS.top / speed);
     this.sim.reset(ship);
     const up = v3(), clear = this.ground.clearance(ship.pos, up);
     const nose = noseOf(v3(), ship.q), low = clear < HOME.clear;
@@ -214,7 +215,7 @@ export class DogFlight {
     if (this.sim.player.alive && !(now - this.bAt <= DOG.restartWindow)) { this.bAt = now; return false; }
     this.bAt = -Infinity;
     this.sim.restart(ship);
-    ship.boostE = WREN.boostCap;
+    ship.boostE = MODS.boostCap;
     if (this.steer) resetAimSteer(this.steer);
     this.controls.neutral();
     return true;
@@ -236,7 +237,7 @@ export class DogFlight {
     paintHud(canvas, proj, v, this.hud, this.params.hud, !block);
     if (block) {
       const i = block.input;
-      i.hull = v.player.hull; i.hullMax = DOG.hull; i.shield = v.player.shield; i.shieldMax = DOG.shield;
+      i.hull = v.player.hull; i.hullMax = MODS.hullMax; i.shield = v.player.shield; i.shieldMax = DOG.shield;
       fromShip(i, ship);
       if (this.hudOn) { block.paint(canvas); this.navBlock?.paint(canvas, true, block.cols); }
       this.extras?.paint(canvas, 'fight', block.rows, this.covered);

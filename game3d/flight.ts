@@ -12,6 +12,7 @@ import type { Ring } from './ring';
 import { type Planet, altitude, atmoDensity, isDry } from './planet';
 import { SCALE } from './scale';
 import { slopeKOf, surfaceAt } from './terrain/surface';
+import { MODS } from './shipMods';
 
 export const SHIP_R = 5;
 /** Over the default planet the nose (the hull reaches 16 forward) is a second sphere, NOSE_R round, NOSE_AT ahead. */
@@ -63,7 +64,7 @@ export interface ShipState {
 export function newShip(): ShipState {
   return {
     pos: v3(), prevPos: v3(), q: qIdentity(), prevQ: qIdentity(), vel: v3(),
-    boostE: WREN.boostCap, cruising: false, level: true, hits: 0, hitExcess: 0, crushTime: 0, crushDamage: 0, chips: 0, alt: 0, burn: 0,
+    boostE: MODS.boostCap, cruising: false, level: true, hits: 0, hitExcess: 0, crushTime: 0, crushDamage: 0, chips: 0, alt: 0, burn: 0,
   };
 }
 
@@ -103,7 +104,7 @@ function steer(s: ShipState, input: Input, planet: Planet, dt: number): void {
 /** Everything that changes velocity outside cruise, in the order of the 2D rules. `fwd` holds the nose direction. */
 function accelerate(s: ShipState, input: Input, planet: Planet, boosting: boolean, dt: number): void {
   const vel = s.vel;
-  if (input.thrust) addScaled(vel, vel, fwd, WREN.thrustFwd / WREN.mass * (boosting ? WREN.boostMult : 1) * dt);
+  if (input.thrust) addScaled(vel, vel, fwd, WREN.thrustFwd * MODS.accel / WREN.mass * (boosting ? WREN.boostMult : 1) * dt);
   const strafe = WREN.thrustLat / WREN.mass * dt;
   if (input.strafeX !== 0) addScaled(vel, vel, qRotate(side, s.q, RIGHT), input.strafeX * strafe);
   if (input.strafeY !== 0) addScaled(vel, vel, qRotate(up, s.q, UP), input.strafeY * strafe);
@@ -125,7 +126,7 @@ function accelerate(s: ShipState, input: Input, planet: Planet, boosting: boolea
   const pull = GRAVITY * atmoDensity(planet, s.pos);
   if (pull > 0) addScaled(vel, vel, norm(radial, sub(radial, planet.center, s.pos)), pull * dt);
 
-  const speed = len(vel), top = boosting ? WREN.maxSpeed * FLIGHT.BOOST_TOP_K : WREN.maxSpeed;
+  const speed = len(vel), top = boosting ? WREN.maxSpeed * MODS.top * FLIGHT.BOOST_TOP_K : WREN.maxSpeed * MODS.top;
   // the min only matters for steps over 0.4 s, where the 2D formula would overshoot the cap
   if (speed > top) scale(vel, vel, 1 - Math.min(1, FLIGHT.SPEED_CAP_K * dt) * (1 - top / speed));
 }
@@ -241,7 +242,7 @@ function strike(s: ShipState, ring: Ring): void {
   if (!s.cruising) return;
   s.cruising = false;
   const speed = len(s.vel);
-  if (speed > WREN.maxSpeed) scale(s.vel, s.vel, WREN.maxSpeed / speed);
+  if (speed > WREN.maxSpeed * MODS.top) scale(s.vel, s.vel, WREN.maxSpeed * MODS.top / speed);
 }
 
 function dropOutOfCruise(s: ShipState, planet: Planet, near?: Surroundings): void {
@@ -269,7 +270,7 @@ export function stepShip(s: ShipState, input: Input, planet: Planet, dt = DT, ne
 
   const boosting = input.thrust && input.boost && !s.cruising && s.boostE > 1;
   if (boosting) s.boostE -= WREN.boostDrain * dt;
-  else s.boostE = Math.min(WREN.boostCap, s.boostE + WREN.boostRegen * dt);
+  else s.boostE = Math.min(MODS.boostCap, s.boostE + WREN.boostRegen * dt);
   s.burn = s.cruising || boosting ? 2 : input.thrust ? 1 : 0;
 
   if (s.cruising) {

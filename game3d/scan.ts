@@ -18,6 +18,7 @@ import type { NavView } from './navHud';
 import { SCALE } from './scale';
 import { SITE_SCAN_RANGE, type Sites, siteKey, siteName, siteValue } from './sites';
 import type { BodyKind, LocalSystem } from './system';
+import { MODS } from './shipMods';
 
 /** 2D: seconds of a scan at scan rate 1. */
 export const SCAN_TIME = 2.5;
@@ -153,7 +154,8 @@ export class Scanner {
     if (this.cooldown > 0) this.cooldown -= dt;
     // the nearest unscanned candidate in range, from the surface
     const p = v.pos, bodies = this.system.bodies, n = bodies.length;
-    let best = NONE, bd = this.range;
+    const range = this.range * MODS.sensor;
+    let best = NONE, bd = range;
     for (let i = 0; i < n && i < v.rel.length; i++) {
       if (bodies[i].rogue !== undefined) continue;   // a rogue planet is scanned as its site (below)
       const c = v.rel[i], d = Math.hypot(c.x - p.x, c.y - p.y, c.z - p.z) - bodies[i].radius;
@@ -170,12 +172,12 @@ export class Scanner {
       if (!st.shown(i) || done.includes(siteKey(i))) continue;
       // a rogue planet's from its surface, as a body's (its value is its site's: POI_VALUE)
       const r = st.radius[i], d = st.distance(i, p) - r;
-      if (d < (r > 0 ? this.range : SITE_SCAN_RANGE) && d < bd) { bd = d; best = SITE + i; }
+      if (d < (r > 0 ? range : SITE_SCAN_RANGE * MODS.sensor) && d < bd) { bd = d; best = SITE + i; }
     }
     this.near = best;
     if (best !== NONE && held && this.cooldown <= 0) {
       if (best !== this.scanning) { this.scanning = best; this.progress = 0; }
-      this.progress += dt * this.scanRate * (this.slowed ? SLOW_FACTOR : 1) / SCAN_TIME;
+      this.progress += dt * this.scanRate * MODS.sensor * (this.slowed ? SLOW_FACTOR : 1) / SCAN_TIME;
       if (this.progress >= 1) {
         const id = best;
         this.progress = 0; this.scanning = NONE; this.cooldown = SCAN_COOLDOWN; this.near = NONE;

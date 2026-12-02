@@ -13,13 +13,15 @@ const texts = (i = full()) => linesOf(i).map(l => `${l.label} ${l.value} ${l.not
 
 describe('the status block model', () => {
   it('has the rows that exist, in order, with SPEED and ALTITUDE under the bars', () => {
-    expect(linesOf(full()).map(l => l.label)).toEqual(['HULL', 'SHIELD', 'BOOST', 'FUEL', '', 'DATA', 'SCRAP', 'SPEED', 'ALTITUDE']);
+    expect(linesOf(full()).map(l => l.label)).toEqual(['HULL', 'SHIELD', 'BOOST', 'FUEL', '', 'DATA', 'SCRAP', 'PARTS', 'SPEED', 'ALTITUDE']);
     const i = full(); i.hullMax = 0; i.shieldMax = 0; i.fuelMax = 0;       // free flight: boost only
     expect(linesOf(i).map(l => l.label)).toEqual(['BOOST', 'SPEED', 'ALTITUDE']);
     i.fuelMax = 100;                                                         // a Voyage's flight
-    expect(linesOf(i).map(l => l.label)).toEqual(['BOOST', 'FUEL', '', 'DATA', 'SCRAP', 'SPEED', 'ALTITUDE']);   // a Voyage shows both stocks, even at 0
+    expect(linesOf(i).map(l => l.label)).toEqual(['BOOST', 'FUEL', '', 'DATA', 'SCRAP', 'PARTS', 'SPEED', 'ALTITUDE']);   // a Voyage shows the stocks, even at 0
     i.fuelMax = 0; i.scrap = 5;
     expect(linesOf(i).map(l => l.label)).toEqual(['BOOST', 'SCRAP', 'SPEED', 'ALTITUDE']); // free flight: only when above 0
+    i.scrap = 0; expect(linesOf(i).map(l => l.label)).not.toContain('PARTS');
+    i.parts = 3; expect(texts(i)).toContain('PARTS 3');
   });
   it('bars are 10 cells; never full while any is missing, never empty while any is left', () => {
     expect(filled(100, 100)).toBe(10); expect(filled(0, 100)).toBe(0);
@@ -72,14 +74,14 @@ describe('painting', () => {
   });
   it('writes a double-line box at the bottom left holding the lines', () => {
     const { c, h } = paint();
-    expect(h.rows).toBe(11);
+    expect(h.rows).toBe(12);
     expect(row(c, h, 0)[0]).toBe('╚'); expect(row(c, h, h.rows - 1)[0]).toBe('╔');
-    expect(row(c, h, 9)).toContain('HULL'); expect(row(c, h, 9)).toContain('██████████ 100/100');
+    expect(row(c, h, 10)).toContain('HULL'); expect(row(c, h, 10)).toContain('██████████ 100/100');
     expect(row(c, h, 1)).toContain('ALTITUDE 4821');
-    expect(row(c, h, 5)).toContain('JUMP COST --'); expect(row(c, h, 4)).toMatch(/DATA +0/); expect(row(c, h, 3)).toMatch(/SCRAP +0/);
+    expect(row(c, h, 6)).toContain('JUMP COST --'); expect(row(c, h, 5)).toMatch(/DATA +0/); expect(row(c, h, 4)).toMatch(/SCRAP +0/); expect(row(c, h, 3)).toMatch(/PARTS +0/);
   });
   it('costs few cells, so the menu panel (UI.maxCells) fits beside it, and fits a tiny screen by not painting', () => {
-    const { c } = paint(); expect(c.used).toBeLessThan(480);
+    const { c } = paint(); expect(c.used).toBeLessThan(520);
     expect(c.used + ROOM.cells / 2).toBeLessThan(ROOM.cells);
     expect(paint(full(), 20, 5).c.used).toBe(0);
   });
