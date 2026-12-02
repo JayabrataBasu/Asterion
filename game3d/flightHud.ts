@@ -62,7 +62,7 @@ export interface HudLine {
 export const HUD_RGB: Readonly<Record<Level, Rgb>> = Object.freeze({
   ok: COLOUR.hud, low: STYLE.sel, critical: [2.2, 0.3, 0.25],
 });
-const FLAGS = NEVER_HIDDEN | CRISP | DARK | SOLID;
+export const FLAGS = NEVER_HIDDEN | CRISP | DARK | SOLID;
 const WORD: Record<Level, string> = { ok: '', low: ' LOW', critical: ' CRITICAL' };
 
 /** The lines of one frame's input. */
@@ -86,6 +86,16 @@ export function linesOf(i: Readonly<FlightHudInput>): HudLine[] {
   out.push({ label: 'SPEED', bar: -1, level: 'ok', value: String(Math.round(i.speed)), note: '' });
   out.push({ label: 'ALTITUDE', bar: -1, level: 'ok', value: String(Math.round(i.alt)), note: '' });
   return out;
+}
+
+/** The double-line box of the cluster blocks: columns x to x + w - 1, rows 0 to h - 1 from the bottom (border only;
+ *  the caller fills the inside, with `gap` for its empty cells). */
+export function paintBox(canvas: CellCanvas, x: number, w: number, h: number): void {
+  const b = STYLE.border, P = Pri.Hud, R = Role.Hud;
+  canvas.put(x, h - 1, '╔', P, R, b, 1, 0, FLAGS); canvas.put(x + w - 1, h - 1, '╗', P, R, b, 1, 0, FLAGS);
+  canvas.put(x, 0, '╚', P, R, b, 1, 0, FLAGS); canvas.put(x + w - 1, 0, '╝', P, R, b, 1, 0, FLAGS);
+  for (let i = 1; i < w - 1; i++) { canvas.put(x + i, h - 1, '═', P, R, b, 1, 0, FLAGS); canvas.put(x + i, 0, '═', P, R, b, 1, 0, FLAGS); }
+  for (let y = 1; y < h - 1; y++) { canvas.put(x, y, '║', P, R, b, 1, 0, FLAGS); canvas.put(x + w - 1, y, '║', P, R, b, 1, 0, FLAGS); }
 }
 
 export class FlightHud {
@@ -118,13 +128,10 @@ export class FlightHud {
   /** Writes the block at the bottom left. Rows from the bottom; the first line is the top one. */
   paint(canvas: CellCanvas): void {
     this.update();
-    const L = this.lines, w = this.cols, h = this.rows, b = STYLE.border;
+    const L = this.lines, w = this.cols, h = this.rows;
     if (!L.length || w > canvas.cols || h > canvas.rows) return;
     const P = Pri.Hud, R = Role.Hud;
-    canvas.put(0, h - 1, '╔', P, R, b, 1, 0, FLAGS); canvas.put(w - 1, h - 1, '╗', P, R, b, 1, 0, FLAGS);
-    canvas.put(0, 0, '╚', P, R, b, 1, 0, FLAGS); canvas.put(w - 1, 0, '╝', P, R, b, 1, 0, FLAGS);
-    for (let x = 1; x < w - 1; x++) { canvas.put(x, h - 1, '═', P, R, b, 1, 0, FLAGS); canvas.put(x, 0, '═', P, R, b, 1, 0, FLAGS); }
-    for (let y = 1; y < h - 1; y++) { canvas.put(0, y, '║', P, R, b, 1, 0, FLAGS); canvas.put(w - 1, y, '║', P, R, b, 1, 0, FLAGS); }
+    paintBox(canvas, 0, w, h);
     for (let j = 0; j < L.length; j++) {
       const l = L[j], y = h - 2 - j, rgb = HUD_RGB[l.level], x0 = 2;
       if (l.label) canvas.text(x0, y, l.label, P, R, COLOUR.hud, 0.8, FLAGS);
