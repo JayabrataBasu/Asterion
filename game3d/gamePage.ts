@@ -28,7 +28,8 @@ import { cellAt } from './uiPanel';
 import {
   type Voyage, type VoyageStorage, eraseVoyage, loadVoyage, newVoyage, onArrive, onDestroyed, onJump, onLeave, onPause, onScan,
 } from './voyage';
-import { HULL_MAX, SHIELD_MAX, afterFight, destroyed, hurt, intake, newSeen, step as stepHull, syncSeen } from './voyageHull';
+import { STORM_BOOST_K, STORM_LEVEL } from './hazards';
+import { HULL_MAX, SHIELD_MAX, afterFight, destroyed, hurt, intake, newSeen, step as stepHull, stormOut, syncSeen } from './voyageHull';
 
 const READOUT_MS = 250;
 /** How long the screen says that a dogfight has no system map. */
@@ -206,7 +207,8 @@ function play(): void {
   function driveHud(): void {
     const i = game.hud.input;
     game.showHull = !!active;
-    if (!active) { i.fuelMax = 0; i.data = 0; i.scrap = 0; return; }
+    if (!active) { i.fuelMax = 0; i.data = 0; i.scrap = 0; i.alert = ''; return; }
+    i.alert = game.hazards.alert; i.alertLevel = game.hazards.alertLevel;
     const sel = menu.chartSystem();
     if (sel !== null) selSystem = sel;
     if (selSystem === active.galaxy.st.current || !active.galaxy.systems[selSystem]) selSystem = -1;
@@ -226,9 +228,10 @@ function play(): void {
   /** The ship is destroyed and the DESTROYED screen is up; `lostData`: the unsold data it cost. */
   let dead = false, lostData = 0;
   function hullTick(seconds: number): void {
-    if (!active || dead || game.title || controls.paused || cover.up || hyperBusy(hyper)) return;
+    if (!active || dead || game.title || controls.paused || cover.up || hyperBusy(hyper)) { game.hazards.idle(); return; }
     const ship = game.session.ship;
     if (game.dog) {
+      game.hazards.idle();
       const p = game.dog.sim.player;
       fought = { hull: p.hull, shield: p.shield };
       syncSeen(seen, ship); seenFor = ship;   // the fight's own sim counted these
@@ -237,8 +240,34 @@ function play(): void {
     if (fought) { afterFight(active.hull, fought.hull, fought.shield); fought = null; syncSeen(seen, ship); }
     if (ship !== seenFor) { seenFor = ship; syncSeen(seen, ship); }   // a new flight's ship starts afresh
     intake(active.hull, ship, seen);
+    hazardTick(seconds, ship);
     stepHull(active.hull, seconds);
     if (destroyed(active.hull)) destroy();
+  }
+  // ---- the hazard sites (hazards.ts): the sky is a function of the Voyage's clock, which runs with the frames here
+  let boostSeen = NaN;
+  function hazardTick(seconds: number, ship: typeof game.session.ship): void {
+    const v = active!, hz = game.hazards;
+    v.stamp(performance.now());
+    game.hazardClock = v.clock;
+    hz.step(v.clock, seconds, ship.pos, len(ship.vel));
+    // radiation in the beam (the EM resist is in the figure), a comet's head, a rock struck hard
+    if (hz.radiation > 0) hurt(v.hull, hz.radiation * seconds);
+    if (hz.contact > 0) { hurt(v.hull, hz.contact); abandon(); }
+    // an ion storm: shields out, no recharge, the boost's recharge cut (the scan's slowing is in scanTick)
+    stormOut(v.hull, hz.storm);
+    if (hz.storm > STORM_LEVEL) {
+      if (boostSeen === boostSeen && ship.boostE > boostSeen) ship.boostE = boostSeen + (ship.boostE - boostSeen) * STORM_BOOST_K;
+      boostSeen = ship.boostE;
+    } else boostSeen = NaN;
+    // a rock stopped the ship: out to its surface, most of the speed gone, and a cruise ended
+    if (hz.bounced) {
+      ship.pos.x = hz.push.x; ship.pos.y = hz.push.y; ship.pos.z = hz.push.z;
+      Object.assign(ship.prevPos, ship.pos);
+      ship.vel.x *= 0.15; ship.vel.y *= 0.15; ship.vel.z *= 0.15; ship.cruising = false;
+      game.session.moved();
+    }
+    if (hz.scrap > 0) { v.scrap += hz.scrap; game.scanned.announce(`+${hz.scrap} SCRAP CHIPPED`); }
   }
   Object.assign(window, { asterionHurt: (n: number, through = true) => { if (active) hurt(active.hull, n, through); } }); // for the harness
   /** Saved at once in its relaunched state (a reload then continues at HELIX); the screen waits for the pilot. */
@@ -266,6 +295,7 @@ function play(): void {
       v.scanPrompt = ''; v.scanProgress = 0;
       return;
     }
+    sc.slowed = game.hazards.storm > STORM_LEVEL;   // an ion storm: the scan takes twice as long
     const id = sc.step(seconds, controls.scanning, v, active.galaxy.scannedIn(game.system.id));
     v.scanPrompt = sc.prompt; v.scanProgress = sc.progress;
     // listening for quiet signals: the key held near one, with nothing else to scan, fills the ring

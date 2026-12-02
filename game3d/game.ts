@@ -15,6 +15,8 @@ import type { GameRenderer } from './gameRenderer';
 import { arrivalPose } from './hyperspace';
 import { type Arc, NavHud, newNavView } from './navHud';
 import { Scanner } from './scan';
+import { HazardPainter } from './hazardDraw';
+import { Hazards } from './hazards';
 import { SITE_GLYPH, SITE_RGB, Sites } from './sites';
 import { ScanDisplay } from './scanCard';
 import { ORBIT_RADII, orbitOf } from './moon';
@@ -59,6 +61,11 @@ export class Game {
   readonly scanned = new ScanDisplay();
   /** The system's sites (sites.ts): the page enables them in a Voyage of this system; off, nothing of them shows. */
   readonly sites: Sites;
+  /** The hazard sites' effects and staging (hazards.ts, hazardDraw.ts), live in a Voyage of this system; let go with the Game.
+   *  `hazardClock`: the Voyage's clock, which the page sets each frame (the sky is a function of it). */
+  readonly hazards: Hazards;
+  private readonly hazardPaint = new HazardPainter();
+  hazardClock = 0;
   /** Every body's centre, then every site's, from the active body: what T picks among (the same vectors as
    *  `flight.rel` and `sites.rel`). */
   private readonly points: Vec3[];
@@ -95,6 +102,7 @@ export class Game {
     extras.input = this.hud.input;
     this.names = system.bodies.map(b => `${b.name} ${b.label}`);
     this.sites = new Sites(system);
+    this.hazards = new Hazards(this.sites);
     this.names.push(...this.sites.names);
     this.flight = new SystemFlight(system, dest, startOf(system, dest, start), {
       beforeStep: (ship, input) => this.dog?.beforeStep(ship, input),
@@ -303,7 +311,7 @@ export class Game {
       this.cells.begin(renderer.cols, renderer.rows);
       frame.overlay = this.cells;
     }
-    if (!dog && !this.title && !this.holding && !this.panel && this.sites.enabled) this.siteMarks();
+    if (!dog && !this.title && !this.holding && !this.panel && this.sites.enabled) { this.hazardMarks(); this.siteMarks(); }
     if (marked) this.mark();
     if (!dog && shown && hudOn) {
       this.hud.paint(this.cells); this.clear.cols = this.hud.cols + 1; this.clear.rows = this.hud.rows + 1;
@@ -332,6 +340,13 @@ export class Game {
     v.moon = moon ? moon.body : null;
     if (moon) { const o = orbitOf(planet); v.orbit = { center: planet.center, e1: o.start, e2: o.quarter, radius: ORBIT_RADII * planet.radius } satisfies Arc; } else v.orbit = null;
     v.ring = ring ? { center: ring.center, e1: ring.e1, e2: ring.e2, radius: (ring.inner + ring.outer) / 2 } : null;
+  }
+
+  /** The hazard sites' staging (the pulsar's beam, the storm's cloud, the comet, the belt's rocks) in this frame's cells. */
+  private hazardMarks(): void {
+    const { proj, camera, renderer } = this;
+    proj.set(camera.pos, camera.q, renderer.cols, renderer.rows, TAN_Y);
+    this.hazardPaint.paint(this.cells, proj, this.hazards, this.hazardClock);
   }
 
   /** The sites' markers in the world (D4 placeholders; their staging comes in D5-D8): each kind's glyph, lit, where the

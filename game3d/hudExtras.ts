@@ -84,10 +84,11 @@ export class Warnings {
     const hull = i.hullMax > 0 ? levelOf(i.hull / i.hullMax, LEVELS.hull[0], LEVELS.hull[1]) : 'ok';
     const fuel = i.fuelMax > 0 ? levelOf(i.fuel / i.fuelMax, LEVELS.fuel[0], LEVELS.fuel[1]) : 'ok';
     const charge = i.charge < 0 ? -1 : Math.ceil(i.charge);
-    const key = `${hull}|${fuel}|${charge}`;
+    const alert = i.alert, key = `${alert}|${i.alertLevel}|${hull}|${fuel}|${charge}`;
     if (key === this.key) return;
     this.key = key;
     const out: Warning[] = [];
+    if (alert) out.push({ text: alert, level: i.alertLevel });
     if (hull !== 'ok') out.push({ text: `${hull === 'critical' ? 'CRITICAL' : 'LOW'} HULL`, level: hull });
     if (fuel !== 'ok') out.push({ text: `${fuel === 'critical' ? 'CRITICAL' : 'LOW'} FUEL`, level: fuel });
     if (charge >= 0) out.push({ text: `JUMP CHARGING ${charge}s`, level: 'low' });

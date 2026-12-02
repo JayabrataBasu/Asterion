@@ -207,6 +207,8 @@ export class Hazards {
   alert = ''; alertLevel: AlertLevel = 'low';
   /** The comets' heads from the active body, by site index (drawn from these). */
   readonly heads: readonly Vec3[];
+  /** The way each comet's tail points: away from the star, as a unit vector (the star is the system's origin). */
+  readonly tails: readonly Vec3[];
   /** The storms' points, the belts' rocks, by site index: made in range, let go beyond it. */
   readonly points: (Float32Array | null)[];
   readonly rocks: (Float32Array | null)[];
@@ -222,6 +224,7 @@ export class Hazards {
   constructor(readonly sites: Sites, readonly em = EM_RESIST) {
     const n = sites.count;
     this.heads = sites.list.map(() => v3());
+    this.tails = sites.list.map(() => v3());
     this.points = sites.list.map(() => null);
     this.rocks = sites.list.map(() => null);
     this.chipped = sites.list.map(() => null);
@@ -229,6 +232,9 @@ export class Hazards {
     this.gathered = new Int32Array(n);
     this.live = new Uint8Array(n);
   }
+
+  /** Nothing happens this step (a pause, a fight, a menu): the outputs are clear. */
+  idle(): void { this.radiation = 0; this.storm = 0; this.contact = 0; this.bounced = false; this.scrap = 0; this.alert = ''; this.alertLevel = 'low'; this.havePrev = false; }
 
   /** Lets go of every site's data (the Game ends: a jump). */
   dispose(): void {
@@ -278,8 +284,8 @@ export class Hazards {
   }
 
   private stormAt(i: number, seed: number, d: number): void {
-    if (d > STORM_RANGE * 1.4) return;
     if (this.live[i] && !this.points[i]) { const p = new Float32Array(STORM_POINTS * 3); stormPoints(seed, p); this.points[i] = p; }
+    if (d > STORM_RANGE * 1.4) return;
     const level = stormLevel(d);
     if (level > this.storm) this.storm = level;
     if (level > STORM_LEVEL) this.offer(ALERT.stormIn, 'critical');
@@ -291,6 +297,8 @@ export class Hazards {
     const h = this.heads[i], r = this.sites.rel[i];
     const o = cometOffset(seed, t, this.scratch);
     h.x = r.x + o.x; h.y = r.y + o.y; h.z = r.z + o.z;
+    const sp = this.sites.list[i].pos, tl = this.tails[i], ax = sp.x + o.x, ay = sp.y + o.y, az = sp.z + o.z, al = Math.sqrt(ax * ax + ay * ay + az * az) || 1;
+    tl.x = ax / al; tl.y = ay / al; tl.z = az / al;
     const dh = Math.sqrt((h.x - pos.x) ** 2 + (h.y - pos.y) ** 2 + (h.z - pos.z) ** 2);
     if (dh < 12_000) this.offer(ALERT.cometIn, dh < 4_000 ? 'critical' : 'low');
     else this.offer(ALERT.cometNear, 'low');
@@ -303,12 +311,11 @@ export class Hazards {
   }
 
   private belt(i: number, seed: number, d: number, pos: Readonly<Vec3>, speed: number): void {
-    if (d > BELT_RADIUS * 3) return;
     if (this.live[i] && !this.rocks[i]) {
       const a = new Float32Array(BELT_ROCKS * 4);
       this.gathered[i] = 0; this.rockCount[i] = beltRocks(seed, a); this.rocks[i] = a; this.chipped[i] = new Uint8Array(BELT_ROCKS);
     }
-    this.offer(d < BELT_RADIUS * 1.2 ? ALERT.beltIn : ALERT.beltNear, 'low');
+    if (d < BELT_RADIUS * 3) this.offer(d < BELT_RADIUS * 1.2 ? ALERT.beltIn : ALERT.beltNear, 'low');
     const a = this.rocks[i];
     if (!a || d > BELT_RADIUS + BELT_ROCK_MAX + 400) return;
     const r = this.sites.rel[i], chipped = this.chipped[i]!, reach = SHIP_RADIUS;

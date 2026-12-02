@@ -23,11 +23,13 @@ export interface FlightHudInput {
   /** Unsold survey data and scrap (a Voyage's stocks): the rows show in a Voyage (fuelMax > 0), or when above 0. */
   data: number; scrap: number;
   speed: number; alt: number;
+  /** A hazard site's warning line (hazards.ts ALERT; '' none) and how loud it is: the warnings line shows it first. */
+  alert: string; alertLevel: 'low' | 'critical';
 }
 export function newFlightHudInput(): FlightHudInput {
   return {
     hull: 0, hullMax: 0, shield: 0, shieldMax: 0, boost: 0, boostMax: 0,
-    fuel: 0, fuelMax: 0, jump: -1, scoop: 0, charge: -1, reserve: false, data: 0, scrap: 0, speed: 0, alt: 0,
+    fuel: 0, fuelMax: 0, jump: -1, scoop: 0, charge: -1, reserve: false, data: 0, scrap: 0, speed: 0, alt: 0, alert: '', alertLevel: 'low',
   };
 }
 
