@@ -28,7 +28,7 @@ import { cellAt } from './uiPanel';
 import {
   type Voyage, type VoyageStorage, eraseVoyage, loadVoyage, newVoyage, onArrive, onDestroyed, onJump, onLeave, onPause, onScan,
 } from './voyage';
-import { STORM_BOOST_K, STORM_LEVEL } from './hazards';
+import { STORM_BOOST_K, STORM_LEVEL, cometOffset } from './hazards';
 import { HULL_MAX, SHIELD_MAX, afterFight, destroyed, hurt, intake, newSeen, step as stepHull, stormOut, syncSeen } from './voyageHull';
 
 const READOUT_MS = 250;
@@ -320,6 +320,26 @@ function play(): void {
   // for the harness: the sites' states, and the ship put `by` units short of site `i` (looking at it)
   Object.assign(window, {
     asterionSites: () => game.sites.list.map(x => `${x.kind}:${x.state}`).join(' ') + (game.sites.enabled ? '' : ' (off)'),
+    // hazard sites: what they do now; a site made a pulsar (the harness's system has no pulsar); the ship by a comet's head
+    asterionHazards: () => { const h = game.hazards; return `clock ${game.hazardClock.toFixed(1)} rad ${h.radiation.toFixed(2)} storm ${h.storm.toFixed(2)} contact ${h.contact} scrap ${h.scrap} alert '${h.alert}' hull ${active?.hull.hull.toFixed(1)} shield ${active?.hull.shield.toFixed(1)} sc ${active?.scrap} slowed ${game.scan.slowed} cells ${game.hazardCells}`; },
+    asterionKind: (i: number, kind: number) => { (game.sites.list[i] as { kind: number }).kind = kind; },
+    // the ship put into the belt's rock `k` (site `i`) with the speed (along its heading): a chip when gentle, a strike when fast
+    asterionToRock: (i: number, k: number, speed: number) => {
+      const a = game.hazards.rocks[i], r = game.sites.rel[i], ship = game.session.ship;
+      if (!a) return false;
+      ship.pos.x = r.x + a[k * 4]; ship.pos.y = r.y + a[k * 4 + 1]; ship.pos.z = r.z + a[k * 4 + 2] + a[k * 4 + 3] * 0.5;
+      Object.assign(ship.prevPos, ship.pos); ship.vel.x = ship.vel.y = 0; ship.vel.z = -speed; ship.cruising = false;
+      game.session.moved();
+      return true;
+    },
+    asterionToComet: (i: number, by: number) => {
+      const r = game.sites.rel[i], ship = game.session.ship, o = cometOffset(game.sites.list[i].seed, game.hazardClock + 0.5, { x: 0, y: 0, z: 0 });
+      ship.pos.x = r.x + o.x; ship.pos.y = r.y + o.y; ship.pos.z = r.z + o.z + by;
+      Object.assign(ship.prevPos, ship.pos);
+      ship.q.x = 0; ship.q.y = 0; ship.q.z = 0; ship.q.w = 1; Object.assign(ship.prevQ, ship.q);
+      ship.vel.x = ship.vel.y = ship.vel.z = 0; ship.cruising = false;
+      game.session.moved();
+    },
     asterionToSite: (i: number, by: number) => {
       const r = game.sites.rel[i], ship = game.session.ship;
       if (!r) return false;

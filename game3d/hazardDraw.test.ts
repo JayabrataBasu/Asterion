@@ -65,3 +65,20 @@ describe('the hazards in cells', () => {
     expect(p.taken).toBe(0);
   });
 });
+
+describe('cost', () => {
+  it('a frame of each effect (step and paint) takes well under half a millisecond', () => {
+    const out: string[] = [];
+    for (const [name, kind, z] of [['pulsar', Poi.Pulsar, -9000], ['storm', Poi.IonStorm, -12000], ['comet', Poi.Comet, -9000], ['belt', Poi.OreBelt, -1800]] as const) {
+      const sites = new Sites(makeSystem(), [site(0, kind, 0, 0, z)]); sites.enabled = true; sites.look(v3());
+      const hz = new Hazards(sites), proj = new Projector(), canvas = new CellCanvas(), painter = new HazardPainter(), ship = v3();
+      proj.set(ship, qIdentity(), 240, 67, Math.tan(Math.PI / 6));
+      const run = (n: number): void => { for (let k = 0; k < n; k++) { hz.step(10 + k * 0.016, 0.016, ship, 50); canvas.begin(240, 67); painter.paint(canvas, proj, hz, 10 + k * 0.016); canvas.finish(); } };
+      run(300);
+      const t0 = performance.now(); run(1000); const ms = (performance.now() - t0) / 1000;
+      out.push(`${name} ${ms.toFixed(3)} ms`);
+      expect(ms).toBeLessThan(0.5);
+    }
+    console.log('hazard frame cost (step, paint, finish): ' + out.join(', '));
+  });
+});

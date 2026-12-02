@@ -65,6 +65,15 @@ export class HazardPainter {
     return true;
   }
 
+  private s0 = 0; private s1 = 1;
+  /** One edge of the Liang-Barsky clip, narrowing s0..s1; false when nothing is left. */
+  private clip(pp: number, q: number): boolean {
+    if (pp === 0) return q >= 0;
+    const r = q / pp;
+    if (pp < 0) { if (r > this.s1) return false; if (r > this.s0) this.s0 = r; } else { if (r < this.s0) return false; if (r < this.s1) this.s1 = r; }
+    return true;
+  }
+
   /** A world line of cells from A to B (the near plane clips it, the screen's edges too), `k0` bright at A to `k1` at B;
    *  every other cell takes `g2`. */
   private line(ax: number, ay: number, az: number, bx: number, by: number, bz: number, g: string, g2: string, rgb: Rgb, k0: number, k1: number,
@@ -82,15 +91,10 @@ export class HazardPainter {
     if (!p.project(A, at) || !p.project(B, at2)) return;
     const x0 = at.x, y0 = at.y, x1 = at2.x, y1 = at2.y, i0 = 1 / at.depth, i1 = 1 / at2.depth;
     // Liang-Barsky against the screen, on the screen line's own parameter
-    let s0 = 0, s1 = 1;
+    this.s0 = 0; this.s1 = 1;
     const dx = x1 - x0, dy = y1 - y0;
-    const clip = (pp: number, q: number): boolean => {
-      if (pp === 0) return q >= 0;
-      const r = q / pp;
-      if (pp < 0) { if (r > s1) return false; if (r > s0) s0 = r; } else { if (r < s0) return false; if (r < s1) s1 = r; }
-      return true;
-    };
-    if (!(clip(-dx, x0) && clip(dx, this.cols - 1e-3 - x0) && clip(-dy, y0) && clip(dy, this.rows - 1e-3 - y0))) return;
+    if (!(this.clip(-dx, x0) && this.clip(dx, this.cols - 1e-3 - x0) && this.clip(-dy, y0) && this.clip(dy, this.rows - 1e-3 - y0))) return;
+    const s0 = this.s0, s1 = this.s1;
     const n = Math.min(500, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) * (s1 - s0)) + 1);
     for (let s = 0; s <= n; s++) {
       const u = s0 + (s1 - s0) * (s / n), x = x0 + dx * u, y = y0 + dy * u, iz = i0 + (i1 - i0) * u;
@@ -120,14 +124,14 @@ export class HazardPainter {
   private storm(hz: Hazards, i: number, t: number): void {
     const pts = hz.points[i];
     if (!pts) return;
-    const r = hz.sites.rel[i], p = this.a, blobR = STORM_RANGE * 0.1;
+    const r = hz.sites.rel[i], p = this.a, blobR = STORM_RANGE * 0.07;
     for (let k = 0; k < STORM_POINTS; k++) {
       p.x = r.x + pts[k * 3]; p.y = r.y + pts[k * 3 + 1]; p.z = r.z + pts[k * 3 + 2];
       const flick = 0.5 + 0.5 * Math.sin(t * (1.3 + (k % 5) * 0.45) + k * 1.7);
       // a bolt now and then: a pulse of light in a slow share of the points
-      const bolt = Math.sin(t * 2.1 + k * 12.9898) > 0.985;
-      if (bolt) this.blob(p, blobR * 0.5, 3, '▓', '▒', BOLT, 1, Pri.Trail, Role.Flare, 0);
-      else this.blob(p, blobR, 3, '▒', '░', k & 1 ? STORM_A : STORM_B, 0.3 + 0.4 * flick, Pri.Dust, Role.Smoke, 0);
+      const bolt = Math.sin(t * 2.1 + k * 12.9898) > 0.992;
+      if (bolt) this.blob(p, blobR * 0.4, 2, '▓', '▒', BOLT, 0.8, Pri.Trail, Role.Flare, 0);
+      else this.blob(p, blobR, 2.5, '▒', '░', k & 1 ? STORM_A : STORM_B, 0.15 + 0.3 * flick, Pri.Dust, Role.Smoke, 0);
     }
   }
 
@@ -137,12 +141,12 @@ export class HazardPainter {
     const side = this.side;
     if (Math.abs(tl.y) < 0.9) { side.x = tl.z; side.y = 0; side.z = -tl.x; } else { side.x = 0; side.y = -tl.z; side.z = tl.y; }
     const sl = Math.hypot(side.x, side.y, side.z) || 1, w = COMET_TAIL * 0.1 / sl, L = COMET_TAIL;
-    this.line(h.x, h.y, h.z, h.x + tl.x * L, h.y + tl.y * L, h.z + tl.z * L, '*', '·', TAIL, 1.1, 0.12, Pri.Trail, Role.Trail, CRISP, true);
+    this.line(h.x, h.y, h.z, h.x + tl.x * L, h.y + tl.y * L, h.z + tl.z * L, '*', '·', TAIL, 1.8, 0.25, Pri.Trail, Role.Trail, CRISP, true);
     for (let s = -1; s <= 1; s += 2) {
       this.line(h.x, h.y, h.z, h.x + tl.x * L * 0.85 + side.x * w * s, h.y + tl.y * L * 0.85 + side.y * w * s, h.z + tl.z * L * 0.85 + side.z * w * s,
-        '·', ' ', TAIL, 0.5, 0.08, Pri.Trail, Role.Trail, CRISP, false);
+        '·', ' ', TAIL, 0.9, 0.15, Pri.Trail, Role.Trail, CRISP, false);
     }
-    if (!this.blob(h, COMET_HEAD, 5, '█', '●', HEAD, 1, Pri.Hull, Role.Flare, CRISP)) return;
+    if (!this.blob(h, COMET_HEAD, 3, '█', '●', HEAD, 0.8, Pri.Hull, Role.Flare, CRISP)) return;
   }
 
   private belt(hz: Hazards, i: number): void {

@@ -10,7 +10,8 @@
  *    pulsar   radiation 12/s x (1 - d/320), here only in the beam, times (1 - EM resist)   (2D: all round)
  *    storm    shields off within 420 (full at 300 and in), the scan at half speed
  *    comet    25 damage on touching the head, 3 s between touches (2D); here 40, "heavy"
- *    belt     26 rocks within 120 (2D); here 120 rocks of 20-60 units within 2 000, scrap from a gentle touch */
+ *    belt     26 rocks within 120 (2D); here 120 rocks of 60-140 units within 1 500 (a line through it meets one every
+ *             1 400 units or so), scrap from a gentle touch */
 import { Rng } from '../src/core/util';
 import { Poi } from '../src/sim/galaxy';
 import { WREN } from '../src/sim/ships';
@@ -51,7 +52,7 @@ export const COMET_DAMAGE = 40, COMET_PAUSE = 3;
 export const COMET_TAIL = 30_000;
 
 // ---- belt
-export const BELT_RADIUS = 2_000, BELT_ROCKS = 120, BELT_ROCK_MIN = 20, BELT_ROCK_MAX = 60;
+export const BELT_RADIUS = 1_500, BELT_ROCKS = 120, BELT_ROCK_MIN = 60, BELT_ROCK_MAX = 140;
 /** A rock touched at or under this speed (flight.ts's 22 u/s) is chipped for scrap; faster, it hurts. */
 export const CHIP_SPEED = 22;
 /** Scrap a chip gives: 2 or 3, by the rock's size (2D asteroid sizes 2 and 3); at most this much a visit. */
@@ -71,15 +72,30 @@ export const isHazard = (kind: number): boolean => kind === Poi.Pulsar || kind =
 const rngOf = (seed: number, salt: number): Rng => new Rng(((Math.imul(Math.floor(seed * 0x7fffffff) | 0, 0x9e3779b1) ^ Math.imul(salt, 0x85ebca6b)) >>> 0) || 1);
 const TAU = Math.PI * 2;
 
-/** Two orthonormal axes from a site's seed. */
+/** What a site's seed gives, kept once made so that a frame makes no generator: two orthonormal axes by salt, and a
+ *  number in [0, 1) by salt. */
+const axesMade = new Map<number, readonly [Vec3, Vec3]>(), drawsMade = new Map<number, number>();
+const keyOf = (seed: number, salt: number): number => Math.floor(seed * 0x7fffffff) * 16 + salt;
+/** Two orthonormal axes from a site's seed (`e1`, `e2` are set). */
 export function axes(seed: number, salt: number, e1: Vec3, e2: Vec3): void {
-  const r = rngOf(seed, salt);
-  const rand = (o: Vec3): Vec3 => { o.x = r.next() * 2 - 1; o.y = r.next() * 2 - 1; o.z = r.next() * 2 - 1; return o; };
-  norm(e1, rand(e1));
-  rand(e2);
-  const d = e1.x * e2.x + e1.y * e2.y + e1.z * e2.z;
-  e2.x -= e1.x * d; e2.y -= e1.y * d; e2.z -= e1.z * d;
-  norm(e2, e2);
+  let a = axesMade.get(keyOf(seed, salt));
+  if (!a) {
+    const r = rngOf(seed, salt), p = v3(), q = v3();
+    const rand = (o: Vec3): Vec3 => { o.x = r.next() * 2 - 1; o.y = r.next() * 2 - 1; o.z = r.next() * 2 - 1; return o; };
+    norm(p, rand(p));
+    rand(q);
+    const d = p.x * q.x + p.y * q.y + p.z * q.z;
+    q.x -= p.x * d; q.y -= p.y * d; q.z -= p.z * d;
+    norm(q, q);
+    axesMade.set(keyOf(seed, salt), a = [p, q]);
+  }
+  e1.x = a[0].x; e1.y = a[0].y; e1.z = a[0].z; e2.x = a[1].x; e2.y = a[1].y; e2.z = a[1].z;
+}
+/** The first draw of the generator seeded by (seed, salt). */
+function draw(seed: number, salt: number): number {
+  let d = drawsMade.get(keyOf(seed, salt));
+  if (d === undefined) drawsMade.set(keyOf(seed, salt), d = rngOf(seed, salt).next());
+  return d;
 }
 
 // ================================================================== pulsar
@@ -88,7 +104,7 @@ const tmpA = v3(), tmpB = v3();
  *  in a plane fixed by the site's seed, once every PULSAR_PERIOD. */
 export function jetAt(seed: number, t: number, out: Vec3): Vec3 {
   axes(seed, 1, tmpA, tmpB);
-  const a = TAU * (t / PULSAR_PERIOD + rngOf(seed, 2).next()), c = Math.cos(a), s = Math.sin(a);
+  const a = TAU * (t / PULSAR_PERIOD + draw(seed, 2)), c = Math.cos(a), s = Math.sin(a);
   out.x = tmpA.x * c + tmpB.x * s; out.y = tmpA.y * c + tmpB.y * s; out.z = tmpA.z * c + tmpB.z * s;
   return out;
 }
@@ -128,13 +144,13 @@ const ca = v3(), cb = v3();
  *  once in `cometPeriod(seed)` seconds. A function of the clock and the seed alone. */
 export function cometOffset(seed: number, t: number, out: Vec3): Vec3 {
   axes(seed, 4, ca, cb);
-  const th = TAU * (t / cometPeriod(seed) + rngOf(seed, 5).next()), c = Math.cos(th) - 1, s = Math.sin(th);
+  const th = TAU * (t / cometPeriod(seed) + draw(seed, 5)), c = Math.cos(th) - 1, s = Math.sin(th);
   const A = COMET_LONG, B = COMET_SHORT;
   out.x = ca.x * A * c + cb.x * B * s; out.y = ca.y * A * c + cb.y * B * s; out.z = ca.z * A * c + cb.z * B * s;
   return out;
 }
 /** Seconds a comet takes to come round: 120 to 200. */
-export function cometPeriod(seed: number): number { return 120 + 80 * rngOf(seed, 6).next(); }
+export function cometPeriod(seed: number): number { return 120 + 80 * draw(seed, 6); }
 
 // ================================================================== belt
 /** The belt's rocks into `out` (x, y, z from its centre, radius, four floats each): `BELT_ROCKS` of them, in a flattened

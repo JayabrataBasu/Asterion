@@ -66,6 +66,8 @@ export class Game {
   readonly hazards: Hazards;
   private readonly hazardPaint = new HazardPainter();
   hazardClock = 0;
+  /** Cells the hazards took in the last frame (the harness reads it). */
+  get hazardCells(): number { return this.hazardPaint.taken; }
   /** Every body's centre, then every site's, from the active body: what T picks among (the same vectors as
    *  `flight.rel` and `sites.rel`). */
   private readonly points: Vec3[];
