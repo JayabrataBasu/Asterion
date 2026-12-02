@@ -258,10 +258,10 @@ describe('the ground at the new origin', () => {
   it('can be started on at every body', () => {
     for (const body of system.bodies) {
       for (const start of body.starts) {
-        const f = new SystemFlight(system, body.id, start);
-        expect(f.session.ship.pos.x, `${body.id} ${start}`).not.toBeNaN();
+        const f = new SystemFlight(system, body.index, start);
+        expect(f.session.ship.pos.x, `${body.name} ${start}`).not.toBeNaN();
         f.session.advance(DT, pad());
-        expect(f.switches, `${body.id} ${start}`).toBe(0);
+        expect(f.switches, `${body.name} ${start}`).toBe(0);
         if (start === 'chain') expect(altitude(f.session.planet, f.session.ship.pos)).toBeGreaterThan(START_CLEAR / 2);
       }
     }

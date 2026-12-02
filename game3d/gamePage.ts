@@ -13,7 +13,7 @@ import { type Command, Menu, type Place } from './gameScreens';
 import { guardedFrame, noStartText } from './lost';
 import { len } from './math';
 import { element, intParam, params, watchScreen } from './page';
-import { makeSystem } from './system';
+import { destOf, makeSystem } from './system';
 import { cellAt } from './uiPanel';
 
 const READOUT_MS = 250;
@@ -51,7 +51,7 @@ function play(): void {
   /** The browser refused the mouse (gameInput.ts); the menu says so. */
   let refused = false;
   const menu = new Menu(() => ({
-    here: { dest: game.flight.body.id, start: game.start }, pick, options, fighting: !!game.dog, refused,
+    here: { dest: destOf(game.flight.body), start: game.start }, pick, options, fighting: !!game.dog, refused,
     chart: () => game.chart(),
   }), titled ? 'title' : 'pause', performance.now());
 
@@ -60,7 +60,7 @@ function play(): void {
   // the page has been dark since it began (time 0), which counts toward the cover's least time: the first picture is
   // not held back a further 250 ms after the shaders and the place are made
   cover.raise(0);
-  show(titled ? 'ASTERION' : DESTS[game.flight.body.id].name);
+  show(titled ? 'ASTERION' : DESTS[destOf(game.flight.body)].name);
 
   /** The figures are shown in free flight and hidden in a fight, until P says otherwise. */
   const infoOn = { free: true, fight: !DOG_INFO.startHidden };
@@ -74,7 +74,7 @@ function play(): void {
     nextReadout = 0; retX = NaN; paused = null;
     // the title's address names no place: a reload shows the title with the remembered choice
     address('menu', game.title ? '1' : null);
-    address('game', game.title ? null : game.flight.body.id); address('start', game.title ? null : game.start);
+    address('game', game.title ? null : destOf(game.flight.body)); address('start', game.title ? null : game.start);
     address('fight', fighting ? '1' : null);
     menu.invalidate();
   }
@@ -208,7 +208,7 @@ function play(): void {
 
   /** The place now flown is the one last chosen. */
   function rememberHere(): void {
-    pick = { dest: game.flight.body.id, start: game.start };
+    pick = { dest: destOf(game.flight.body), start: game.start };
     remember(pick);
   }
 
@@ -237,7 +237,7 @@ function play(): void {
       `altitude ${s.alt.toFixed(0)}   speed ${len(s.vel).toFixed(0)}   boost ${Math.max(0, s.boostE).toFixed(0)}\n` +
       `mode ${modeLabel(game.frame.stab)}   level ${s.level ? 'on' : 'off'}\n` +
       `cruise ${s.cruising ? 'ON' : 'off'}${controls.paused ? '   PAUSED' : ''}   P hides this\n` +
-      `${DESTS[game.flight.body.id].name}, ${startLabel(game.flight.body.id, game.start)}\n` +
+      `${DESTS[destOf(game.flight.body)].name}, ${startLabel(destOf(game.flight.body), game.start)}\n` +
       'Tab map   T target   F dogfight   Esc: menu' +
       (status.line ? '\n' + status.line : '') +
       (renderer.profile ? '\npasses ms: ' + renderer.passNames.map((n, i) => `${n} ${renderer.passMs[i].toFixed(2)}`).join('  ') : '');

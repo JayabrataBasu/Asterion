@@ -23,7 +23,7 @@ export interface ChartBody {
 export interface Chart {
   readonly system: string; readonly star: string;
   readonly bodies: readonly ChartBody[];
-  /** The home moon: the body it goes round, and where it is from that body's centre. */
+  /** The moon of the first body that has one (HELIX: the home moon): the body it goes round, and where it is from that body's centre. */
   readonly moon: { readonly of: number; readonly x: number; readonly z: number } | null;
   /** The ship in system coordinates, the part of its nose's direction seen from above (a nose straight up or down has
    *  none), and the active body. */
@@ -38,7 +38,7 @@ const NOSE: Readonly<Vec3> = v3(0, 0, -1);
 export function chartOf(flight: SystemFlight, course: number): Chart {
   const { system, rel, active, session } = flight, ship = session.ship, at = ship.pos;
   const nose = qRotate(v3(), ship.q, NOSE);
-  const home = system.index('home'), moon = system.world(home).moon;
+  const home = system.bodies.findIndex(b => b.moon), moon = home < 0 ? undefined : system.world(home).moon;
   return {
     system: system.name, star: system.starName,
     bodies: system.bodies.map((b, i): ChartBody => ({

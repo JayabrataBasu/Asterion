@@ -14,7 +14,7 @@ import { len, qIdentity, sub, v3 } from './math';
 import { FOV_Y, type Frame3 } from './render';
 import type { FlightSession } from './session';
 import { type SceneStatus, sceneStatus } from './status';
-import { type LocalSystem, makeSystem } from './system';
+import { type LocalSystem, destOf, makeSystem } from './system';
 import { SystemFlight } from './systemFlight';
 import { type Chart, chartOf } from './systemMap';
 import { type Clear, newTarget, nextTarget, paintTarget, reached, setTarget, settleTarget } from './target';
@@ -174,7 +174,7 @@ export class Game {
 
   /** Where a key jumps to; null for any other key. */
   jumpFor(a: Action): { dest: DestId; start: StartId } | null {
-    return a === 'place' ? { dest: this.flight.body.id, start: this.nextStart() } : null;
+    return a === 'place' ? { dest: destOf(this.flight.body), start: this.nextStart() } : null;
   }
 
   /** What the system map shows now. */

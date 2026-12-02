@@ -1,26 +1,36 @@
-/** The star system of the joined game: HELIX, its bodies and where they are. Names and the star come from the 2D
- *  game's galaxy. A body's world is made when first asked for and kept (its moon's orbit and its land's layout
- *  survive leaving it); where the bodies are, and how big, is known without making any. Every world has its planet at
- *  the origin: the system's coordinates only say how far apart they are (systemFlight.ts moves the flight between
- *  them). */
-import { Galaxy, STAR_NAME, STAR_TINT } from '../src/sim/galaxy';
+/** A star system of the joined game: its bodies and where they are. Names and the star come from the 2D game's galaxy
+ *  (src/sim/galaxy.ts, imported only). HELIX, the first system, is the six fixed bodies of the destinations
+ *  (gameDest.ts), exactly as before; every other system's bodies are drawn from the galaxy seed and the system's id
+ *  and star: 3 to 6 of them, kinds weighted by the star, some with a moon or a ring. A body is known by (system,
+ *  index). A body's world is made when first asked for and kept (its moon's orbit and its land's layout survive
+ *  leaving it); where the bodies are, and how big, is known without making any. Every world has its planet at the
+ *  origin: the system's coordinates only say how far apart they are (systemFlight.ts moves the flight between them). */
+import { Rng } from '../src/core/util';
+import { Galaxy, STAR_NAME, STAR_TINT, type StarSystem } from '../src/sim/galaxy';
 import { DESTS, DEST_IDS, DEST_SEEDS, type DestId, type Destination, type StartId, destinationOf, makeDestWorld } from './gameDest';
 import { GAS_RADIUS2D } from './gas';
 import { type Vec3, v3 } from './math';
-import { makePlanet } from './planet';
-import type { World } from './world';
+import { type Biome, makePlanet } from './planet';
+import { SCALE } from './scale';
+import { type World, makeWorld } from './world';
 
 export const SYSTEM_SEED = 1;
+/** The galaxy's first system, HELIX: the fixed bodies. */
+export const HOME_SYSTEM = 0;
+export const MIN_BODIES = 3, MAX_BODIES = 6;
 
-/** The bodies are the game's destinations (gameDest.ts), in the same order. */
+/** HELIX's bodies are the game's destinations (gameDest.ts), in the same order. */
 export const BODY_IDS = DEST_IDS;
 export type BodyId = DestId;
-import type { Biome } from './planet';
 export type { Biome };
 export type BodyKind = 'terran' | 'gas' | Biome;
 
 export interface Body {
-  readonly id: BodyId;
+  /** The galaxy system it belongs to, and its place in that system's list: the body's id. */
+  readonly system: number;
+  readonly index: number;
+  /** HELIX's bodies: which destination of the menus and addresses it is; null in any other system. */
+  readonly dest: DestId | null;
   /** The system's name and a numeral. */
   readonly name: string;
   /** The short kind label that goes with the name. */
@@ -29,6 +39,7 @@ export interface Body {
   /** Ice, desert and lava: their planet's biome (planet.ts), its land, water and look. */
   readonly biome?: Biome;
   readonly ring: boolean;
+  readonly moon: boolean;
   readonly seed: number;
   readonly radius: number;
   /** Where its centre is in the system's coordinates. */
@@ -39,6 +50,14 @@ export interface Body {
 
 /** A body ready to fly at: what a Destination is, for any body. */
 export type BodyDestination = Destination;
+
+/** The destination of a HELIX body, which the menus and addresses know (other systems' bodies are not in them yet). */
+export function destOf(b: Body): DestId {
+  if (!b.dest) throw new Error(`${b.name}: not a destination of the menus`);
+  return b.dest;
+}
+
+// ------------------------------------------------------------------ HELIX
 
 interface Row { label: string; kind: BodyKind; pos: readonly [number, number, number] }
 
@@ -56,48 +75,145 @@ const NUMERALS = ['I', 'II', 'III', 'IV', 'V', 'VI'];
 
 function biomeOf(kind: BodyKind): Biome | undefined { return kind === 'terran' || kind === 'gas' ? undefined : kind; }
 
+function helixBodies(name: string): Body[] {
+  return BODY_IDS.map((id, i): Body => {
+    const { label, kind, pos } = ROWS[id], seed = DEST_SEEDS[id];
+    return {
+      system: HOME_SYSTEM, index: i, dest: id, name: `${name} ${NUMERALS[i]}`, label, kind, biome: biomeOf(kind),
+      ring: id === 'ringed', moon: id === 'home', seed,
+      // a planet is only numbers until its land is asked for
+      radius: (kind === 'gas' ? makePlanet(seed, GAS_RADIUS2D) : makePlanet(seed)).radius,
+      pos: v3(...pos), starts: DESTS[id].starts,
+    };
+  });
+}
+
+// ------------------------------------------------------------------ the other systems
+
+const KINDS: readonly BodyKind[] = ['terran', 'gas', 'ice', 'desert', 'lava'];
+/** Weights of KINDS by star (STAR_NAME's order): yellow dwarf, red dwarf, blue giant, white star, orange giant. Hot
+ *  stars favour lava and desert, red dwarfs ice. */
+const KIND_WEIGHTS: readonly (readonly number[])[] = [
+  [3, 2, 2, 2, 1],
+  [1, 1.5, 5, 2, 0.5],
+  [0.5, 2, 0.5, 3, 4],
+  [2, 2, 2, 2, 1],
+  [1, 2, 0.5, 4, 3],
+];
+/** The 2D radius of a land world: red dwarfs' are small. A gas giant's is GAS_RADIUS2D. */
+const LAND_RADIUS2D: readonly (readonly [number, number])[] = [[38, 52], [28, 38], [38, 52], [38, 52], [38, 52]];
+const LABELS: Readonly<Record<BodyKind, string>> = { terran: 'TERRAN', gas: 'GAS GIANT', ice: 'ICE', desert: 'DESERT', lava: 'LAVA' };
+const MAX_GAS = 2, RING_CHANCE = 0.25, MOON_CHANCE = 0.35;
+
+/** The bodies stand on a rough ring round the star, a little out of one plane, in the order of their angle (so
+ *  neighbours in the list are near). Angles are jittered by at most ANGLE_JITTER of their share and distances from
+ *  the star shrink by at most RADIUS_JITTER, which bounds every pair from below by 2 r_min sin(gap / 2); the ring is
+ *  at most MAX_RING out and the heights at most HEIGHT apart, which bounds every pair from above. */
+const ANGLE_JITTER = 0.06, RADIUS_JITTER = 0.04, MAX_RING = 390_000, HEIGHT = 30_000;
+const MIN_APART = 310_000;   // 300k and a margin
+
+/** The least ring radius that keeps `n` bodies MIN_APART apart under the jitter. */
+function minRing(n: number): number {
+  const gap = (2 * Math.PI / n) * (1 - 2 * ANGLE_JITTER);
+  return MIN_APART / (2 * (1 - RADIUS_JITTER) * Math.sin(gap / 2));
+}
+
+function pickKind(r: Rng, weights: readonly number[], gasLeft: boolean): BodyKind {
+  let total = 0;
+  for (let k = 0; k < KINDS.length; k++) if (gasLeft || KINDS[k] !== 'gas') total += weights[k];
+  let x = r.next() * total;
+  for (let k = 0; k < KINDS.length; k++) {
+    if (!gasLeft && KINDS[k] === 'gas') continue;
+    x -= weights[k];
+    if (x < 0) return KINDS[k];
+  }
+  return 'ice';
+}
+
+const STARTS_GAS = DESTS.gas.starts, STARTS_RING = DESTS.ringed.starts, STARTS_MOON = DESTS.home.starts;
+const STARTS_LAND = DESTS.ice.starts;
+
+/** The bodies of a system other than HELIX: the same for the same galaxy seed and system. */
+function generatedBodies(sys: StarSystem, galaxySeed: number): Body[] {
+  const r = new Rng(Math.imul(galaxySeed ^ 0x2f6b1d3, 0x9e3779b1) ^ Math.imul(sys.id + 1, 0x85ebca6b));
+  const star = Math.max(0, Math.min(KIND_WEIGHTS.length - 1, sys.star));
+  const n = MIN_BODIES + Math.floor(r.next() * (MAX_BODIES - MIN_BODIES + 1));
+  const ring = minRing(n) + r.next() * (MAX_RING - minRing(n)), turn = r.next() * 2 * Math.PI, share = 2 * Math.PI / n;
+  const kinds: BodyKind[] = [];
+  let gas = 0;
+  for (let i = 0; i < n; i++) {
+    const k = pickKind(r, KIND_WEIGHTS[star], gas < MAX_GAS);
+    if (k === 'gas') gas++;
+    kinds.push(k);
+  }
+  if (!kinds.some(k => k !== 'gas')) kinds[0] = 'ice';   // somewhere to land
+  const [lo, hi] = LAND_RADIUS2D[star];
+  return kinds.map((kind, i): Body => {
+    const a = turn + share * (i + (r.next() * 2 - 1) * ANGLE_JITTER), d = ring * (1 - r.next() * RADIUS_JITTER);
+    const y = (r.next() * 2 - 1) * HEIGHT / 2;
+    const seed = 1 + Math.floor(r.next() * 0x7ffffffe);
+    const radius2d = kind === 'gas' ? GAS_RADIUS2D : Math.round(lo + r.next() * (hi - lo));
+    const extra = kind === 'gas' ? 1 : r.next();
+    const hasRing = extra < RING_CHANCE, hasMoon = !hasRing && extra < RING_CHANCE + MOON_CHANCE;
+    return {
+      system: sys.id, index: i, dest: null, name: `${sys.name} ${NUMERALS[i]}`,
+      label: hasRing && kind === 'terran' ? 'RINGED' : LABELS[kind], kind, biome: biomeOf(kind),
+      ring: hasRing, moon: hasMoon, seed, radius: makePlanet(seed, radius2d).radius,
+      pos: v3(Math.round(Math.cos(a) * d), Math.round(y), Math.round(Math.sin(a) * d)),
+      starts: kind === 'gas' ? STARTS_GAS : hasRing ? STARTS_RING : hasMoon ? STARTS_MOON : STARTS_LAND,
+    };
+  });
+}
+
+/** The world of a generated body: what its row says, nothing built. */
+function generatedWorld(b: Body, radius2d: number): World {
+  if (b.kind === 'gas') return makeWorld('gas', b.seed);
+  return makeWorld(b.ring ? 'ring' : b.moon ? 'moon' : null, b.seed, b.biome, radius2d);
+}
+
+// ------------------------------------------------------------------ the system
+
 export class LocalSystem {
+  /** The galaxy system's id (HOME_SYSTEM: HELIX). */
+  readonly id: number;
   readonly name: string;
   /** The star's type (an index into the galaxy's STAR_NAME), its name and the tint of its light. */
   readonly star: number;
   readonly starName: string;
   readonly tint: Readonly<[number, number, number]>;
-  /** Seeds the sky, the same from every body of the system. */
+  /** Seeds the sky, the same from every body of the system. HELIX: 1, the sky the home planet had. */
   readonly skySeed: number;
   readonly bodies: readonly Body[];
   private readonly worlds: (World | undefined)[] = [];
   private readonly destinations: (BodyDestination | undefined)[] = [];
 
-  constructor() {
-    const here = new Galaxy(SYSTEM_SEED).systems[0];
+  /** `here`: a system of the galaxy of `galaxySeed` (absent: HELIX of the first galaxy). */
+  constructor(here: StarSystem = new Galaxy(SYSTEM_SEED).systems[HOME_SYSTEM], galaxySeed = SYSTEM_SEED) {
+    this.id = here.id;
     this.name = here.name;
     this.star = here.star;
     this.starName = STAR_NAME[here.star];
     this.tint = STAR_TINT[here.star];
-    this.skySeed = SYSTEM_SEED + 7919 * here.id; // the first system: the sky the home planet had
-    this.bodies = BODY_IDS.map((id, i): Body => {
-      const { label, kind, pos } = ROWS[id], seed = DEST_SEEDS[id];
-      return {
-        id, name: `${here.name} ${NUMERALS[i]}`, label, kind, biome: biomeOf(kind), ring: id === 'ringed', seed,
-        // a planet is only numbers until its land is asked for
-        radius: (kind === 'gas' ? makePlanet(seed, GAS_RADIUS2D) : makePlanet(seed)).radius,
-        pos: v3(...pos), starts: DESTS[id].starts,
-      };
-    });
+    this.skySeed = here.id === HOME_SYSTEM ? SYSTEM_SEED
+      : 1 + ((Math.imul(galaxySeed, 0x2c1b3c6d) ^ Math.imul(here.id, 7919)) >>> 1) % 0x7ffffffe;
+    this.bodies = here.id === HOME_SYSTEM ? helixBodies(here.name) : generatedBodies(here, galaxySeed);
   }
 
-  index(id: BodyId): number { return BODY_IDS.indexOf(id); }
+  /** The index of a HELIX destination's body; -1 in another system. */
+  index(dest: DestId): number { return this.bodies.findIndex(b => b.dest === dest); }
 
   /** The world of body `i`: made on first use and kept. Cheap: no land is built. */
   world(i: number): World {
-    return this.worlds[i] ??= makeDestWorld(this.bodies[i].id);
+    const b = this.bodies[i];
+    return this.worlds[i] ??= b.dest ? makeDestWorld(b.dest) : generatedWorld(b, Math.round(b.radius / SCALE.radiusK));
   }
 
   /** The world with its scene and focus, which the start places and the renderer's rocks need: made on first use and
    *  kept. Builds the body's land. */
   destination(i: number): BodyDestination {
-    return this.destinations[i] ??= destinationOf(this.bodies[i].id, this.world(i));
+    return this.destinations[i] ??= destinationOf(this.bodies[i].dest, this.world(i));
   }
 }
 
-export function makeSystem(): LocalSystem { return new LocalSystem(); }
+/** A system of the galaxy (absent: HELIX). */
+export function makeSystem(here?: StarSystem, galaxySeed = SYSTEM_SEED): LocalSystem { return new LocalSystem(here, galaxySeed); }

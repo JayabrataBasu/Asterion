@@ -21,9 +21,9 @@ export interface World {
   ring?: Ring;
 }
 
-export function makeWorld(scene: SceneName | null, seed = 1, biome?: Biome): World {
+export function makeWorld(scene: SceneName | null, seed = 1, biome?: Biome, radius2d?: number): World {
   if (scene === 'gas') return { scene, planet: { ...makePlanet(seed, GAS_RADIUS2D), relief: 0, kind: 'gas' } };
-  const planet = makePlanet(seed, undefined, biome);
+  const planet = makePlanet(seed, radius2d, biome);
   if (scene === 'moon') return { scene, planet, moon: new Moon(planet, seed) };
   if (scene === 'ring') return { scene, planet, ring: new Ring(planet, v3(...SUN)) };
   return { scene, planet };

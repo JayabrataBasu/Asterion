@@ -58,7 +58,8 @@ export function parseStartId(dest: DestId, v: string | null | undefined): StartI
 
 /** One visit to a destination: its own world (the moon's clock starts over). */
 export interface Destination {
-  readonly id: DestId;
+  /** HELIX's bodies: which destination of the menus; null for a body of another system. */
+  readonly id: DestId | null;
   readonly world: World;
   readonly scene: Scene;
   /** The renderer's rocks sit round this direction from the planet, and the open-space start is over it. */
@@ -73,7 +74,7 @@ export function makeDestWorld(id: DestId): World {
 export function makeDestination(id: DestId): Destination { return destinationOf(id, makeDestWorld(id)); }
 
 /** The destination round a world made by makeDestWorld, for a caller that keeps its worlds. */
-export function destinationOf(id: DestId, world: World): Destination {
+export function destinationOf(id: DestId | null, world: World): Destination {
   const scene = makeScene(world);
   // a planet with land: as the default planet's flight and dogfight have it; the gas giant: its scene's
   const focus = world.planet.kind ? scene.focus : pathFocus(world.planet);
