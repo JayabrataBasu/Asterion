@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { WREN } from '../src/sim/ships';
 import {
   BACKUP_PREFIX, SAVE_KEY, SAVE_VERSION, type VoyageStorage, Voyage, WREN_FUEL, eraseVoyage, loadVoyage,
-  newVoyage, onArrive, onJump, onLeave, onPause, parseVoyage, saveVoyage, serialiseVoyage,
+  newVoyage, onArrive, onDestroyed, onJump, onLeave, onPause, parseVoyage, saveVoyage, serialiseVoyage,
 } from './voyage';
 
 function store(init: Record<string, string> = {}): VoyageStorage & { data: Record<string, string> } {
@@ -196,5 +196,67 @@ describe('a copy that cannot be made', () => {
     expect(r.kind).toBe('aside');
     expect(r.kind === 'aside' && r.backupKey).toBeNull();
     expect(s.data[SAVE_KEY]).toBe('{broken');
+  });
+});
+
+describe('data, scrap, hull and shield (M4 D1)', () => {
+  it('start at nothing and a whole ship', () => {
+    const v = newVoyage(1);
+    expect(v.data).toBe(0); expect(v.scrap).toBe(0);
+    expect(v.hull.hull).toBe(WREN.hullMax); expect(v.hull.shield).toBe(WREN.shieldMax);
+  });
+
+  it('round trip through the save', () => {
+    const v = newVoyage(2);
+    v.data = 41; v.scrap = 7; v.hull.hull = 33; v.hull.shield = 4;
+    const r = parseVoyage(serialiseVoyage(v));
+    if (r.kind !== 'ok') throw new Error('not ok');
+    expect(r.voyage.data).toBe(41); expect(r.voyage.scrap).toBe(7);
+    expect(r.voyage.hull.hull).toBe(33); expect(r.voyage.hull.shield).toBe(4);
+  });
+
+  it('a loaded hull does not heal for free: its waits start again but nothing is added', () => {
+    const v = newVoyage(2); v.hull.hull = 10; v.hull.shield = 0;
+    const r = parseVoyage(serialiseVoyage(v));
+    if (r.kind !== 'ok') throw new Error('not ok');
+    expect(r.voyage.hull.hull).toBe(10); expect(r.voyage.hull.shield).toBe(0);
+    expect(r.voyage.hull.calm).toBe(0);
+  });
+
+  it('an older save (version 1) loads with no data or scrap and a whole ship', () => {
+    const o = JSON.parse(serialiseVoyage(newVoyage(5)));
+    o.v = 1; delete o.data; delete o.scrap; delete o.hull; delete o.shield;
+    const r = parseVoyage(JSON.stringify(o));
+    if (r.kind !== 'ok') throw new Error('not ok');
+    expect(r.voyage.data).toBe(0); expect(r.voyage.scrap).toBe(0);
+    expect(r.voyage.hull.hull).toBe(WREN.hullMax); expect(r.voyage.hull.shield).toBe(WREN.shieldMax);
+    expect(r.voyage.fuel).toBe(WREN_FUEL);
+  });
+
+  it('clamps nonsense: negative stocks to 0, hull to its range, a hull of 0 or less to a live 1', () => {
+    const o = JSON.parse(serialiseVoyage(newVoyage(5)));
+    Object.assign(o, { data: -3, scrap: 'x', hull: 1e9, shield: -4 });
+    const r = parseVoyage(JSON.stringify(o));
+    if (r.kind !== 'ok') throw new Error('not ok');
+    expect(r.voyage.data).toBe(0); expect(r.voyage.scrap).toBe(0);
+    expect(r.voyage.hull.hull).toBe(WREN.hullMax); expect(r.voyage.hull.shield).toBe(0);
+    o.hull = 0;
+    const z = parseVoyage(JSON.stringify(o));
+    if (z.kind !== 'ok') throw new Error('not ok');
+    expect(z.voyage.hull.hull).toBe(1);
+  });
+
+  it('a destruction: unsold data lost, scrap kept, back at HELIX with a reserve tank, saved', () => {
+    const v = newVoyage(3);
+    v.galaxy.arrive(4); v.data = 30; v.scrap = 12; v.fuel = 2; v.hull.hull = 0;
+    const s = store();
+    expect(onDestroyed(v, s, 5000)).toBe(true);
+    const r = loadVoyage(s);
+    if (r.kind !== 'ok') throw new Error('not ok');
+    const w = r.voyage;
+    expect(w.data).toBe(0); expect(w.scrap).toBe(12);
+    expect(w.galaxy.st.current).toBe(0); expect(w.galaxy.st.visited).toContain(4);
+    expect(w.fuel).toBe(WREN.fuelMax * 0.25);
+    expect(w.hull.hull).toBe(WREN.hullMax); expect(w.hull.shield).toBe(WREN.shieldMax);
   });
 });

@@ -2,10 +2,12 @@
  *  visited / known fog are its state), the fuel, the ship and the pilot clock. Saved under its own key; the 2D save is
  *  never read or written. Serialising and parsing are pure; the storage is passed in. */
 import { Galaxy } from '../src/sim/galaxy';
+import { type Hull, HULL_MAX, SHIELD_MAX, newHull, relaunch } from './voyageHull';
 
 export const SAVE_KEY = 'asterion3d.voyage.v1';
 export const BACKUP_PREFIX = 'asterion3d.voyage.v1.bak.';
-export const SAVE_VERSION = 1;
+/** 2: data, scrap, hull and shield (M4 D1); a version 1 save has none and loads with 0 and a whole ship. */
+export const SAVE_VERSION = 2;
 /** The Wren's tank: the 2D value (src/sim/ships.ts WREN.fuelMax, pinned by a test). */
 export const WREN_FUEL = 100;
 export const SHIPS: readonly string[] = ['wren'];
@@ -20,6 +22,11 @@ export class Voyage {
   ship = 'wren';
   /** Pilot clock: seconds played. */
   clock = 0;
+  /** Unsold survey data (lost on destruction) and scrap (kept); both spent or sold in M5. */
+  data = 0;
+  scrap = 0;
+  /** The ship's hull and shield (voyageHull.ts). */
+  readonly hull: Hull = newHull();
   private last = -1;
 
   constructor(seed: number, saved?: unknown) { this.galaxy = new Galaxy(seed, saved); }
@@ -34,13 +41,19 @@ export class Voyage {
 export function newVoyage(seed = DEFAULT_SEED): Voyage { return new Voyage(seed); }
 
 export function serialiseVoyage(v: Voyage): string {
-  return JSON.stringify({ v: SAVE_VERSION, seed: v.galaxy.seed, galaxy: v.galaxy.state(), fuel: v.fuel, ship: v.ship, clock: v.clock });
+  return JSON.stringify({ v: SAVE_VERSION, seed: v.galaxy.seed, galaxy: v.galaxy.state(), fuel: v.fuel, ship: v.ship, clock: v.clock,
+    data: v.data, scrap: v.scrap, hull: v.hull.hull, shield: v.hull.shield });
 }
 
 export type Parsed = { kind: 'ok'; voyage: Voyage } | { kind: 'corrupt' } | { kind: 'newer' };
 
 /** Older versions are brought up to the current one here (none exist yet). */
-function migrate(o: Record<string, unknown>): Record<string, unknown> { return o; }
+function migrate(o: Record<string, unknown>): Record<string, unknown> {
+  if (o.v === 1) return { ...o, v: 2, data: 0, scrap: 0, hull: HULL_MAX, shield: SHIELD_MAX };
+  return o;
+}
+
+const stock = (x: unknown): number => (typeof x === 'number' && Number.isFinite(x) ? Math.max(0, x) : 0);
 
 export function parseVoyage(text: string): Parsed {
   let raw: unknown;
@@ -59,6 +72,11 @@ export function parseVoyage(text: string): Parsed {
   v.ship = ship;
   v.fuel = Math.min(WREN_FUEL, Math.max(0, fuel));
   v.clock = Math.max(0, clock);
+  v.data = stock(m.data); v.scrap = stock(m.scrap);
+  // a hull of 0 was never saved (a destruction relaunches at once); a hand-made one is made live
+  v.hull.hull = typeof m.hull === 'number' && Number.isFinite(m.hull) ? Math.min(HULL_MAX, Math.max(1, m.hull)) : HULL_MAX;
+  v.hull.shield = typeof m.shield === 'number' && Number.isFinite(m.shield) ? Math.min(SHIELD_MAX, Math.max(0, m.shield)) : SHIELD_MAX;
+  v.hull.calm = 0; // loading heals nothing: the waits start again
   return { kind: 'ok', voyage: v };
 }
 
@@ -115,3 +133,13 @@ export function onJump(v: Voyage, s: VoyageStorage, to: number, nowMs: number): 
 }
 export function onPause(v: Voyage, s: VoyageStorage, nowMs: number): boolean { v.stamp(nowMs); return saveVoyage(s, v); }
 export function onLeave(v: Voyage, s: VoyageStorage, nowMs: number): boolean { v.stamp(nowMs); return saveVoyage(s, v); }
+
+/** The ship is destroyed: unsold data is lost (scrap and everything else stay), the ship is back at HELIX with hull and
+ *  shield refilled and a reserve tank, and the voyage is saved at once. */
+export function onDestroyed(v: Voyage, s: VoyageStorage, nowMs: number): boolean {
+  v.data = 0;
+  v.fuel = relaunch(v.hull, v.fuel);
+  v.galaxy.arrive(0); // HELIX (system.ts HOME_SYSTEM, not imported to keep this module light)
+  v.stamp(nowMs);
+  return saveVoyage(s, v);
+}

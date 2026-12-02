@@ -47,6 +47,8 @@ export interface Input {
 export interface ShipState {
   pos: Vec3; prevPos: Vec3; q: Quat; prevQ: Quat; vel: Vec3;
   boostE: number; cruising: boolean; level: boolean; hits: number;
+  /** The speed over HIT_SPEED, summed over the hits (what a Voyage's hull takes damage by). */
+  hitExcess: number;
   /** Seconds spent below a gas giant's crush depth, and the hull damage counted for them. */
   crushTime: number; crushDamage: number;
   /** Hull chips from ring rocks. */
@@ -61,7 +63,7 @@ export interface ShipState {
 export function newShip(): ShipState {
   return {
     pos: v3(), prevPos: v3(), q: qIdentity(), prevQ: qIdentity(), vel: v3(),
-    boostE: WREN.boostCap, cruising: false, level: true, hits: 0, crushTime: 0, crushDamage: 0, chips: 0, alt: 0, burn: 0,
+    boostE: WREN.boostCap, cruising: false, level: true, hits: 0, hitExcess: 0, crushTime: 0, crushDamage: 0, chips: 0, alt: 0, burn: 0,
   };
 }
 
@@ -192,7 +194,7 @@ function contact(s: ShipState, body: Planet, alt: number): void {
   const closing = -dot(s.vel, radial);
   if (closing <= 0) return;
   addScaled(s.vel, s.vel, radial, BOUNCE * closing);
-  if (closing > HIT_SPEED) s.hits++;
+  if (closing > HIT_SPEED) { s.hits++; s.hitExcess += closing - HIT_SPEED; }
 }
 
 const touched = v3(), noseTouched = v3();
@@ -222,7 +224,7 @@ function slide(s: ShipState, planet: Planet, near?: Surroundings): void {
     const c = -dot(s.vel, noseTouched);
     if (c > 0) { addScaled(s.vel, s.vel, noseTouched, c); closing = Math.max(closing, c); }
   }
-  if (closing > HIT_SPEED) s.hits++;
+  if (closing > HIT_SPEED) { s.hits++; s.hitExcess += closing - HIT_SPEED; }
 }
 
 /** Pushes the ship out of the rock the ring last found it meeting, bounces it, and counts a chip. Ends cruise,

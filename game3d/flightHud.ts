@@ -20,12 +20,14 @@ export interface FlightHudInput {
   shield: number; shieldMax: number;
   boost: number; boostMax: number;
   fuel: number; fuelMax: number; jump: number; scoop: number; charge: number; reserve: boolean;
+  /** Unsold survey data and scrap (a Voyage's stocks): the rows show in a Voyage (fuelMax > 0), or when above 0. */
+  data: number; scrap: number;
   speed: number; alt: number;
 }
 export function newFlightHudInput(): FlightHudInput {
   return {
     hull: 0, hullMax: 0, shield: 0, shieldMax: 0, boost: 0, boostMax: 0,
-    fuel: 0, fuelMax: 0, jump: -1, scoop: 0, charge: -1, reserve: false, speed: 0, alt: 0,
+    fuel: 0, fuelMax: 0, jump: -1, scoop: 0, charge: -1, reserve: false, data: 0, scrap: 0, speed: 0, alt: 0,
   };
 }
 
@@ -83,6 +85,8 @@ export function linesOf(i: Readonly<FlightHudInput>): HudLine[] {
     if (i.charge >= 0) parts.push(`${i.reserve ? 'RESERVE ' : ''}CHARGING ${Math.ceil(i.charge)}s  J cancels`);
     out.push({ label: '', bar: -1, level: 'ok', value: '', note: parts.join('  ') });
   }
+  if (i.fuelMax > 0 || i.data > 0) out.push({ label: 'DATA', bar: -1, level: 'ok', value: String(Math.round(i.data)), note: '' });
+  if (i.fuelMax > 0 || i.scrap > 0) out.push({ label: 'SCRAP', bar: -1, level: 'ok', value: String(Math.round(i.scrap)), note: '' });
   out.push({ label: 'SPEED', bar: -1, level: 'ok', value: String(Math.round(i.speed)), note: '' });
   out.push({ label: 'ALTITUDE', bar: -1, level: 'ok', value: String(Math.round(i.alt)), note: '' });
   return out;
@@ -101,8 +105,8 @@ export function paintBox(canvas: CellCanvas, x: number, w: number, h: number): v
 export class FlightHud {
   readonly input = newFlightHudInput();
   private lines: HudLine[] = [];
-  private readonly key = new Float64Array(14).fill(NaN);
-  private readonly now = new Float64Array(14);
+  private readonly key = new Float64Array(16).fill(NaN);
+  private readonly now = new Float64Array(16);
   /** The block's size in cells, box included. */
   cols = 0; rows = 0;
 
@@ -113,8 +117,9 @@ export class FlightHud {
     n[4] = Math.round(i.boost); n[5] = Math.round(i.boostMax); n[6] = Math.round(i.fuel); n[7] = Math.round(i.fuelMax);
     n[8] = Math.round(i.jump); n[9] = Math.round(i.scoop); n[10] = i.charge < 0 ? -1 : Math.ceil(i.charge);
     n[11] = i.reserve ? 1 : 0; n[12] = Math.round(i.speed); n[13] = Math.round(i.alt);
+    n[14] = Math.round(i.data); n[15] = Math.round(i.scrap);
     let same = true;
-    for (let j = 0; j < 14; j++) if (k[j] !== n[j]) { same = false; k[j] = n[j]; }
+    for (let j = 0; j < 16; j++) if (k[j] !== n[j]) { same = false; k[j] = n[j]; }
     if (same) return false;
     this.lines = linesOf(i);
     let w = MIN_WIDTH;
