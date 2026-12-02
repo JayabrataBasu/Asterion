@@ -4,18 +4,20 @@
 import { Galaxy } from '../src/sim/galaxy';
 import { type Hull, HULL_MAX, SHIELD_MAX, newHull, relaunch } from './voyageHull';
 import { NAME_MAX, cleanName, nameId } from './naming';
-import { type LifeStats, newLifeStats, parseLifeStats } from './economy';
+import { type LifeStats, MODULE_MAX, MODULE_N, moduleMult, newLevels, newLifeStats, parseLifeStats } from './economy';
 
 export const SAVE_KEY = 'asterion3d.voyage.v1';
 export const BACKUP_PREFIX = 'asterion3d.voyage.v1.bak.';
 /** 2: data, scrap, hull and shield (M4 D1); a version 1 save has none and loads with 0 and a whole ship. 3: the names given
  *  to discoveries and the order systems were last scanned in (M4 D3); an older save has none and loads with none. */
-export const SAVE_VERSION = 6;
+export const SAVE_VERSION = 7;
 /** (Version 4, M4 F: per site progress that outlives a visit, `Voyage.taken`: derelict pieces 'p', belt scrap 'b'; an
  *  older save loads with none.) (Version 5, M5 E2: `docked` at the current system's station and `docks`, the systems
  *  whose station was docked at; an older save loads flying, with none.) */
 /** (Version 6, M5 E3: `stats`, the lifetime figures the ship unlocks read, with the jumps made; an older save has them
  *  worked out from what it holds: systems visited and scans recorded, the rest 0. E4 adds module levels and parts.) */
+/** (Version 7, M5 E4: `levels`, the level 0-5 of each of the ten modules (economy.ts order), and `parts`, the salvage parts held; an
+ *  older save has none and loads with 0.) */
 /** The most names a save keeps. */
 export const NAMES_MAX = 500;
 /** The most site progress entries a save keeps. */
@@ -31,6 +33,9 @@ export const DEFAULT_SEED = 1;
 /** The lifetime stats of a Voyage (economy.ts) and the jumps made. */
 export type VoyageStats = LifeStats & { jumps: number };
 const pos0 = (n: unknown): number => (typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.min(1e9, Math.floor(n)) : 0);
+
+/** Module indices (economy.ts MODULE_DEFS `up`). */
+const HULL_PLATING = 1, TANKS = 9;
 
 export class Voyage {
   readonly galaxy: Galaxy;
@@ -56,12 +61,24 @@ export class Voyage {
   /** The systems whose station has been docked at, in the order first docked. */
   readonly docks: number[] = [];
   /** Lifetime figures (scans, survey data sold, scrap collected, systems visited, jumps): kept and saved. */
+  /** Salvage parts held (derelicts, wrecks, megastructures; spent on module levels 4 and 5). */
+  parts = 0;
+  /** The level 0-5 of each module (economy.ts MODULE_DEFS order). */
+  readonly levels: number[] = newLevels();
   readonly stats: VoyageStats = { ...newLifeStats(), systems: 1, jumps: 0 };
   /** Counts the changes of `names`, for the page's flight to see (not saved). */
   namesRev = 0;
   private last = -1;
 
   constructor(seed: number, saved?: unknown) { this.galaxy = new Galaxy(seed, saved); }
+
+  /** The most fuel the tank holds with the fuel tanks installed. */
+  get fuelMax(): number { return Math.round(WREN_FUEL * moduleMult(TANKS, this.levels[TANKS])); }
+  /** The most hull with the hull plating installed. */
+  get hullMax(): number { return Math.round(HULL_MAX * moduleMult(HULL_PLATING, this.levels[HULL_PLATING])); }
+
+  /** Salvage parts found: added. */
+  findParts(n: number): void { if (n > 0 && Number.isFinite(n)) this.parts += Math.floor(n); }
 
   /** Scrap found (a pickup, a salvage, a find): added, and counted as collected. Selling data does not count. */
   collect(n: number): void {
@@ -117,7 +134,7 @@ export function newVoyage(seed = DEFAULT_SEED): Voyage { const v = new Voyage(se
 export function serialiseVoyage(v: Voyage): string {
   return JSON.stringify({ v: SAVE_VERSION, seed: v.galaxy.seed, galaxy: v.galaxy.state(), fuel: v.fuel, ship: v.ship, clock: v.clock,
     data: v.data, scrap: v.scrap, hull: v.hull.hull, shield: v.hull.shield, names: Object.fromEntries(v.names), recent: v.recent, taken: Object.fromEntries(v.taken),
-    docked: v.docked, docks: v.docks, stats: v.stats });
+    docked: v.docked, docks: v.docks, stats: v.stats, levels: v.levels, parts: v.parts });
 }
 
 export type Parsed = { kind: 'ok'; voyage: Voyage } | { kind: 'corrupt' } | { kind: 'newer' };
@@ -130,10 +147,17 @@ function migrate(old: Record<string, unknown>): Record<string, unknown> {
   if (o.v === 3) o = { ...o, v: 4, taken: {} };
   if (o.v === 4) o = { ...o, v: 5, docked: false, docks: [] };
   if (o.v === 5) o = { ...o, v: 6, stats: null };
+  if (o.v === 6) o = { ...o, v: 7, levels: null, parts: 0 };
   return o;
 }
 
 const stock = (x: unknown): number => (typeof x === 'number' && Number.isFinite(x) ? Math.max(0, x) : 0);
+
+/** The module levels of a save: whole numbers 0 to 5, ten of them; anything else is 0. */
+function loadLevels(v: Voyage, raw: unknown): void {
+  if (!Array.isArray(raw)) return;
+  for (let i = 0; i < MODULE_N; i++) { const n = raw[i]; v.levels[i] = typeof n === 'number' && Number.isFinite(n) ? Math.min(MODULE_MAX, Math.max(0, Math.floor(n))) : 0; }
+}
 
 /** The names of a save: only well formed ones of scans the galaxy holds. */
 function loadNames(v: Voyage, raw: unknown): void {
@@ -178,11 +202,12 @@ export function parseVoyage(text: string): Parsed {
   if (!Number.isFinite(fuel) || !Number.isFinite(clock)) return { kind: 'corrupt' };
   const v = new Voyage(seed, galaxy);
   v.ship = ship;
-  v.fuel = Math.min(WREN_FUEL, Math.max(0, fuel));
+  loadLevels(v, m.levels); v.parts = pos0(m.parts);
+  v.fuel = Math.min(v.fuelMax, Math.max(0, fuel));
   v.clock = Math.max(0, clock);
   v.data = stock(m.data); v.scrap = stock(m.scrap);
   // a hull of 0 was never saved (a destruction relaunches at once); a hand-made one is made live
-  v.hull.hull = typeof m.hull === 'number' && Number.isFinite(m.hull) ? Math.min(HULL_MAX, Math.max(1, m.hull)) : HULL_MAX;
+  v.hull.hull = typeof m.hull === 'number' && Number.isFinite(m.hull) ? Math.min(v.hullMax, Math.max(1, m.hull)) : v.hullMax;
   v.hull.shield = typeof m.shield === 'number' && Number.isFinite(m.shield) ? Math.min(SHIELD_MAX, Math.max(0, m.shield)) : SHIELD_MAX;
   v.hull.calm = 0; // loading heals nothing: the waits start again
   loadNames(v, m.names); loadRecent(v, m.recent); loadTaken(v, m.taken);
@@ -260,7 +285,7 @@ export function onLeave(v: Voyage, s: VoyageStorage, nowMs: number): boolean { v
  *  station, with hull and shield refilled and a reserve tank, and the voyage is saved at once. */
 export function onDestroyed(v: Voyage, s: VoyageStorage, nowMs: number): boolean {
   v.data = 0;
-  v.fuel = relaunch(v.hull, v.fuel);
+  v.fuel = relaunch(v.hull, v.fuel, v.hullMax);
   v.galaxy.arrive(0); // HELIX (system.ts HOME_SYSTEM, not imported to keep this module light)
   v.dock();
   v.stamp(nowMs);

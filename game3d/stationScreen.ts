@@ -12,8 +12,8 @@ export function quoteOf(v: Voyage, fuelMax: number): Quote {
   return { dataUnits: units, dataScrap: dataValue(units, wealthHere(v)), fuelUnits: f.units, fuelCost: f.cost, fuelFull: f.full };
 }
 
-/** The Voyage's stocks as a wallet for economy.ts (parts arrive with E4). */
-function wallet(v: Voyage): Wallet { return { scrap: v.scrap, data: Math.floor(v.data), parts: 0 }; }
+/** The Voyage's stocks as a wallet for economy.ts (parts: E4). */
+function wallet(v: Voyage): Wallet { return { scrap: v.scrap, data: Math.floor(v.data), parts: v.parts }; }
 
 /** Sells all the data at this system's wealth: consumed, scrap paid, the survey statistic raised. */
 export function doSell(v: Voyage): { scrap: number; units: number } {

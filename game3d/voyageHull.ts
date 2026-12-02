@@ -81,7 +81,7 @@ export function afterFight(h: Hull, dogHull: number, dogShield: number): void {
 }
 
 /** After a destruction: hull and shield full, the tank no less than a reserve. Returns the new fuel. */
-export function relaunch(h: Hull, fuel: number): number {
-  h.hull = HULL_MAX; h.shield = SHIELD_MAX; h.calm = IDLE;
+export function relaunch(h: Hull, fuel: number, hullMax = HULL_MAX): number {
+  h.hull = hullMax; h.shield = SHIELD_MAX; h.calm = IDLE;
   return Math.max(fuel, RELAUNCH_FUEL);
 }

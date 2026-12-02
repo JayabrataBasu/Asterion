@@ -275,7 +275,7 @@ describe('names and scan order in the save (v3)', () => {
   };
 
   it('is version 3, and loads a version 2 save (no names, no order) with none, its scans untouched', () => {
-    expect(SAVE_VERSION).toBe(6);
+    expect(SAVE_VERSION).toBe(7);
     const o = JSON.parse(serialiseVoyage(made()));
     delete o.names; delete o.recent; o.v = 2;
     const r = parseVoyage(JSON.stringify(o));
@@ -416,5 +416,34 @@ describe('lifetime stats (save v6)', () => {
     const p = parseVoyage(JSON.stringify(o));
     if (p.kind !== 'ok') throw new Error('bad');
     expect(p.voyage.stats.scans).toBe(0); expect(p.voyage.stats.survey).toBe(0); expect(p.voyage.stats.jumps).toBe(2);
+  });
+
+  it('a version 6 save migrates to 7: ten module levels at 0 and no parts, the rest unchanged', () => {
+    const v = newVoyage(1); v.scrap = 77; v.stats.jumps = 4;
+    const o = JSON.parse(serialiseVoyage(v)); o.v = 6; delete o.levels; delete o.parts;
+    const p = parseVoyage(JSON.stringify(o));
+    if (p.kind !== 'ok') throw new Error('bad');
+    expect(p.voyage.levels).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 0]); expect(p.voyage.parts).toBe(0);
+    expect(p.voyage.scrap).toBe(77); expect(p.voyage.stats.jumps).toBe(4);
+  });
+  it('levels and parts round trip; hand-made ones are cleaned (0 to 5, whole, ten)', () => {
+    const v = newVoyage(1); v.levels[1] = 3; v.levels[9] = 5; v.parts = 4;
+    const back = parseVoyage(serialiseVoyage(v));
+    if (back.kind !== 'ok') throw new Error('bad');
+    expect(back.voyage.levels[1]).toBe(3); expect(back.voyage.levels[9]).toBe(5); expect(back.voyage.parts).toBe(4);
+    const o = JSON.parse(serialiseVoyage(v)); o.levels = [9, -2, 'x', 2.7]; o.parts = -3;
+    const p = parseVoyage(JSON.stringify(o));
+    if (p.kind !== 'ok') throw new Error('bad');
+    expect(p.voyage.levels).toEqual([5, 0, 0, 2, 0, 0, 0, 0, 0, 0]); expect(p.voyage.parts).toBe(0);
+  });
+  it('fuel and hull are kept up to the maxima the levels give, not the plain ones', () => {
+    const v = newVoyage(1); v.levels[9] = 2; v.levels[1] = 1; v.fuel = 130; v.hull.hull = 110;
+    const back = parseVoyage(serialiseVoyage(v));
+    if (back.kind !== 'ok') throw new Error('bad');
+    expect(back.voyage.fuel).toBe(130); expect(back.voyage.hull.hull).toBe(110);
+    const o = JSON.parse(serialiseVoyage(v)); o.levels = null; // no tanks: the plain cap
+    const p = parseVoyage(JSON.stringify(o));
+    if (p.kind !== 'ok') throw new Error('bad');
+    expect(p.voyage.fuel).toBe(WREN_FUEL);
   });
 });

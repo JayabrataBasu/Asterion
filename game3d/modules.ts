@@ -1,0 +1,68 @@
+/** The MODULES screen's logic (blueprint A10, M5 E4): the six modules that work in M5, what the next level does and costs,
+ *  the purchase, the parts a find gives, and the ship numbers the flight reads (shipMods.ts). Pure over a Voyage; prices
+ *  come from economy.ts only, so the quote on the screen is the charge. */
+import { type Wallet, MODULE_MAX, buyModule, listedModules, moduleDef, moduleMult, moduleQuote } from './economy';
+import { type Mods, PLAIN } from './shipMods';
+import type { Voyage } from './voyage';
+
+/** The ship numbers a set of module levels gives (null levels: the plain Wren). */
+export function modsFor(levels: readonly number[] | null): Mods {
+  if (!levels) return { ...PLAIN };
+  const m = (i: number): number => moduleMult(i, levels[i] ?? 0);
+  return {
+    hullMax: Math.round(PLAIN.hullMax * m(1)), boostCap: Math.round(PLAIN.boostCap * m(2)), fuelMax: Math.round(PLAIN.fuelMax * m(9)),
+    accel: m(3), top: m(3), sensor: m(8), magnet: m(4),
+  };
+}
+
+/** Salvage parts a find gives: 1 to 3, from the site's seed (0..1). Always the same for one site. */
+export function partsReward(seed: number): number {
+  const f = Number.isFinite(seed) ? Math.abs(seed) % 1 : 0;
+  return 1 + Math.min(2, Math.floor(f * 3));
+}
+
+export interface ModuleRow {
+  /** Index in the economy's module list. */
+  i: number; id: string; name: string; level: number;
+  /** `[#####]` style pips, the effect of the next level, and the price (null at level 5). */
+  pips: string; next: string; scrap: number; parts: number; max: boolean;
+  /** Why it cannot be bought now ('' it can). */
+  why: '' | 'max' | 'scrap' | 'parts';
+}
+
+/** `**---` for level 2 of 5. */
+export const pipsOf = (level: number): string => '*'.repeat(level) + '-'.repeat(Math.max(0, MODULE_MAX - level));
+
+/** What the next level of a module does, in the screen's words. */
+export function nextEffect(i: number, level: number): string {
+  const d = moduleDef(i);
+  if (!d || level >= MODULE_MAX) return '';
+  const pct = (n: number): string => `+${Math.round(n * 100)}%`;
+  const to = Math.round((moduleMult(i, level + 1) - 1) * 100);
+  return `${d.effect.toUpperCase()} ${pct(d.per)} (TOTAL +${to}%)`;
+}
+
+/** The six listed modules with their level, next effect and price at a station of `type`; what the Voyage can afford. */
+export function moduleRows(v: Pick<Voyage, 'levels' | 'scrap' | 'parts'>, type: number): ModuleRow[] {
+  return listedModules().map(i => {
+    const d = moduleDef(i)!, level = v.levels[i] ?? 0, q = moduleQuote(level, type);
+    return {
+      i, id: d.id, name: d.name, level, pips: pipsOf(level), next: nextEffect(i, level), scrap: q?.scrap ?? 0, parts: q?.parts ?? 0, max: !q,
+      why: !q ? 'max' : v.scrap < q.scrap ? 'scrap' : v.parts < q.parts ? 'parts' : '',
+    };
+  });
+}
+
+/** The row's one line: `HULL PLATING  [**---]  2/5  NEXT 60 SCRAP`. */
+export function rowLabel(r: ModuleRow): string {
+  const price = r.max ? 'MAX' : `${r.scrap} SCRAP${r.parts ? ` +${r.parts} PART${r.parts > 1 ? 'S' : ''}` : ''}`;
+  return `${r.name.padEnd(13)}[${r.pips}] ${r.level}/${MODULE_MAX}  ${price}`;
+}
+
+/** Buys the next level of module `i` at a station of `type`: spends the scrap and parts of the Voyage (nothing on a refusal). */
+export function doBuyModule(v: Voyage, i: number, type: number): ReturnType<typeof buyModule> {
+  const w: Wallet = { scrap: v.scrap, data: v.data, parts: v.parts };
+  const r = buyModule(w, v.levels, i, type);
+  if (r.ok) { v.scrap = w.scrap; v.parts = w.parts; }
+  return r;
+}
