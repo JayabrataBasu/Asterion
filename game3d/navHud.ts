@@ -26,7 +26,7 @@ export function niceRange(x: number): number {
 
 /** The local range is this many radii of the active body (its moon's orbit is 3, its ring's edge 2.2); the radar goes
  *  local while the ship is within LOCAL_AT radii of the centre. */
-export const LOCAL_RADII = 4, LOCAL_AT = 3.2;
+export const LOCAL_RADII = 5, LOCAL_AT = 6;
 /** A target's range leaves this much room round the target. */
 const TARGET_ROOM = 1.2, SYSTEM_ROOM = 1.1;
 

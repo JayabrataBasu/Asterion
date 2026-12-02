@@ -17,7 +17,7 @@ describe('range', () => {
     expect([1, 27600, 31000, 440000, 5, 0, -3, 70001].map(niceRange)).toEqual([1, 30000, 40000, 500000, 5, 1, 1, 100000]);
   });
   it('is local near the active body, the system the far side of it, and follows a target', () => {
-    const r = 6900, local = niceRange(4 * r);
+    const r = 6900, local = niceRange(5 * r);
     expect(rangeFor(r * 1.5, r, 400000, -1)).toBe(local);
     expect(rangeFor(r * 1.5, r, 400000, 300000)).toBe(local);              // near the body, local even with a target
     expect(rangeFor(r * 20, r, 400000, -1)).toBe(500000);                   // cruise, no target: the whole system
@@ -93,10 +93,10 @@ describe('the readouts', () => {
   });
   it('eases the range between scales and starts at the goal', () => {
     const { view, hud } = scene();
-    hud.update(0.016); expect(hud.range).toBe(hud.goal); expect(hud.goal).toBe(30000);   // near body 0: local
+    hud.update(0.016); expect(hud.range).toBe(hud.goal); expect(hud.goal).toBe(40000);   // near body 0: local
     view.pos = v3(0, 0, 100000);
     hud.update(0.016); expect(hud.goal).toBeGreaterThan(300000);
-    expect(hud.range).toBeGreaterThan(30000); expect(hud.range).toBeLessThan(hud.goal);
+    expect(hud.range).toBeGreaterThan(40000); expect(hud.range).toBeLessThan(hud.goal);
     for (let i = 0; i < 400; i++) hud.update(0.016);
     expect(hud.range).toBe(hud.goal);
   });
@@ -113,7 +113,7 @@ describe('painting', () => {
     expect(h.cols).toBe(FULL.w); expect(h.rows).toBe(heightOf(FULL));
     const t = blockText(c, h);
     expect(t).toContain('TARGET  HELIX III GAS GIANT'); expect(t).toContain('DIST    '); expect(t).toContain('CLOSING ');
-    expect(t).toContain('SYSTEM  HELIX'); expect(t).toContain('STAR    YELLOW DWARF'); expect(t).toContain('RANGE 30000');
+    expect(t).toContain('SYSTEM  HELIX'); expect(t).toContain('STAR    YELLOW DWARF'); expect(t).toContain('RANGE 40000');
     expect(rowText(c, 0, 160 - FULL.w, 160)[0]).toBe('╚'); expect(rowText(c, h.rows - 1, 160 - FULL.w, 160)[FULL.w - 1]).toBe('╗');
     expect(c.at(159, 0)?.glyph).toBe('╝');
   });

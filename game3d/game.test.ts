@@ -585,7 +585,7 @@ describe('arrival in another system by hyperspace', () => {
     expect(small.cols).toBeLessThan(full.cols); expect(small.hud).toContain('TGT');
   });
 
-  it('gives the radar the game's target and its distance', () => {
+  it('gives the radar the target of the game and its distance', () => {
     const { g, controls, run } = game('home', 'space');
     controls.resume(); run(0.1);
     g.target.index = 1; g.tick(DT);
