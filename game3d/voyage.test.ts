@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { WREN } from '../src/sim/ships';
 import {
   BACKUP_PREFIX, SAVE_KEY, SAVE_VERSION, type VoyageStorage, Voyage, WREN_FUEL, eraseVoyage, loadVoyage,
-  newVoyage, onArrive, onDestroyed, onJump, onLeave, onPause, parseVoyage, saveVoyage, serialiseVoyage,
+  newVoyage, onArrive, onDestroyed, onJump, onLeave, onPause, onScan, parseVoyage, saveVoyage, serialiseVoyage,
 } from './voyage';
+import { bodyKey } from './scan';
+import { SCALE } from './scale';
+import { makeSystem } from './system';
 
 function store(init: Record<string, string> = {}): VoyageStorage & { data: Record<string, string> } {
   const data = { ...init };
@@ -258,5 +261,73 @@ describe('data, scrap, hull and shield (M4 D1)', () => {
     expect(w.galaxy.st.current).toBe(0); expect(w.galaxy.st.visited).toContain(4);
     expect(w.fuel).toBe(WREN.fuelMax * 0.25);
     expect(w.hull.hull).toBe(WREN.hullMax); expect(w.hull.shield).toBe(WREN.shieldMax);
+  });
+});
+
+describe('names and scan order in the save (v3)', () => {
+  const helix = makeSystem();
+  const keyOf = (i: number) => bodyKey(helix.bodies[i].seed, Math.round(helix.bodies[i].radius / SCALE.radiusK));
+  const made = () => {
+    const v = newVoyage(4);
+    for (const i of [0, 2]) { v.galaxy.scannedIn(0).push(keyOf(i)); }
+    v.noteScan(0);
+    return v;
+  };
+
+  it('is version 3, and loads a version 2 save (no names, no order) with none, its scans untouched', () => {
+    expect(SAVE_VERSION).toBe(3);
+    const o = JSON.parse(serialiseVoyage(made()));
+    delete o.names; delete o.recent; o.v = 2;
+    const r = parseVoyage(JSON.stringify(o));
+    if (r.kind !== 'ok') throw new Error('not ok');
+    expect(r.voyage.names.size).toBe(0);
+    expect(r.voyage.galaxy.scannedIn(0)).toEqual([keyOf(0), keyOf(2)]);
+    expect(r.voyage.recent).toEqual([0]);   // made from the scans held
+    expect(r.voyage.galaxy.st.named).toBe(0);
+  });
+
+  it('loads a version 1 save the same way', () => {
+    const o = JSON.parse(serialiseVoyage(made()));
+    delete o.names; delete o.recent; delete o.data; delete o.scrap; delete o.hull; delete o.shield; o.v = 1;
+    const r = parseVoyage(JSON.stringify(o));
+    expect(r.kind).toBe('ok');
+    if (r.kind === 'ok') { expect(r.voyage.names.size).toBe(0); expect(r.voyage.recent).toEqual([0]); }
+  });
+
+  it('keeps names and the order, and the named count of the galaxy', () => {
+    const v = made();
+    v.galaxy.scannedIn(7).push(99); v.noteScan(7); v.noteScan(0);
+    v.rename(0, keyOf(2), 'my rock');
+    const r = parseVoyage(serialiseVoyage(v));
+    if (r.kind !== 'ok') throw new Error('not ok');
+    expect(Object.fromEntries(r.voyage.names)).toEqual({ [`0:${keyOf(2)}`]: 'MY ROCK' });
+    expect(r.voyage.recent).toEqual([7, 0]);
+    expect(r.voyage.galaxy.st.named).toBe(1);
+  });
+
+  it('drops names that are badly made or of scans never made, and keeps the rest', () => {
+    const o = JSON.parse(serialiseVoyage(made()));
+    o.names = { [`0:${keyOf(0)}`]: 'GOOD', [`0:${keyOf(2)}`]: 'lower case', '0:1': 'NO SCAN', 'x': 'BAD ID', [`0:${keyOf(1)}`]: 5,
+      [`0:${keyOf(3)}`]: 'WAY TOO LONG A NAME FOR THIS' };
+    const r = parseVoyage(JSON.stringify(o));
+    if (r.kind !== 'ok') throw new Error('not ok');
+    expect([...r.voyage.names.keys()]).toEqual([`0:${keyOf(0)}`]);
+  });
+
+  it('survives names and recent that are not what they should be', () => {
+    for (const bad of [null, 5, 'x', [], [1, 'a', null], { a: 1 }]) {
+      const o = JSON.parse(serialiseVoyage(made()));
+      o.names = bad; o.recent = bad;
+      const r = parseVoyage(JSON.stringify(o));
+      expect(r.kind).toBe('ok');
+    }
+  });
+
+  it('writes the save at once on a rename-ready hook', () => {
+    const s = store(), v = made();
+    v.rename(0, keyOf(0), 'Zed');
+    expect(onScan(v, s, 5)).toBe(true);
+    const r = loadVoyage(s);
+    expect(r.kind === 'ok' && r.voyage.names.get(`0:${keyOf(0)}`)).toBe('ZED');
   });
 });

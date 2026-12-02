@@ -3,11 +3,15 @@
  *  never read or written. Serialising and parsing are pure; the storage is passed in. */
 import { Galaxy } from '../src/sim/galaxy';
 import { type Hull, HULL_MAX, SHIELD_MAX, newHull, relaunch } from './voyageHull';
+import { NAME_MAX, cleanName, nameId } from './naming';
 
 export const SAVE_KEY = 'asterion3d.voyage.v1';
 export const BACKUP_PREFIX = 'asterion3d.voyage.v1.bak.';
-/** 2: data, scrap, hull and shield (M4 D1); a version 1 save has none and loads with 0 and a whole ship. */
-export const SAVE_VERSION = 2;
+/** 2: data, scrap, hull and shield (M4 D1); a version 1 save has none and loads with 0 and a whole ship. 3: the names given
+ *  to discoveries and the order systems were last scanned in (M4 D3); an older save has none and loads with none. */
+export const SAVE_VERSION = 3;
+/** The most names a save keeps. */
+export const NAMES_MAX = 500;
 /** The Wren's tank: the 2D value (src/sim/ships.ts WREN.fuelMax, pinned by a test). */
 export const WREN_FUEL = 100;
 export const SHIPS: readonly string[] = ['wren'];
@@ -27,9 +31,35 @@ export class Voyage {
   scrap = 0;
   /** The ship's hull and shield (voyageHull.ts). */
   readonly hull: Hull = newHull();
+  /** The names the pilot gave discoveries, by `nameId(system, scan key)`; a catalogue name stays where there is none. */
+  readonly names = new Map<string, string>();
+  /** The systems scanned in, the one scanned in last at the end (the codex lists the newest first). */
+  readonly recent: number[] = [];
+  /** Counts the changes of `names`, for the page's flight to see (not saved). */
+  namesRev = 0;
   private last = -1;
 
   constructor(seed: number, saved?: unknown) { this.galaxy = new Galaxy(seed, saved); }
+
+  /** A scan was made in `system`: it is now the last scanned in. */
+  noteScan(system: number): void {
+    const i = this.recent.indexOf(system);
+    if (i >= 0) this.recent.splice(i, 1);
+    this.recent.push(system);
+  }
+
+  /** Names a discovery (a cleaned, non-empty name; false otherwise or when the scan was never made). The 2D `named`
+   *  counter counts each world once, however often it is renamed. */
+  rename(system: number, key: number, name: string): boolean {
+    const clean = cleanName(name), id = nameId(system, key);
+    if (!clean || !(this.galaxy.st.scanned[system] ?? []).includes(key)) return false;
+    if (!this.names.has(id)) {
+      if (this.names.size >= NAMES_MAX) return false;
+      this.galaxy.st.named++;
+    }
+    this.names.set(id, clean); this.namesRev++;
+    return true;
+  }
 
   /** Moves the clock on to `nowMs` (the page's clock), counting at most CLOCK_STRETCH seconds since the last stamp. */
   stamp(nowMs: number): void {
@@ -42,18 +72,39 @@ export function newVoyage(seed = DEFAULT_SEED): Voyage { return new Voyage(seed)
 
 export function serialiseVoyage(v: Voyage): string {
   return JSON.stringify({ v: SAVE_VERSION, seed: v.galaxy.seed, galaxy: v.galaxy.state(), fuel: v.fuel, ship: v.ship, clock: v.clock,
-    data: v.data, scrap: v.scrap, hull: v.hull.hull, shield: v.hull.shield });
+    data: v.data, scrap: v.scrap, hull: v.hull.hull, shield: v.hull.shield, names: Object.fromEntries(v.names), recent: v.recent });
 }
 
 export type Parsed = { kind: 'ok'; voyage: Voyage } | { kind: 'corrupt' } | { kind: 'newer' };
 
 /** Older versions are brought up to the current one here (none exist yet). */
-function migrate(o: Record<string, unknown>): Record<string, unknown> {
-  if (o.v === 1) return { ...o, v: 2, data: 0, scrap: 0, hull: HULL_MAX, shield: SHIELD_MAX };
+function migrate(old: Record<string, unknown>): Record<string, unknown> {
+  let o = old;
+  if (o.v === 1) o = { ...o, v: 2, data: 0, scrap: 0, hull: HULL_MAX, shield: SHIELD_MAX };
+  if (o.v === 2) o = { ...o, v: 3, names: {}, recent: null };
   return o;
 }
 
 const stock = (x: unknown): number => (typeof x === 'number' && Number.isFinite(x) ? Math.max(0, x) : 0);
+
+/** The names of a save: only well formed ones of scans the galaxy holds. */
+function loadNames(v: Voyage, raw: unknown): void {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+  for (const [id, name] of Object.entries(raw)) {
+    const m = /^(\d+):(\d+)$/.exec(id), clean = cleanName(name);
+    if (!m || !clean || v.names.size >= NAMES_MAX || name !== clean || clean.length > NAME_MAX) continue;
+    if ((v.galaxy.st.scanned[Number(m[1])] ?? []).includes(Number(m[2]))) v.names.set(id, clean);
+  }
+}
+
+/** The scan order of a save; one without it (older) has the systems that hold scans, by their number. */
+function loadRecent(v: Voyage, raw: unknown): void {
+  const held = (id: number): boolean => (v.galaxy.st.scanned[id] ?? []).length > 0;
+  if (Array.isArray(raw)) for (const id of raw) if (Number.isInteger(id) && held(id) && !v.recent.includes(id)) v.recent.push(id);
+  // never in the order: counted as the oldest, by number
+  const missing = Object.keys(v.galaxy.st.scanned).map(Number).filter(id => held(id) && !v.recent.includes(id)).sort((a, b) => a - b);
+  v.recent.unshift(...missing);
+}
 
 export function parseVoyage(text: string): Parsed {
   let raw: unknown;
@@ -77,6 +128,7 @@ export function parseVoyage(text: string): Parsed {
   v.hull.hull = typeof m.hull === 'number' && Number.isFinite(m.hull) ? Math.min(HULL_MAX, Math.max(1, m.hull)) : HULL_MAX;
   v.hull.shield = typeof m.shield === 'number' && Number.isFinite(m.shield) ? Math.min(SHIELD_MAX, Math.max(0, m.shield)) : SHIELD_MAX;
   v.hull.calm = 0; // loading heals nothing: the waits start again
+  loadNames(v, m.names); loadRecent(v, m.recent);
   return { kind: 'ok', voyage: v };
 }
 
