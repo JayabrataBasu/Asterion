@@ -37,7 +37,7 @@ export function doRefuel(v: Voyage, fuelMax: number): { units: number; cost: num
 
 export interface StationRow { id: 'modules' | 'trade' | 'jobs' | 'sell' | 'refuel' | 'undock'; label: string }
 const pad = (s: string, n: number): string => s.padEnd(n);
-/** The rows of the station screen that exist in this build (TRADE, CONTRACTS, HANGAR arrive with their screens). */
+/** The rows of the station screen that exist in this build (TRADE and CONTRACTS are built; the HANGAR comes later). */
 export function stationRows(v: Voyage, fuelMax: number): StationRow[] {
   const q = quoteOf(v, fuelMax);
   return [

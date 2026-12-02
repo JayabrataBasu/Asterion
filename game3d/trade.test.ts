@@ -156,6 +156,13 @@ describe('loss on destruction', () => {
 });
 
 describe('nomad fleets', () => {
+  it('leave the goods an active delivery needs', () => {
+    const v = newVoyage(1), seed = 0.37, com = nomadGood(seed), sys = v.galaxy.st.current;
+    v.cargo[com] = 8; v.paid[com] = 80;
+    v.jobs.push({ key: 'k', kind: 0, faction: 0, from: sys, to: sys + 1, com, units: 6, kills: 0, got: 0, bodyKey: 0, bodyName: '', reward: 100, rep: 0.05, tier: 0 });
+    const r = nomadTrade(v, sys, 2, seed)!;
+    expect(r.n).toBe(2); expect(v.cargo[com]).toBe(6);
+  });
   it('want one good by seed, deterministic', () => { expect(nomadGood(0.37)).toBe(nomadGood(0.37)); const set = new Set<number>(); for (let i = 1; i < 60; i++) set.add(nomadGood(i / 61)); expect(set.size).toBeGreaterThan(3); });
   it('buy up to 5 at a premium over the sell price, once per site, saved', () => {
     const v = newVoyage(1), seed = 0.37, com = nomadGood(seed), sys = v.galaxy.st.current;

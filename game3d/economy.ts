@@ -1,5 +1,5 @@
 /** The Voyage economy (blueprint A10, progression design 2026-12-03): pure functions pinned to the 2D formulas.
- *  Nothing here touches the game; E2-E4 wire it. Scrap, salvage parts and survey data live in a `Wallet` (the Voyage
+ *  The pages wire these (gamePage.ts, trade.ts, jobs.ts). Scrap, salvage parts and survey data live in a `Wallet` (the Voyage
  *  already has scrap and data). Everything that spends or sells is an exchange that cannot be looped for profit:
  *  buying then selling at one station loses, data is consumed when sold, a module level is bought once (the next
  *  purchase is the next level). */
@@ -90,7 +90,7 @@ export function sellData(w: Wallet, wealth: number): { scrap: number; units: num
 }
 
 // ------------------------------------------------------------------ trade
-/** Standing makes buying cheaper or dearer by up to 12% (contracts.ts repPriceMod). Selling is not changed, so
+/** Standing makes buying cheaper or dearer by up to 12% in the 2D rule (contracts.ts repPriceMod); the no-loop floor below holds the gain near 10%. Selling is not changed, so
  *  that a friend cannot buy and sell for profit; a buy always costs at least 1 scrap and a tenth more than the sell price here, which covers the market's own move after a trade and rounding. */
 export function buyPrice(g: Galaxy, com: number, rep = 0, sys = g.st.current): number {
   const sell = g.price(com, true, sys);
@@ -122,7 +122,7 @@ export interface FuelQuote { units: number; cost: number; full: boolean }
 export function fuelQuote(fuel: number, fuelMax: number, scrap: number): FuelQuote {
   const need = Math.max(0, Math.ceil(fuelMax - fuel));
   if (need <= 0) return { units: 0, cost: 0, full: true };
-  const units = Math.min(need, Math.floor(Math.max(0, scrap) * 20 / 7));
+  const units = Math.min(need, Math.floor(Math.floor(Math.max(0, scrap)) * 20 / 7));
   return { units, cost: fuelCostOf(units), full: false };
 }
 /** Refuels, spends the scrap, returns the new fuel level. */
@@ -158,7 +158,7 @@ const UNLOCK_KEYS: Record<string, (keyof LifeStats)[]> = {
 export const HULL_UNLOCKS: readonly HullUnlock[] = UNLOCKS.map(u => ({ id: u.id, cost: u.cost, need: u.need, keys: UNLOCK_KEYS[u.id] ?? [] }));
 
 // ------------------------------------------------------------------ lifetime stats
-/** The lifetime stats the unlocks read (a subset of the 2D Stats). Bookkeeping only; E2-E4 and later wire it. */
+/** The lifetime stats the unlocks read (a subset of the 2D Stats). Bookkeeping; the Voyage and jobs.ts keep it. */
 export type LifeStats = Pick<Stats, 'scans' | 'survey' | 'delivered' | 'systems' | 'kills' | 'bosses' | 'scrap' | 'maxTier'>;
 export const LIFE_KEYS: readonly (keyof LifeStats)[] = ['scans', 'survey', 'delivered', 'systems', 'kills', 'bosses', 'scrap', 'maxTier'];
 export const newLifeStats = (): LifeStats => ({ scans: 0, survey: 0, delivered: 0, systems: 0, kills: 0, bosses: 0, scrap: 0, maxTier: 0 });

@@ -264,6 +264,14 @@ describe('data, scrap, hull and shield (M4 D1)', () => {
   });
 });
 
+describe('jumps counted', () => {
+  it('a quiet Continue arrival is not a jump the pilot made', () => {
+    const v = newVoyage(1), st = { getItem: () => null, setItem: () => undefined, removeItem: () => undefined };
+    onJump(v, st, 3, 0, true); expect(v.stats.jumps).toBe(0);
+    onJump(v, st, 0, 0); expect(v.stats.jumps).toBe(1);
+  });
+});
+
 describe('names and scan order in the save (v3)', () => {
   const helix = makeSystem();
   const keyOf = (i: number) => bodyKey(helix.bodies[i].seed, Math.round(helix.bodies[i].radius / SCALE.radiusK));
@@ -275,7 +283,7 @@ describe('names and scan order in the save (v3)', () => {
   };
 
   it('is version 3, and loads a version 2 save (no names, no order) with none, its scans untouched', () => {
-    expect(SAVE_VERSION).toBe(9);
+    expect(SAVE_VERSION).toBe(10);
     const o = JSON.parse(serialiseVoyage(made()));
     delete o.names; delete o.recent; o.v = 2;
     const r = parseVoyage(JSON.stringify(o));

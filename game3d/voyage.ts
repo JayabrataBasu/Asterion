@@ -5,6 +5,7 @@ import { Galaxy, COMMODITIES } from '../src/sim/galaxy';
 import { WREN } from '../src/sim/ships';
 import { type Hull, HULL_MAX, SHIELD_MAX, newHull, relaunch } from './voyageHull';
 import { NAME_MAX, cleanName, nameId } from './naming';
+import { type Lots, cleanLots, newLots } from './lots';
 import { type Job, cleanDone, cleanJobs, cleanRep, newRep } from './jobSave';
 import { type LifeStats, MODULE_MAX, MODULE_N, moduleMult, newLevels, newLifeStats, parseLifeStats } from './economy';
 
@@ -12,7 +13,7 @@ export const SAVE_KEY = 'asterion3d.voyage.v1';
 export const BACKUP_PREFIX = 'asterion3d.voyage.v1.bak.';
 /** 2: data, scrap, hull and shield (M4 D1); a version 1 save has none and loads with 0 and a whole ship. 3: the names given
  *  to discoveries and the order systems were last scanned in (M4 D3); an older save has none and loads with none. */
-export const SAVE_VERSION = 9;
+export const SAVE_VERSION = 10;
 /** (Version 4, M4 F: per site progress that outlives a visit, `Voyage.taken`: derelict pieces 'p', belt scrap 'b'; an
  *  older save loads with none.) (Version 5, M5 E2: `docked` at the current system's station and `docks`, the systems
  *  whose station was docked at; an older save loads flying, with none.) */
@@ -22,6 +23,7 @@ export const SAVE_VERSION = 9;
  *  older save has none and loads with 0.) */
 /** (Version 8, M5 E5: `cargo`, the units held of each of the six goods, and `paid`, the scrap paid for what is held (for the average price shown);
  *  an older save has none and loads with an empty hold.) */
+/** (Version 10, fix I3: `lots`, where each good held was bought, so a delivery needs goods from elsewhere; an older save has them unrecorded, which count as from elsewhere.) */
 /** (Version 9, M5 E6: `rep`, the standing with the four factions (-1 to 1), `jobs`, the active contracts, and `done`, the offers
  *  already done or turned away; an older save has none and loads with neutral standing and no jobs.) */
 /** The most names a save keeps. */
@@ -70,12 +72,13 @@ export class Voyage {
   docked = false;
   /** The systems whose station has been docked at, in the order first docked. */
   readonly docks: number[] = [];
-  /** Lifetime figures (scans, survey data sold, scrap collected, systems visited, jumps): kept and saved. */
   /** Salvage parts held (derelicts, wrecks, megastructures; spent on module levels 4 and 5). */
   parts = 0;
   /** The units held of each good (COMMODITIES order) and the scrap paid for them; lost on destruction, kept on Continue. */
   readonly cargo: number[] = new Array(GOODS).fill(0);
   readonly paid: number[] = new Array(GOODS).fill(0);
+  /** Where the goods held were bought, per good (lots.ts; version 10): a delivery takes only goods from outside its destination. */
+  lots: Lots = newLots(GOODS);
   /** Standing with the four factions, -1 to 1 (jobs.ts). */
   rep: number[] = newRep();
   /** The active contracts (at most three) and the offers already done or turned away (kept so a board does not repeat them). */
@@ -83,6 +86,7 @@ export class Voyage {
   done: string[] = [];
   /** The level 0-5 of each module (economy.ts MODULE_DEFS order). */
   readonly levels: number[] = newLevels();
+  /** Lifetime figures (scans, survey data sold, scrap collected, systems visited, jumps): kept and saved. */
   readonly stats: VoyageStats = { ...newLifeStats(), systems: 1, jumps: 0 };
   /** Counts the changes of `names`, for the page's flight to see (not saved). */
   namesRev = 0;
@@ -152,7 +156,7 @@ export function newVoyage(seed = DEFAULT_SEED): Voyage { const v = new Voyage(se
 export function serialiseVoyage(v: Voyage): string {
   return JSON.stringify({ v: SAVE_VERSION, seed: v.galaxy.seed, galaxy: v.galaxy.state(), fuel: v.fuel, ship: v.ship, clock: v.clock,
     data: v.data, scrap: v.scrap, hull: v.hull.hull, shield: v.hull.shield, names: Object.fromEntries(v.names), recent: v.recent, taken: Object.fromEntries(v.taken),
-    docked: v.docked, docks: v.docks, stats: v.stats, levels: v.levels, parts: v.parts, cargo: v.cargo, paid: v.paid, rep: v.rep, jobs: v.jobs, done: v.done });
+    docked: v.docked, docks: v.docks, stats: v.stats, levels: v.levels, parts: v.parts, cargo: v.cargo, paid: v.paid, lots: v.lots, rep: v.rep, jobs: v.jobs, done: v.done });
 }
 
 export type Parsed = { kind: 'ok'; voyage: Voyage } | { kind: 'corrupt' } | { kind: 'newer' };
@@ -168,6 +172,7 @@ function migrate(old: Record<string, unknown>): Record<string, unknown> {
   if (o.v === 6) o = { ...o, v: 7, levels: null, parts: 0 };
   if (o.v === 7) o = { ...o, v: 8, cargo: null, paid: null };
   if (o.v === 8) o = { ...o, v: 9, rep: null, jobs: null, done: null };
+  if (o.v === 9) o = { ...o, v: 10, lots: null };
   return o;
 }
 
@@ -233,7 +238,7 @@ export function parseVoyage(text: string): Parsed {
   const v = new Voyage(seed, galaxy);
   v.ship = ship;
   v.rep = cleanRep(m.rep); v.jobs = cleanJobs(m.jobs, v.galaxy.systems.length, GOODS); v.done = cleanDone(m.done);
-  loadLevels(v, m.levels); v.parts = pos0(m.parts); loadCargo(v, m.cargo, m.paid);
+  loadLevels(v, m.levels); v.parts = pos0(m.parts); loadCargo(v, m.cargo, m.paid); v.lots = cleanLots(m.lots, v.cargo, v.galaxy.systems.length);
   v.fuel = Math.min(v.fuelMax, Math.max(0, fuel));
   v.clock = Math.max(0, clock);
   v.data = stock(m.data); v.scrap = stock(m.scrap);
@@ -300,9 +305,10 @@ export function eraseVoyage(s: VoyageStorage): void {
 
 // ---- save hooks: each stamps the clock, then writes. `nowMs`: the page's clock.
 export function onArrive(v: Voyage, s: VoyageStorage, nowMs: number): boolean { v.stamp(nowMs); return saveVoyage(s, v); }
-export function onJump(v: Voyage, s: VoyageStorage, to: number, nowMs: number): boolean {
+/** `quiet`: the arrival of Continue in a system other than HELIX, which is not a jump the pilot made (no jump counted). */
+export function onJump(v: Voyage, s: VoyageStorage, to: number, nowMs: number, quiet = false): boolean {
   if (!v.galaxy.st.visited.includes(to)) v.stats.systems++;
-  v.stats.jumps++;
+  if (!quiet) v.stats.jumps++;
   v.galaxy.arrive(to);
   v.stamp(nowMs);
   return saveVoyage(s, v);
@@ -315,7 +321,7 @@ export function onLeave(v: Voyage, s: VoyageStorage, nowMs: number): boolean { v
 /** The ship is destroyed: unsold data is lost (scrap and everything else stay), the ship is back at HELIX, docked at its
  *  station, with hull and shield refilled and a reserve tank, and the voyage is saved at once. */
 export function onDestroyed(v: Voyage, s: VoyageStorage, nowMs: number): boolean {
-  v.data = 0; v.cargo.fill(0); v.paid.fill(0);
+  v.data = 0; v.cargo.fill(0); v.paid.fill(0); v.lots = newLots(GOODS);
   v.fuel = relaunch(v.hull, v.fuel, v.hullMax);
   v.galaxy.arrive(0); // HELIX (system.ts HOME_SYSTEM, not imported to keep this module light)
   v.dock();

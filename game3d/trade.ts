@@ -5,6 +5,7 @@ import { COMMODITIES } from '../src/sim/galaxy';
 import { hash2 } from '../src/core/util';
 import { type Wallet, buyGood, buyPrice, sellGood, sellPrice } from './economy';
 import { repHere } from './jobs';
+import { addLot, removeSome } from './lots';
 import { GOODS, HOLD_CAP, type Voyage } from './voyage';
 
 export { HOLD_CAP, GOODS };
@@ -45,10 +46,10 @@ function run(v: Voyage, com: number, want: number, buy: boolean, commit: boolean
   }
   if (keep) marketBack(v, keep);
   else if (n > 0) {
-    if (buy) { v.scrap = w.scrap; v.cargo[com] += n; v.paid[com] += total; }
+    if (buy) { v.scrap = w.scrap; v.cargo[com] += n; v.paid[com] += total; addLot(v.lots, com, v.galaxy.st.current, n); }
     else {
       const had = v.cargo[com];
-      v.scrap += total; v.cargo[com] = had - n;
+      v.scrap += total; v.cargo[com] = had - n; removeSome(v.lots, com, n, v.galaxy.st.current);
       v.paid[com] = had - n <= 0 ? 0 : Math.max(0, v.paid[com] - Math.round(v.paid[com] * n / had));
     }
   }
@@ -88,6 +89,8 @@ export const cargoText = (used: number, cap: number): string => `${used}/${cap}`
 export const NOMAD_PREMIUM = 1.25;
 /** The most units it takes. */
 export const NOMAD_UNITS = 5;
+/** Units of a good that active delivery jobs need: the nomads leave them alone (M5 fix M4). */
+const reservedFor = (v: Voyage, com: number): number => v.jobs.reduce((n, j) => n + (j.kind === 0 && j.com === com ? j.units : 0), 0);
 export function nomadGood(seed: number): number { return Math.floor(hash2(Math.floor(seed * 1e6), 77) * GOODS); }
 
 /** The fleet's offer to a pilot who meets it: sells up to NOMAD_UNITS of the good it wants from the hold at the premium, once for
@@ -95,10 +98,10 @@ export function nomadGood(seed: number): number { return Math.floor(hash2(Math.f
  *  keeps the offer for a later visit. No market effect (the fleet is its own market). */
 export function nomadTrade(v: Voyage, system: number, site: number, seed: number): { com: number; n: number; scrap: number; each: number } | null {
   if (v.takenAt(system, 'n', site) > 0) return null;
-  const com = nomadGood(seed), each = Math.max(1, Math.round(sellPrice(v.galaxy, com, system) * NOMAD_PREMIUM)), n = Math.min(NOMAD_UNITS, v.cargo[com] ?? 0);
+  const com = nomadGood(seed), each = Math.max(1, Math.round(sellPrice(v.galaxy, com, system) * NOMAD_PREMIUM)), n = Math.min(NOMAD_UNITS, Math.max(0, (v.cargo[com] ?? 0) - reservedFor(v, com)));
   if (n <= 0) return { com, n: 0, scrap: 0, each };
   const had = v.cargo[com];
-  v.cargo[com] = had - n; v.paid[com] = had - n <= 0 ? 0 : Math.max(0, v.paid[com] - Math.round(v.paid[com] * n / had));
+  v.cargo[com] = had - n; removeSome(v.lots, com, n, system); v.paid[com] = had - n <= 0 ? 0 : Math.max(0, v.paid[com] - Math.round(v.paid[com] * n / had));
   v.scrap += each * n;
   v.setTaken(system, 'n', site, 1);
   return { com, n, scrap: each * n, each };

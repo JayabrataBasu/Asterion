@@ -23,6 +23,7 @@ import { HudExtras } from './hudExtras';
 import { cross, len, qFromBasis, qSlerp, v3 } from './math';
 import { DOCK_TIME, dockedPose, launchPose, newPose, poseQ } from './stations';
 import { doRefuel, doSell, quoteOf, stationRows } from './stationScreen';
+import { syncLots } from './lots';
 import { abandonJob, acceptJob, activeLines, boardFor, creditKills, jobDetail, jobProgress, jobTitle, settleJobs, standingLine, whyNot, bucketOf } from './jobs';
 import { addScan, dockRepair, reserveJumpCost, selfRepairLimit } from './economy';
 import { finishScan } from './scan';
@@ -168,7 +169,7 @@ function play(): void {
       if (wormPartner >= 0) active.galaxy.recordScan(resolvedKey(wormPartner));
       active.galaxy.news(`WORMHOLE ${active.galaxy.systems[wormFrom].name} -> ${active.galaxy.systems[to].name}`);
     }
-    if (store) counted((v, st, now) => onJump(v, st, to, now)); else active.galaxy.arrive(to);
+    if (store) counted((v, st, now) => onJump(v, st, to, now, (hyper.phase === 'flash' || hyper.phase === 'tunnel') && hyper.quiet)); else active.galaxy.arrive(to);
     if (measuring) measuring.swapMs = performance.now() - t0;
     tunnelFrom = performance.now();
     fade.classList.remove('flash');
@@ -254,7 +255,8 @@ function play(): void {
     game.showHull = !!active;
     if (!active) { i.fuelMax = 0; i.data = 0; i.scrap = 0; i.parts = 0; i.cargo = 0; i.cargoCap = 0; i.alert = ''; return; }
     const hz = game.hazards, sv = game.salvage;
-    if (hz.alert) { i.alert = hz.alert; i.alertLevel = hz.alertLevel; }
+    if (game.station.prompt && game.station.canDock && !game.dog && !active.docked) { i.alert = game.station.prompt; i.alertLevel = 'low'; }
+    else if (hz.alert) { i.alert = hz.alert; i.alertLevel = hz.alertLevel; }
     else if (game.station.prompt && !game.dog && !active.docked) { i.alert = game.station.prompt; i.alertLevel = 'low'; }
     else if (ambush >= 0 && game.dog) { i.alert = ambushDone ? AMBUSH_CLEARED : AMBUSH_ON; i.alertLevel = ambushDone ? 'low' : 'critical'; }
     else if (sv.alert) { i.alert = sv.alert; i.alertLevel = sv.alertLevel; }
@@ -462,7 +464,7 @@ function play(): void {
    *  counter stood when it was first seen; one line when a job moved (at most one per change). */
   let killsFight: unknown = null, killsSeen = 0, jobNote = '', jobNoteUntil = 0;
   /** What a fight's kills left (capped: pickups.ts), spawned where the ship is when the fight ends. */
-  let fightDrops = newDrops(), dropScrap = 0, dropRepair = 0, dropSeed = 1;
+  let fightAmbush = false, fightDrops = newDrops(), dropScrap = 0, dropRepair = 0, dropSeed = 1;
   function killTick(): void {
     const d = game.dog;
     if (!active || dead || !d) {
@@ -475,16 +477,19 @@ function play(): void {
       killsFight = null; return;
     }
     const k = d.sim.player.kills;
-    if (d !== killsFight) { killsFight = d; killsSeen = k; fightDrops = newDrops(); dropScrap = dropRepair = 0; return; }
+    if (d !== killsFight) { killsFight = d; killsSeen = k; fightDrops = newDrops(); dropScrap = dropRepair = 0; fightAmbush = ambush >= 0 && ambushSys === game.system.id; return; }
     if (k < killsSeen) { killsSeen = k; return; }
     if (k === killsSeen) return;
     const n = k - killsSeen; killsSeen = k;
-    for (let q = 0; q < n; q++) {   // a kill leaves scrap, and sometimes a repair when the hull is hurt (never ammunition: missiles are M6)
+    // an F fight is practice: it drops nothing and counts for hunts only where piracy is high (jobs.creditKills); an ambush or a
+    // kill that counted for a hunt drops the capped scrap and sometimes a repair (never ammunition: missiles are M6)
+    const counted = creditKills(active, n, game.system.id, !fightAmbush), drops = fightAmbush ? n : counted;
+    for (let q = 0; q < drops; q++) {
       dropScrap += killScrap(fightDrops);
       dropSeed = (Math.imul(dropSeed, 1103515245) + 12345 + k) >>> 0;
       dropRepair += killRepair(fightDrops, d.sim.player.hull / Math.max(1, MODS.hullMax), (dropSeed >>> 8) / 16777216);
     }
-    if (creditKills(active, n, game.system.id)) {
+    if (counted > 0) {
       const j = active.jobs.find(x => x.kind === 1 && x.from === game.system.id);
       if (j) { jobNote = `HUNT ${jobProgress(active, j)}`; jobNoteUntil = performance.now() + 6000; }
     }
@@ -822,7 +827,7 @@ function play(): void {
     asterionJobs: (op: string, a = 0, b = 0) => {
       const v = active; if (!v) return 'no voyage';
       if (op === 'engage') { run({ type: 'engage', system: a, reserve: false }); return `charge ${charge.kind}`; }
-      if (op === 'hold') { v.cargo[a] = b; menu.invalidate(); return 'ok'; }
+      if (op === 'hold') { v.cargo[a] = b; syncLots(v.lots, v.cargo); menu.invalidate(); return 'ok'; }
       if (op === 'hunt') { for (const j of v.jobs) if (j.kind === 1) j.got = j.kills; settle(); return 'ok'; }
       return `jobs ${JSON.stringify(v.jobs)} rep ${v.rep.map(r => r.toFixed(2)).join(',')} scrap ${v.scrap} cargo ${v.cargo.join(',')} delivered ${v.stats.delivered} kills ${v.stats.kills} system ${v.galaxy.st.current} docked ${v.docked} done ${v.done.join(',')} board ${boardFor(v).map(j => j.key + '/' + j.kind + '/' + j.to).join(' ')}`;
     },
@@ -912,6 +917,7 @@ function play(): void {
 
   // ---- jumps and keys
   function jump(to: Jump): void {
+    if (docking) return;   // the glide into the station is not interrupted by the pause menu
     if (game.dog) { game.endFight(); refresh(); } // silent at once
     controls.neutral();
     cover.show(to, performance.now());
@@ -1030,7 +1036,7 @@ function play(): void {
       case 'engage': {
         if (charge.kind === 'charging') break; // the chart said so; the old charge runs on
         // the chart has checked; check again against the Voyage as it stands, then charge (hyperspace at its end)
-        if (!active || game.dog || hyperBusy(hyper)) break;
+        if (!active || game.dog || docking || active.docked || hyperBusy(hyper)) break;
         const d = active.galaxy.dist(active.galaxy.st.current, command.system);
         if (chargeRefusal(DRIVE, active.fuel, d, command.reserve)) break;
         charge = startCharge(DRIVE, active.fuel, d, command.system, command.reserve);

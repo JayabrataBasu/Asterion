@@ -1,18 +1,19 @@
 /** Contracts and standing in a Voyage (blueprint A10, M5 E6): the offers board of a station, the active list, progress,
- *  payment and standing. The 2D rules are src/game/contracts.ts (offers, canAccept, hunted, huntDone, deliverReady, applyRep,
+ *  payment and standing. The 2D rules are src/game/contracts.ts (offers, canAccept, hunted, huntDone, applyRep,
  *  repPriceMod, repLabel), used as they are. The 3D adaptations:
  *   - a system has usually ONE station, so a Deliver job goes to the station of ANOTHER system within the Wren's jump range
  *     (the chart's stations); pay uses the chart distance in light years in place of sectors; it completes on docking at that
  *     station with the goods in the hold (they are used up, scrap and standing paid, the lifetime `delivered` stat raised);
- *   - a Hunt job counts the hostiles destroyed in fights (ambush and F) in the issuing system from the moment it was accepted; it
+ *   - a Hunt job counts the hostiles destroyed in fights (ambush; F only where piracy is 0.5 or more, one hunt per kill) in the issuing system from the moment it was accepted; it
  *     is paid on docking at the issuing station (the only one of the system);
  *   - a Survey commission [NEW]: chart a named world nobody has scanned, in a system within range; paid at the issuing station.
  *  Pure over a Voyage: the page saves at once after each change. */
-import { applyRep, canAccept, hunted, huntDone, deliverReady, offers, repLabel, CKind, type Contract } from '../src/game/contracts';
+import { applyRep, canAccept, hunted, huntDone, offers, repLabel, CKind, type Contract } from '../src/game/contracts';
 import { Galaxy, COMMODITIES } from '../src/sim/galaxy';
 import { hash2 } from '../src/core/util';
 import { WREN } from '../src/sim/ships';
 import { addDelivered } from './economy';
+import { foreignUnits, removeForeign } from './lots';
 import { DONE_MAX, JOB_DELIVER, JOB_HUNT, JOB_SURVEY, MAX_JOBS, type Job } from './jobSave';
 import { bodyKey } from './scan';
 import { SCALE } from './scale';
@@ -161,21 +162,32 @@ export function abandonJob(v: Voyage, key: string): boolean {
   return true;
 }
 
-/** `n` hostiles were destroyed in a fight in system `system`: hunts there count them, and the lifetime kills. Returns whether a job changed. */
-export function creditKills(v: Voyage, n: number, system: number): boolean {
-  if (!(n > 0)) return false;
-  v.stats.kills += Math.floor(n);
-  let changed = false;
-  for (const j of v.jobs) {
+/** Piracy (rounded to quarters, 0..1) of a system from which kills in an F (practice) fight count for hunts. */
+export const PRACTICE_PIRACY = 0.5;
+/** `n` hostiles were destroyed in a fight in system `system`. Each kill counts toward ONE hunt, the oldest unfinished one in that
+ *  system (a second hunt gets a kill only when the first is full), so several hunts cannot pay out together. A `practice` kill
+ *  (an F fight, not an ambush) counts only where the system's piracy is at least PRACTICE_PIRACY, and neither raises the lifetime
+ *  kills nor counts otherwise. Returns the kills that counted toward a hunt. */
+export function creditKills(v: Voyage, n: number, system: number, practice = false): number {
+  if (!(n > 0)) return 0;
+  let left = Math.floor(n), counted = 0;
+  const open = !practice || (v.galaxy.st.sys[system]?.piracy ?? 0) >= PRACTICE_PIRACY;
+  if (open) for (const j of v.jobs) {
+    if (left <= 0) break;
     if (j.kind !== JOB_HUNT || j.from !== system || j.got >= j.kills) continue;
-    j.got = Math.min(j.kills, j.got + Math.floor(n)); changed = true;
+    const k = Math.min(left, j.kills - j.got);
+    j.got += k; left -= k; counted += k;
   }
-  return changed;
+  if (!practice) v.stats.kills += Math.floor(n);
+  else v.stats.kills += counted;
+  return counted;
 }
 
-const unitsHeld = (v: Voyage, com: number): number => v.cargo[com] ?? 0;
-function takeGoods(v: Voyage, com: number, n: number): void {
+/** The units of a good that count for a delivery to `dest`: those not bought there (M5 fix I3). */
+const unitsHeld = (v: Voyage, com: number, dest: number): number => foreignUnits(v.lots, v.cargo, com, dest);
+function takeGoods(v: Voyage, com: number, n: number, dest: number): void {
   const had = v.cargo[com];
+  removeForeign(v.lots, com, n, dest);
   v.cargo[com] = had - n;
   v.paid[com] = had - n <= 0 ? 0 : Math.max(0, v.paid[com] - Math.round(v.paid[com] * n / had));
 }
@@ -183,7 +195,7 @@ function takeGoods(v: Voyage, com: number, n: number): void {
 /** Whether a job could be paid now at the system the ship is docked in. */
 export function readyAt(v: Voyage, j: Job, here: number): boolean {
   const c = asContract(j);
-  if (j.kind === JOB_DELIVER) return deliverReady(c, here, 0, here, v.cargo);
+  if (j.kind === JOB_DELIVER) return j.to === here && unitsHeld(v, j.com, here) >= j.units;
   if (j.kind === JOB_HUNT) return j.from === here && huntDone(c, j.got);
   return j.from === here && (v.galaxy.st.scanned[j.to] ?? []).includes(j.bodyKey);
 }
@@ -196,8 +208,8 @@ export function settleJobs(v: Voyage): string[] {
   for (const j of [...v.jobs]) {
     if (!readyAt(v, j, here)) continue;
     v.jobs.splice(v.jobs.indexOf(j), 1); remember(v, j.key);
-    if (j.kind === JOB_DELIVER) { takeGoods(v, j.com, j.units); addDelivered(v.stats, j.units); }
-    v.scrap += j.reward; v.stats.scrap += j.reward;
+    if (j.kind === JOB_DELIVER) { takeGoods(v, j.com, j.units, j.to); addDelivered(v.stats, j.units); }
+    v.scrap += j.reward;   // earned, not found: not counted toward the scrap collected (Magpie)
     applyRep(v.rep, j.faction, j.rep, v.galaxy.st.rel);
     lines.push(`${j.kind === JOB_DELIVER ? 'DELIVERED' : j.kind === JOB_HUNT ? 'HUNT DONE' : 'WORLD CHARTED'}: +${j.reward} SCRAP, STANDING UP WITH ${factionName(v, j.faction).replace('THE ', '')}`);
   }
@@ -215,7 +227,7 @@ export function jobTitle(v: Voyage, j: Job): string {
 }
 /** Progress in a few words. */
 export function jobProgress(v: Voyage, j: Job): string {
-  if (j.kind === JOB_DELIVER) return `${Math.min(unitsHeld(v, j.com), j.units)}/${j.units} ${COMMODITIES[j.com]} HELD`;
+  if (j.kind === JOB_DELIVER) return `${Math.min(unitsHeld(v, j.com, j.to), j.units)}/${j.units} ${COMMODITIES[j.com]} HELD`;
   if (j.kind === JOB_HUNT) return `${hunted(asContract(j), j.got)}/${j.kills} DESTROYED`;
   return (v.galaxy.st.scanned[j.to] ?? []).includes(j.bodyKey) ? 'CHARTED - RETURN TO THE STATION' : 'NOT YET SCANNED';
 }
@@ -224,10 +236,10 @@ export function jobDetail(v: Voyage, j: Job): string[] {
   const g = v.galaxy, out: string[] = [`FOR ${factionName(v, j.faction)}${j.tier ? '  (BETTER JOB)' : ''}`];
   if (j.kind === JOB_DELIVER) {
     const d = destOf(v, j.to);
-    out.push(`Carry ${j.units} ${COMMODITIES[j.com]} to ${d?.name ?? '?'}, ${d?.system ?? '?'}.`);
-    if (d) out.push(`Jump ${d.distance.toFixed(1)} LY, fuel ${d.fuel}. Paid on docking there with the goods held.`);
+    out.push(`Carry ${j.units} ${COMMODITIES[j.com]} from elsewhere to ${d?.name ?? '?'}, ${d?.system ?? '?'}.`);
+    if (d) out.push(`Jump ${d.distance.toFixed(1)} LY, fuel ${d.fuel}. Paid on docking there with the goods held (goods bought there do not count).`);
   } else if (j.kind === JOB_HUNT) {
-    out.push(`Destroy ${j.kills} hostiles in ${g.systems[j.from]?.name ?? '?'} (ambushes and F fights count).`);
+    out.push(`Destroy ${j.kills} hostiles in ${g.systems[j.from]?.name ?? '?'} (ambushes count; F fights only where piracy is high).`);
     out.push(`Paid on docking at ${destOf(v, j.from)?.name ?? 'the station'} here.`);
   } else {
     out.push(`Scan ${j.bodyName} in ${g.systems[j.to]?.name ?? '?'}${j.to === j.from ? '' : ` (${g.dist(j.from, j.to).toFixed(1)} LY away)`}.`);

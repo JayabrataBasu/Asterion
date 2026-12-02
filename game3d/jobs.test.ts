@@ -5,11 +5,12 @@ import { N_FAC } from '../src/sim/galaxy';
 import { buyPrice } from './economy';
 import { JOB_DELIVER, JOB_HUNT, JOB_SURVEY, cleanJobs, type Job } from './jobSave';
 import {
-  ABANDON_COST, BUCKET_S, MAX_JOBS, abandonJob, acceptJob, boardFor, bucketOf, creditKills, destinations, factionOf, jobDetail, jobProgress, jobTitle,
-  repHere, settleJobs, standingLabel, unscannedWorlds, whyNot,
+  ABANDON_COST, BUCKET_S, MAX_JOBS, abandonJob, acceptJob, boardFor, bucketOf, creditKills, PRACTICE_PIRACY, destinations, factionOf, jobDetail, jobProgress, jobTitle,
+  readyAt, repHere, settleJobs, standingLabel, unscannedWorlds, whyNot,
 } from './jobs';
 import { hasStation } from './stations';
-import { goodRow, quoteBuy } from './trade';
+import { foreignUnits } from './lots';
+import { doBuy, goodRow, quoteBuy } from './trade';
 import { SAVE_VERSION, Voyage, newVoyage, parseVoyage, serialiseVoyage } from './voyage';
 
 /** A Voyage of galaxy `seed` standing docked at system `at`. */
@@ -170,6 +171,32 @@ describe('deliveries', () => {
     expect(settleJobs(old)).toEqual([]);
     expect(after).toContain('"jobs":[]');
   });
+  it('goods bought at the destination never settle it; goods from elsewhere do', () => {
+    const { v, j } = setup(), from = v.galaxy.st.current;
+    v.scrap = 5000; v.galaxy.arrive(j.to); v.docked = true;
+    expect(doBuy(v, j.com, j.units).n).toBe(j.units);        // bought at the destination
+    expect(readyAt(v, j, j.to)).toBe(false);
+    expect(settleJobs(v)).toEqual([]);
+    expect(jobProgress(v, j)).toContain(`0/${j.units}`);
+    v.galaxy.arrive(from); v.docked = true;
+    expect(doBuy(v, j.com, j.units).n).toBe(j.units);        // bought at the origin: carried
+    expect(v.cargo[j.com]).toBe(2 * j.units);
+    v.galaxy.arrive(j.to); v.docked = true;
+    expect(readyAt(v, j, j.to)).toBe(true);
+    expect(settleJobs(v).length).toBe(1);
+    expect(v.cargo[j.com]).toBe(j.units);                    // the locally bought units stay
+    expect(v.lots[j.com][j.to]).toBe(j.units);
+  });
+  it('the lots survive a reload and an older save loads with the goods counted as from elsewhere', () => {
+    const { v, j } = setup(); v.scrap = 5000;
+    doBuy(v, j.com, 3);
+    const w = reload(v), at0 = v.galaxy.st.current;
+    expect(w.lots[j.com][at0]).toBe(3);
+    const o = JSON.parse(serialiseVoyage(v)); o.v = 9; delete o.lots;
+    const r = parseVoyage(JSON.stringify(o));
+    expect(r.kind).toBe('ok');
+    if (r.kind === 'ok') expect(foreignUnits(r.voyage.lots, r.voyage.cargo, j.com, at0)).toBe(3);
+  });
   it('the cargo for a delivery is lost with the ship, the job stays', async () => {
     const { onDestroyed } = await import('./voyage');
     const { v, j } = setup();
@@ -183,17 +210,37 @@ describe('deliveries', () => {
 describe('hunts', () => {
   it('count kills only after acceptance and only in the contract system', () => {
     const v = at(1, 0), j = job({ from: 0, to: 0, kills: 4 });
-    expect(creditKills(v, 3, 0)).toBe(false);            // before it was taken: lifetime only
+    expect(creditKills(v, 3, 0)).toBe(0);            // before it was taken: lifetime only
     expect(v.stats.kills).toBe(3);
     v.jobs.push(j);
-    expect(creditKills(v, 2, 5)).toBe(false);            // another system
+    expect(creditKills(v, 2, 5)).toBe(0);            // another system
     expect(j.got).toBe(0);
-    expect(creditKills(v, 2, 0)).toBe(true);
+    expect(creditKills(v, 2, 0)).toBe(2);
     expect(jobProgress(v, j)).toBe('2/4 DESTROYED');
     expect(settleJobs(v)).toEqual([]);
     creditKills(v, 9, 0);
     expect(j.got).toBe(4);
     expect(v.stats.kills).toBe(3 + 2 + 2 + 9);
+  });
+  it('a kill counts toward one hunt only, the oldest unfinished one', () => {
+    const v = at(1, 0), a = job({ key: 'a', from: 0, to: 0, kills: 4 }), b = job({ key: 'b', from: 0, to: 0, kills: 4 });
+    v.jobs.push(a, b);
+    expect(creditKills(v, 3, 0)).toBe(3);
+    expect([a.got, b.got]).toEqual([3, 0]);
+    expect(creditKills(v, 3, 0)).toBe(3);                 // one finishes the first, two start the second
+    expect([a.got, b.got]).toEqual([4, 2]);
+  });
+  it('practice (F) kills count only where piracy is high, and not for the lifetime kills otherwise', () => {
+    const v = at(1, 0), a = job({ key: 'a', from: 0, to: 0, kills: 4 });
+    v.jobs.push(a);
+    v.galaxy.st.sys[0].piracy = 0.2;
+    expect(creditKills(v, 3, 0, true)).toBe(0);
+    expect(a.got).toBe(0); expect(v.stats.kills).toBe(0);
+    v.galaxy.st.sys[0].piracy = PRACTICE_PIRACY;
+    expect(creditKills(v, 3, 0, true)).toBe(3);
+    expect(a.got).toBe(3); expect(v.stats.kills).toBe(3);
+    expect(creditKills(v, 5, 0, false)).toBe(1);          // an ambush kill: always
+    expect(v.stats.kills).toBe(8);
   });
   it('is paid on docking at the issuing station once, with standing', () => {
     const v = at(1, 0);
@@ -273,7 +320,7 @@ describe('standing', () => {
 
 describe('save version 9', () => {
   it('is version 9 with rep, jobs and done', () => {
-    expect(SAVE_VERSION).toBe(9);
+    expect(SAVE_VERSION).toBe(10);
     const v = at(1, 0); v.rep[2] = 0.4; v.jobs.push(job({ key: '0:3:1' })); v.done.push('0:2:0');
     const o = JSON.parse(serialiseVoyage(v));
     expect(o.rep[2]).toBeCloseTo(0.4); expect(o.jobs.length).toBe(1); expect(o.done).toEqual(['0:2:0']);

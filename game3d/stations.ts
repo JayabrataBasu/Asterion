@@ -1,6 +1,6 @@
 /** Stations (blueprint A10, M5 E2): which systems of a Voyage's galaxy have one, its type, name and place among the
  *  system's bodies, and the approach to it in a flight (the dock prompt, cruise slowing near it, a keep-out sphere, the
- *  docked and launch poses). The station screen and its trade come later (E3-E6).
+ *  docked and launch poses). The station screen, trade and contracts are in stationScreen.ts, trade.ts and jobs.ts.
  *
  *  Which systems: HELIX always (its home depot); every other system by its wealth (the galaxy's first state,
  *  src/sim/galaxy.ts `fresh`, pinned by a test) and its size (its bodies), so that about half have one; and if no
