@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { WREN } from '../src/sim/ships';
 import {
   CHIP_DAMAGE, CONTACT_BASE, CONTACT_MAX, CRUSH_DAMAGE, HULL_MAX, REPAIR_AFTER, SHIELD_MAX, afterFight, destroyed, hurt,
-  intake, newHull, newSeen, relaunch, RELAUNCH_FUEL, step, syncSeen,
+  intake, newHull, newSeen, relaunch, RELAUNCH_FUEL, step, stormOut, syncSeen,
 } from './voyageHull';
 
 const ship = (o: Partial<{ hits: number; hitExcess: number; chips: number; crushDamage: number }> = {}) =>
@@ -136,5 +136,19 @@ describe('relaunch', () => {
     expect(RELAUNCH_FUEL).toBe(WREN.fuelMax * 0.25);
     expect(relaunch(h, 80)).toBe(80);
     expect(h.hull).toBe(HULL_MAX); expect(h.shield).toBe(SHIELD_MAX);
+  });
+});
+
+describe('an ion storm', () => {
+  it('puts the shield out and keeps it out, and stops the hull mending, only above level 0.3', () => {
+    const h = newHull();
+    stormOut(h, 0.3); expect(h.shield).toBe(SHIELD_MAX);
+    stormOut(h, 0.31); expect(h.shield).toBe(0);
+    for (let i = 0; i < 100; i++) { stormOut(h, 1); step(h, 0.5); }
+    expect(h.shield).toBe(0);
+    step(h, 4); expect(h.shield).toBeGreaterThan(0);     // out of the storm it comes back after the delay
+  });
+  it('leaves a destroyed hull alone', () => {
+    const h = newHull(); hurt(h, 1000, true); stormOut(h, 1); expect(h.hull).toBe(0);
   });
 });

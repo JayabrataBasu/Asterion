@@ -64,6 +64,12 @@ export function intake(h: Hull, s: Counters, seen: Seen): number {
   return total;
 }
 
+/** An ion storm (D5): above `level` 0.3 (2D) the shield is out and stays out, and nothing recharges or mends while it lasts. */
+export function stormOut(h: Hull, level: number): void {
+  if (destroyed(h) || !(level > 0.3)) return;
+  h.shield = 0; h.calm = 0;
+}
+
 /** A dogfight in a Voyage has its own hull; when it ends the Voyage keeps the worse of the two, and a fight never
  *  destroys it (the hull stays at 1 at least). */
 export function afterFight(h: Hull, dogHull: number, dogShield: number): void {
