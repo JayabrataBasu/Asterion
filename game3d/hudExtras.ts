@@ -1,0 +1,153 @@
+/** The flight HUD's small helpers (blueprint A13, M3b B3): the key hints (one line at the top centre, each fading once
+ *  its key has been used), the warnings (one line above the status block: low or critical hull and fuel, a jump
+ *  charging) and the switch that hides the HUD (H). Pure model first; `HudExtras.paint` writes cells above the world
+ *  and below the menu panels as the status block does. Text says it first and colour second; nothing flashes.
+ *  Makes nothing per frame while the figures and the used keys are as they were. */
+import { COLOUR, type CellCanvas, Pri, Role } from './dogCells';
+import { FLAGS, type FlightHudInput, HUD_RGB, LEVELS, type Level, levelOf, newFlightHudInput } from './flightHud';
+import { STYLE } from './uiPanel';
+
+export type HintMode = 'voyage' | 'free' | 'fight';
+/** The seconds a hint takes to fade out once its key has been used. */
+export const FADE_S = 1.5;
+const VOYAGE = 1, FREE = 2, FIGHT = 4, ALL = 7;
+
+interface Def { code: string; key: string; label: string; modes: number; text: string }
+const def = (code: string, key: string, label: string, modes: number): Def => ({ code, key, label, modes, text: `${key} ${label}` });
+/** In the order they are read. The keys of a mode are the keys that exist in it (controls.ts). */
+const DEFS: readonly Def[] = [
+  def('Space', 'Space', 'fire', FIGHT),
+  def('Tab', 'Tab', 'map', VOYAGE | FREE),
+  def('KeyM', 'M', 'chart', VOYAGE),
+  def('KeyT', 'T', 'target', ALL),
+  def('KeyY', 'Y', 'cruise', VOYAGE | FREE),
+  def('KeyF', 'F', 'fight', VOYAGE | FREE),
+  def('KeyF', 'F', 'end fight', FIGHT),
+  def('KeyH', 'H', 'hide HUD', ALL),
+  def('Escape', 'Esc', 'menu', ALL),
+];
+const BIT: Record<HintMode, number> = { voyage: VOYAGE, free: FREE, fight: FIGHT };
+const GAP = 2;
+
+export class KeyHints {
+  /** Seconds since each hint's key was first used; -1 while it has not been. */
+  private readonly age = new Float64Array(DEFS.length).fill(-1);
+
+  /** `used`: the keys (KeyboardEvent.code) used in earlier sessions; their hints are gone at once. */
+  constructor(used: Iterable<string> = []) { for (const c of used) this.mark(c, FADE_S); }
+
+  private mark(code: string, age: number): boolean {
+    let any = false;
+    for (let i = 0; i < DEFS.length; i++) if (DEFS[i].code === code && this.age[i] < 0) { this.age[i] = age; any = true; }
+    return any;
+  }
+  /** A key pressed in flight; true the first time it is one with a hint. */
+  use(code: string): boolean { return this.mark(code, 0); }
+  update(dt: number): void { for (let i = 0; i < this.age.length; i++) if (this.age[i] >= 0 && this.age[i] < FADE_S) this.age[i] += dt; }
+  reset(): void { this.age.fill(-1); }
+  /** The keys used so far, to be remembered. */
+  usedCodes(): string[] {
+    const out: string[] = [];
+    for (let i = 0; i < DEFS.length; i++) if (this.age[i] >= 0 && !out.includes(DEFS[i].code)) out.push(DEFS[i].code);
+    return out;
+  }
+  /** Whether hint `i` shows in `mode`, and how brightly (1 to 0 while it fades). */
+  brightness(i: number, mode: HintMode): number {
+    if (!(DEFS[i].modes & BIT[mode])) return 0;
+    const a = this.age[i];
+    return a < 0 ? 1 : a >= FADE_S ? 0 : 1 - a / FADE_S;
+  }
+  /** The line as text. */
+  line(mode: HintMode): string {
+    let s = '';
+    for (let i = 0; i < DEFS.length; i++) if (this.brightness(i, mode) > 0) s += (s ? ' '.repeat(GAP) : '') + DEFS[i].text;
+    return s;
+  }
+}
+
+/** The hints of `mode` as text and brightness (for tests and tools; the painter does not make it). */
+export function hintSpec(h: KeyHints, mode: HintMode): { code: string; text: string; k: number }[] {
+  const out: { code: string; text: string; k: number }[] = [];
+  for (let i = 0; i < DEFS.length; i++) { const k = h.brightness(i, mode); if (k > 0) out.push({ code: DEFS[i].code, text: DEFS[i].text, k }); }
+  return out;
+}
+
+// ------------------------------------------------------------------ warnings
+
+export interface Warning { text: string; level: Level }
+export class Warnings {
+  list: readonly Warning[] = [];
+  private key = '';
+
+  /** Reads the figures; the list is made anew only when a warning appears, goes or changes its words. */
+  update(i: Readonly<FlightHudInput>): void {
+    const hull = i.hullMax > 0 ? levelOf(i.hull / i.hullMax, LEVELS.hull[0], LEVELS.hull[1]) : 'ok';
+    const fuel = i.fuelMax > 0 ? levelOf(i.fuel / i.fuelMax, LEVELS.fuel[0], LEVELS.fuel[1]) : 'ok';
+    const charge = i.charge < 0 ? -1 : Math.ceil(i.charge);
+    const key = `${hull}|${fuel}|${charge}`;
+    if (key === this.key) return;
+    this.key = key;
+    const out: Warning[] = [];
+    if (hull !== 'ok') out.push({ text: `${hull === 'critical' ? 'CRITICAL' : 'LOW'} HULL`, level: hull });
+    if (fuel !== 'ok') out.push({ text: `${fuel === 'critical' ? 'CRITICAL' : 'LOW'} FUEL`, level: fuel });
+    if (charge >= 0) out.push({ text: `JUMP CHARGING ${charge}s`, level: 'low' });
+    this.list = out;
+  }
+}
+
+// ------------------------------------------------------------------ the painter
+
+export class HudExtras {
+  /** H: false hides the status block, the navigation cluster and the hints; the warnings stay, in the corner. */
+  visible = true;
+  /** The option "Show key hints". */
+  showHints = true;
+  readonly hints: KeyHints;
+  readonly warn = new Warnings();
+
+  /** `input`: the status block's figures, which the warnings read. */
+  constructor(public input: FlightHudInput = newFlightHudInput(), used: Iterable<string> = []) { this.hints = new KeyHints(used); }
+
+  update(dt: number): void { this.hints.update(dt); }
+
+  /** Writes the hints (top centre) and the warnings (above the status block, `blockRows` high; in the corner when the
+   *  HUD is hidden). `covered`: a full-screen panel is up, nothing is written. */
+  paint(canvas: CellCanvas, mode: HintMode, blockRows: number, covered = false): void {
+    if (covered) return;
+    const P = Pri.Hud, R = Role.Hud, { cols, rows } = canvas;
+    this.warn.update(this.input);
+    const W = this.warn.list;
+    if (W.length) {
+      const y = this.visible ? blockRows : 0;
+      let x = 0;
+      for (let n = 0; n < W.length && y < rows; n++) {
+        const w = W[n];
+        if (x + w.text.length > cols) break;
+        canvas.text(x, y, w.text, P, R, HUD_RGB[w.level], 1, FLAGS);
+        for (let j = 0; j < w.text.length + (n < W.length - 1 ? GAP : 0); j++) canvas.gap(x + j, y, P, R, FLAGS);
+        x += w.text.length + GAP;
+      }
+    }
+    if (!this.visible || !this.showHints || rows < 3) return;
+    const h = this.hints, y = rows - 1;
+    // the hints that fit, in order; width without the last gap
+    let width = 0, fits = 0;
+    for (let i = 0; i < DEFS.length; i++) {
+      if (h.brightness(i, mode) <= 0) continue;
+      const w = DEFS[i].text.length + (width ? GAP : 0);
+      if (width + w > cols - 2) continue;
+      width += w; fits |= 1 << i;
+    }
+    let x = (cols - width) >> 1, first = true;
+    for (let i = 0; i < DEFS.length; i++) {
+      if (!(fits & (1 << i))) continue;
+      const d = DEFS[i], k = h.brightness(i, mode);
+      if (!first) { for (let j = 0; j < GAP; j++) canvas.gap(x + j, y, P, R, FLAGS); x += GAP; }
+      first = false;
+      canvas.text(x, y, d.key, P, R, STYLE.sel, k, FLAGS);
+      canvas.text(x + d.key.length + 1, y, d.label, P, R, COLOUR.hud, k * 0.8, FLAGS);
+      for (let j = 0; j < d.text.length; j++) canvas.gap(x + j, y, P, R, FLAGS);
+      x += d.text.length;
+    }
+  }
+}
