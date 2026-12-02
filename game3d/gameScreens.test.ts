@@ -18,7 +18,7 @@ import { Scanner, finishScan } from './scan';
 import { resolveSite } from './sites';
 
 const SCREENS: readonly PanelScreen[] = ['title', 'pause', 'places', 'options', 'help'];
-const ALL_SCREENS: readonly PanelScreen[] = [...SCREENS, 'erase', 'nochart', 'destroyed', 'docked', 'sell', 'modules', 'modbuy', 'codex', 'entry', 'naming', 'nocodex', 'lore'];
+const ALL_SCREENS: readonly PanelScreen[] = [...SCREENS, 'erase', 'nochart', 'destroyed', 'docked', 'sell', 'modules', 'modbuy', 'trade', 'tradegood', 'codex', 'entry', 'naming', 'nocodex', 'lore'];
 const LATE = ESC_GUARD_MS + 1;
 const FLIGHT = new SystemFlight(makeSystem(), 'home', 'valley');
 const chart = () => chartOf(FLIGHT, -1);
@@ -810,6 +810,38 @@ describe('the DESTROYED screen (M4 D1)', () => {
       const l = t.menu.layout(c, r);
       expect(l.box.w).toBeLessThanOrEqual(c); expect(l.box.h).toBeLessThanOrEqual(r);
     }
+  });
+});
+
+describe('the trade screens (M5 E5)', () => {
+  const good = (com: number, o: object = {}): NonNullable<NonNullable<MenuView['docked']>['trade']>['goods'][number] => ({
+    com, name: ['FOOD', 'ORE', 'FUEL CELLS', 'MEDICINE', 'PARTS', 'LUXURIES'][com], buy: 14, sell: 11, have: 0, avg: 0,
+    buy1: { n: 1, total: 14 }, buy10: { n: 10, total: 150 }, buyMax: { n: 20, total: 300 }, sell1: { n: 0, total: 0 }, sell10: { n: 0, total: 0 }, sellAll: { n: 0, total: 0 }, ...o });
+  const dv = (goods = [good(0), good(1), good(2), good(3), good(4), good(5)], used = 0): NonNullable<MenuView['docked']> => ({
+    name: 'HALCYON DEPOT', repaired: true, scrap: 412, note: '', sell: { units: 0, scrap: 0 },
+    rows: [{ id: 'trade', label: 'TRADE  6 goods  HOLD 0/20' }, { id: 'undock', label: 'UNDOCK' }], trade: { used, cap: 20, goods } });
+  it('TRADE lists six goods with prices and the hold; a good offers 1, 10, max; a buy returns the command and stays', () => {
+    const t = setup('docked'); t.view.voyaging = true; t.view.docked = dv(); t.menu.invalidate();
+    expect(t.enter('trade')).toBeNull(); expect(t.at().panel.title).toBe('TRADE   SCRAP 412   HOLD 0/20');
+    expect(t.ids().filter(x => x.startsWith('good:'))).toHaveLength(6);
+    expect(t.words()).toContain('FUEL CELLS');
+    expect(t.enter('good:3')).toBeNull();
+    expect(t.ids()).toEqual(['tb:3:1', 'tb:3:10', 'tb:3:-1', 'back']);
+    expect(t.enter('tb:3:10')).toEqual({ type: 'trade', com: 3, buy: true, qty: 10 });
+    expect(t.menu.screen).toBe('tradegood');
+    expect(t.enter('tb:3:-1')).toEqual({ type: 'trade', com: 3, buy: true, qty: -1 });
+  });
+  it('selling shows only when something is held; Esc goes back through the screens', () => {
+    const t = setup('docked'); t.view.voyaging = true; t.view.docked = dv([good(0, { have: 4, avg: 12, sell1: { n: 1, total: 11 }, sell10: { n: 4, total: 40 }, sellAll: { n: 4, total: 40 } })], 4); t.menu.invalidate();
+    t.enter('trade'); t.enter('good:0');
+    expect(t.ids()).toContain('ts:0:-1');
+    expect(t.enter('ts:0:-1')).toEqual({ type: 'trade', com: 0, buy: false, qty: -1 });
+    t.key('Escape'); expect(t.menu.screen).toBe('trade'); t.key('Escape'); expect(t.menu.screen).toBe('docked');
+  });
+  it('a full hold or no scrap shows why instead of a buy', () => {
+    const t = setup('docked'); t.view.voyaging = true; t.view.docked = dv([good(0, { buy1: { n: 0, total: 0 }, buy10: { n: 0, total: 0 }, buyMax: { n: 0, total: 0 } })], 20); t.menu.invalidate();
+    t.enter('trade'); t.enter('good:0');
+    expect(t.ids().some(x => x.startsWith('tb:'))).toBe(false); expect(t.words()).toContain('HOLD FULL');
   });
 });
 

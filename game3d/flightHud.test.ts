@@ -22,6 +22,8 @@ describe('the status block model', () => {
     expect(linesOf(i).map(l => l.label)).toEqual(['BOOST', 'SCRAP', 'SPEED', 'ALTITUDE']); // free flight: only when above 0
     i.scrap = 0; expect(linesOf(i).map(l => l.label)).not.toContain('PARTS');
     i.parts = 3; expect(texts(i)).toContain('PARTS 3');
+    expect(linesOf(i).map(l => l.label)).not.toContain('CARGO');   // free flight has no hold
+    i.cargoCap = 20; i.cargo = 7; expect(texts(i)).toContain('CARGO 7/20');
   });
   it('bars are 10 cells; never full while any is missing, never empty while any is left', () => {
     expect(filled(100, 100)).toBe(10); expect(filled(0, 100)).toBe(0);

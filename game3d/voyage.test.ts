@@ -275,7 +275,7 @@ describe('names and scan order in the save (v3)', () => {
   };
 
   it('is version 3, and loads a version 2 save (no names, no order) with none, its scans untouched', () => {
-    expect(SAVE_VERSION).toBe(7);
+    expect(SAVE_VERSION).toBe(8);
     const o = JSON.parse(serialiseVoyage(made()));
     delete o.names; delete o.recent; o.v = 2;
     const r = parseVoyage(JSON.stringify(o));

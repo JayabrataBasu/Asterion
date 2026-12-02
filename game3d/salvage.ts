@@ -90,10 +90,10 @@ export function convoyOffset(seed: number, t: number, k: number, out: Vec3): Vec
   return out;
 }
 
-/** What a scanned nomad fleet says: a trade offer to come (M5 does real trade); a commodity by the site's seed. */
+/** What a scanned nomad fleet says (the trade itself is trade.ts nomadTrade): the good it wants. */
 export function tradeStub(seed: number): string {
   const c = COMMODITIES[Math.floor(hash2(Math.floor(seed * 1e6), 77) * COMMODITIES.length)];
-  return `NOMADS OFFER ${c} - TRADE OPENS LATER`;
+  return `NOMADS WANT ${c}`;
 }
 
 // ================================================================== derelict

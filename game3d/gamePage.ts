@@ -38,6 +38,7 @@ import {
 import { FightHazards } from './dogHazards';
 import { STORM_BOOST_K, STORM_LEVEL, cometOffset } from './hazards';
 import { DRIVE, MODS, setMods } from './shipMods';
+import { GOODS, HOLD_CAP, doBuy, doSellGood, goodRows, holdUsed, nomadTrade, GOOD_NAMES } from './trade';
 import { doBuyModule, modsFor, moduleRows, partsReward } from './modules';
 import { SHIELD_MAX, afterFight, destroyed, hurt, intake, newSeen, step as stepHull, stormOut, syncSeen } from './voyageHull';
 
@@ -241,7 +242,7 @@ function play(): void {
   function driveHud(): void {
     const i = game.hud.input;
     game.showHull = !!active;
-    if (!active) { i.fuelMax = 0; i.data = 0; i.scrap = 0; i.parts = 0; i.alert = ''; return; }
+    if (!active) { i.fuelMax = 0; i.data = 0; i.scrap = 0; i.parts = 0; i.cargo = 0; i.cargoCap = 0; i.alert = ''; return; }
     const hz = game.hazards, sv = game.salvage;
     if (hz.alert) { i.alert = hz.alert; i.alertLevel = hz.alertLevel; }
     else if (game.station.prompt && !game.dog && !active.docked) { i.alert = game.station.prompt; i.alertLevel = 'low'; }
@@ -252,7 +253,7 @@ function play(): void {
     if (sel !== null) selSystem = sel;
     if (selSystem === active.galaxy.st.current || !active.galaxy.systems[selSystem]) selSystem = -1;
     i.fuel = active.fuel; i.fuelMax = DRIVE.fuelMax;
-    i.data = active.data; i.scrap = active.scrap; i.parts = active.parts;
+    i.data = active.data; i.scrap = active.scrap; i.parts = active.parts; i.cargo = holdUsed(active); i.cargoCap = HOLD_CAP;
     if (!game.dog) { i.hull = active.hull.hull; i.hullMax = MODS.hullMax; i.shield = active.hull.shield; i.shieldMax = SHIELD_MAX; }
     i.jump = selSystem >= 0 ? jumpCost(DRIVE, active.galaxy.dist(active.galaxy.st.current, selSystem)) : -1;
     i.scoop = scooping ? SCOOP_RATE : 0;
@@ -391,7 +392,9 @@ function play(): void {
     }
     if (sv.nomad >= 0) {
       const r = resolveSite(v.galaxy, game.system, sv.nomad);
-      game.scanned.announce('NOMAD FLEET: NEUTRAL TRADERS, THEY WILL NOT FIRE'); if (r) { v.noteScan(game.system.id); saveNow(); }
+      const t = nomadTrade(v, game.system.id, sv.nomad, game.sites.list[sv.nomad].seed);
+      game.scanned.announce(t && t.n > 0 ? `NOMADS BUY ${t.n} ${GOOD_NAMES[t.com]} AT ${t.each}: +${t.scrap} SCRAP` : t ? `NOMADS WANT ${GOOD_NAMES[t.com]} AT ${t.each} - COME BACK WITH SOME` : 'NOMAD FLEET: NEUTRAL TRADERS, THEY WILL NOT FIRE');
+      if (r || (t && t.n > 0)) { v.noteScan(game.system.id); saveNow(); }
     }
   }
   function beaconReached(i: number): void {
@@ -648,12 +651,12 @@ function play(): void {
   let stationNote = '';
   let dockedMemo: NonNullable<MenuView['docked']> | null = null, dockedKey = '';
   function dockedView(): NonNullable<MenuView['docked']> {
-    const v = active!, key = `${game.station.name}|${repairedNow}|${v.scrap}|${v.data}|${v.fuel}|${v.parts}|${v.levels.join('')}|${stationNote}`;
+    const v = active!, key = `${game.station.name}|${repairedNow}|${v.scrap}|${v.data}|${v.fuel}|${v.parts}|${v.levels.join('')}|${v.cargo.join(',')}|${v.galaxy.st.sys[v.galaxy.st.current].supply.join(',')}|${stationNote}`;
     if (dockedMemo && key === dockedKey) return dockedMemo;
     const q = quoteOf(v, DRIVE.fuelMax);
     dockedKey = key;
     return dockedMemo = { name: game.station.name, repaired: repairedNow, scrap: Math.floor(v.scrap), rows: stationRows(v, DRIVE.fuelMax), note: stationNote, sell: { units: q.dataUnits, scrap: q.dataScrap },
-      parts: v.parts, modules: moduleRows(v, game.station.def?.type ?? 0) };
+      parts: v.parts, modules: moduleRows(v, game.station.def?.type ?? 0), trade: { used: holdUsed(v), cap: HOLD_CAP, goods: goodRows(v) } };
   }
   function sellData(): void {
     const v = active;
@@ -676,6 +679,15 @@ function play(): void {
       stationNote = `INSTALLED ${name} LEVEL ${r.paid.target} FOR ${r.paid.scrap} SCRAP${r.paid.parts ? ` AND ${r.paid.parts} PARTS` : ''}`;
       game.scanned.announce(stationNote); saveNow();
     } else stationNote = r.why === 'scrap' ? 'NOT ENOUGH SCRAP' : r.why === 'parts' ? 'NOT ENOUGH SALVAGE PARTS' : r.why === 'max' ? 'ALREADY AT LEVEL 5' : 'NOT AVAILABLE';
+    menu.invalidate();
+  }
+  /** Buys or sells `qty` units (-1: as many as can be) of good `com` at this station: paid, moved and saved at once. */
+  function tradeGood(com: number, buy: boolean, qty: number): void {
+    const v = active;
+    if (!v || !v.docked || !(com >= 0 && com < GOODS)) return;
+    const r = buy ? doBuy(v, com, qty < 0 ? 999 : qty) : doSellGood(v, com, qty < 0 ? 999 : qty), name = GOOD_NAMES[com];
+    if (r.n > 0) { stationNote = `${buy ? 'BOUGHT' : 'SOLD'} ${r.n} ${name} FOR ${r.total} SCRAP`; game.scanned.announce(stationNote); saveNow(); }
+    else stationNote = buy ? (v.cargo.reduce((a, b) => a + b, 0) >= HOLD_CAP ? 'HOLD FULL' : 'NOT ENOUGH SCRAP') : `NO ${name} IN THE HOLD`;
     menu.invalidate();
   }
   function buyFuel(): void {
@@ -882,6 +894,7 @@ function play(): void {
       case 'sell': sellData(); break;
       case 'refuel': buyFuel(); break;
       case 'module': buyModule(command.i); break;
+      case 'trade': tradeGood(command.com, command.buy, command.qty); break;
       case 'launch':
         active = null; setMods(null); charge = IDLE; dead = false; ambush = -1; docking = null; pendingDock = false; // Free flight: nothing is saved, no module applies
         game.title = false;

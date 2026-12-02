@@ -24,6 +24,8 @@ export interface FlightHudInput {
   data: number; scrap: number;
   /** Salvage parts held (M5 E4): the row shows in a Voyage or when above 0. */
   parts: number;
+  /** Units in the hold and the hold's size (M5 E5): the row shows in a Voyage (cargoCap above 0). */
+  cargo: number; cargoCap: number;
   speed: number; alt: number;
   /** A hazard site's warning line (hazards.ts ALERT; '' none) and how loud it is: the warnings line shows it first. */
   alert: string; alertLevel: 'low' | 'critical';
@@ -31,7 +33,7 @@ export interface FlightHudInput {
 export function newFlightHudInput(): FlightHudInput {
   return {
     hull: 0, hullMax: 0, shield: 0, shieldMax: 0, boost: 0, boostMax: 0,
-    fuel: 0, fuelMax: 0, jump: -1, scoop: 0, charge: -1, reserve: false, data: 0, scrap: 0, parts: 0, speed: 0, alt: 0, alert: '', alertLevel: 'low',
+    fuel: 0, fuelMax: 0, jump: -1, scoop: 0, charge: -1, reserve: false, data: 0, scrap: 0, parts: 0, cargo: 0, cargoCap: 0, speed: 0, alt: 0, alert: '', alertLevel: 'low',
   };
 }
 
@@ -93,6 +95,7 @@ export function linesOf(i: Readonly<FlightHudInput>): HudLine[] {
   if (i.fuelMax > 0 || i.data > 0) out.push({ label: 'DATA', bar: -1, level: 'ok', value: String(Math.round(i.data)), note: '' });
   if (i.fuelMax > 0 || i.scrap > 0) out.push({ label: 'SCRAP', bar: -1, level: 'ok', value: String(Math.round(i.scrap)), note: '' });
   if (i.fuelMax > 0 || i.parts > 0) out.push({ label: 'PARTS', bar: -1, level: 'ok', value: String(Math.round(i.parts)), note: '' });
+  if (i.cargoCap > 0) out.push({ label: 'CARGO', bar: -1, level: 'ok', value: `${Math.round(i.cargo)}/${Math.round(i.cargoCap)}`, note: '' });
   out.push({ label: 'SPEED', bar: -1, level: 'ok', value: String(Math.round(i.speed)), note: '' });
   out.push({ label: 'ALTITUDE', bar: -1, level: 'ok', value: String(Math.round(i.alt)), note: '' });
   return out;
@@ -118,8 +121,8 @@ function digits(n: number): string {
 export class FlightHud {
   readonly input = newFlightHudInput();
   private lines: HudLine[] = [];
-  private readonly key = new Float64Array(17).fill(NaN);
-  private readonly now = new Float64Array(17);
+  private readonly key = new Float64Array(19).fill(NaN);
+  private readonly now = new Float64Array(19);
   /** The block's size in cells, box included. */
   cols = 0; rows = 0;
 
@@ -130,9 +133,9 @@ export class FlightHud {
     n[4] = Math.round(i.boost); n[5] = Math.round(i.boostMax); n[6] = Math.round(i.fuel); n[7] = Math.round(i.fuelMax);
     n[8] = Math.round(i.jump); n[9] = Math.round(i.scoop); n[10] = i.charge < 0 ? -1 : Math.ceil(i.charge);
     n[11] = i.reserve ? 1 : 0; n[12] = Math.round(i.speed); n[13] = Math.round(i.alt);
-    n[14] = Math.round(i.data); n[15] = Math.round(i.scrap); n[16] = Math.round(i.parts);
+    n[14] = Math.round(i.data); n[15] = Math.round(i.scrap); n[16] = Math.round(i.parts); n[17] = Math.round(i.cargo); n[18] = Math.round(i.cargoCap);
     let same = true, shape = false;
-    for (let j = 0; j < 17; j++) if (k[j] !== n[j]) { same = false; if (j !== 12 && j !== 13) shape = true; k[j] = n[j]; }
+    for (let j = 0; j < 19; j++) if (k[j] !== n[j]) { same = false; if (j !== 12 && j !== 13) shape = true; k[j] = n[j]; }
     if (same) return false;
     if (shape || this.lines.length < 2) this.lines = linesOf(i);
     else {   // only speed and altitude moved (every frame in flight): the last two rows take new words in place

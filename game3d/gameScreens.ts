@@ -9,6 +9,7 @@ import { type ChartLayout, type GalaxyChart, clickChart, engageRefusal, isReserv
 import type { DogParams } from './dogConfig';
 import { reserveJumpCost } from './economy';
 import { type ModuleRow, rowLabel } from './modules';
+import { type GoodRow, goodLabel } from './trade';
 import { DOG_LEGEND } from './dogFlying';
 import { HOME_SYSTEM, type LocalSystem, bodyName, bodyStartLabel } from './system';
 import { DESTS, DEST_IDS, type DestId, type StartId, parseDest, parseStartId, startLabel } from './gameDest';
@@ -26,7 +27,7 @@ function reserveNote(g: GalaxyChart, id: number): string {
 }
 
 /** The screens that are panels of rows. */
-export type PanelScreen = 'title' | 'pause' | 'places' | 'options' | 'help' | 'erase' | 'nochart' | 'destroyed' | 'docked' | 'sell' | 'modules' | 'modbuy'
+export type PanelScreen = 'title' | 'pause' | 'places' | 'options' | 'help' | 'erase' | 'nochart' | 'destroyed' | 'docked' | 'sell' | 'modules' | 'modbuy' | 'trade' | 'tradegood'
   | 'codex' | 'entry' | 'naming' | 'nocodex' | 'lore';
 /** The codex's screens: the list, one discovery, the name being typed, the note Free flight gets, and a site, lane
  *  fragment or ship log read. */
@@ -71,7 +72,9 @@ export interface MenuView {
    *  the line about the last thing done there. `sell`: the data held and what it would fetch here. */
   docked?: { name: string; repaired: boolean; scrap: number; rows: readonly { id: string; label: string }[]; note: string; sell: { units: number; scrap: number };
     /** Salvage parts held, and the modules the station lists (modules.ts moduleRows) for the MODULES screen. */
-    parts?: number; modules?: readonly ModuleRow[] };
+    parts?: number; modules?: readonly ModuleRow[];
+    /** The hold and the six goods for the TRADE screen (trade.ts). */
+    trade?: { used: number; cap: number; goods: readonly GoodRow[] } };
   /** The systems other than HELIX the Voyage save has visited (read only): Free flight can fly to their bodies. At the
    *  title and in Free flight only; absent: none. */
   visited?: readonly SystemPlaces[];
@@ -114,6 +117,8 @@ export type Command =
   | { type: 'sell' } | { type: 'refuel' }
   /** The MODULES screen's, confirmed: install the next level of module `i` (economy.ts index). */
   | { type: 'module'; i: number }
+  /** The TRADE screen's: buy or sell `qty` units (-1: as many as possible) of good `com`. */
+  | { type: 'trade'; com: number; buy: boolean; qty: number }
   /** A place: a HELIX destination, or a body (by index) of the system flown. */
   | { type: 'jump'; dest: DestId | number; start: StartId; system?: number }
   /** The galaxy chart's ENGAGE, accepted (in range, fuel enough): the charge and then hyperspace make the jump. */
@@ -481,6 +486,43 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
         footer: `${MOVE}   Esc back`,
       };
     }
+    case 'trade': {
+      const d = view.docked, t = d?.trade;
+      return {
+        title: `TRADE   SCRAP ${d?.scrap ?? 0}   HOLD ${t?.used ?? 0}/${t?.cap ?? 0}`,
+        rows: [
+          text(d?.note || 'Buy where goods are cheap, sell where they are dear.'),
+          BLANK,
+          ...(t?.goods ?? []).map(g => action(`good:${g.com}`, goodLabel(g))),
+          BLANK,
+          BACK,
+        ],
+        footer: `${MOVE}   Esc back`,
+      };
+    }
+    case 'tradegood': {
+      const d = view.docked, t = d?.trade, g = t?.goods.find(x => `${x.com}` === arg);
+      if (!g || !t) return { title: 'TRADE', rows: [text('Nothing to trade.'), BLANK, BACK], footer: `${MOVE}   Esc back` };
+      const o = (id: string, label: string, q: { n: number; total: number }, want: number, verb: string): Row[] =>
+        q.n > 0 ? [action(id, `${label}  ${q.n < want && want < 999 ? q.n + ' for ' : ''}${q.total} scrap`)] : [text(`   ${verb}: ${id.startsWith('tb') ? (t.used >= t.cap ? 'HOLD FULL' : 'NOT ENOUGH SCRAP') : 'NONE HELD'}`)];
+      return {
+        title: `${g.name}   SCRAP ${d?.scrap ?? 0}   HOLD ${t.used}/${t.cap}`,
+        rows: [
+          text(d?.note || `Buy ${g.buy}, sell ${g.sell} a unit here.`),
+          text(`You hold ${g.have}${g.have > 0 ? `, paid ${g.avg} each on average` : ''}.`),
+          BLANK,
+          ...o(`tb:${g.com}:1`, 'Buy 1  ', g.buy1, 1, 'BUY'),
+          ...o(`tb:${g.com}:10`, 'Buy 10 ', g.buy10, 10, 'BUY 10'),
+          ...o(`tb:${g.com}:-1`, 'Buy max', g.buyMax, 999, 'BUY MAX'),
+          ...o(`ts:${g.com}:1`, 'Sell 1 ', g.sell1, 1, 'SELL'),
+          ...o(`ts:${g.com}:10`, 'Sell 10', g.sell10, 10, 'SELL 10'),
+          ...o(`ts:${g.com}:-1`, 'Sell all', g.sellAll, 999, 'SELL ALL'),
+          BLANK,
+          BACK,
+        ],
+        footer: `${MOVE}   Esc back`,
+      };
+    }
     case 'modbuy': {
       const d = view.docked, m = d?.modules?.find(x => `${x.i}` === arg);
       if (!m || m.max) return { title: 'MODULES', rows: [text('Nothing more to install.'), BLANK, BACK], footer: `${MOVE}   Esc back` };
@@ -787,6 +829,16 @@ export class Menu {
       this.invalidate();
       return null;
     }
+    if (id.startsWith('good:') && this.screen === 'trade') {
+      this.stack.push({ screen: 'tradegood', state: newState(`tb:${id.slice(5)}:1`), arg: id.slice(5) });
+      this.invalidate();
+      return null;
+    }
+    if ((id.startsWith('tb:') || id.startsWith('ts:')) && this.screen === 'tradegood') {
+      const [, c, q] = id.split(':'), com = Number(c), qty = Number(q);
+      this.invalidate();
+      return Number.isInteger(com) && Number.isInteger(qty) ? { type: 'trade', com, buy: id[1] === 'b', qty } : null;
+    }
     if (id.startsWith('e:') && this.screen === 'codex') {
       this.stack.push({ screen: 'entry', state: newState('name'), arg: id.slice(2) });
       this.invalidate();
@@ -825,6 +877,11 @@ export class Menu {
       case 'modules': {
         const first = view.docked?.modules?.[0];
         this.stack.push({ screen: 'modules', state: newState(first ? `mod:${first.i}` : 'back') });
+        this.invalidate();
+        return null;
+      }
+      case 'trade': {
+        this.stack.push({ screen: 'trade', state: newState('good:0') });
         this.invalidate();
         return null;
       }

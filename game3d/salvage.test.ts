@@ -155,7 +155,7 @@ describe('nomad convoy', () => {
     sv.step(50.032, 0.016, v3(o.x, o.y, o.z - 20000)); expect(sv.nomad).toBe(-1);
   });
   it('says a trade stub that names a commodity, by seed', () => {
-    expect(tradeStub(0.2)).toMatch(/^NOMADS OFFER [A-Z ]+ - TRADE OPENS LATER$/);
+    expect(tradeStub(0.2)).toMatch(/^NOMADS WANT [A-Z ]+$/);
     expect(tradeStub(0.2)).toBe(tradeStub(0.2));
   });
 });
