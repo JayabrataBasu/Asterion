@@ -15,8 +15,10 @@ import type { GameRenderer } from './gameRenderer';
 import { arrivalPose } from './hyperspace';
 import { type Arc, NavHud, newNavView } from './navHud';
 import { Scanner } from './scan';
-import { HazardPainter } from './hazardDraw';
+import { SitePainter } from './siteDraw';
+import { Salvage, isSalvageKind, placeCaches } from './salvage';
 import { Hazards } from './hazards';
+import { Poi } from '../src/sim/galaxy';
 import { SITE_GLYPH, SITE_RGB, Sites } from './sites';
 import { ScanDisplay } from './scanCard';
 import { ORBIT_RADII, orbitOf } from './moon';
@@ -64,7 +66,9 @@ export class Game {
   /** The hazard sites' effects and staging (hazards.ts, hazardDraw.ts), live in a Voyage of this system; let go with the Game.
    *  `hazardClock`: the Voyage's clock, which the page sets each frame (the sky is a function of it). */
   readonly hazards: Hazards;
-  private readonly hazardPaint = new HazardPainter();
+  /** The salvage and story sites (salvage.ts, siteDraw.ts): beacon, derelict, nomad fleet, cargo caches; live like the hazards. */
+  readonly salvage: Salvage;
+  private readonly hazardPaint = new SitePainter();
   hazardClock = 0;
   /** Cells the hazards took in the last frame (the harness reads it). */
   get hazardCells(): number { return this.hazardPaint.taken; }
@@ -105,6 +109,8 @@ export class Game {
     this.names = system.bodies.map(b => `${b.name} ${b.label}`);
     this.sites = new Sites(system);
     this.hazards = new Hazards(this.sites);
+    for (const k of [Poi.Beacon, Poi.Derelict, Poi.Nomads]) if (isSalvageKind(k)) this.sites.manual.add(k);
+    this.salvage = new Salvage(this.sites, placeCaches(system, this.sites.list));
     this.names.push(...this.sites.names);
     this.flight = new SystemFlight(system, dest, startOf(system, dest, start), {
       beforeStep: (ship, input) => this.dog?.beforeStep(ship, input),
@@ -116,7 +122,7 @@ export class Game {
     this.nav = new NavHud(newNavView(this.names, system.bodies.map(b => b.radius), system.name, system.starName, this.flight.rel));
     this.nav.view.sites = this.sites;
     this.points = [...this.flight.rel, ...this.sites.rel];
-    this.sites.look(this.flight.origin);
+    this.sites.look(this.flight.origin); this.salvage.look(this.flight.origin);
     this.scan = new Scanner(system, undefined, undefined, this.sites);
     renderer.setSystem(system, this.flight.rel, this.flight.active);
     this.arrive();
@@ -274,7 +280,7 @@ export class Game {
     const dog = this.dog, { planet, moon, ring } = flight.world;
     settleTarget(this.target, flight.active, reached(flight.body.radius, session.ship.pos));
     // the sites from the active body; a site target that is no longer shown (Free flight, another system) is dropped
-    this.sites.look(flight.origin);
+    this.sites.look(flight.origin); this.salvage.look(flight.origin);
     const n = this.system.bodies.length;
     if (this.target.index >= n && !this.sites.shown(this.target.index - n)) this.target.index = this.target.first = -1;
     const passed = session.time - this.drawnTime;
@@ -348,7 +354,7 @@ export class Game {
   private hazardMarks(): void {
     const { proj, camera, renderer } = this;
     proj.set(camera.pos, camera.q, renderer.cols, renderer.rows, TAN_Y);
-    this.hazardPaint.paint(this.cells, proj, this.hazards, this.hazardClock);
+    this.hazardPaint.paintAll(this.cells, proj, this.hazards, this.salvage, this.hazardClock);
   }
 
   /** The sites' markers in the world (D4 placeholders; their staging comes in D5-D8): each kind's glyph, lit, where the

@@ -130,6 +130,8 @@ export class Sites {
   readonly rel: readonly Vec3[];
   /** Set by the page in a Voyage of this system; off (Free flight), nothing of the sites shows or acts. */
   enabled = false;
+  /** Kinds that are not resolved by arriving: their own staging decides (salvage.ts: the beacon, the derelict, the nomads). */
+  readonly manual = new Set<number>();
   /** Quiet signals heard this visit, and the seconds listened to each so far. */
   private readonly heard: Uint8Array;
   private readonly listened: Float32Array;
@@ -190,7 +192,7 @@ export class Sites {
     if (!this.enabled) return -1;
     for (let i = 0; i < this.list.length; i++) {
       const s = this.list[i];
-      if ((s.state !== 'known' && s.state !== 'scanned') || s.kind === Poi.Wormhole) continue;
+      if ((s.state !== 'known' && s.state !== 'scanned') || s.kind === Poi.Wormhole || this.manual.has(s.kind)) continue;
       if (this.distance(i, pos) < VISIT_RANGE) return i;
     }
     return -1;

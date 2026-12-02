@@ -22,6 +22,8 @@ import { HudExtras } from './hudExtras';
 import { len } from './math';
 import { finishScan } from './scan';
 import { resolveSite } from './sites';
+import { AMBUSH_FOES, BEACON_SCRAP, DERELICT_SCRAP, ambushAt, cacheKey, hullAxes, salvagedKey, tradeStub } from './salvage';
+import { Poi } from '../src/sim/galaxy';
 import { element, intParam, params, watchScreen } from './page';
 import { HOME_SYSTEM, type LocalSystem, bodyName, bodyStartLabel, makeSystem } from './system';
 import { cellAt } from './uiPanel';
@@ -208,7 +210,10 @@ function play(): void {
     const i = game.hud.input;
     game.showHull = !!active;
     if (!active) { i.fuelMax = 0; i.data = 0; i.scrap = 0; i.alert = ''; return; }
-    i.alert = game.hazards.alert; i.alertLevel = game.hazards.alertLevel;
+    const hz = game.hazards, sv = game.salvage;
+    if (hz.alert) { i.alert = hz.alert; i.alertLevel = hz.alertLevel; }
+    else if (ambush >= 0 && game.dog) { i.alert = ambushDone ? AMBUSH_CLEARED : AMBUSH_ON; i.alertLevel = ambushDone ? 'low' : 'critical'; }
+    else { i.alert = sv.alert; i.alertLevel = sv.alertLevel; }
     const sel = menu.chartSystem();
     if (sel !== null) selSystem = sel;
     if (selSystem === active.galaxy.st.current || !active.galaxy.systems[selSystem]) selSystem = -1;
@@ -228,10 +233,10 @@ function play(): void {
   /** The ship is destroyed and the DESTROYED screen is up; `lostData`: the unsold data it cost. */
   let dead = false, lostData = 0;
   function hullTick(seconds: number): void {
-    if (!active || dead || game.title || controls.paused || cover.up || hyperBusy(hyper)) { game.hazards.idle(); return; }
+    if (!active || dead || game.title || controls.paused || cover.up || hyperBusy(hyper)) { game.hazards.idle(); game.salvage.idle(); return; }
     const ship = game.session.ship;
     if (game.dog) {
-      game.hazards.idle();
+      game.hazards.idle(); game.salvage.idle();
       const p = game.dog.sim.player;
       fought = { hull: p.hull, shield: p.shield };
       syncSeen(seen, ship); seenFor = ship;   // the fight's own sim counted these
@@ -268,6 +273,66 @@ function play(): void {
       game.session.moved();
     }
     if (hz.scrap > 0) { v.scrap += hz.scrap; game.scanned.announce(`+${hz.scrap} SCRAP CHIPPED`); }
+    salvageTick(seconds, ship);
+  }
+
+  // ---- the salvage and story sites (salvage.ts): the beacon's salvage and ambush, the derelict's hull, the caches, the nomads
+  const AMBUSH_ON = 'AMBUSH - DESTROY THE RAIDERS (F LEAVES)', AMBUSH_CLEARED = 'AMBUSH CLEARED - F LEAVES THE FIGHT';
+  /** The beacon whose ambush is on (-1 none), the system it is in, and whether its raiders are down. `ambushMs`: the last start's cost. */
+  let ambush = -1, ambushSys = -1, ambushDone = false, ambushMs = 0;
+  const saveNow = (): void => { if (store && active) onScan(active, store, performance.now()); };
+  function salvageTick(seconds: number, ship: typeof game.session.ship): void {
+    const v = active!, sv = game.salvage;
+    sv.step(v.clock, seconds, ship.pos);
+    if (sv.scrap > 0) v.scrap += sv.scrap;
+    if (sv.heal > 0) v.hull.hull = Math.min(HULL_MAX, v.hull.hull + sv.heal);
+    if (sv.cache >= 0) {
+      v.galaxy.recordScan(cacheKey(sv.cache));
+      game.scanned.announce(`CARGO CACHE: +${sv.scrap} SCRAP`); saveNow();
+    }
+    if (sv.beacon >= 0) beaconReached(sv.beacon);
+    if (sv.derelict >= 0) {
+      const r = resolveSite(v.galaxy, game.system, sv.derelict);
+      game.scanned.announce(`HULL SALVAGED +${DERELICT_SCRAP} SCRAP${r ? ' - ' + r.text : ''}`);
+      v.noteScan(game.system.id); saveNow();
+    }
+    if (sv.nomad >= 0) {
+      const r = resolveSite(v.galaxy, game.system, sv.nomad);
+      game.scanned.announce('NOMAD FLEET: NEUTRAL TRADERS, THEY WILL NOT FIRE'); if (r) { v.noteScan(game.system.id); saveNow(); }
+    }
+  }
+  function beaconReached(i: number): void {
+    const v = active!, first = v.galaxy.recordScan(salvagedKey(i)), idle = !game.dog;
+    if (first) v.scrap += BEACON_SCRAP;
+    if (first && ambushAt(game.sites.list[i].seed) && idle) {
+      // half the time the beacon was bait: raiders, by the existing fight (F's own start)
+      const t0 = performance.now();
+      game.startFight(); game.dog?.audio?.unlock(); refresh();
+      ambushMs = performance.now() - t0;
+      ambush = i; ambushSys = game.system.id; ambushDone = false;
+      saveNow();
+      return;
+    }
+    settleBeacon(i, first ? `DISTRESS BEACON: SALVAGED +${BEACON_SCRAP} SCRAP` : 'DISTRESS BEACON: NOTHING LEFT TO SALVAGE');
+  }
+  function settleBeacon(i: number, text: string): void {
+    const v = active;
+    if (!v || game.system.id !== v.galaxy.st.current) return;
+    resolveSite(v.galaxy, game.system, i);
+    game.scanned.announce(text); v.noteScan(game.system.id); saveNow();
+  }
+  /** An ambush runs until its raiders are down (the site resolves) or the fight ends some other way (it resolves then). */
+  function ambushTick(): void {
+    if (ambush < 0) return;
+    const d = game.dog;
+    if (d && game.system.id === ambushSys) {
+      if (!ambushDone && d.sim.player.kills >= Math.min(AMBUSH_FOES, d.sim.count)) {
+        ambushDone = true; settleBeacon(ambush, `AMBUSH CLEARED - SALVAGED +${BEACON_SCRAP} SCRAP`);
+      }
+      return;
+    }
+    if (!ambushDone && game.system.id === ambushSys) settleBeacon(ambush, `AMBUSH OVER - SALVAGED +${BEACON_SCRAP} SCRAP`);
+    ambush = -1;
   }
   Object.assign(window, { asterionHurt: (n: number, through = true) => { if (active) hurt(active.hull, n, through); } }); // for the harness
   /** Saved at once in its relaunched state (a reload then continues at HELIX); the screen waits for the pilot. */
@@ -288,7 +353,7 @@ function play(): void {
     // the sites (sites.ts) show in a Voyage of the system flown, as its record has them
     const here = !!active && !dead && game.system.id === active.galaxy.st.current;
     sites.enabled = here;
-    if (here) sites.sync(active!.galaxy.scannedIn(game.system.id));
+    if (here) { sites.sync(active!.galaxy.scannedIn(game.system.id)); game.salvage.sync(active!.galaxy.scannedIn(game.system.id)); }
     if (!active || dead || game.title || game.holding || game.dog || controls.paused || cover.up || hyperBusy(hyper) ||
       game.system.id !== active.galaxy.st.current) {
       if (sc.progress > 0 || sc.prompt) sc.reset();
@@ -313,6 +378,7 @@ function play(): void {
     if (!r) return;
     active.noteScan(game.system.id);   // the codex lists the newest scans first
     game.scanned.show(r);
+    if (r.site === Poi.Nomads) { const n = game.sites.list.find(x => x.kind === Poi.Nomads && Math.floor(x.seed * 0x7fffffff) === r.seed); if (n) game.scanned.announce(tradeStub(n.seed)); }
     if (r.fully) game.scanned.announce(`${game.system.name} FULLY SURVEYED`);
     if (store) onScan(active, store, performance.now());
   }
@@ -340,6 +406,11 @@ function play(): void {
       ship.vel.x = ship.vel.y = ship.vel.z = 0; ship.cruising = false;
       game.session.moved();
     },
+    asterionSalvage: () => { const sv = game.salvage; return `scrap ${active?.scrap} hull ${active?.hull.hull.toFixed(1)} beaconSalvaged ${[...sv.salvaged].join('')} pieces ${[...sv.pieces].join(',')} caches ${sv.caches.map(c => c.n + (sv.cacheTaken[c.n] ? 'x' : '')).join(',')} live ${[...sv.live].join('')} alert '${sv.alert}' ambush ${ambush} done ${ambushDone} ms ${ambushMs.toFixed(1)} fight ${!!game.dog} scanned ${active?.galaxy.scannedIn(game.system.id).join(',')} frags ${active?.galaxy.st.frags.length} logs ${active?.galaxy.st.logs.length}`; },
+    // the ship put by cache n (index in the list), alongside a hull (site i) and by a convoy's lead ship
+    asterionToCache: (n: number, by: number) => { const r = game.salvage.cacheRel[n], ship = game.session.ship; if (!r) return false; ship.pos.x = r.x; ship.pos.y = r.y; ship.pos.z = r.z + by; Object.assign(ship.prevPos, ship.pos); ship.vel.x = ship.vel.y = ship.vel.z = 0; game.session.moved(); return true; },
+    asterionToHull: (i: number, off: number) => { const r = game.sites.rel[i], e1 = { x: 0, y: 0, z: 0 }, e2 = { x: 0, y: 0, z: 0 }, ship = game.session.ship; if (!r) return false; hullAxes(game.sites.list[i].seed, e1, e2); ship.pos.x = r.x + e2.x * off - e1.x * 1200; ship.pos.y = r.y + e2.y * off - e1.y * 1200; ship.pos.z = r.z + e2.z * off - e1.z * 1200; Object.assign(ship.prevPos, ship.pos); ship.vel.x = ship.vel.y = ship.vel.z = 0; game.session.moved(); return true; },
+    asterionToConvoy: (i: number, by: number) => { const a = game.salvage.ships[i], ship = game.session.ship; if (!a) return false; ship.pos.x = a[0].x; ship.pos.y = a[0].y; ship.pos.z = a[0].z + by; Object.assign(ship.prevPos, ship.pos); ship.vel.x = ship.vel.y = ship.vel.z = 0; game.session.moved(); return true; },
     asterionToSite: (i: number, by: number) => {
       const r = game.sites.rel[i], ship = game.session.ship;
       if (!r) return false;
@@ -493,7 +564,7 @@ function play(): void {
         if (command.mode === 'new' && store) eraseVoyage(store);
         active = v;
         charge = IDLE; crushSeen = 0;
-        dead = false; fought = null; seenFor = null;
+        dead = false; fought = null; seenFor = null; ambush = -1; game.salvage.reset(); game.hazards.dispose();
         voyageNote = null;
         game.title = false;
         menu.open('pause', performance.now());
@@ -509,7 +580,7 @@ function play(): void {
       case 'relaunch': {
         // after a destruction (already saved as relaunched): HELIX's orbit; the flight starts again as a Voyage's does
         if (!active) break;
-        dead = false; fought = null; seenFor = null; charge = IDLE;
+        dead = false; fought = null; seenFor = null; charge = IDLE; ambush = -1; game.salvage.reset();
         menu.open('pause', performance.now());
         refresh();
         jump({ dest: 'home', start: 'orbit', once: true });
@@ -517,7 +588,7 @@ function play(): void {
         break;
       }
       case 'launch':
-        active = null; charge = IDLE; dead = false; // Free flight: nothing is saved
+        active = null; charge = IDLE; dead = false; ambush = -1; // Free flight: nothing is saved
         game.title = false;
         menu.open('pause', performance.now());
         refresh();
@@ -684,6 +755,7 @@ function play(): void {
     game.holding = cover.up || hyperBusy(hyper);
     game.panel = menuUp() ? menu.picture(renderer.cols, renderer.rows) : null;
     driveTick(seconds);
+    ambushTick();
     hullTick(seconds);
     scanTick(seconds);
     applyNames();

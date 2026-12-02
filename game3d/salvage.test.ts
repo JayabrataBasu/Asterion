@@ -208,3 +208,13 @@ describe('the record', () => {
     expect(resolvedKey(0)).toBe(-1000);
   });
 });
+
+describe('arrival does not resolve what has its own staging', () => {
+  it('reached() skips the manual kinds (beacon, derelict, nomads) and still finds the rest', () => {
+    const sites = new Sites(makeSystem(), [site(0, Poi.Beacon, 0, 0, -100), site(1, Poi.Derelict, 0, 0, -100), site(2, Poi.Comet, 0, 0, -100, 0.9)]);
+    sites.enabled = true; sites.look(v3());
+    expect(sites.reached(v3())).toBe(0);
+    for (const k of [Poi.Beacon, Poi.Derelict, Poi.Nomads]) sites.manual.add(k);
+    expect(sites.reached(v3())).toBe(2);
+  });
+});
