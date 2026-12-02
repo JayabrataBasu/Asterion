@@ -7,6 +7,7 @@ import { parseSwish, type DogParams } from './dogConfig';
 import { CellCanvas, Projector } from './dogCells';
 import { DogFlight } from './dogFlying';
 import { FlightHud, fromShip } from './flightHud';
+import { type HintMode, HudExtras } from './hudExtras';
 import { easeFlare, newFlare, newSwish, resetSwish, stepSwish } from './flare';
 import { type DestId, type Destination, type StartId, parseStartId } from './gameDest';
 import { makeGround } from './gameGround';
@@ -46,6 +47,8 @@ export class Game {
   readonly hud = new FlightHud();
   /** The navigation cluster at the bottom right (navHud.ts), in every flight; small in a fight. */
   readonly nav: NavHud;
+  /** The key hints, the warnings and H, the HUD's switch (hudExtras.ts): the page's, kept across systems. */
+  readonly extras: HudExtras;
   frame!: Frame3;
   private swayed = 0;
   private readonly viewPos = v3();
@@ -68,8 +71,10 @@ export class Game {
   /** `system`: absent, a new one; a caller may pass one whose first destination it has built beforehand. */
   constructor(private readonly renderer: GameRenderer, private readonly controls: Controls, private options: DogParams,
     dest: DestId | number, start?: string | null, private readonly params = new URLSearchParams(),
-    readonly system: LocalSystem = makeSystem()) {
+    readonly system: LocalSystem = makeSystem(), extras = new HudExtras()) {
     controls.gameKeys = true;
+    this.extras = extras;
+    extras.input = this.hud.input;
     this.names = system.bodies.map(b => `${b.name} ${b.label}`);
     this.flight = new SystemFlight(system, dest, startOf(system, dest, start), {
       beforeStep: (ship, input) => this.dog?.beforeStep(ship, input),
@@ -117,6 +122,7 @@ export class Game {
     this.dog = new DogFlight(world.planet, this.options, this.controls, focus, makeGround(world));
     this.dog.hudBlock = this.hud;
     this.dog.navBlock = this.nav;
+    this.dog.extras = this.extras;
     this.dog.engage(ship);
     this.session.moved();
     this.camera.configure(this.dog.camOffset, this.dog.camLag);
@@ -176,6 +182,7 @@ export class Game {
         }
         break;
       case 'mute': this.dog?.audio?.mute(); break;
+      case 'hud': this.extras.visible = !this.extras.visible; break;
       case 'fight': this.toggleFight(); break;
       // the page's own: the readout, the next start (jumpFor) and the map
       case 'readout': case 'place': case 'map': case 'chart': case 'cancel': break;
@@ -239,7 +246,10 @@ export class Game {
       frame.camPos = camera.pos; frame.camQ = camera.q;
     }
     this.navigate(seconds);
+    const { extras } = this, covered = !!this.panel, hudOn = extras.visible && !covered;
+    extras.update(seconds);
     if (dog) {
+      dog.hudOn = hudOn; dog.covered = covered;
       // after the camera: the cells are painted for this frame's grid and view
       dog.frame(frame, session.ship, session.alpha, camera.pos, camera.q, renderer.cols, renderer.rows);
       frame.ship = dog.alive ? this.ship : null;
@@ -258,13 +268,17 @@ export class Game {
       frame.overlay = this.cells;
     }
     if (marked) this.mark();
-    if (!dog && shown) {
+    if (!dog && shown && hudOn) {
       this.hud.paint(this.cells); this.clear.cols = this.hud.cols + 1; this.clear.rows = this.hud.rows + 1;
       this.nav.paint(this.cells, false, this.hud.cols); this.clear.rcols = this.nav.cols + 1; this.clear.rrows = this.nav.rows + 1;
     } else if (!dog) { this.clear.cols = 0; this.clear.rows = 0; this.clear.rcols = 0; this.clear.rrows = 0; }
+    if (!dog && shown) extras.paint(this.cells, this.mode(), this.hud.rows, covered);
     if (this.panel) paintPanel(frame.overlay!, this.panel);
     renderer.render(frame);
   }
+
+  /** The mode the key hints are for. */
+  mode(): HintMode { return this.dog ? 'fight' : this.hud.input.fuelMax > 0 ? 'voyage' : 'free'; }
 
   /** What the navigation cluster reads this frame. */
   private navigate(seconds: number): void {

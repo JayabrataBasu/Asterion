@@ -12,6 +12,8 @@ export interface InputHost {
   /** Whether the mouse buttons are listened to (the fight's trigger and target button). */
   buttons: boolean;
   act(action: Action): void;
+  /** Any key pressed (not a repeat), before the keys take their effect. */
+  keyed?(code: string): void;
   /** Esc, blur or a hidden tab: pause and be silent. */
   halt(): void;
   /** A click to fly, before the mouse is asked for: browsers allow sound from here on. */
@@ -62,6 +64,7 @@ export function bindInput(host: InputHost): () => void {
   }
   addEventListener('keydown', e => {
     const locked = !!document.pointerLockElement;
+    if (!e.repeat) host.keyed?.(e.code);
     if (e.code === 'Escape') leave(); // paused first: the menu is then what the key is for
     if (host.panel?.key(e, locked)) { e.preventDefault(); return; }
     if (e.code === 'Escape') return;

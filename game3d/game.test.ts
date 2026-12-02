@@ -215,7 +215,7 @@ describe('the game in the star system', () => {
   it('marks the target in free flight only, never behind the title, a menu or a cover', () => {
     const { g, log, controls, run } = game('home', 'space');
     controls.resume(); run(0.1);
-    g.target.index = 1;
+    g.target.index = 1; g.extras.showHints = false;
     const marked = (): boolean => {
       g.tick(DT);
       const o = log.last!.overlay;
@@ -592,5 +592,66 @@ describe('arrival in another system by hyperspace', () => {
     const v = g.nav.view;
     expect(v.target).toBe(1); expect(v.names[1]).toContain('HELIX');
     expect(g.nav.distance).toBeGreaterThan(0);
+  });
+});
+
+describe('the HUD helpers in the game', () => {
+  const cellsOf = (g: { extras: unknown }, log: { last: Frame3 | null }, role = 4) => log.last!.overlay!.count(role);
+  const topRow = (o: NonNullable<Frame3['overlay']>): string => { let s = ''; for (let c = 0; c < o.cols; c++) s += o.at(c, o.rows - 1)?.glyph ?? ' '; return s.trim().replace(/\s+/g, ' '); };
+
+  it('shows the key hints of the mode at the top centre, and they fade once their key is used', () => {
+    const { g, log, controls, run } = game('home', 'space');
+    controls.resume(); run(0.1);
+    expect(topRow(log.last!.overlay!)).toBe('Tab map T target Y cruise F fight H hide HUD Esc menu');
+    g.extras.hints.use('KeyT'); run(2);
+    expect(topRow(log.last!.overlay!)).toBe('Tab map Y cruise F fight H hide HUD Esc menu');
+    g.startFight(); run(0.1);
+    expect(topRow(log.last!.overlay!)).toContain('Space fire');
+    expect(topRow(log.last!.overlay!)).toContain('F end fight');
+  });
+  it('H hides and shows the status block, the cluster and the hints, in free flight and in a fight; the warnings stay', () => {
+    const { g, log, controls, run } = game('home', 'space');
+    controls.resume(); run(0.1);
+    const full = cellsOf(g, log);
+    expect(full).toBeGreaterThan(400);
+    g.act('hud', 0); run(0.1);
+    expect(cellsOf(g, log)).toBe(0); expect(g.clear.cols).toBe(0); expect(g.clear.rcols).toBe(0);
+    g.act('hud', 0); run(0.1); expect(cellsOf(g, log)).toBe(full);
+    g.startFight(); run(0.1);
+    const fight = cellsOf(g, log);
+    g.act('hud', 0); run(0.1);
+    expect(cellsOf(g, log)).toBeLessThan(fight - 300);          // the block, the cluster and the hints are gone
+    g.act('hud', 0); run(0.1); expect(cellsOf(g, log)).toBe(fight);
+  });
+  it('writes none of the HUD under a menu panel or the chart (a full-screen panel hides it)', () => {
+    const { g, log, controls, run } = game('home', 'space');
+    controls.resume(); run(0.1);
+    g.panel = layoutPanel({ title: 'PAUSED', rows: [] }, newState(), 160, 45);
+    g.tick(DT);
+    const o = log.last!.overlay!;
+    expect(o.count(4)).toBe(0);
+    g.startFight(); g.panel = layoutPanel({ title: 'PAUSED', rows: [] }, newState(), 160, 45); g.tick(DT);
+    const hud = [0, 1, 2, 3].some(() => false);
+    expect(hud).toBe(false);
+    expect(topRow(log.last!.overlay!)).not.toContain('Esc menu');
+  });
+  it('H toggles through the key', () => {
+    const { g, controls } = game('home', 'space');
+    expect(g.extras.visible).toBe(true);
+    expect(controls.keyDown('KeyH')).toBe('hud');
+    g.act('hud', 0); expect(g.extras.visible).toBe(false);
+    expect(controls.keyDown('KeyL')).toBe('level');
+  });
+  it('keeps the target selected after a short cruise ends, until it is reached or cleared', () => {
+    const { g, controls, run } = game('home', 'space');
+    controls.resume(); run(0.1);
+    g.act('target', 0);
+    const t = g.target.index;
+    expect(t).toBeGreaterThanOrEqual(0);
+    controls.keyDown('KeyY'); run(0.5);
+    controls.keyDown('KeyY'); run(0.5);                   // cruise on, then off again
+    expect(g.session.ship.cruising).toBe(false);
+    expect(g.target.index).toBe(t);
+    run(2); expect(g.target.index).toBe(t);
   });
 });

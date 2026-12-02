@@ -10,6 +10,7 @@ import { DOG, type DogParams, parseDog } from './dogConfig';
 import { paintDust } from './dogDust';
 import { DogFx } from './dogFx';
 import { newHudState, paintHud } from './dogHud';
+import type { HudExtras } from './hudExtras';
 import { type FlightHud, fromShip } from './flightHud';
 import type { NavHud } from './navHud';
 import type { DogFrame } from './dogLayer';
@@ -117,6 +118,9 @@ export class DogFlight {
   hudBlock: FlightHud | null = null;
   /** The joined game's navigation cluster (navHud.ts), painted small beside the instruments when there is room. */
   navBlock: NavHud | null = null;
+  /** The key hints and warnings (hudExtras.ts); `hudOn`: the status block and cluster show (H, no panel over); `covered`: a panel is up. */
+  extras: HudExtras | null = null;
+  hudOn = true; covered = false;
   private fx: DogFx;
   /** When the last B was pressed while alive (seconds of the page clock). */
   private bAt = -Infinity;
@@ -234,8 +238,8 @@ export class DogFlight {
       const i = block.input;
       i.hull = v.player.hull; i.hullMax = DOG.hull; i.shield = v.player.shield; i.shieldMax = DOG.shield;
       fromShip(i, ship);
-      block.paint(canvas);
-      this.navBlock?.paint(canvas, true, block.cols);
+      if (this.hudOn) { block.paint(canvas); this.navBlock?.paint(canvas, true, block.cols); }
+      this.extras?.paint(canvas, 'fight', block.rows, this.covered);
     }
     if (this.steer && v.player.alive) this.aimMark(ship);
     this.edge(time);

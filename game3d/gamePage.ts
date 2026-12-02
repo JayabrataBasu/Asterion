@@ -17,6 +17,7 @@ import { bindInput } from './gameInput';
 import { makeGameRenderer } from './gameRenderer';
 import { type Command, type FarPick, Menu, type Place, type SystemPlaces, placesOf, visitedPlaces } from './gameScreens';
 import { guardedFrame, noStartText } from './lost';
+import { HudExtras } from './hudExtras';
 import { len } from './math';
 import { element, intParam, params, watchScreen } from './page';
 import { HOME_SYSTEM, type LocalSystem, bodyName, bodyStartLabel, makeSystem } from './system';
@@ -60,8 +61,11 @@ function play(): void {
   const controls = new Controls();
   /** The debug figures (fps, tiles, triangles...): hidden unless the option or P shows them; remembered. */
   let debugOn = saved.debug;
+  /** The key hints, the warnings and the HUD's switch: one for the page, handed to each flight made. */
+  const extras = new HudExtras(undefined, saved.hintsUsed);
+  extras.showHints = saved.hints;
   let options = saved.options, pick: Place = { dest: saved.dest, start: saved.start };
-  let game = new Game(renderer, controls, options, first, saved.start, params, system);
+  let game = new Game(renderer, controls, options, first, saved.start, params, system, extras);
   game.title = titled;
   if (!titled && params.get('fight') === '1') game.startFight();
 
@@ -132,7 +136,7 @@ function play(): void {
   function build(): void {
     if (!next || nextGame || !nextPrepared) return;
     const t0 = performance.now();
-    nextGame = new Game(renderer, controls, options, 0, null, params, next);
+    nextGame = new Game(renderer, controls, options, 0, null, params, next, extras);
     game = nextGame;
     game.holding = true;
     game.arriveDeep();
@@ -227,7 +231,7 @@ function play(): void {
   /** The title's choice when it is a body of a visited system (not remembered; the save is only read). */
   let far: FarPick | null = null;
   const menu = new Menu(() => ({
-    debug: debugOn, here: game.flight.body.dest ? { dest: game.flight.body.dest, start: game.start } : pick, pick, options, fighting: !!game.dog, refused,
+    debug: debugOn, hints: extras.showHints, here: game.flight.body.dest ? { dest: game.flight.body.dest, start: game.start } : pick, pick, options, fighting: !!game.dog, refused,
     system: placesOf(game.system, game.flight.active, game.start), voyaging: !!active, charging: charge.kind === 'charging', visited: visitedNow(), far,
     chart: () => game.chart(), galaxy: () => (active ? galaxyChartOf(active) : null), voyage: { saved: !!kept, note: voyageNote, aside: asideSave, uncopied },
   }), titled ? 'title' : 'pause', performance.now());
@@ -382,6 +386,11 @@ function play(): void {
         remember({ debug: debugOn });
         paused = null;
         break;
+      case 'hints':
+        extras.showHints = command.on;
+        if (command.on) extras.hints.reset();   // shown again: all of them, as for a new player
+        remember({ hints: command.on, hintsUsed: extras.hints.usedCodes() });
+        break;
       case 'options':
         options = command.options;
         remember({ options });
@@ -405,6 +414,9 @@ function play(): void {
       },
     },
     halt: () => game.halt(),
+    keyed: code => {   // a key pressed in flight: its hint has done its work
+      if (!game.title && !controls.paused && !cover.up && extras.hints.use(code)) remember({ hintsUsed: extras.hints.usedCodes() });
+    },
     clicked: () => game.dog?.audio?.unlock(),
     lost,
     panel: {
@@ -486,7 +498,7 @@ function play(): void {
         // another system (HELIX after another system, a visited system in Free flight): the one flown is let go under the cover
         const other = systemOf(wantSystem(to));
         renderer.setSystem(other, scratchRel, typeof to.dest === 'number' ? to.dest : other.index(to.dest));
-        game = new Game(renderer, controls, options, to.dest, to.start, params, other);
+        game = new Game(renderer, controls, options, to.dest, to.start, params, other, extras);
         switches = game.flight.switches;
       }
       game.jump(to.dest, to.start);
