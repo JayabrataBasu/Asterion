@@ -92,7 +92,7 @@ export function axes(seed: number, salt: number, e1: Vec3, e2: Vec3): void {
   e1.x = a[0].x; e1.y = a[0].y; e1.z = a[0].z; e2.x = a[1].x; e2.y = a[1].y; e2.z = a[1].z;
 }
 /** The first draw of the generator seeded by (seed, salt). */
-function draw(seed: number, salt: number): number {
+export function draw(seed: number, salt: number): number {
   let d = drawsMade.get(keyOf(seed, salt));
   if (d === undefined) drawsMade.set(keyOf(seed, salt), d = rngOf(seed, salt).next());
   return d;
