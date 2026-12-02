@@ -23,6 +23,7 @@ describe('the status block model', () => {
   });
   it('bars are 10 cells; never full while any is missing, never empty while any is left', () => {
     expect(filled(100, 100)).toBe(10); expect(filled(0, 100)).toBe(0);
+    expect(filled(99.6, 100)).toBe(10); expect(filled(99.4, 100)).toBe(9);
     expect(filled(99, 100)).toBe(9); expect(filled(1, 100)).toBe(1); expect(filled(50, 100)).toBe(5);
     expect(filled(5, 0)).toBe(0); expect(filled(NaN, 100)).toBe(0);
   });

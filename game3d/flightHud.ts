@@ -54,7 +54,8 @@ export function levelOf(frac: number, low: number, critical: number): Level {
 export function filled(value: number, max: number, cells = BAR_CELLS): number {
   if (!(max > 0) || !(value > 0)) return 0;
   const n = Math.round(Math.min(1, value / max) * cells);
-  return value >= max ? cells : Math.max(1, Math.min(cells - 1, n));
+  // full whenever the text reads full: 99.6 prints as 100/100, so its bar must not stop one cell short
+  return Math.round(value) >= Math.round(max) ? cells : Math.max(1, Math.min(cells - 1, n));
 }
 
 export interface HudLine {
