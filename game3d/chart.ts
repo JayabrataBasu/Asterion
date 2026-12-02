@@ -7,6 +7,7 @@
 import { CHART, Galaxy, STAR_NAME } from '../src/sim/galaxy';
 import { WREN } from '../src/sim/ships';
 import { reserveTarget } from './hyperdrive';
+import { bodiesIn, surveyOf } from './scan';
 import { makeSystem } from './system';
 import { type Box, type Painted, type PanelKey, type Rgb, type Run, STYLE, UI } from './uiPanel';
 import type { Voyage } from './voyage';
@@ -46,7 +47,7 @@ export function galaxyChartOf(voyage: Voyage): GalaxyChart {
       name: seen ? s.name : '', star: seen ? STAR_NAME[s.star] : '', faction: seen ? g.factions[s.faction] : '',
       distance: d, cost: Galaxy.jumpFuel(d, WREN.fuelBurn), inRange: d <= range,
       piracy: g.st.sys[s.id].piracy,
-      surveyed: seen ? g.survey(s.id, makeSystem(s, g.seed).bodies.length) : 0,
+      surveyed: seen ? surveyOf(g, s.id, bodiesIn(makeSystem(s, g.seed))) : 0,
     };
   });
   const news = g.st.news.length ? g.st.news[g.st.news.length - 1] : null;

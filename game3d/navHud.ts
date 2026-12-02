@@ -97,10 +97,12 @@ export interface NavView {
   /** The active body's moon (centre, radius), the moon's orbit and the ring: null where there is none. */
   moon: { center: Readonly<Vec3>; radius: number } | null; orbit: Arc | null; ring: Arc | null;
   system: string; star: string;
+  /** The scan (scan.ts): the line for the box's bottom border ('' none) and the progress ring, 0..1. */
+  scanPrompt: string; scanProgress: number;
 }
 export function newNavView(names: readonly string[], radii: readonly number[], system: string, star: string, rel: readonly Readonly<Vec3>[]): NavView {
   const zero = v3(), q: Quat = { x: 0, y: 0, z: 0, w: 1 };
-  return { rel, radii, names, active: 0, target: -1, pos: zero, q, vel: zero, moon: null, orbit: null, ring: null, system, star };
+  return { rel, radii, names, active: 0, target: -1, pos: zero, q, vel: zero, moon: null, orbit: null, ring: null, system, star, scanPrompt: '', scanProgress: 0 };
 }
 
 /** Closing speed on a point `d` away (the offset from the ship) at velocity `vel`: positive when the gap shrinks. */
@@ -111,8 +113,13 @@ export function closing(dx: number, dy: number, dz: number, vel: Readonly<Vec3>)
 
 // ------------------------------------------------------------------ the painter
 
-interface Size { w: number; rx: number; ry: number; text: number; rim: { dx: Int8Array; dy: Int8Array } }
-const sized = (w: number, rx: number, ry: number, text: number): Size => ({ w, rx, ry, text, rim: rimCells(rx, ry) });
+interface Size { w: number; rx: number; ry: number; text: number; rim: { dx: Int8Array; dy: Int8Array }; /** Each rim cell's turn from the top, clockwise, 0..1: the scan's ring fills in this order. */ turn: Float32Array }
+export function rimTurns(rim: { dx: Int8Array; dy: Int8Array }, rx: number, ry: number): Float32Array {
+  const t = new Float32Array(rim.dx.length);
+  for (let i = 0; i < t.length; i++) { const a = Math.atan2(rim.dx[i] / rx, rim.dy[i] / ry); t[i] = ((a + 2 * Math.PI) % (2 * Math.PI)) / (2 * Math.PI); }
+  return t;
+}
+const sized = (w: number, rx: number, ry: number, text: number): Size => { const rim = rimCells(rx, ry); return { w, rx, ry, text, rim, turn: rimTurns(rim, rx, ry) }; };
 /** The full cluster (radar 21 x 11, five lines) and the small one (13 x 7, two lines). */
 export const FULL = sized(32, 10, 5, 5);
 export const SMALL = sized(24, 6, 3, 2);
@@ -176,6 +183,13 @@ export class NavHud {
       const n = canvas.digits(x0 + 8, h - 1, this.goal, P, R, STYLE.title, 1, FLAGS);
       canvas.gap(x0 + 8 + n, h - 1, P, R, FLAGS);
     }
+    // the scan's line on the bottom border, likewise
+    const sp = v.scanPrompt;
+    if (s === FULL && sp) {
+      const t = sp.length > w - 6 ? sp.slice(0, w - 6) : sp;
+      canvas.text(x0 + 2, 0, t, P, R, v.scanProgress > 0 ? STYLE.sel : STYLE.title, 1, FLAGS);
+      for (let i = 1; i <= t.length + 2; i++) canvas.gap(x0 + i, 0, P, R, FLAGS);
+    }
     paintBox(canvas, x0, w, h);
     const cx = x0 + (w >> 1), cy = s.text + 1 + s.ry, range = this.range > 0 ? this.range : this.goal || 1;
     // the radar's own cells first (the box's cells below them are gaps filled at the end)
@@ -225,6 +239,9 @@ export class NavHud {
       const c = v.rel[t];
       this.blip(canvas, c.x - p.x, c.y - p.y, c.z - p.z, q, '◉', STYLE.sel, D_TARGET, cx, cy, rx, ry, range, true);
     }
+    // the scan's ring: the rim fills clockwise from the top
+    const f = v.scanProgress;
+    if (f > 0) for (let i = 0; i < s.rim.dx.length; i++) if (s.turn[i] < f) canvas.put(cx + s.rim.dx[i], cy + s.rim.dy[i], '●', P, R, STYLE.sel, 1, D_TARGET, FLAGS);
     canvas.put(cx, cy, '▲', P, R, COLOUR.hudSel, 1, D_SHIP, FLAGS);
   }
 

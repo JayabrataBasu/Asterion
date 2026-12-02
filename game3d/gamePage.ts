@@ -19,11 +19,12 @@ import { type Command, type FarPick, Menu, type Place, type SystemPlaces, places
 import { guardedFrame, noStartText } from './lost';
 import { HudExtras } from './hudExtras';
 import { len } from './math';
+import { finishScan } from './scan';
 import { element, intParam, params, watchScreen } from './page';
 import { HOME_SYSTEM, type LocalSystem, bodyName, bodyStartLabel, makeSystem } from './system';
 import { cellAt } from './uiPanel';
 import {
-  type Voyage, type VoyageStorage, eraseVoyage, loadVoyage, newVoyage, onArrive, onDestroyed, onJump, onLeave, onPause,
+  type Voyage, type VoyageStorage, eraseVoyage, loadVoyage, newVoyage, onArrive, onDestroyed, onJump, onLeave, onPause, onScan,
 } from './voyage';
 import { HULL_MAX, SHIELD_MAX, afterFight, destroyed, hurt, intake, newSeen, step as stepHull, syncSeen } from './voyageHull';
 
@@ -247,6 +248,25 @@ function play(): void {
     game.halt();
     menu.open('destroyed', performance.now());
     document.exitPointerLock?.();
+  }
+
+  // ---- scanning (scan.ts): hold Q in a Voyage; nothing of it exists in Free flight or a fight
+  function scanTick(seconds: number): void {
+    const v = game.nav.view, sc = game.scan;
+    if (!active || dead || game.title || game.holding || game.dog || controls.paused || cover.up || hyperBusy(hyper) ||
+      game.system.id !== active.galaxy.st.current) {
+      if (sc.progress > 0 || sc.prompt) sc.reset();
+      v.scanPrompt = ''; v.scanProgress = 0;
+      return;
+    }
+    const id = sc.step(seconds, controls.scanning, v, active.galaxy.scannedIn(game.system.id));
+    v.scanPrompt = sc.prompt; v.scanProgress = sc.progress;
+    if (id < 0) return;
+    const r = finishScan(active, sc, id, v.moon?.radius ?? 0);
+    if (!r) return;
+    game.scanned.show(r);
+    if (r.fully) game.scanned.announce(`${game.system.name} FULLY SURVEYED`);
+    if (store) onScan(active, store, performance.now());
   }
 
   /** Free flight's places beyond HELIX: the systems the save (read only) has visited, made once per save read. */
@@ -561,6 +581,7 @@ function play(): void {
     game.panel = menuUp() ? menu.picture(renderer.cols, renderer.rows) : null;
     driveTick(seconds);
     hullTick(seconds);
+    scanTick(seconds);
     driveHud();
     if (draw) game.tick(seconds);
     // flown to another body: the address, the menu and the remembered choice follow (a fight has ended with it)

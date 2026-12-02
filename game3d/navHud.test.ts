@@ -201,3 +201,33 @@ describe('painting', () => {
     expect((performance.now() - t0) / 2000).toBeLessThan(0.5);
   });
 });
+
+describe('the scan in the cluster', () => {
+  const paint = (view: ReturnType<typeof scene>) => {
+    const c = new CellCanvas(); c.begin(160, 50);
+    view.hud.update(0.016); view.hud.paint(c, false, 42);
+    return { c, h: view.hud };
+  };
+  it('writes the prompt on the bottom border, and nothing there when there is none', () => {
+    const s = scene(); s.view.scanPrompt = 'Q SCAN HELIX I TERRAN';
+    const a = paint(s);
+    expect(rowText(a.c, 0, 160 - FULL.w, 160)).toContain('Q SCAN HELIX I TERRAN');
+    s.view.scanPrompt = '';
+    expect(rowText(paint(s).c, 0, 160 - FULL.w, 160)).toBe('╚' + '═'.repeat(FULL.w - 2) + '╝');
+  });
+  it('fills the radar rim clockwise from the top as the scan goes', () => {
+    const cx = 160 - FULL.w + 16, cy = 6 + 5;
+    const ring = (f: number): { n: number; top: boolean; bottom: boolean } => {
+      const s = scene(); s.view.scanProgress = f;
+      const { c } = paint(s);
+      let n = 0;
+      for (let i = 0; i < FULL.rim.dx.length; i++) if (c.at(cx + FULL.rim.dx[i], cy + FULL.rim.dy[i])?.glyph === '●') n++;
+      return { n, top: c.at(cx, cy + 5)?.glyph === '●', bottom: c.at(cx, cy - 5)?.glyph === '●' };
+    };
+    expect(ring(0).n).toBe(0);
+    const half = ring(0.5), all = ring(1.01);
+    expect(half.top).toBe(true); expect(half.bottom).toBe(false);
+    expect(all.n).toBe(FULL.rim.dx.length); expect(all.bottom).toBe(true);
+    expect(half.n).toBeGreaterThan(all.n * 0.35); expect(half.n).toBeLessThan(all.n * 0.65);
+  });
+});

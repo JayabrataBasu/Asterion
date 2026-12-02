@@ -131,6 +131,8 @@ export function onJump(v: Voyage, s: VoyageStorage, to: number, nowMs: number): 
   v.stamp(nowMs);
   return saveVoyage(s, v);
 }
+/** A scan was recorded: the data and the galaxy's scanned list are saved at once. */
+export function onScan(v: Voyage, s: VoyageStorage, nowMs: number): boolean { v.stamp(nowMs); return saveVoyage(s, v); }
 export function onPause(v: Voyage, s: VoyageStorage, nowMs: number): boolean { v.stamp(nowMs); return saveVoyage(s, v); }
 export function onLeave(v: Voyage, s: VoyageStorage, nowMs: number): boolean { v.stamp(nowMs); return saveVoyage(s, v); }
 

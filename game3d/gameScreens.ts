@@ -156,6 +156,8 @@ Tab     system map: choose a body there and set the course
         (from flight: Tab flies on, Esc goes to the pause screen)
 T       choose a body to fly to: first the one nearest the nose,
         then round the others, then none
+Q       hold to scan the nearest unscanned body in range (a Voyage
+        only): data, a catalogue name, the survey on the M chart
 F       start a dogfight here
 B       back to the start place
 Y       cruise on / off: fast travel high above a planet or the

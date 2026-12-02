@@ -1,0 +1,167 @@
+/** What a finished scan shows (blueprint A8 "scan card", M4 D2): a corner panel in the panels' style with the world drawn
+ *  in characters (a small shaded disc by kind and colour, bands for a gas giant, a ring where the body has one), its
+ *  catalogue name, temperature, radius, composition, the data it gave and the system's survey; and one or two lines at
+ *  the top centre (the toast, the news of a system fully surveyed). The disc is made once per scan (cold path); the
+ *  painter makes nothing. Pure: cells only, no graphics. */
+import { COLOUR, type CellCanvas, Pri, type Rgb, Role } from './dogCells';
+import { FLAGS } from './flightHud';
+import type { ScanReport } from './scan';
+import { STYLE } from './uiPanel';
+import { FAR_LOOK } from './bodyLook';
+
+/** Seconds the card stays, the last second fading; the toast and the news. */
+export const CARD_S = 9, FADE_S = 1, TOAST_S = 5, NEWS_S = 9;
+export const DISC_RX = 9, DISC_RY = 4;
+/** The card's inner picture: wide enough for a ring round the disc. */
+export const PIC_W = 25, PIC_H = 2 * DISC_RY + 1;
+/** Text columns of the card (inside the box, 2 cells in from each side). */
+export const TEXT_W = 26;
+export const CARD_W = TEXT_W + 4;
+
+/** The disc's cells, offsets from its centre (dy up). */
+export interface Disc { n: number; dx: Int8Array; dy: Int8Array; glyph: string[]; rgb: Rgb[] }
+
+function hash(a: number, b: number, c: number): number {
+  let h = Math.imul(a | 0, 0x27d4eb2f) ^ Math.imul(b | 0, 0x165667b1) ^ Math.imul(c | 0, 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d); h = Math.imul(h ^ (h >>> 12), 0x297a2d39);
+  return ((h ^ (h >>> 15)) >>> 0) / 4294967296;
+}
+
+const GAS_A: Rgb = [0.95, 0.66, 0.38], GAS_B: Rgb = [0.62, 0.38, 0.22], RING_RGB: Rgb = [0.85, 0.65, 0.4];
+const OCEAN: Rgb = [0.12, 0.3, 0.8], LAND: Rgb = [0.2, 0.62, 0.28];
+
+/** The picture of a world: shading from the upper left, texture by kind. */
+export function discOf(kind: ScanReport['kind'], ring: boolean, seed: number): Disc {
+  const dx: number[] = [], dy: number[] = [], glyph: string[] = [], rgb: Rgb[] = [];
+  const put = (x: number, y: number, g: string, c: Rgb, k: number): void => { dx.push(x); dy.push(y); glyph.push(g); rgb.push([c[0] * k, c[1] * k, c[2] * k]); };
+  const base = FAR_LOOK[kind].col, s1 = hash(seed, 1, 7) * 6.28, s2 = hash(seed, 2, 7) * 6.28;
+  const RINGX = 11, RINGY = 2.4;
+  const ringAt = (x: number, y: number): boolean => {
+    const f = (x / RINGX) ** 2 + (y / RINGY) ** 2;
+    return f <= 1 && f >= 0.55;
+  };
+  for (let y = DISC_RY; y >= -DISC_RY; y--) for (let x = -RINGX; x <= RINGX; x++) {
+    const nx = x / DISC_RX, ny = y / DISC_RY, r2 = nx * nx + ny * ny, inside = r2 <= 1.0001;
+    // a ring: its back half (above the disc's middle) is hidden by the disc, its front half (below) is over it
+    const onRing = ring && ringAt(x, y) && (!inside || y < 0);
+    if (onRing) { put(x, y, y < 0 ? '=' : '-', RING_RGB, 0.9); continue; }
+    if (!inside) continue;
+    const z = Math.sqrt(Math.max(0, 1 - r2)), lum = Math.max(0, -0.5 * nx + 0.5 * ny + 0.7 * z), k = 0.2 + 0.95 * lum;
+    const n = hash(x + 40, y + 40, seed);
+    if (kind === 'gas') {
+      const band = Math.sin(ny * 5.5 + s1) + 0.5 * Math.sin(ny * 13 + s2);
+      put(x, y, band > 0.4 ? '=' : band > -0.5 ? '-' : '≈', band > 0 ? GAS_A : GAS_B, k);
+    } else if (kind === 'terran') {
+      const land = Math.sin(nx * 3.2 + s1) + Math.cos(ny * 4 + s2) + (n - 0.5) * 1.2 > 0.5;
+      put(x, y, land ? '#' : '≈', land ? LAND : OCEAN, k * (land ? 1.1 : 1));
+    } else if (kind === 'ice') {
+      put(x, y, n > 0.78 ? '*' : n > 0.35 ? ':' : '.', base, k * 1.1);
+    } else if (kind === 'desert') {
+      put(x, y, n > 0.7 ? ':' : n > 0.3 ? '.' : ',', [0.95, 0.62, 0.34], k);
+    } else if (kind === 'lava') {
+      const crack = n > 0.82;
+      put(x, y, crack ? '~' : n > 0.4 ? '%' : '#', crack ? [2.2, 0.8, 0.2] : [0.5, 0.22, 0.14], crack ? 1 : k);
+    } else {
+      put(x, y, n > 0.9 ? 'o' : n > 0.45 ? '.' : ':', [0.62, 0.6, 0.57], k);   // a moon: grey, pitted
+    }
+  }
+  return { n: dx.length, dx: Int8Array.from(dx), dy: Int8Array.from(dy), glyph, rgb };
+}
+
+/** Words wrapped to `width` columns (no word cut unless longer than a line). */
+export function wrap(text: string, width: number): string[] {
+  const out: string[] = [];
+  let line = '';
+  for (const w of text.split(/\s+/).filter(Boolean)) {
+    if (line && line.length + 1 + w.length > width) { out.push(line); line = w; } else line = line ? line + ' ' + w : w;
+  }
+  if (line) out.push(line);
+  return out.map(l => l.length > width ? l.slice(0, width) : l);
+}
+
+const clip = (s: string, n: number): string => s.length > n ? s.slice(0, n) : s;
+
+/** The card's lines of text, top to bottom: name, body, then temperature, radius, composition, data and survey. */
+export function cardLines(r: ScanReport): string[] {
+  const out = [clip(r.name, TEXT_W), clip(r.body, TEXT_W)];
+  out.push(`TEMPERATURE ${r.temp} K`, `RADIUS ${r.km.toLocaleString('en-US')} KM`, ...wrap(r.comp, TEXT_W));
+  out.push(`+${r.value} DATA   SURVEY ${Math.round(r.survey * 100)}%`);
+  return out;
+}
+
+/** The double-line box of the cluster blocks (flightHud.ts paintBox), at columns x to x + w - 1 and rows y to y + h - 1. */
+function box(canvas: CellCanvas, x: number, y: number, w: number, h: number): void {
+  const b = STYLE.border, P = Pri.Hud, R = Role.Hud, top = y + h - 1;
+  canvas.put(x, top, '╔', P, R, b, 1, 0, FLAGS); canvas.put(x + w - 1, top, '╗', P, R, b, 1, 0, FLAGS);
+  canvas.put(x, y, '╚', P, R, b, 1, 0, FLAGS); canvas.put(x + w - 1, y, '╝', P, R, b, 1, 0, FLAGS);
+  for (let i = 1; i < w - 1; i++) { canvas.put(x + i, top, '═', P, R, b, 1, 0, FLAGS); canvas.put(x + i, y, '═', P, R, b, 1, 0, FLAGS); }
+  for (let j = 1; j < h - 1; j++) { canvas.put(x, y + j, '║', P, R, b, 1, 0, FLAGS); canvas.put(x + w - 1, y + j, '║', P, R, b, 1, 0, FLAGS); }
+}
+
+export class ScanDisplay {
+  private report: ScanReport | null = null;
+  private disc: Disc | null = null;
+  private lines: string[] = [];
+  private age = 0;
+  private toastText = ''; private toastAge = 0;
+  private newsText = ''; private newsAge = 0;
+
+  get showing(): boolean { return this.report !== null; }
+  get card(): ScanReport | null { return this.report; }
+  get cardText(): readonly string[] { return this.lines; }
+  get toast(): string { return this.toastAge < TOAST_S ? this.toastText : ''; }
+  get news(): string { return this.newsAge < NEWS_S ? this.newsText : ''; }
+
+  /** A scan has finished: the card, and the toast under the hints. */
+  show(r: ScanReport): void {
+    this.report = r; this.age = 0;
+    this.disc = discOf(r.kind, r.ring, r.seed);
+    this.lines = cardLines(r);
+    this.toastText = `SCANNED ${r.name}   +${r.value} DATA   SURVEY ${Math.round(r.survey * 100)}%`; this.toastAge = 0;
+  }
+  announce(text: string): void { this.newsText = text; this.newsAge = 0; }
+  clear(): void { this.report = null; this.disc = null; this.toastAge = TOAST_S; this.newsAge = NEWS_S; }
+
+  update(dt: number): void {
+    if (this.report) { this.age += dt; if (this.age >= CARD_S) { this.report = null; this.disc = null; } }
+    if (this.toastAge < TOAST_S) this.toastAge += dt;
+    if (this.newsAge < NEWS_S) this.newsAge += dt;
+  }
+
+  /** The card height in cells, box included. */
+  get rows(): number { return this.lines.length + PIC_H + 3; }
+
+  /** The card in the top right corner and the lines at the top centre. `navRows`: the navigation cluster's height at the
+   *  bottom right, which the card keeps clear of (the card is left out when the screen has no room). */
+  paint(canvas: CellCanvas, navRows: number): void {
+    const P = Pri.Hud, R = Role.Hud, { cols, rows } = canvas;
+    // the lines under the key hints (row rows - 1)
+    const lines = [this.toast, this.news];
+    for (let i = 0; i < 2; i++) {
+      const t = lines[i];
+      if (!t || rows < 6 + i || t.length > cols - 2) continue;
+      const y = rows - 2 - i, x0 = (cols - t.length) >> 1;
+      canvas.text(x0, y, t, P, R, i === 0 ? COLOUR.hudSel : STYLE.sel, 1, FLAGS);
+      for (let j = -1; j <= t.length; j++) canvas.gap(x0 + j, y, P, R, FLAGS);
+    }
+    const r = this.report, d = this.disc;
+    if (!r || !d) return;
+    const w = CARD_W, h = this.rows;
+    if (cols < w + 2 || rows < h + 2 + navRows) return;
+    const k = Math.min(1, (CARD_S - this.age) / FADE_S), x0 = cols - w, y0 = rows - h;   // the corner
+    box(canvas, x0, y0, w, h);
+    // the picture, centred over the text
+    const cx = x0 + (w >> 1), cy = y0 + h - 2 - DISC_RY;
+    for (let i = 0; i < d.n; i++) {
+      canvas.put(cx + d.dx[i], cy + d.dy[i], d.glyph[i], P, R, d.rgb[i], k, 0, FLAGS);
+    }
+    // the lines, from the top
+    let y = y0 + h - 3 - PIC_H;
+    for (let i = 0; i < this.lines.length; i++, y--) {
+      const rgb = i === 0 ? STYLE.title : i === 1 ? STYLE.sel : STYLE.row;
+      canvas.text(x0 + 2, y, this.lines[i], P, R, rgb, k, FLAGS);
+    }
+    // every empty cell inside is a solid gap, so nothing of the world shows through
+    for (let y = 1; y < h - 1; y++) for (let x = x0 + 1; x < x0 + w - 1; x++) canvas.gap(x, y0 + y, P, R, FLAGS);
+  }
+}

@@ -8,6 +8,19 @@ const read = (c: Controls): Input => { const i = blank(); c.read(i); return i; }
 const flying = (): Controls => { const c = new Controls(); c.resume(); return c; };
 const holding = (...codes: string[]): Input => { const c = flying(); for (const k of codes) c.keyDown(k); return read(c); };
 
+describe('the scan key', () => {
+  it('counts while Q is held in flight, and not paused', () => {
+    const c = new Controls();
+    expect(c.scanning).toBe(false);
+    c.resume(); c.keyDown('KeyQ');
+    expect(c.scanning).toBe(true);
+    c.keyUp('KeyQ'); expect(c.scanning).toBe(false);
+    c.keyDown('KeyQ'); c.pause(); expect(c.scanning).toBe(false);
+    c.resume(); expect(c.scanning).toBe(false);   // held across a pause: not any more
+    expect(isGameKey('KeyQ')).toBe(true);
+  });
+});
+
 describe('key map', () => {
   it('starts paused and idle', () => {
     const c = new Controls();

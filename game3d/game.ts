@@ -14,6 +14,8 @@ import { makeGround } from './gameGround';
 import type { GameRenderer } from './gameRenderer';
 import { arrivalPose } from './hyperspace';
 import { type Arc, NavHud, newNavView } from './navHud';
+import { Scanner } from './scan';
+import { ScanDisplay } from './scanCard';
 import { ORBIT_RADII, orbitOf } from './moon';
 import { cross, len, qFromBasis, qIdentity, sub, v3 } from './math';
 import { FOV_Y, type Frame3 } from './render';
@@ -50,6 +52,9 @@ export class Game {
   showHull = false;
   /** The navigation cluster at the bottom right (navHud.ts), in every flight; small in a fight. */
   readonly nav: NavHud;
+  /** The scan in progress (scan.ts) and what a finished one shows (scanCard.ts): the page runs them in a Voyage only. */
+  readonly scan: Scanner;
+  readonly scanned = new ScanDisplay();
   /** The key hints, the warnings and H, the HUD's switch (hudExtras.ts): the page's, kept across systems. */
   readonly extras: HudExtras;
   frame!: Frame3;
@@ -87,6 +92,7 @@ export class Game {
       camera: this.camera,
     });
     this.nav = new NavHud(newNavView(this.names, system.bodies.map(b => b.radius), system.name, system.starName, this.flight.rel));
+    this.scan = new Scanner(system);
     renderer.setSystem(system, this.flight.rel, this.flight.active);
     this.arrive();
     // every body's land built off the main thread, however the flight goes: the nearest first
@@ -251,6 +257,7 @@ export class Game {
     this.navigate(seconds);
     const { extras } = this, covered = !!this.panel, hudOn = extras.visible && !covered;
     extras.update(seconds);
+    this.scanned.update(seconds);
     if (dog) {
       dog.hudOn = hudOn; dog.covered = covered;
       // after the camera: the cells are painted for this frame's grid and view
@@ -276,6 +283,7 @@ export class Game {
       this.nav.paint(this.cells, false, this.hud.cols); this.clear.rcols = this.nav.cols + 1; this.clear.rrows = this.nav.rows + 1;
     } else if (!dog) { this.clear.cols = 0; this.clear.rows = 0; this.clear.rcols = 0; this.clear.rrows = 0; }
     if (!dog && shown) extras.paint(this.cells, this.mode(), this.hud.rows, covered);
+    if (!dog && shown && hudOn) this.scanned.paint(this.cells, this.nav.rows);
     if (this.panel) paintPanel(frame.overlay!, this.panel);
     renderer.render(frame);
   }
