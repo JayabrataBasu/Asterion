@@ -9,6 +9,7 @@ import { WREN } from '../src/sim/ships';
 import { reserveTarget } from './hyperdrive';
 import { bodiesIn, surveyOf } from './scan';
 import { makeSystem } from './system';
+import { STATION_GLYPH, STATION_RGB, hasStation, nameOf, stationTypeOf } from './stations';
 import { type Box, type Painted, type PanelKey, type Rgb, type Run, STYLE, UI } from './uiPanel';
 import type { Voyage } from './voyage';
 
@@ -31,6 +32,8 @@ export interface ChartSystem {
   readonly sites: number; readonly unresolved: number;
   /** The system a known wormhole of this one leads to (D7: scanned or flown through, either end), else -1. */
   readonly worm: number;
+  /** Its station's name (stations.ts), '' for none or not known (only visited systems' are). */
+  readonly station: string;
 }
 
 export interface GalaxyChart {
@@ -56,6 +59,7 @@ export function galaxyChartOf(voyage: Voyage): GalaxyChart {
       piracy: g.st.sys[s.id].piracy,
       surveyed: seen ? surveyOf(g, s.id, bodiesIn(makeSystem(s, g.seed))) : 0,
       sites: seen ? s.pois.length : 0, unresolved: seen ? unresolvedIn(g, s.id) : 0, worm: worm(s.id),
+      station: seen && hasStation(g.seed, s.id) ? nameOf(s, stationTypeOf(g.seed, s.id)) : '',
     };
   });
   const news = g.st.news.length ? g.st.news[g.st.news.length - 1] : null;
@@ -210,6 +214,12 @@ export function layoutChart(chart: GalaxyChart, selected: number, cols: number, 
     if (!c || !shown.has(i) || s.fog !== 2 || s.unresolved <= 0) return;
     mark(c.x, c.y - 1, SIGNAL, CH.sites);
   });
+  // the station mark: a visited system with a station, under its mark where that cell is free
+  chart.systems.forEach((s, i) => {
+    const c = cells[i];
+    if (!c || !shown.has(i) || !s.station) return;
+    mark(c.x, c.y + 1, STATION_GLYPH, STATION_RGB);
+  });
   if (sc) { mark(sc.x - 1, sc.y, '[', STYLE.sel); mark(sc.x + 1, sc.y, ']', STYLE.sel); }
   // the names of visited systems, to the right of their marks where the room is free
   chart.systems.forEach((s, i) => {
@@ -240,7 +250,7 @@ export function layoutChart(chart: GalaxyChart, selected: number, cols: number, 
     }
   }
   if (h > under + 3) {
-    const legend = ` @ you  ◆ visited  ${SIGNAL} sites  * known in range  ? signal  · jump range ${chart.links?.length ? ' ~ wormhole ' : ''}`.slice(0, Math.max(0, mapW));
+    const legend = ` @ you  ◆ visited  ${SIGNAL} sites  ${STATION_GLYPH} station  * known in range  ? signal  · jump range ${chart.links?.length ? ' ~ wormhole ' : ''}`.slice(0, Math.max(0, mapW));
     put(mapLeft + Math.max(0, (mapW - legend.length) >> 1), bottom, legend, STYLE.footer);
   }
 
@@ -265,6 +275,7 @@ export function layoutChart(chart: GalaxyChart, selected: number, cols: number, 
       line(seen ? `PIRACY   ${bar(s.piracy)}` : 'PIRACY   --');
       line(seen ? `SITES    ${s.sites}   ${s.unresolved} UNRESOLVED` : 'SITES    --', seen && s.unresolved > 0 ? CH.sites : STYLE.row);
       if (s.worm >= 0) line(`WORMHOLE > ${chart.systems[s.worm]?.name || 'UNKNOWN'}`, CH.worm);
+      line(seen ? `STATION  ${s.station || 'NONE'}` : 'STATION  --', s.station ? STATION_RGB : STYLE.row);
       line('');
     }
     line(chart.news ? `NEWS: ${chart.news}` : 'NEWS: NOTHING YET', STYLE.text);

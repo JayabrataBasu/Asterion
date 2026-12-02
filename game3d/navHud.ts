@@ -12,6 +12,7 @@ import { COLOUR, type CellCanvas, Pri, type Rgb, Role } from './dogCells';
 import { FLAGS, paintBox } from './flightHud';
 import { type Quat, type Vec3, qRotate, v3 } from './math';
 import { SITE_GLYPH, SITE_RGB, type Sites } from './sites';
+import { STATION_GLYPH, STATION_RGB, type Station } from './stations';
 import type { Signals } from './surfaceSignals';
 import { STYLE } from './uiPanel';
 
@@ -107,6 +108,8 @@ export interface NavView {
   sites: Sites | null;
   /** The active land world's surface signals in sight (surfaceSignals.ts); null in a fight's small view. */
   signals?: Signals | null;
+  /** The system's station (stations.ts), shown when it is; a target of `rel.length` + the sites' count is it. */
+  station?: Station | null;
 }
 export function newNavView(names: readonly string[], radii: readonly number[], system: string, star: string, rel: readonly Readonly<Vec3>[]): NavView {
   const zero = v3(), q: Quat = { x: 0, y: 0, z: 0, w: 1 };
@@ -250,6 +253,9 @@ export class NavHud {
       this.blip(canvas, c.x - p.x, c.y - p.y, c.z - p.z, q, SITE_GLYPH[s.kind] ?? '?', SITE_RGB[s.kind] ?? FAR_RGB, D_BLIP, cx, cy, rx, ry, range, false,
         s.state === 'resolved' ? 0.45 : s.state === 'scanned' ? 0.7 : 1);
     }
+    // the station
+    const sn = v.station, si = n + (st ? st.count : 0);
+    if (sn && sn.shown && si !== v.target) this.blip(canvas, sn.rel.x - p.x, sn.rel.y - p.y, sn.rel.z - p.z, q, STATION_GLYPH, STATION_RGB, D_BLIP, cx, cy, rx, ry, range, false);
     // the surface signals in sight: a wreck or a detected marker, near
     const sg = v.signals;
     if (sg && sg.enabled) for (let i = 0; i < sg.list.length; i++) {
@@ -258,7 +264,7 @@ export class NavHud {
       this.blip(canvas, c.x - p.x, c.y - p.y, c.z - p.z, q, sg.list[i].kind === 1 ? '%' : '+', SIGNAL_RGB, D_BLIP, cx, cy, rx, ry, range, false);
     }
     const t = v.target, c = targetAt(v);
-    if (c) this.blip(canvas, c.x - p.x, c.y - p.y, c.z - p.z, q, t < n ? '◉' : SITE_GLYPH[st!.list[t - n].kind] ?? '?', STYLE.sel, D_TARGET, cx, cy, rx, ry, range, true);
+    if (c) this.blip(canvas, c.x - p.x, c.y - p.y, c.z - p.z, q, t < n ? '◉' : t === si ? STATION_GLYPH : SITE_GLYPH[st!.list[t - n].kind] ?? '?', STYLE.sel, D_TARGET, cx, cy, rx, ry, range, true);
     // the scan's ring: the rim fills clockwise from the top
     const f = v.scanProgress;
     if (f > 0) for (let i = 0; i < s.rim.dx.length; i++) if (s.turn[i] < f) canvas.put(cx + s.rim.dx[i], cy + s.rim.dy[i], '●', P, R, STYLE.sel, 1, D_TARGET, FLAGS);
@@ -308,8 +314,9 @@ export class NavHud {
 export function targetAt(v: Readonly<NavView>): Readonly<Vec3> | null {
   const t = v.target, n = v.rel.length;
   if (t >= 0 && t < n) return v.rel[t];
-  const s = v.sites;
-  return s && t >= n && t - n < s.count ? s.rel[t - n] : null;
+  const s = v.sites, k = s ? s.count : 0;
+  if (s && t >= n && t - n < k) return s.rel[t - n];
+  return v.station && v.station.shown && t === n + k ? v.station.rel : null;
 }
 
 function fits(canvas: CellCanvas, z: Size, reserve: number): boolean { return canvas.cols >= z.w + reserve + 2 && canvas.rows >= heightOf(z); }

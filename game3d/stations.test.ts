@@ -172,3 +172,37 @@ describe('the approach', () => {
     expect(sh.vel.x).toBeCloseTo(0, 9); expect(sh.vel.y).toBe(30);
   });
 });
+
+describe('on the maps', () => {
+  it('the system map shows the station by its glyph and in its legend; the galaxy chart marks visited systems with one', async () => {
+    const { SystemFlight } = await import('./systemFlight');
+    const { chartOf, layoutMap } = await import('./systemMap');
+    const { galaxyChartOf, layoutChart } = await import('./chart');
+    const { newVoyage } = await import('./voyage');
+    const { STATION_GLYPH } = await import('./stations');
+    const flight = new SystemFlight(makeSystem(), 'home', 'space'), st = new Station(stationOf(systems[0])); st.enabled = true;
+    const c = chartOf(flight, -1, [], null, st);
+    expect(c.station?.name).toBe(st.name);
+    const text = layoutMap(c, 0, 120, 40).runs.map(r => r.text).join('');
+    expect(text).toContain(STATION_GLYPH); expect(text).toContain('station');
+    expect(chartOf(flight, -1).station).toBeUndefined();
+    const v = newVoyage(1), gc = galaxyChartOf(v);
+    expect(gc.systems[0].station).toBe(st.name);
+    expect(gc.systems.filter(s => s.fog !== 2).every(s => s.station === '')).toBe(true);
+    const runs = layoutChart(gc, 0, 120, 45).runs.map(r => r.text).join('\n');
+    expect(runs).toContain(STATION_GLYPH); expect(runs).toContain(`STATION  ${st.name}`);
+  });
+});
+
+describe('the radar', () => {
+  it('a target after the bodies and the sites is the station, while it shows', async () => {
+    const { newNavView, targetAt } = await import('./navHud');
+    const { Sites } = await import('./sites');
+    const sys = makeSystem(), sites = new Sites(sys), st = new Station(stationOf(sys)); st.look(v3());
+    const v = newNavView([], sys.bodies.map(b => b.radius), 'HELIX', 'STAR', sys.bodies.map(b => b.pos));
+    v.sites = sites; v.station = st; v.target = sys.bodies.length + sites.count;
+    expect(targetAt(v)).toBeNull();
+    st.enabled = true;
+    expect(targetAt(v)).toBe(st.rel);
+  });
+});

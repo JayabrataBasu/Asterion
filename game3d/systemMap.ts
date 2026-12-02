@@ -6,6 +6,7 @@ import { type Vec3, qRotate, v3 } from './math';
 import type { BodyKind } from './system';
 import type { SystemFlight } from './systemFlight';
 import { SITE_GLYPH, SITE_RGB, type Sites } from './sites';
+import { STATION_GLYPH, STATION_RGB, type Station } from './stations';
 import { reached } from './target';
 import { type Box, type Painted, type PanelKey, type Rgb, type Run, STYLE, UI } from './uiPanel';
 
@@ -35,6 +36,8 @@ export interface Chart {
   readonly course: number;
   /** The sites known (sites.ts), seen from above: absent or empty where none shows. */
   readonly sites?: readonly ChartSite[];
+  /** The system's station (stations.ts), seen from above: absent where none shows. */
+  readonly station?: { readonly name: string; readonly x: number; readonly z: number };
 }
 
 export interface ChartSite { readonly index: number; readonly kind: number; readonly x: number; readonly z: number; readonly glyph: string; readonly dim: boolean }
@@ -42,7 +45,7 @@ export interface ChartSite { readonly index: number; readonly kind: number; read
 const NOSE: Readonly<Vec3> = v3(0, 0, -1);
 
 /** The chart of a flight as it stands. Changes nothing in it. */
-export function chartOf(flight: SystemFlight, course: number, given: readonly string[] = [], sites: Sites | null = null): Chart {
+export function chartOf(flight: SystemFlight, course: number, given: readonly string[] = [], sites: Sites | null = null, station: Station | null = null): Chart {
   const { system, rel, active, session } = flight, ship = session.ship, at = ship.pos;
   const nose = qRotate(v3(), ship.q, NOSE);
   const home = system.bodies.findIndex(b => b.moon), moon = home < 0 ? undefined : system.world(home).moon;
@@ -59,6 +62,7 @@ export function chartOf(flight: SystemFlight, course: number, given: readonly st
     sites: !sites ? [] : sites.list.filter((_, i) => sites.shown(i)).map(st => ({
       index: st.index, kind: st.kind, x: st.pos.x, z: st.pos.z, glyph: SITE_GLYPH[st.kind] ?? '?', dim: st.state === 'resolved',
     })),
+    ...(station?.def ? { station: { name: station.def.name, x: station.def.pos.x, z: station.def.pos.z } } : {}),
   };
 }
 
@@ -136,7 +140,7 @@ export function layoutMap(chart: Chart, selected: number, cols: number, rows: nu
       runs.push({ x: box.x + w - 1, y, text: joint ? '╣' : '║', rgb: STYLE.border });
     }
     if (bar) {
-      const legend = ` ★ ${chart.star.toLowerCase()}   ○ moon   @▶ you   ··· course${chart.sites?.length ? '   ! ? sites' : ''} `.slice(0, Math.max(0, w - 4));
+      const legend = ` ★ ${chart.star.toLowerCase()}   ○ moon   @▶ you   ··· course${chart.sites?.length ? '   ! ? sites' : ''}${chart.station ? `   ${STATION_GLYPH} station` : ''} `.slice(0, Math.max(0, w - 4));
       const lead = (w - 2 - legend.length) >> 1;
       put(box.x + 1, sep, '═'.repeat(lead), STYLE.border);
       put(box.x + 1 + lead, sep, legend, STYLE.footer);
@@ -188,6 +192,13 @@ export function layoutMap(chart: Chart, selected: number, cols: number, rows: nu
     const c = SITE_RGB[t.kind] ?? SITE_RGB[10], k = t.dim ? 0.45 : 0.9, rgb: Rgb = [c[0] * k, c[1] * k, c[2] * k];
     const at = [0, 1, -1, 2, -2].map(d => x + d).find(xx => free(xx, y));
     if (at !== undefined) mark(at, y, t.glyph, rgb);
+  }
+
+  // the station: its glyph where it is (a cell taken: the next free one beside it)
+  if (chart.station) {
+    const x = clamp(Math.round(colOf(chart.station.x)), left, left + inner - 1), y = clamp(Math.round(rowOf(chart.station.z)), top, top + mapH - 1);
+    const at = [0, 1, -1, 2, -2].map(d => x + d).find(xx => free(xx, y));
+    if (at !== undefined) mark(at, y, STATION_GLYPH, STATION_RGB);
   }
 
   // the moon: beside its planet, on the side it is on (the next side round if that is taken)

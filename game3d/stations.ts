@@ -108,7 +108,7 @@ export function stationOf(system: Pick<LocalSystem, 'id' | 'bodies' | 'pois' | '
   const type = stationTypeOf(seed, system.id);
   const sites = placeSites(system);
   const r = new Rng((Math.imul(seed ^ 0x6a09e667, 0x9e3779b1) ^ Math.imul(system.id + 1, 0x7f4a7c15)) >>> 0);
-  const bodies = system.bodies.map((b, i) => i).filter(i => system.bodies[i].rogue === undefined);
+  const bodies = system.bodies.map((_, i) => i).filter(i => system.bodies[i].rogue === undefined);
   const clear = (x: number, y: number, z: number): boolean => {
     for (const b of system.bodies) if (Math.hypot(x - b.pos.x, y - b.pos.y, z - b.pos.z) < keepOut(b) + STATION_BODY_CLEAR) return false;
     for (const t of sites) {

@@ -22,6 +22,8 @@ import { Salvage, isSalvageKind, placeCaches } from './salvage';
 import { Hazards } from './hazards';
 import { Poi } from '../src/sim/galaxy';
 import { SITE_GLYPH, SITE_RGB, Sites } from './sites';
+import { type Pose, STATION_GLYPH, STATION_RGB, Station, poseQ, stationOf } from './stations';
+import { StationPainter } from './stationDraw';
 import { ScanDisplay } from './scanCard';
 import { ORBIT_RADII, orbitOf } from './moon';
 import { type Vec3, cross, len, qFromBasis, qIdentity, sub, v3 } from './math';
@@ -77,15 +79,25 @@ export class Game {
    *  page enters a world's signals on arrival and runs the low-pass scan. */
   readonly signals: Signals;
   private readonly hazardPaint = new SignalPainter();
+  /** The system's station (stations.ts): the page enables it with the sites; off, nothing of it shows or acts. Painted
+   *  on its own cell budget (stationDraw.ts), also behind a panel (docked). `stationClock`: seconds, the page's. */
+  readonly station: Station;
+  private readonly stationPaint = new StationPainter();
+  stationClock = 0;
+  /** Cells the station took in the last frame (the harness reads it). */
+  get stationCells(): number { return this.stationPaint.taken; }
   hazardClock = 0;
   /** Cells the hazards took in the last frame (the harness reads it). */
   get hazardCells(): number { return this.hazardPaint.taken; }
   /** Every body's centre, then every site's, from the active body: what T picks among (the same vectors as
    *  `flight.rel` and `sites.rel`). */
   private readonly points: Vec3[];
-  /** A rogue planet is targeted as its body, not again as its site. */
+  /** A rogue planet is targeted as its body, not again as its site. The station is the last point. */
   private readonly usable = (i: number): boolean => i < this.system.bodies.length ||
-    (this.sites.shown(i - this.system.bodies.length) && this.sites.list[i - this.system.bodies.length].kind !== Poi.Rogue);
+    (this.sites.shown(i - this.system.bodies.length) && this.sites.list[i - this.system.bodies.length].kind !== Poi.Rogue) ||
+    (i === this.stationIndex && this.station.shown);
+  /** The station's index among the points T picks from (after the bodies and the sites). */
+  get stationIndex(): number { return this.system.bodies.length + this.sites.count; }
   /** The key hints, the warnings and H, the HUD's switch (hudExtras.ts): the page's, kept across systems. */
   readonly extras: HudExtras;
   frame!: Frame3;
@@ -125,9 +137,11 @@ export class Game {
     this.large = new Large(this.sites, i => this.sites.radius[i]);
     this.signals = new Signals(system);
     this.names.push(...this.sites.names);
+    this.station = new Station(stationOf(system));
+    this.names.push(this.station.name || 'STATION');
     this.flight = new SystemFlight(system, dest, startOf(system, dest, start), {
       beforeStep: (ship, input) => this.dog?.beforeStep(ship, input),
-      afterStep: (ship, input, dt) => this.dog?.afterStep(ship, input, dt),
+      afterStep: (ship, input, dt) => { if (this.dog) this.dog.afterStep(ship, input, dt); else this.station.afterStep(ship); },
       // no snap: the picture goes on through a change of body
       onSwitch: () => this.leaveFight(),
       camera: this.camera,
@@ -135,8 +149,9 @@ export class Game {
     this.nav = new NavHud(newNavView(this.names, system.bodies.map(b => b.radius), system.name, system.starName, this.flight.rel));
     this.nav.view.sites = this.sites;
     this.nav.view.signals = this.signals;
-    this.points = [...this.flight.rel, ...this.sites.rel];
-    this.sites.look(this.flight.origin); this.salvage.look(this.flight.origin);
+    this.nav.view.station = this.station;
+    this.points = [...this.flight.rel, ...this.sites.rel, this.station.rel];
+    this.sites.look(this.flight.origin); this.salvage.look(this.flight.origin); this.station.look(this.flight.origin);
     this.scan = new Scanner(system, undefined, undefined, this.sites);
     renderer.setSystem(system, this.flight.rel, this.flight.active);
     this.arrive();
@@ -282,8 +297,21 @@ export class Game {
     this.snap();
   }
 
+  /** The ship put at a pose by the station (stations.ts: docked, launched, the docking glide), nose along its `fwd` at
+   *  its speed, out of cruise. `snap`: the picture starts again there (not for each frame of a glide). */
+  placeShip(p: Pose, snap = true): void {
+    const ship = this.session.ship;
+    Object.assign(ship.pos, p.pos); Object.assign(ship.prevPos, p.pos);
+    poseQ(p, ship.q); Object.assign(ship.prevQ, ship.q);
+    ship.vel.x = p.fwd.x * p.speed; ship.vel.y = p.fwd.y * p.speed; ship.vel.z = p.fwd.z * p.speed;
+    ship.cruising = false;
+    ship.alt = len(ship.pos) - this.flight.body.radius;
+    this.session.moved();
+    if (snap) this.snap();
+  }
+
   /** What the system map shows now. */
-  chart(): Chart { return chartOf(this.flight, this.target.index, this.given, this.sites); }
+  chart(): Chart { return chartOf(this.flight, this.target.index, this.given, this.sites, this.station.shown ? this.station : null); }
 
   /** The pilot's names for the bodies, by index ('' for none; an empty list: none at all). The radar's readout and the
    *  target marker read the names array, which is changed in place. */
@@ -310,9 +338,10 @@ export class Game {
     const dog = this.dog, { planet, moon, ring } = flight.world;
     settleTarget(this.target, flight.active, reached(flight.body.radius, session.ship.pos));
     // the sites from the active body; a site target that is no longer shown (Free flight, another system) is dropped
-    this.sites.look(flight.origin); this.salvage.look(flight.origin);
-    const n = this.system.bodies.length;
-    if (this.target.index >= n && !this.sites.shown(this.target.index - n)) this.target.index = this.target.first = -1;
+    this.sites.look(flight.origin); this.salvage.look(flight.origin); this.station.look(flight.origin);
+    this.station.update(session.ship.pos, session.ship.vel, session.ship.cruising, !!this.dog);
+    const n = this.system.bodies.length, ti = this.target.index - n;
+    if (ti >= 0 && !(ti < this.sites.count ? this.sites.shown(ti) : ti === this.sites.count && this.station.shown)) this.target.index = this.target.first = -1;
     const passed = session.time - this.drawnTime;
     camera.update(session.pos, session.q, planet, passed, moon?.body, ring);
     easeFlare(this.flare, session.ship.burn, passed);
@@ -345,11 +374,13 @@ export class Game {
       if (!this.showHull) { i.hullMax = 0; i.shieldMax = 0; }   // free flight has neither; a Voyage's page has set them
       fromShip(i, session.ship);
     }
-    if (!dog && (marked || this.panel || shown)) {
+    if (!dog && (marked || this.panel || shown || (this.station.shown && !this.title))) {
       this.cells.begin(renderer.cols, renderer.rows);
       frame.overlay = this.cells;
     }
     if (!dog && !this.title && !this.holding && !this.panel && this.sites.enabled) { this.hazardMarks(); this.siteMarks(); }
+    // the station: also behind a panel (docked) and through the docking glide
+    if (!dog && !this.title && this.station.shown && frame.overlay) this.stationMarks();
     if (marked) this.mark();
     if (!dog && shown && hudOn) {
       this.hud.paint(this.cells); this.clear.cols = this.hud.cols + 1; this.clear.rows = this.hud.rows + 1;
@@ -398,6 +429,16 @@ export class Game {
       if (!sites.shown(i) || !proj.project(sites.rel[i], siteAt)) continue;
       const s = sites.list[i], k = (s.state === 'resolved' ? 0.4 : s.state === 'scanned' ? 0.7 : 1) * (s.kind === 10 ? 0.6 : 1);
       this.cells.put(siteAt.x, siteAt.y, SITE_GLYPH[s.kind] ?? '?', Pri.Blast, Role.Flare, SITE_RGB[s.kind] ?? SITE_RGB[10], k, siteAt.depth, CRISP);
+    }
+  }
+
+  /** The station in this frame's cells: its cells near, its glyph from far (not behind a panel). */
+  private stationMarks(): void {
+    const { proj, camera, renderer, station } = this;
+    proj.set(camera.pos, camera.q, renderer.cols, renderer.rows, TAN_Y);
+    this.stationPaint.paintStation(this.cells, proj, station, this.stationClock);
+    if (!this.panel && station.distance > 30_000 && proj.project(station.rel, siteAt)) {
+      this.cells.put(siteAt.x, siteAt.y, STATION_GLYPH, Pri.Blast, Role.Flare, STATION_RGB, 1, siteAt.depth, CRISP);
     }
   }
 
