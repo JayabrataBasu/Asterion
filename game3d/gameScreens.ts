@@ -7,6 +7,7 @@ import { FRAGMENTS } from '../src/sim/galaxy';
 import { NAME_MAX, entryKey, typeInto } from './naming';
 import { type ChartLayout, type GalaxyChart, clickChart, engageRefusal, isReserveJump, layoutChart, pressChart } from './chart';
 import type { DogParams } from './dogConfig';
+import { reserveJumpCost } from './economy';
 import { DOG_LEGEND } from './dogFlying';
 import { HOME_SYSTEM, type LocalSystem, bodyName, bodyStartLabel } from './system';
 import { DESTS, DEST_IDS, type DestId, type StartId, parseDest, parseStartId, startLabel } from './gameDest';
@@ -17,8 +18,14 @@ import {
   layoutPanel, newState, press, wheel,
 } from './uiPanel';
 
+/** The chart's line for a reserve jump: no fuel, but it costs scrap when the pilot has some (economy.ts reserveJumpCost). */
+function reserveNote(g: GalaxyChart, id: number): string {
+  const c = reserveJumpCost(g.systems[id]?.cost ?? 0, g.scrap ?? 0, true);
+  return c > 0 ? `RESERVE JUMP: SLOW CHARGE, NO FUEL, ${c} SCRAP` : 'RESERVE JUMP: SLOW CHARGE, NO FUEL';
+}
+
 /** The screens that are panels of rows. */
-export type PanelScreen = 'title' | 'pause' | 'places' | 'options' | 'help' | 'erase' | 'nochart' | 'destroyed' | 'docked'
+export type PanelScreen = 'title' | 'pause' | 'places' | 'options' | 'help' | 'erase' | 'nochart' | 'destroyed' | 'docked' | 'sell'
   | 'codex' | 'entry' | 'naming' | 'nocodex' | 'lore';
 /** The codex's screens: the list, one discovery, the name being typed, the note Free flight gets, and a site, lane
  *  fragment or ship log read. */
@@ -59,8 +66,9 @@ export interface MenuView {
   voyaging?: boolean;
   /** The Voyage ship was destroyed (voyageHull.ts): the DESTROYED screen says what was lost; `data` the unsold survey data. */
   lost?: { data: number };
-  /** Docked at a station (stations.ts): its name and what docking did. The station screen itself is E3's. */
-  docked?: { name: string; repaired: boolean };
+  /** Docked at a station (stations.ts): its name, what docking did, the scrap held, the services' rows (stationScreen.ts) and
+   *  the line about the last thing done there. `sell`: the data held and what it would fetch here. */
+  docked?: { name: string; repaired: boolean; scrap: number; rows: readonly { id: string; label: string }[]; note: string; sell: { units: number; scrap: number } };
   /** The systems other than HELIX the Voyage save has visited (read only): Free flight can fly to their bodies. At the
    *  title and in Free flight only; absent: none. */
   visited?: readonly SystemPlaces[];
@@ -99,6 +107,8 @@ export type Command =
   | { type: 'relaunch' }
   /** The DOCKED screen's: out of the bay, flying. */
   | { type: 'undock' }
+  /** The station screen's, confirmed: sell all the survey data here; buy fuel to the top of the tank (or what the scrap pays). */
+  | { type: 'sell' } | { type: 'refuel' }
   /** A place: a HELIX destination, or a body (by index) of the system flown. */
   | { type: 'jump'; dest: DestId | number; start: StartId; system?: number }
   /** The galaxy chart's ENGAGE, accepted (in range, fuel enough): the charge and then hyperspace make the jump. */
@@ -422,19 +432,36 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
       ],
       footer: MOVE,
     };
-    case 'docked': return {
-      title: `DOCKED AT ${view.docked?.name ?? 'STATION'}`,
-      rows: [
-        text(view.docked?.repaired ? 'Hull and shield repaired, boost refilled. No charge.' : 'Hull, shield and boost are whole.'),
-        text('Voyage saved. Station services open soon.'),
-        BLANK,
-        action('undock', 'Undock'),
-        action('options', 'Options'),
-        action('help', 'Controls'),
-        action('savequit', 'Save and quit'),
-      ],
-      footer: MOVE,
-    };
+    case 'docked': {
+      const d = view.docked;
+      return {
+        title: `${d?.name ?? 'STATION'}   SCRAP ${d?.scrap ?? 0}`,
+        rows: [
+          text(d?.note || (d?.repaired ? 'Hull and shield repaired, boost refilled. No charge.' : 'Hull, shield and boost are whole. Voyage saved.')),
+          BLANK,
+          ...(d?.rows ?? [{ id: 'undock', label: 'UNDOCK' }]).map(r => action(r.id, r.label)),
+          BLANK,
+          action('options', 'Options'),
+          action('help', 'Controls'),
+          action('savequit', 'Save and quit'),
+        ],
+        footer: `${MOVE}   Enter choose`,
+      };
+    }
+    case 'sell': {
+      const d = view.docked;
+      return {
+        title: 'SELL DATA',
+        rows: [
+          text(d?.sell.units ? `Sell ${d.sell.units} units of survey data for ${d.sell.scrap} scrap?` : 'No survey data to sell.'),
+          text('The data is used up in the sale.'),
+          BLANK,
+          ...(d?.sell.units ? [action('sellyes', 'Sell')] : []),
+          action('back', d?.sell.units ? 'Keep it' : 'Back'),
+        ],
+        footer: `${MOVE}   Esc back`,
+      };
+    }
     case 'erase': return {
       title: 'NEW VOYAGE',
       rows: [
@@ -656,7 +683,7 @@ export class Menu {
     const g = this.view().galaxy?.();
     const refusal = this.view().charging ? 'ALREADY CHARGING (J CANCELS)' : g ? engageRefusal(g, selected) : 'NO CHART';
     const reserve = !!g && isReserveJump(g, selected);
-    this.note = refusal ?? (reserve ? 'RESERVE JUMP: SLOW CHARGE, NO FUEL' : 'CHARGING');
+    this.note = refusal ?? (reserve ? reserveNote(g!, selected) : 'CHARGING');
     this.invalidate();
     return refusal ? null : { type: 'engage', system: selected, reserve };
   }
@@ -750,6 +777,16 @@ export class Menu {
       case 'savequit': return { type: 'savequit' };
       case 'relaunch': return { type: 'relaunch' };
       case 'undock': return { type: 'undock' };
+      case 'sell':
+        if (!view.docked?.sell.units) return null;
+        this.stack.push({ screen: 'sell', state: newState('sellyes') });
+        this.invalidate();
+        return null;
+      case 'sellyes':
+        if (this.stack.length > 1) this.stack.pop();
+        this.invalidate();
+        return { type: 'sell' };
+      case 'refuel': return view.docked?.rows.find(r => r.id === 'refuel')?.label.match(/units/) ? { type: 'refuel' } : null;
       case 'map': this.showMap(false); return null;
       case 'chart': this.showChart(false); return null;
       case 'codex': this.showCodex(false); return null;

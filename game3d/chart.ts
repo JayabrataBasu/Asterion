@@ -41,6 +41,8 @@ export interface GalaxyChart {
   readonly current: number;
   readonly range: number; readonly fuel: number; readonly fuelMax: number;
   readonly news: string | null;
+  /** The scrap held: a reserve jump costs it (economy.ts reserveJumpCost). */
+  readonly scrap?: number;
   /** Known wormhole links, [from, to] (from the system the wormhole is in). */
   readonly links: readonly (readonly [number, number])[];
 }
@@ -63,7 +65,7 @@ export function galaxyChartOf(voyage: Voyage): GalaxyChart {
     };
   });
   const news = g.st.news.length ? g.st.news[g.st.news.length - 1] : null;
-  return { systems, current: here, range, fuel: voyage.fuel, fuelMax: WREN.fuelMax, news, links };
+  return { systems, current: here, range, fuel: voyage.fuel, fuelMax: WREN.fuelMax, news, links, scrap: voyage.scrap };
 }
 
 /** The wormhole links a Voyage knows: a wormhole scanned or flown through (its scan list's -1 - i or -1000 - i). */

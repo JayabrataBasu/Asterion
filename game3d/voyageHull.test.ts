@@ -152,3 +152,12 @@ describe('an ion storm', () => {
     const h = newHull(); hurt(h, 1000, true); stormOut(h, 1); expect(h.hull).toBe(0);
   });
 });
+
+describe('self-repair limit (a station exists: limp home)', () => {
+  it('mends only up to the limit, and never lowers a hull above it', () => {
+    const h = newHull(); hurt(h, 90, true); step(h, 1000, HULL_MAX * 0.25);
+    expect(h.hull).toBe(HULL_MAX * 0.25);
+    const g = newHull(); hurt(g, 10, true); step(g, 1000, HULL_MAX * 0.25);
+    expect(g.hull).toBe(HULL_MAX - 10);
+  });
+});

@@ -17,7 +17,7 @@ import { Scanner, finishScan } from './scan';
 import { resolveSite } from './sites';
 
 const SCREENS: readonly PanelScreen[] = ['title', 'pause', 'places', 'options', 'help'];
-const ALL_SCREENS: readonly PanelScreen[] = [...SCREENS, 'erase', 'nochart', 'destroyed', 'docked', 'codex', 'entry', 'naming', 'nocodex', 'lore'];
+const ALL_SCREENS: readonly PanelScreen[] = [...SCREENS, 'erase', 'nochart', 'destroyed', 'docked', 'sell', 'codex', 'entry', 'naming', 'nocodex', 'lore'];
 const LATE = ESC_GUARD_MS + 1;
 const FLIGHT = new SystemFlight(makeSystem(), 'home', 'valley');
 const chart = () => chartOf(FLIGHT, -1);
@@ -812,18 +812,50 @@ describe('the DESTROYED screen (M4 D1)', () => {
   });
 });
 
-describe('the DOCKED screen (M5 E2)', () => {
-  it('names the station, says what docking did, has Undock selected, and Esc stays docked', () => {
+describe('the station screen (M5 E3)', () => {
+  const dv = (o: Partial<NonNullable<MenuView['docked']>> = {}): NonNullable<MenuView['docked']> => ({
+    name: 'HALCYON DEPOT', repaired: true, scrap: 412, note: '', sell: { units: 240, scrap: 156 },
+    rows: [{ id: 'sell', label: 'SELL DATA  240 -> 156 scrap' }, { id: 'refuel', label: 'REFUEL  18 units  7 scrap' }, { id: 'undock', label: 'UNDOCK' }], ...o,
+  });
+  it('shows the name with the scrap, says what docking did, has Undock selected, and Esc stays docked', () => {
     const t = setup('docked');
-    t.view.voyaging = true; t.view.docked = { name: 'HALCYON DEPOT', repaired: true };
+    t.view.voyaging = true; t.view.docked = dv();
     t.menu.invalidate();
-    expect(t.at().panel.title).toBe('DOCKED AT HALCYON DEPOT');
+    expect(t.at().panel.title).toBe('HALCYON DEPOT   SCRAP 412');
     expect(t.words()).toContain('repaired');
-    expect(t.ids()).toEqual(['undock', 'options', 'help', 'savequit']);
+    expect(t.ids()).toEqual(['sell', 'refuel', 'undock', 'options', 'help', 'savequit']);
     expect(t.at().state.sel).toBe('undock');
     expect(t.key('Escape')).toBeNull();
     expect(t.menu.root).toBe('docked');
     expect(t.key('Enter')).toEqual({ type: 'undock' });
+  });
+  it('sell data asks first (Esc keeps it), then sells', () => {
+    const t = setup('docked');
+    t.view.voyaging = true; t.view.docked = dv(); t.menu.invalidate();
+    expect(t.enter('sell')).toBeNull();
+    expect(t.menu.screen).toBe('sell');
+    expect(t.words()).toContain('240 units of survey data for 156 scrap');
+    t.key('Escape');
+    expect(t.menu.screen).toBe('docked');
+    t.enter('sell');
+    expect(t.enter('sellyes')).toEqual({ type: 'sell' });
+    expect(t.menu.screen).toBe('docked');
+  });
+  it('sell with no data does nothing; refuel is asked for only when it buys units', () => {
+    const t = setup('docked');
+    t.view.voyaging = true;
+    t.view.docked = dv({ sell: { units: 0, scrap: 0 }, rows: [{ id: 'sell', label: 'x' }, { id: 'refuel', label: 'REFUEL  TANK FULL' }, { id: 'undock', label: 'UNDOCK' }] });
+    t.menu.invalidate();
+    expect(t.enter('sell')).toBeNull(); expect(t.menu.screen).toBe('docked');
+    expect(t.enter('refuel')).toBeNull();
+    t.view.docked = dv(); t.menu.invalidate();
+    expect(t.enter('refuel')).toEqual({ type: 'refuel' });
+    expect(t.menu.screen).toBe('docked');
+  });
+  it('the last thing done is shown', () => {
+    const t = setup('docked');
+    t.view.voyaging = true; t.view.docked = dv({ note: 'SOLD 240 DATA FOR 156 SCRAP' }); t.menu.invalidate();
+    expect(t.words()).toContain('SOLD 240 DATA');
   });
   it('opens the controls over it and comes back; can save and quit', () => {
     const t = setup('docked');

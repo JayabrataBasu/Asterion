@@ -13,8 +13,7 @@ export const CHIP_DAMAGE = 3;
 /** One crush-depth tick (gas.ts CRUSH_TICK, half a second); it goes through the shield. */
 export const CRUSH_DAMAGE = 2;
 /** The shield recharges after WREN.shieldDelay seconds without damage, at WREN.shieldRegen a second. */
-/** PLACEHOLDER until M5 makes repair a station service: the hull mends by itself, slowly, after this many seconds
- *  without damage. Remove then. */
+/** The hull mends by itself, slowly, after this many seconds without damage, up to the limit `step` is given. */
 export const REPAIR_AFTER = 20, REPAIR_RATE = 0.5;
 /** After a destruction the tank holds at least this (a quarter of the Wren's), so that nothing is a soft-lock. */
 export const RELAUNCH_FUEL = WREN.fuelMax * 0.25;
@@ -33,13 +32,14 @@ export function hurt(h: Hull, amount: number, through = false): void {
   h.calm = 0;
 }
 
-/** Recovery over `dt` seconds. */
-export function step(h: Hull, dt: number): void {
+/** Recovery over `dt` seconds. The hull mends by itself up to `limit` only (a station in the Voyage: 25%, economy.ts
+ *  selfRepairLimit: limp home); a hull above the limit is not lowered. */
+export function step(h: Hull, dt: number, limit = HULL_MAX): void {
   if (destroyed(h)) return;
   const before = h.calm;
   h.calm += dt;
   if (h.calm > WREN.shieldDelay) h.shield = Math.min(SHIELD_MAX, h.shield + WREN.shieldRegen * Math.min(dt, h.calm - WREN.shieldDelay));
-  if (h.calm > REPAIR_AFTER) h.hull = Math.min(HULL_MAX, h.hull + REPAIR_RATE * Math.min(dt, h.calm - Math.max(REPAIR_AFTER, before)));
+  if (h.calm > REPAIR_AFTER) h.hull = Math.max(h.hull, Math.min(limit, h.hull + REPAIR_RATE * Math.min(dt, h.calm - Math.max(REPAIR_AFTER, before))));
 }
 
 /** The flight's counters as last looked at. */
