@@ -151,6 +151,8 @@ function play(): void {
       if (!hyper.quiet) drawTunnel(hyper.t, hyper.to);
     }
     if (r.event === 'arrive') {
+      // the tunnel's longest time ran out before the first body was ready: it is made here, on the main thread
+      if (!nextGame) { nextPrepared = true; build(); }
       if (measuring) { measuring.tunnelS = (performance.now() - tunnelFrom) / 1000; jumps.push(measuring); }
       fade.classList.remove('on', 'tunnel', 'flash');
       document.title = 'ready';
