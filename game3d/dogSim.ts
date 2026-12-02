@@ -91,6 +91,10 @@ export class DogSim {
   private t0 = 0;
   /** Made at reset, as it keeps the start clear. */
   private rockCache: RockCache | null = null;
+  /** Shields are out for the player (an ion storm, dogHazards.ts): none, and no recharge, while true. */
+  shieldsOut = false;
+  /** Adds more rocks (a hazard belt's) to `rocks` after the seeded field is listed, each step; set by dogHazards.ts. */
+  rockHook: ((rocks: Rocks, ship: Readonly<ShipState>) => void) | null = null;
 
   constructor(readonly planet: Planet, private readonly ai: EnemyAi, readonly seed: number, opts: DogOpts) {
     this.count = Math.max(1, Math.min(ROOM.enemies, Math.floor(opts.foes) || 1));
@@ -143,6 +147,7 @@ export class DogSim {
     w.t = t1; w.playerAlive = this.player.alive;
 
     if (this.rockCache) this.rockCache.fill(this.rocks, ship.pos); else this.rocks.count = 0;
+    this.rockHook?.(this.rocks, ship);
     this.shipRocks(ship, t0);
     // a ring rock the flight struck hard this step, or time below a gas giant's crush depth (flight.ts counts both),
     // costs what a hard strike on one of the fight's rocks would
@@ -173,8 +178,9 @@ export class DogSim {
     p.hitFlash *= Math.exp(-DOG.hitFlashDecay * dt);
     const fade = Math.exp(-DOG.enemyFlashDecay * dt);
     for (let i = 0; i < n; i++) this.enemies[i].flash *= fade;
+    if (this.shieldsOut) p.shield = 0;
     if (p.alive) {
-      if (t1 - p.lastHitAt > DOG.shieldDelay) p.shield = Math.min(DOG.shield, p.shield + DOG.shieldRegen * dt);
+      if (!this.shieldsOut && t1 - p.lastHitAt > DOG.shieldDelay) p.shield = Math.min(DOG.shield, p.shield + DOG.shieldRegen * dt);
       if (t1 - p.lastHitAt > DOG.hullDelay) p.hull = Math.min(DOG.hull, p.hull + DOG.hullRegen * dt);
     }
 
@@ -268,6 +274,7 @@ export class DogSim {
       e.state = EState.Setup; e.hull = DOG.enemyHull; e.charge = 0;
     }
     if (this.rockCache) this.rockCache.fill(this.rocks, ship.pos); else this.rocks.count = 0;
+    this.rockHook?.(this.rocks, ship);
     this.emit(DogEv.Restart, t, ship.pos.x, ship.pos.y, ship.pos.z, 0, 0, 0, -1);
     this.updateAim(ship, 0);
   }
@@ -409,14 +416,15 @@ export class DogSim {
     }
   }
 
-  private hurtEnemy(i: number, d: number, t0: number, x: number, y: number, z: number, vx: number, vy: number, vz: number): void {
+  /** `loud` false: a hazard's steady damage, no flash or hit event. `credit` false: a kill is not the player's. */
+  private hurtEnemy(i: number, d: number, t0: number, x: number, y: number, z: number, vx: number, vy: number, vz: number, loud = true, credit = true): void {
     const e = this.enemies[i];
     if (e.state === EState.Dead) return;
-    e.hull -= d; e.flash = 1;
-    this.emit(DogEv.EnemyHit, t0, x, y, z, vx, vy, vz, i);
+    e.hull -= d;
+    if (loud) { e.flash = 1; this.emit(DogEv.EnemyHit, t0, x, y, z, vx, vy, vz, i); }
     if (e.hull > 0) return;
     e.hull = 0; e.state = EState.Dead; e.charge = 0; e.respawnAt = this.t + DOG.respawn;
-    this.player.kills++;
+    if (credit) this.player.kills++;
     this.emit(DogEv.EnemyKill, t0, e.pos.x, e.pos.y, e.pos.z, e.vel.x, e.vel.y, e.vel.z, i);
     if (this.aim.target === i) { this.aim.target = -1; this.manual = false; }
   }
@@ -435,9 +443,38 @@ export class DogSim {
     if (l > 0) { p.hitFrom.x = from.x / l; p.hitFrom.y = from.y / l; p.hitFrom.z = from.z / l; }
     this.emit(DogEv.PlayerHit, t0, x, y, z, vx, vy, vz, who);
     if (p.hull > 0) return;
+    this.down(t0);
+  }
+
+  private down(t0: number): void {
+    const p = this.player;
     p.hull = 0; p.alive = false; this.world.playerAlive = false;
     const s = this.world.ship;
     this.emit(DogEv.PlayerDown, t0, s.pos.x, s.pos.y, s.pos.z, s.vel.x, s.vel.y, s.vel.z, -1);
+  }
+
+  /** A hazard's damage to the player (dogHazards.ts): shield first, then hull, no armour; nothing while dead or
+   *  protected. `loud`: a hit with a flash and an event, `from` toward its source (a comet's touch); else steady, quiet. */
+  hazardHurt(d: number, loud: boolean, fx = 0, fy = 0, fz = 0): void {
+    const p = this.player, t0 = this.t0;
+    if (!p.alive || t0 < p.invulnUntil || !(d > 0)) return;
+    const took = Math.min(p.shield, d);
+    p.shield -= took; d -= took;
+    p.hull -= d; p.lastHitAt = this.t;
+    if (loud) {
+      p.hitFlash = 1; p.shieldHit = d <= 0;
+      const l = Math.sqrt(fx * fx + fy * fy + fz * fz);
+      if (l > 0) { p.hitFrom.x = fx / l; p.hitFrom.y = fy / l; p.hitFrom.z = fz / l; }
+      this.emit(DogEv.PlayerHit, t0, this.world.ship.pos.x, this.world.ship.pos.y, this.world.ship.pos.z, 0, 0, 0, -1);
+    }
+    if (p.hull <= 0) this.down(t0);
+  }
+
+  /** A hazard's damage to enemy i; `loud` as for hazardHurt. */
+  hazardHurtEnemy(i: number, d: number, loud: boolean): void {
+    const e = this.enemies[i];
+    if (!(d > 0) || e.state === EState.Dead) return;
+    this.hurtEnemy(i, d, this.t0, e.pos.x, e.pos.y, e.pos.z, e.vel.x, e.vel.y, e.vel.z, loud, false);
   }
 
   private score(ship: Readonly<ShipState>, e: Enemy): number {

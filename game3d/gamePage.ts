@@ -32,6 +32,7 @@ import { cellAt } from './uiPanel';
 import {
   type Voyage, type VoyageStorage, eraseVoyage, loadVoyage, newVoyage, onArrive, onDestroyed, onJump, onLeave, onPause, onScan,
 } from './voyage';
+import { FightHazards } from './dogHazards';
 import { STORM_BOOST_K, STORM_LEVEL, cometOffset } from './hazards';
 import { HULL_MAX, SHIELD_MAX, afterFight, destroyed, hurt, intake, newSeen, step as stepHull, stormOut, syncSeen } from './voyageHull';
 
@@ -250,6 +251,7 @@ function play(): void {
   // its own hull; when it ends the Voyage keeps the worse of the two (afterFight) and is never killed by it.
   const seen = newSeen();
   let seenFor: unknown = null;
+  let fightHaz: FightHazards | null = null;   // one per Game (a jump makes a new Hazards)
   const fought = { on: false, hull: 0, shield: 0 };   // one object, reused: no allocation per frame of a fight
   /** The ship is destroyed and the DESTROYED screen is up; `lostData`: the unsold data it cost. */
   let dead = false, lostData = 0;
@@ -261,7 +263,13 @@ function play(): void {
     if (!active || dead || game.title || controls.paused || cover.up || hyperBusy(hyper)) { game.hazards.idle(); game.salvage.idle(); game.large.idle(); return; }
     const ship = game.session.ship;
     if (game.dog) {
-      game.hazards.idle(); game.salvage.idle(); game.large.idle();
+      game.salvage.idle(); game.large.idle();
+      // the hazard sites act on every ship of the fight (dogHazards.ts); a belt's rocks are the fight's rocks
+      active.stamp(performance.now()); game.hazardClock = active.clock;
+      game.hazards.load(savedBelt);
+      if (!fightHaz || fightHaz.hz !== game.hazards) fightHaz = new FightHazards(game.hazards);
+      if (fightHaz.sim !== game.dog.sim) fightHaz.attach(game.dog.sim);
+      fightHaz.step(ship, active.clock, seconds, len(ship.vel));
       const p = game.dog.sim.player;
       fought.on = true; fought.hull = p.hull; fought.shield = p.shield;
       syncSeen(seen, ship); seenFor = ship;   // the fight's own sim counted these

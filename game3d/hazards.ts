@@ -238,6 +238,8 @@ export class Hazards {
   /** Per belt site: scrap it has given for good (the Voyage's record, loaded once a visit; at most CHIP_SCRAP_MAX ever). */
   readonly gathered: Int32Array;
   private loaded = false;
+  /** False in a dogfight (dogHazards.ts): belt rocks are the fight's own rocks there, so none is struck, bounced or chipped here. */
+  collide = true;
   private readonly prev = v3(); private havePrev = false;
   private readonly near = v3(); private readonly scratch = v3();
   private cometCool = 0; private rockCool = 0; private lastT = -1e9;
@@ -346,7 +348,7 @@ export class Hazards {
     }
     if (d < BELT_RADIUS * 3) this.offer(d < BELT_RADIUS * 1.2 ? ALERT.beltIn : ALERT.beltNear, 'low');
     const a = this.rocks[i];
-    if (!a || d > BELT_RADIUS + BELT_ROCK_MAX + 400) return;
+    if (!a || !this.collide || d > BELT_RADIUS + BELT_ROCK_MAX + 400) return;
     const r = this.sites.rel[i], chipped = this.chipped[i]!, reach = SHIP_RADIUS;
     for (let k = 0; k < this.rockCount[i]; k++) {
       const x = r.x + a[k * 4], y = r.y + a[k * 4 + 1], z = r.z + a[k * 4 + 2], rad = a[k * 4 + 3] + reach;
