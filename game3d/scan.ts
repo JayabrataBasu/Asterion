@@ -116,7 +116,7 @@ export class Scanner {
     const bodies = system.bodies.map(b => `${b.name} ${b.label}`), n = bodies.length, size = 2 * n;
     this.idle = new Array<string>(size); this.held = new Array<string>(size); this.names = new Array<string>(size);
     for (let i = 0; i < size; i++) {
-      const nm = i < n ? bodies[i] : bodies[i - n] + ' MOON';
+      const nm = i < n ? bodies[i] : system.bodies[i - n].name + ' MOON';
       this.names[i] = nm;
       // the nav box's border holds PROMPT_MAX cells; the longest names are cut here, once, not each frame
       this.idle[i] = ('Q SCAN ' + nm).slice(0, PROMPT_MAX); this.held[i] = ('SCANNING ' + nm).slice(0, PROMPT_MAX);

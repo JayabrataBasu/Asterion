@@ -227,7 +227,7 @@ describe('a finished scan', () => {
     const r = finishScan(v, sc, gas)!;
     expect(r.value).toBe(Math.round(15 + 90 * 0.8 + 20)); expect(r.value).toBe(107);
     const m = finishScan(v, sc, MOON + home, 150 * 10)!;
-    expect(m.kind).toBe('moon'); expect(m.value).toBe(15 + 8); expect(m.body).toBe(sys.bodies[home].name + ' ' + sys.bodies[home].label + ' MOON');
+    expect(m.kind).toBe('moon'); expect(m.value).toBe(15 + 8); expect(m.body).toBe(sys.bodies[home].name + ' MOON');
     expect(m.ring).toBe(false);
   });
   it('announces 100% once, in the galaxy\'s news', () => {

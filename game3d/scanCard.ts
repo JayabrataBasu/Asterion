@@ -46,7 +46,7 @@ export function discOf(kind: ScanReport['kind'], ring: boolean, seed: number): D
     const onRing = ring && ringAt(x, y) && (!inside || y < 0);
     if (onRing) { put(x, y, y < 0 ? '=' : '-', RING_RGB, 0.9); continue; }
     if (!inside) continue;
-    const z = Math.sqrt(Math.max(0, 1 - r2)), lum = Math.max(0, -0.5 * nx + 0.5 * ny + 0.7 * z), k = 0.2 + 0.95 * lum;
+    const z = Math.sqrt(Math.max(0, 1 - r2)), lum = Math.max(0, -0.5 * nx + 0.5 * ny + 0.7 * z), k = 0.3 + 1.4 * lum;
     const n = hash(x + 40, y + 40, seed);
     if (kind === 'gas') {
       const band = Math.sin(ny * 5.5 + s1) + 0.5 * Math.sin(ny * 13 + s2);
