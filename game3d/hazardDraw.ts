@@ -47,7 +47,9 @@ export class HazardPainter {
   protected put(x: number, y: number, g: string, rgb: Rgb, k: number, depth: number, pri: Pri, role: Role, flags: number): void {
     if (this.used >= this.budget) return;
     this.used++;
-    this.c.put(x, y, g, pri, role, rgb, k, depth, flags);
+    const c = this.c;
+    c.sk = k; c.sd = depth;
+    c.putS(Math.floor(x), Math.floor(y), g, pri, role, rgb, flags);
   }
 
   /** A world blob of `radius` at `p`, as a filled ellipse of cells. */

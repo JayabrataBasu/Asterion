@@ -124,7 +124,18 @@ export class CellCanvas {
   put(col: number, row: number, glyph: string, pri: Pri, role: Role, rgb: Rgb, k: number, depth: number, flags: number): void {
     const g = glyph.length > 0 ? gi(glyph) : 0;
     if (g === undefined || g === 0) return; // not in the atlas, or a space
-    this.place(col, row, g, pri, role, rgb, k, depth, flags);
+    this.sk = k; this.sd = depth;
+    this.place(col, row, g, pri, role, rgb, flags);
+  }
+
+  /** The brightness and depth of the next `putS` (fields, not arguments: a fractional number passed down a chain of calls
+   *  is boxed on the heap each time, which cost a painter of thousands of cells a frame about 2 MB a second). */
+  sk = 1; sd = 0;
+  /** `put` for painters that set `sk` and `sd` first and pass whole cells. */
+  putS(col: number, row: number, glyph: string, pri: Pri, role: Role, rgb: Rgb, flags: number): void {
+    const g = glyph.length > 0 ? gi(glyph) : 0;
+    if (g === undefined || g === 0) return;
+    this.place(col, row, g, pri, role, rgb, flags);
   }
 
   /** An empty cell over the world (only its backdrop shows, near-black with DARK) where nothing of this Pri or higher
@@ -134,11 +145,11 @@ export class CellCanvas {
       const w = 2 * this.slot[Math.floor(row) * this.cols + Math.floor(col)];
       if (this.pri[w] >= pri) return;
     }
-    this.place(col, row, 0, pri, role, NO_RGB, 1, 0, flags);
+    this.sk = 1; this.sd = 0; this.place(col, row, 0, pri, role, NO_RGB, flags);
   }
 
-  private place(col: number, row: number, g: number, pri: Pri, role: Role, rgb: Rgb, k: number, depth: number, flags: number): void {
-    if (!(col >= 0 && col < this.cols && row >= 0 && row < this.rows && depth === depth && k === k)) return;
+  private place(col: number, row: number, g: number, pri: Pri, role: Role, rgb: Rgb, flags: number): void {
+    if (!(col >= 0 && col < this.cols && row >= 0 && row < this.rows && this.sd === this.sd && this.sk === this.sk)) return;
     col = Math.floor(col); row = Math.floor(row);
     const c = row * this.cols + col;
     let s: number;
@@ -146,7 +157,7 @@ export class CellCanvas {
       if (this.taken >= ROOM.cells) return;
       s = this.taken++;
       this.stamp[c] = this.frame; this.slot[c] = s; this.cell[s] = c;
-      this.write(2 * s, g, pri, role, rgb, k, depth, flags);
+      this.write(2 * s, g, pri, role, rgb, flags);
       this.glyph[2 * s + 1] = EMPTY;
       return;
     }
@@ -155,10 +166,10 @@ export class CellCanvas {
     if (pri > this.pri[w]) {
       // the old winner, or the old fallback if nearer, is the nearest of lower Pri now
       if (this.glyph[f] === EMPTY || this.depth[w] <= this.depth[f]) this.move(f, w);
-      this.write(w, g, pri, role, rgb, k, depth, flags);
+      this.write(w, g, pri, role, rgb, flags);
     } else if (pri === this.pri[w]) {
-      if (depth < this.depth[w]) this.write(w, g, pri, role, rgb, k, depth, flags);
-    } else if (this.glyph[f] === EMPTY || depth < this.depth[f]) this.write(f, g, pri, role, rgb, k, depth, flags);
+      if (this.sd < this.depth[w]) this.write(w, g, pri, role, rgb, flags);
+    } else if (this.glyph[f] === EMPTY || this.sd < this.depth[f]) this.write(f, g, pri, role, rgb, flags);
   }
 
   /** A string from (col, row) rightward, at depth 0. Spaces leave their cells alone. */
@@ -213,8 +224,9 @@ export class CellCanvas {
   /** Cells taken this frame. */
   get used(): number { return this.taken; }
 
-  private write(e: number, g: number, pri: Pri, role: Role, rgb: Rgb, k: number, depth: number, flags: number): void {
-    this.glyph[e] = g; this.pri[e] = pri; this.role[e] = role; this.flag[e] = flags; this.depth[e] = depth;
+  private write(e: number, g: number, pri: Pri, role: Role, rgb: Rgb, flags: number): void {
+    const k = this.sk;
+    this.glyph[e] = g; this.pri[e] = pri; this.role[e] = role; this.flag[e] = flags; this.depth[e] = this.sd;
     this.rgb[e * 3] = rgb[0] * k; this.rgb[e * 3 + 1] = rgb[1] * k; this.rgb[e * 3 + 2] = rgb[2] * k;
   }
   private move(to: number, from: number): void {
