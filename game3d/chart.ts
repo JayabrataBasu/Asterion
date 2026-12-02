@@ -4,7 +4,7 @@
  *  when the data, the selection, the note or the grid changes; painting makes nothing.
  *  Numbers are the 2D chart's (src/main.ts drawChart): fog by `Galaxy.known` (18 of a visited system), range and fuel
  *  of the Wren (src/sim/ships.ts), cost `Galaxy.jumpFuel`. Zoom, routes, filters and shading wait for M8. */
-import { CHART, Galaxy, STAR_NAME } from '../src/sim/galaxy';
+import { CHART, Galaxy, Poi, STAR_NAME } from '../src/sim/galaxy';
 import { WREN } from '../src/sim/ships';
 import { reserveTarget } from './hyperdrive';
 import { bodiesIn, surveyOf } from './scan';
@@ -29,6 +29,8 @@ export interface ChartSystem {
   readonly piracy: number; readonly surveyed: number;
   /** Sites in the system and those not yet resolved (reached): only for visited systems (0 otherwise). */
   readonly sites: number; readonly unresolved: number;
+  /** The system a known wormhole of this one leads to (D7: scanned or flown through, either end), else -1. */
+  readonly worm: number;
 }
 
 export interface GalaxyChart {
@@ -36,11 +38,14 @@ export interface GalaxyChart {
   readonly current: number;
   readonly range: number; readonly fuel: number; readonly fuelMax: number;
   readonly news: string | null;
+  /** Known wormhole links, [from, to] (from the system the wormhole is in). */
+  readonly links: readonly (readonly [number, number])[];
 }
 
 /** The chart of a Voyage as it stands (the Wren's range and burn). Changes nothing in it. */
 export function galaxyChartOf(voyage: Voyage): GalaxyChart {
   const g = voyage.galaxy, here = g.st.current, range = WREN.jumpRange;
+  const links = wormLinksKnown(g), worm = (id: number): number => links.find(l => l[0] === id)?.[1] ?? -1;
   const systems = g.systems.map((s): ChartSystem => {
     const fog = g.known(s.id), d = g.dist(here, s.id);
     const seen = fog === 2;
@@ -50,11 +55,24 @@ export function galaxyChartOf(voyage: Voyage): GalaxyChart {
       distance: d, cost: Galaxy.jumpFuel(d, WREN.fuelBurn), inRange: d <= range,
       piracy: g.st.sys[s.id].piracy,
       surveyed: seen ? surveyOf(g, s.id, bodiesIn(makeSystem(s, g.seed))) : 0,
-      sites: seen ? s.pois.length : 0, unresolved: seen ? unresolvedIn(g, s.id) : 0,
+      sites: seen ? s.pois.length : 0, unresolved: seen ? unresolvedIn(g, s.id) : 0, worm: worm(s.id),
     };
   });
   const news = g.st.news.length ? g.st.news[g.st.news.length - 1] : null;
-  return { systems, current: here, range, fuel: voyage.fuel, fuelMax: WREN.fuelMax, news };
+  return { systems, current: here, range, fuel: voyage.fuel, fuelMax: WREN.fuelMax, news, links };
+}
+
+/** The wormhole links a Voyage knows: a wormhole scanned or flown through (its scan list's -1 - i or -1000 - i). */
+export function wormLinksKnown(g: Galaxy): [number, number][] {
+  const out: [number, number][] = [];
+  for (const s of g.systems) {
+    const sc = g.st.scanned[s.id];
+    if (!sc) continue;
+    s.pois.forEach((p, i) => {
+      if (p.kind === Poi.Wormhole && p.link >= 0 && p.link !== s.id && (sc.includes(-1 - i) || sc.includes(-1000 - i))) out.push([s.id, p.link]);
+    });
+  }
+  return out;
 }
 
 /** Sites of system `id` the Voyage has not resolved (2D: -1000 - i in its scan list). */
@@ -92,7 +110,7 @@ function plainRefusal(chart: GalaxyChart, id: number): string | null {
 export const CH = {
   maxWidth: 110, maxHeight: 40, info: 34,
   here: [0.4, 2.0, 1.4], visited: [0.5, 1.4, 1.6], far: [0.25, 0.7, 0.8], signal: [0.5, 0.6, 0.65], ring: [0.15, 0.4, 0.4],
-  bad: [2.0, 0.9, 0.5], sites: [0.7, 1.8, 1.6],
+  bad: [2.0, 0.9, 0.5], sites: [0.7, 1.8, 1.6], worm: [1.6, 0.7, 2.1],
 } as const satisfies Record<string, Rgb | number>;
 
 /** The mark of a visited system with sites to resolve. */
@@ -204,6 +222,15 @@ export function layoutChart(chart: GalaxyChart, selected: number, cols: number, 
     put(x, c.y, s.name, i === selected ? STYLE.sel : STYLE.text);
     hits.push({ system: i, x, y: c.y, w: len, h: 1 });
   });
+  // known wormhole links: a winding line of their own from end to end, on free cells (a far end may be unknown: its
+  // place is shown, not its name)
+  for (const [a, b] of chart.links ?? []) {
+    const A = chart.systems[a], B = chart.systems[b];
+    if (!A || !B || mapH <= 0 || mapW <= 2) continue;
+    const x0 = mx(A.x), y0 = my(A.y), x1 = mx(B.x), y1 = my(B.y), n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0));
+    for (let k = 1; k < n; k++) mark(Math.round(x0 + (x1 - x0) * k / n), Math.round(y0 + (y1 - y0) * k / n), '~', CH.worm);
+    if (!cells[b]) mark(x1, y1, '@', CH.worm);
+  }
   if (cur && mapH > 0 && mapW > 0) {
     // the range ring: points of the circle round the current system, only on free cells
     const rx = chart.range / CHART * Math.max(0, mapW - 3), ry = chart.range / CHART * Math.max(0, mapH - 1);
@@ -213,7 +240,7 @@ export function layoutChart(chart: GalaxyChart, selected: number, cols: number, 
     }
   }
   if (h > under + 3) {
-    const legend = ` @ you  ◆ visited  ${SIGNAL} sites  * known in range  ? signal  · jump range `.slice(0, Math.max(0, mapW));
+    const legend = ` @ you  ◆ visited  ${SIGNAL} sites  * known in range  ? signal  · jump range ${chart.links?.length ? ' ~ wormhole ' : ''}`.slice(0, Math.max(0, mapW));
     put(mapLeft + Math.max(0, (mapW - legend.length) >> 1), bottom, legend, STYLE.footer);
   }
 
@@ -237,6 +264,7 @@ export function layoutChart(chart: GalaxyChart, selected: number, cols: number, 
       line(seen ? `SURVEYED ${bar(s.surveyed)} ${Math.round(s.surveyed * 100)}%` : 'SURVEYED --');
       line(seen ? `PIRACY   ${bar(s.piracy)}` : 'PIRACY   --');
       line(seen ? `SITES    ${s.sites}   ${s.unresolved} UNRESOLVED` : 'SITES    --', seen && s.unresolved > 0 ? CH.sites : STYLE.row);
+      if (s.worm >= 0) line(`WORMHOLE > ${chart.systems[s.worm]?.name || 'UNKNOWN'}`, CH.worm);
       line('');
     }
     line(chart.news ? `NEWS: ${chart.news}` : 'NEWS: NOTHING YET', STYLE.text);

@@ -11,8 +11,9 @@ import {
   type Charge, IDLE, SCOOP_RATE, WREN_DRIVE, jumpCost, chargeRefusal, fuelAfter, inScoopBand, scoop, startCharge, stepCharge,
 } from './hyperdrive';
 import {
-  HYPER_IDLE, type Hyper, hyperBusy, hyperCovers, startHyper, stepHyper, tunnelRows,
+  HYPER_IDLE, type Hyper, type HyperKind, hyperBusy, hyperCovers, spendsFuel, startHyper, stepHyper, tunnelRows,
 } from './hyperspace';
+import { megaPieces, megaPoint, wormArrival, wormLink } from './largeSites';
 import { type DestId, type StartId, addressDest, parseDest } from './gameDest';
 import { bindInput } from './gameInput';
 import { makeGameRenderer } from './gameRenderer';
@@ -21,7 +22,7 @@ import { guardedFrame, noStartText } from './lost';
 import { HudExtras } from './hudExtras';
 import { len } from './math';
 import { finishScan } from './scan';
-import { resolveSite } from './sites';
+import { resolveSite, resolvedKey } from './sites';
 import { ALERT as SALVAGE_ALERT, AMBUSH_FOES, BEACON_SCRAP, DERELICT_SCRAP, ambushAt, cacheKey, hullAxes, salvagedKey, tradeStub } from './salvage';
 import { Poi } from '../src/sim/galaxy';
 import { element, intParam, params, watchScreen } from './page';
@@ -106,20 +107,25 @@ function play(): void {
   let measuring: JumpStats | null = null, tunnelFrom = 0;
   const scratchRel: never[] = [];
   let jumpReserve = false;
+  /** A wormhole's throw (D7): the system it was entered from and the far end's wormhole (site index, -1: none, the
+   *  arrival is in deep space as a jump's). */
+  let wormFrom = -1, wormPartner = -1;
   /** The charge has ended (or a voyage continues in another system, `quiet`): spends the fuel and begins the jump. A
-   *  reserve jump goes the same way and spends none. */
-  function beginJump(to: number, reserve: boolean, quiet = false): void {
+   *  reserve jump goes the same way and spends none; so does a wormhole's (`kind`), which arrives by `partner`. */
+  function beginJump(to: number, reserve: boolean, quiet = false, kind: HyperKind = 'jump', partner = -1): void {
     if (!active) return;
+    wormFrom = kind === 'wormhole' ? active.galaxy.st.current : -1; wormPartner = kind === 'wormhole' ? partner : -1;
     jumpReserve = reserve; // the fuel is spent at the swap, with the arrival: a page closed in the flash keeps both
     charge = IDLE;
     game.endFight(); refresh();   // hostiles and fights are cleared
     controls.neutral();
-    hyper = startHyper(to, quiet);
+    hyper = startHyper(to, quiet, kind);
     next = null; nextGame = null; nextPrepared = false;
     measuring = { to, swapMs: 0, buildMs: 0, tunnelS: 0, arriveWorstMs: 0, arriveGapMs: 0, frames: 0 };
     fade.classList.add('on');
     if (quiet) fade.textContent = active.galaxy.systems[to].name;
     else { fade.classList.add('flash'); fade.textContent = ''; }
+    fade.classList.toggle('worm', kind === 'wormhole');
     document.title = 'jumping';
   }
   /** Behind the flash: the system left is let go (its worlds' layers, tiles, far layer and workers) and the new one's
@@ -131,7 +137,13 @@ function play(): void {
     next = makeSystem(active.galaxy.systems[to], active.galaxy.seed);
     renderer.setSystem(next, scratchRel, 0);
     void renderer.prepare(0).then(() => { nextPrepared = true; });
-    if (hyper.phase === 'tunnel' && !hyper.quiet) active.fuel = fuelAfter(WREN_DRIVE, active.fuel, active.galaxy.dist(active.galaxy.st.current, to), jumpReserve);
+    if (spendsFuel(hyper)) active.fuel = fuelAfter(WREN_DRIVE, active.fuel, active.galaxy.dist(active.galaxy.st.current, to), jumpReserve);
+    if (wormFrom >= 0) {
+      // the far end is known from here on (its record, before the save), and the news has the throw
+      active.galaxy.arrive(to);
+      if (wormPartner >= 0) active.galaxy.recordScan(resolvedKey(wormPartner));
+      active.galaxy.news(`WORMHOLE ${active.galaxy.systems[wormFrom].name} -> ${active.galaxy.systems[to].name}`);
+    }
     if (store) onJump(active, store, to, performance.now()); else active.galaxy.arrive(to);
     if (measuring) measuring.swapMs = performance.now() - t0;
     tunnelFrom = performance.now();
@@ -147,6 +159,9 @@ function play(): void {
     game = nextGame;
     game.holding = true;
     game.arriveDeep();
+    // thrown by a wormhole whose far end leads back: out of that one's eye
+    const far = wormPartner >= 0 ? game.sites.list[wormPartner] : undefined;
+    if (far) { const a = wormArrival(far.pos, far.seed); game.arriveAt(a.pos, a.fwd, a.up); }
     switches = game.flight.switches;
     refresh();
     if (measuring) measuring.buildMs = performance.now() - t0;
@@ -161,7 +176,7 @@ function play(): void {
     if (r.event === 'swap' && hyper.phase === 'tunnel') swap(hyper.to);
     if (hyper.phase === 'tunnel') {
       build();
-      if (!hyper.quiet) drawTunnel(hyper.t, hyper.to);
+      if (!hyper.quiet) drawTunnel(hyper.t, hyper.to, hyper.kind);
     }
     if (r.event === 'arrive') {
       // the tunnel's longest time ran out before the first body was ready: it is made here, on the main thread
@@ -173,18 +188,21 @@ function play(): void {
       nextReadout = 0;
       menu.invalidate();
     }
-    if (hyper.phase === 'idle' && fade.classList.contains('tunnel')) { fade.classList.remove('tunnel'); fade.textContent = ''; }
+    if (hyper.phase === 'idle' && fade.classList.contains('tunnel')) { fade.classList.remove('tunnel', 'worm'); fade.textContent = ''; wormFrom = wormPartner = -1; }
     return hyper.phase === 'flash' ? true : hyper.phase === 'exit' || !!nextGame;
   }
   const TUNNEL_PX = 14;
   let tunnelDrawn = 0;
-  function drawTunnel(t: number, to: number): void {
+  /** A wormhole's tunnel winds this many radians a second (and is violet: game.html #fade.worm). */
+  const WORM_TWIST = 1.4;
+  function drawTunnel(t: number, to: number, kind: HyperKind): void {
     const now = performance.now();
     if (now - tunnelDrawn < 33) return; // 30 Hz is plenty for the characters
     tunnelDrawn = now;
     const cols = Math.floor(innerWidth / (TUNNEL_PX * 0.6)), rows = Math.floor(innerHeight / TUNNEL_PX);
-    const name = active ? `HYPERSPACE  >  ${active.galaxy.systems[to].name}` : 'HYPERSPACE';
-    fade.textContent = tunnelRows(cols, rows, t, to + 1, name).join('\n');
+    const there = active ? active.galaxy.systems[to].name : '';
+    const name = kind === 'wormhole' ? `WORMHOLE  >  ${there}   NO FUEL SPENT` : there ? `HYPERSPACE  >  ${there}` : 'HYPERSPACE';
+    fade.textContent = tunnelRows(cols, rows, t, to + 1, name, kind === 'wormhole' ? WORM_TWIST : 0).join('\n');
   }
   /** Everything of the drive that follows flight time: the charge, the scoop. */
   function driveTick(seconds: number): void {
@@ -213,7 +231,8 @@ function play(): void {
     const hz = game.hazards, sv = game.salvage;
     if (hz.alert) { i.alert = hz.alert; i.alertLevel = hz.alertLevel; }
     else if (ambush >= 0 && game.dog) { i.alert = ambushDone ? AMBUSH_CLEARED : AMBUSH_ON; i.alertLevel = ambushDone ? 'low' : 'critical'; }
-    else { i.alert = sv.alert; i.alertLevel = sv.alertLevel; }
+    else if (sv.alert) { i.alert = sv.alert; i.alertLevel = sv.alertLevel; }
+    else { i.alert = game.large.alert; i.alertLevel = 'low'; }
     const sel = menu.chartSystem();
     if (sel !== null) selSystem = sel;
     if (selSystem === active.galaxy.st.current || !active.galaxy.systems[selSystem]) selSystem = -1;
@@ -233,10 +252,10 @@ function play(): void {
   /** The ship is destroyed and the DESTROYED screen is up; `lostData`: the unsold data it cost. */
   let dead = false, lostData = 0;
   function hullTick(seconds: number): void {
-    if (!active || dead || game.title || controls.paused || cover.up || hyperBusy(hyper)) { game.hazards.idle(); game.salvage.idle(); return; }
+    if (!active || dead || game.title || controls.paused || cover.up || hyperBusy(hyper)) { game.hazards.idle(); game.salvage.idle(); game.large.idle(); return; }
     const ship = game.session.ship;
     if (game.dog) {
-      game.hazards.idle(); game.salvage.idle();
+      game.hazards.idle(); game.salvage.idle(); game.large.idle();
       const p = game.dog.sim.player;
       fought = { hull: p.hull, shield: p.shield };
       syncSeen(seen, ship); seenFor = ship;   // the fight's own sim counted these
@@ -274,6 +293,27 @@ function play(): void {
     }
     if (hz.scrap > 0) { v.scrap += hz.scrap; game.scanned.announce(`+${hz.scrap} SCRAP CHIPPED`); }
     salvageTick(seconds, ship);
+    largeTick(seconds, ship);
+  }
+
+  // ---- the large sites (largeSites.ts): a wormhole's eye throws the ship on, free; a megastructure is reached along its arc
+  function largeTick(seconds: number, ship: typeof game.session.ship): void {
+    const v = active!, lg = game.large;
+    lg.step(seconds, ship.pos);
+    if (lg.reached >= 0) {
+      const r = resolveSite(v.galaxy, game.system, lg.reached);
+      if (r) { game.scanned.announce(r.text); v.noteScan(game.system.id); saveNow(); }
+    }
+    if (lg.entered >= 0 && !game.dog && !hyperBusy(hyper) && game.system.id === v.galaxy.st.current) enterWormhole(lg.entered);
+  }
+  /** Through a wormhole's eye: both ends known, the throw to its far system by the hyperspace path, no fuel. */
+  function enterWormhole(i: number): void {
+    const v = active!, l = wormLink(v.galaxy.systems, game.system.id, i);
+    if (!l) return;
+    abandon();
+    v.galaxy.recordScan(resolvedKey(i));
+    v.noteScan(game.system.id);
+    beginJump(l.to, false, false, 'wormhole', l.partner);
   }
 
   // ---- the salvage and story sites (salvage.ts): the beacon's salvage and ambush, the derelict's hull, the caches, the nomads
@@ -423,6 +463,17 @@ function play(): void {
     asterionToCache: (n: number, by: number) => { const r = game.salvage.cacheRel[n], ship = game.session.ship; if (!r) return false; ship.pos.x = r.x; ship.pos.y = r.y; ship.pos.z = r.z + by; Object.assign(ship.prevPos, ship.pos); ship.vel.x = ship.vel.y = ship.vel.z = 0; game.session.moved(); return true; },
     asterionToHull: (i: number, off: number) => { const r = game.sites.rel[i], e1 = { x: 0, y: 0, z: 0 }, e2 = { x: 0, y: 0, z: 0 }, ship = game.session.ship; if (!r) return false; hullAxes(game.sites.list[i].seed, e1, e2); ship.pos.x = r.x + e2.x * off - e1.x * 1200; ship.pos.y = r.y + e2.y * off - e1.y * 1200; ship.pos.z = r.z + e2.z * off - e1.z * 1200; Object.assign(ship.prevPos, ship.pos); ship.vel.x = ship.vel.y = ship.vel.z = 0; game.session.moved(); return true; },
     asterionToConvoy: (i: number, by: number) => { const a = game.salvage.ships[i], ship = game.session.ship; if (!a) return false; ship.pos.x = a[0].x; ship.pos.y = a[0].y; ship.pos.z = a[0].z + by; Object.assign(ship.prevPos, ship.pos); ship.vel.x = ship.vel.y = ship.vel.z = 0; game.session.moved(); return true; },
+    // large sites: what they do now; the ship put on a megastructure's arc (`up` over its first piece's middle), and
+    // over a rogue planet (`alt` over its surface, looking down at it)
+    asterionLarge: () => { const lg = game.large; return `live ${[...lg.live].join('')} alert '${lg.alert}' system ${game.system.id} current ${active?.galaxy.st.current} fuel ${active?.fuel} body ${game.flight.active} visited ${active?.galaxy.st.visited.join(',')} scanned ${active?.galaxy.scannedIn(game.system.id).join(',')} hyper ${hyper.phase}${hyper.phase === 'flash' || hyper.phase === 'tunnel' ? ':' + hyper.kind : ''} bodies ${game.system.bodies.length}`; },
+    asterionWorms: () => { const g = active?.galaxy; if (!g) return ''; const out: string[] = []; for (const s of g.systems) s.pois.forEach((_, i) => { const l = wormLink(g.systems, s.id, i); if (l) out.push(`${s.id}:${i}->${l.to}:${l.partner}`); }); return out.join(' '); },
+    asterionToMega: (i: number, up: number) => {
+      const s = game.sites.list[i], r = game.sites.rel[i], ship = game.session.ship, o = { x: 0, y: 0, z: 0 };
+      if (!s) return false;
+      const p = megaPieces(s.seed); megaPoint(s.seed, (p[0] + p[1]) / 2, 0, up, o);
+      ship.pos.x = r.x + o.x; ship.pos.y = r.y + o.y; ship.pos.z = r.z + o.z; Object.assign(ship.prevPos, ship.pos);
+      ship.vel.x = ship.vel.y = ship.vel.z = 0; ship.cruising = false; game.session.moved(); return true;
+    },
     asterionToSite: (i: number, by: number) => {
       const r = game.sites.rel[i], ship = game.session.ship;
       if (!r) return false;
@@ -576,7 +627,7 @@ function play(): void {
         if (command.mode === 'new' && store) eraseVoyage(store);
         active = v;
         charge = IDLE; crushSeen = 0;
-        dead = false; fought = null; seenFor = null; ambush = -1; game.salvage.reset(); game.hazards.dispose();
+        dead = false; fought = null; seenFor = null; ambush = -1; game.salvage.reset(); game.hazards.dispose(); game.large.reset();
         voyageNote = null;
         game.title = false;
         menu.open('pause', performance.now());
@@ -592,7 +643,7 @@ function play(): void {
       case 'relaunch': {
         // after a destruction (already saved as relaunched): HELIX's orbit; the flight starts again as a Voyage's does
         if (!active) break;
-        dead = false; fought = null; seenFor = null; charge = IDLE; ambush = -1; game.salvage.reset();
+        dead = false; fought = null; seenFor = null; charge = IDLE; ambush = -1; game.salvage.reset(); game.large.reset();
         menu.open('pause', performance.now());
         refresh();
         jump({ dest: 'home', start: 'orbit', once: true });

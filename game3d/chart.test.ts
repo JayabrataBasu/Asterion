@@ -4,7 +4,9 @@ import { CHARSET } from '../src/gfx/atlas';
 import { CellCanvas } from './dogCells';
 import {
   type ChartLayout, type GalaxyChart, chartReserve, clickChart, engageRefusal, isReserveJump, galaxyChartOf, layoutChart, neighbour, pressChart,
+  wormLinksKnown,
 } from './chart';
+import { Poi } from '../src/sim/galaxy';
 import { UI, paintPanel } from './uiPanel';
 import { newVoyage } from './voyage';
 
@@ -210,5 +212,25 @@ describe('no soft lock', () => {
         expect(chartReserve(galaxyChartOf(v)), `seed ${seed} system ${id}`).not.toBeNull();
       }
     }
+  });
+});
+
+describe('wormhole links on the chart (D7)', () => {
+  it('a wormhole scanned or flown through is a known link, drawn as ~ and named in the info panel', () => {
+    const v = newVoyage(1), g = v.galaxy;
+    expect(wormLinksKnown(g)).toEqual([]);
+    expect(galaxyChartOf(v).links).toEqual([]);
+    const s = g.systems.find(x => x.pois.some(p => p.kind === Poi.Wormhole))!, i = s.pois.findIndex(p => p.kind === Poi.Wormhole);
+    g.arrive(s.id); g.recordScan(-1 - i);
+    expect(wormLinksKnown(g)).toEqual([[s.id, s.pois[i].link]]);
+    const c = galaxyChartOf(v);
+    expect(c.systems[s.id].worm).toBe(s.pois[i].link);
+    const l = layoutChart(c, s.id, 160, 45), t = text(l);
+    expect(t).toContain('~');
+    expect(t).toContain('WORMHOLE >');
+    sound(l, 'links');
+    // resolved (flown through) counts too
+    const w = newVoyage(1); w.galaxy.arrive(s.id); w.galaxy.recordScan(-1000 - i);
+    expect(wormLinksKnown(w.galaxy)).toEqual([[s.id, s.pois[i].link]]);
   });
 });
