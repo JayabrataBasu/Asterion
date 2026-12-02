@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Galaxy } from '../src/sim/galaxy';
 import { WREN } from '../src/sim/ships';
-import { buyPrice, sellPrice } from './economy';
+import { TRADE_SLIP, buyPrice, sellPrice } from './economy';
 import { HOLD_CAP, doBuy, doSellGood, goodRows, holdFree, holdUsed, nomadGood, nomadTrade, quoteBuy, quoteSell, tradeLine } from './trade';
 import { SAVE_VERSION, loadVoyage, newVoyage, onDestroyed, parseVoyage, saveVoyage, serialiseVoyage, type VoyageStorage } from './voyage';
 
@@ -14,11 +14,11 @@ describe('the hold', () => {
 });
 
 describe('prices', () => {
-  it('are the 2D prices (buy +10%, sell -10%) with the buy floor; neutral reputation', () => {
+  it('are economy.ts prices (middle 2D price, buy +6%, sell -6%) with the buy floor; neutral reputation', () => {
     const v = newVoyage(1), g = v.galaxy;
     goodRows(v).forEach(r => {
-      expect(r.sell).toBe(g.price(r.com, true)); expect(r.buy).toBe(buyPrice(g, r.com, 0));
-      expect(r.buy).toBeGreaterThan(r.sell); expect(r.buy).toBeGreaterThanOrEqual(g.price(r.com, false));
+      expect(r.sell).toBe(sellPrice(g, r.com)); expect(r.buy).toBe(buyPrice(g, r.com, 0));
+      expect(r.buy).toBeGreaterThan(r.sell); expect(r.buy).toBeGreaterThanOrEqual(r.sell + 1);
     });
   });
   it('the quote equals the charge, for 1, 10 and max', () => {
@@ -79,13 +79,13 @@ describe('supply and wealth react as in 2D (Galaxy.onTrade)', () => {
   it('buying lowers supply and raises price; selling the reverse; wealth moves', () => {
     const v = newVoyage(1); v.scrap = 1e5; const q = v.galaxy.st.sys[v.galaxy.st.current], s0 = q.supply[3], w0 = q.wealth, p0 = sellPrice(v.galaxy, 3);
     doBuy(v, 3, 5);
-    expect(q.supply[3]).toBeCloseTo(s0 - 0.1, 9); expect(q.wealth).toBeCloseTo(w0 - 0.01, 9); expect(sellPrice(v.galaxy, 3)).toBeGreaterThanOrEqual(p0);
+    expect(q.supply[3]).toBeCloseTo(s0 - 5 * 0.02 * TRADE_SLIP, 9); expect(q.wealth).toBeCloseTo(w0 - 5 * 0.002 * TRADE_SLIP, 9); expect(sellPrice(v.galaxy, 3)).toBeGreaterThanOrEqual(p0);
     doSellGood(v, 3, 5);
     expect(q.supply[3]).toBeCloseTo(s0, 9); expect(q.wealth).toBeCloseTo(w0, 9);
   });
   it('matches a plain Galaxy given the same calls', () => {
     const v = newVoyage(1), g = new Galaxy(1); v.scrap = 1e5; doBuy(v, 1, 3);
-    for (let i = 0; i < 3; i++) g.onTrade(1, -1);
+    for (let i = 0; i < 3; i++) g.onTrade(1, -TRADE_SLIP);
     expect(v.galaxy.st.sys[v.galaxy.st.current].supply[1]).toBe(g.st.sys[g.st.current].supply[1]);
   });
 });

@@ -90,26 +90,40 @@ export function sellData(w: Wallet, wealth: number): { scrap: number; units: num
 }
 
 // ------------------------------------------------------------------ trade
-/** Standing makes buying cheaper or dearer by up to 12% in the 2D rule (contracts.ts repPriceMod); the no-loop floor below holds the gain near 10%. Selling is not changed, so
- *  that a friend cannot buy and sell for profit; a buy always costs at least 1 scrap and a tenth more than the sell price here, which covers the market's own move after a trade and rounding. */
-export function buyPrice(g: Galaxy, com: number, rep = 0, sys = g.st.current): number {
-  const sell = g.price(com, true, sys);
-  return Math.max(sell + 1 + Math.ceil(sell * 0.1), Math.round(g.price(com, false, sys) * repPriceMod(rep)));
+/** M5-T trade tuning. The 2D market is bought at +10% and sold at -10% of the price, and every unit traded moves the supply by
+ *  0.02 (2% of the price); in a 20-unit hold that ate every margin between systems (best trip +36, a full hold lost money).
+ *  Here the middle price is the 2D one (`BASE x (2 - supply) x (0.8 + 0.4 x wealth)`, the same figure 2D rounds), the spread round it is
+ *  TRADE_SPREAD each way, and a unit moves the supply TRADE_SLIP of the 2D step (Galaxy.onTrade(com, +-TRADE_SLIP)). What stays true:
+ *  buying then selling at one station always loses (buy is at least sell + 1 + TRADE_FLOOR of it, and the market moves against the trader),
+ *  and repeating one trip eats its own margin (the supply it sells into rises, the one it buys from falls; Galaxy.tick brings it back slowly). */
+export const TRADE_SPREAD = 0.06, TRADE_FLOOR = 0.03, TRADE_SLIP = 0.35, TRADE_SUPPLY_K = 0.7;
+/** The 2D base prices (galaxy.ts BASE_PRICE, not exported); economy.test.ts pins the middle price to the 2D buy and sell. */
+export const BASE_PRICE = [12, 18, 15, 34, 26, 48];
+/** The middle price of a good in a system, unrounded. */
+export function midPrice(g: Galaxy, com: number, sys = g.st.current): number {
+  const q = g.st.sys[sys];
+  return BASE_PRICE[com] * (1 + TRADE_SUPPLY_K * (1 - q.supply[com])) * (0.8 + 0.4 * q.wealth);
 }
-export const sellPrice = (g: Galaxy, com: number, sys = g.st.current): number => g.price(com, true, sys);
-/** One unit bought: pays at the quote and moves the market as Galaxy.onTrade(com, -1). Returns the price, 0 if refused. */
+/** Selling is not changed by standing, so that a friend cannot buy and sell for profit. Buying is cheaper by up to 12% at best standing (contracts.ts
+ *  repPriceMod) but never under the floor: sell + 1 + TRADE_FLOOR of it, which covers rounding and the market's own move after a trade. */
+export function buyPrice(g: Galaxy, com: number, rep = 0, sys = g.st.current): number {
+  const sell = sellPrice(g, com, sys);
+  return Math.max(sell + 1 + Math.ceil(sell * TRADE_FLOOR), Math.round(midPrice(g, com, sys) * (1 + TRADE_SPREAD) * repPriceMod(rep)));
+}
+export const sellPrice = (g: Galaxy, com: number, sys = g.st.current): number => Math.max(1, Math.round(midPrice(g, com, sys) * (1 - TRADE_SPREAD)));
+/** One unit bought: pays at the quote and moves the market as Galaxy.onTrade(com, -TRADE_SLIP). Returns the price, 0 if refused. */
 export function buyGood(w: Wallet, g: Galaxy, com: number, rep = 0): number {
   if (!(com >= 0 && com < COMMODITIES.length)) return 0;
   const p = buyPrice(g, com, rep);
   if (w.scrap < p) return 0;
-  w.scrap -= p; g.onTrade(com, -1);
+  w.scrap -= p; g.onTrade(com, -TRADE_SLIP);
   return p;
 }
-/** One unit sold at the quote; moves the market as Galaxy.onTrade(com, 1). */
+/** One unit sold at the quote; moves the market as Galaxy.onTrade(com, TRADE_SLIP). */
 export function sellGood(w: Wallet, g: Galaxy, com: number): number {
   if (!(com >= 0 && com < COMMODITIES.length)) return 0;
   const p = sellPrice(g, com);
-  w.scrap += p; g.onTrade(com, 1);
+  w.scrap += p; g.onTrade(com, TRADE_SLIP);
   return p;
 }
 

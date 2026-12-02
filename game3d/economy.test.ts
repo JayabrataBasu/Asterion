@@ -10,6 +10,7 @@ import {
   HULL_UNLOCKS, LIFE_KEYS, MODULE_DEFS, buyGood, buyHull, buyModule, buyPrice, dataValue, dockRepair, fuelQuote, hullEarned, listedModules,
   moduleMult, moduleQuote, newLevels, newLifeStats, parseLifeStats, partsFor, refuel, reserveJumpCost, selfRepairLimit, sellData, sellGood,
   sellPrice, stationFactor, addBoss, addDelivered, addKill, addScan, addScrapCollected, addSurveySold, addSystem, noteTier, type Wallet,
+  TRADE_SPREAD, TRADE_FLOOR, TRADE_SLIP, midPrice,
 } from './economy';
 
 const wallet = (o: Partial<Wallet> = {}): Wallet => ({ scrap: 0, data: 0, parts: 0, ...o });
@@ -92,21 +93,31 @@ describe('data', () => {
 
 describe('trade', () => {
   const g = new Galaxy(7);
-  it('uses Galaxy.price: buy 10% over, sell 10% under, with the reputation modifier on buying', () => {
+  it('prices the middle 2D price (supply compressed by TRADE_SUPPLY_K) +-TRADE_SPREAD, with the reputation modifier on buying and the floor (M5-T)', () => {
     for (let c = 0; c < COMMODITIES.length; c++) {
-      expect(sellPrice(g, c)).toBe(g.price(c, true));
-      expect(buyPrice(g, c, 0)).toBe(Math.max(g.price(c, true) + 1 + Math.ceil(g.price(c, true) * 0.1), g.price(c, false)));
-      expect(buyPrice(g, c, 0)).toBe(g.price(c, false));
-      expect(buyPrice(g, c, 1)).toBeLessThanOrEqual(g.price(c, false));
-      expect(buyPrice(g, c, -1)).toBeGreaterThanOrEqual(g.price(c, false));
-      expect(buyPrice(g, c, 0.5)).toBe(Math.max(g.price(c, true) + 1 + Math.ceil(g.price(c, true) * 0.1), Math.round(g.price(c, false) * repPriceMod(0.5))));
+      const sell = sellPrice(g, c), mid = midPrice(g, c);
+      expect(sell).toBe(Math.max(1, Math.round(mid * (1 - TRADE_SPREAD))));
+      const floor = sell + 1 + Math.ceil(sell * TRADE_FLOOR);
+      expect(buyPrice(g, c, 0)).toBe(Math.max(floor, Math.round(mid * (1 + TRADE_SPREAD))));
+      expect(buyPrice(g, c, 1)).toBeLessThanOrEqual(buyPrice(g, c, 0));
+      expect(buyPrice(g, c, -1)).toBeGreaterThanOrEqual(buyPrice(g, c, 0));
+      expect(buyPrice(g, c, 1)).toBeGreaterThanOrEqual(floor);
+      expect(buyPrice(g, c, 0.5)).toBe(Math.max(floor, Math.round(mid * (1 + TRADE_SPREAD) * repPriceMod(0.5))));
     }
   });
-  it('moves supply and wealth as onTrade does', () => {
+  it('is the 2D price where the supply is neutral (BASE_PRICE and the wealth factor are the Galaxy\'s)', () => {
+    const n = new Galaxy(7), q = n.st.sys[n.st.current];
+    for (let c = 0; c < COMMODITIES.length; c++) {
+      q.supply[c] = 1; q.wealth = 0.5;
+      expect(Math.abs(midPrice(n, c) - n.price(c, false) / 1.1)).toBeLessThan(0.5 / 1.1 + 1e-9);
+      expect(Math.abs(midPrice(n, c) - n.price(c, true) / 0.9)).toBeLessThan(0.5 / 0.9 + 1e-9);
+    }
+  });
+  it('moves supply and wealth as onTrade does, a TRADE_SLIP share of the 2D step', () => {
     const a = new Galaxy(7), b = new Galaxy(7), w = wallet({ scrap: 1000 });
-    buyGood(w, a, 2); b.onTrade(2, -1);
+    buyGood(w, a, 2); b.onTrade(2, -TRADE_SLIP);
     expect(a.state()).toEqual(b.state());
-    sellGood(w, a, 2); b.onTrade(2, 1);
+    sellGood(w, a, 2); b.onTrade(2, TRADE_SLIP);
     expect(a.state()).toEqual(b.state());
   });
   it('cannot be looped for profit at one station, at any standing', () => {
