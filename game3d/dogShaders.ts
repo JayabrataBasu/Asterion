@@ -48,6 +48,8 @@ export const VS_DOG_GLYPH = (() => {
 export const INK_K = 0.14;
 /** The backdrop luminance past which an INK mark is dark: below it the bright mark on its shadow reads better. */
 export const INK_AT = 0.65;
+/** The most a solid cell's backdrop may carry of the scene under it (linear): a faint tint, never a speckle. */
+export const SOLID_MAX = 0.003;
 
 export const FS_DOG_GLYPH = (() => {
   let t = patch('FS_SWARM_GLYPH', FS_SWARM_GLYPH, '  vec3 bg = texelFetch(uScene, fCell, 0).rgb * uBgK * 0.65;',
@@ -58,7 +60,7 @@ export const FS_DOG_GLYPH = (() => {
   // DARK: near black in space, a shadow over the bright; other crisp lights get a faint one there
   vec3 bg = under * uBgK * (ink ? 0.65 : (fl & 2) != 0 ? mix(0.12, 0.22, hi) : (fl & 1) != 0 ? mix(0.65, 0.45, hi) : 0.65);
   bool solid = (fl & 32) != 0;   // a menu panel: nearly black over anything, and no glow into it
-  if (solid) bg = under * uBgK * 0.04;
+  if (solid) bg = min(under * uBgK * 0.04, vec3(${SOLID_MAX.toFixed(3)}));   // a bright cell under it must not show through
   vec3 fg = fCol.rgb;
   if (ink) {   // bold (the strokes are a pixel wide: one more to each side and above), faded tails fainter
     float m = max(max(fg.r, fg.g), max(fg.b, 1e-4));

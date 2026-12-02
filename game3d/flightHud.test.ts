@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CellCanvas, type Rgb } from './dogCells';
+import { CellCanvas, type Rgb, SOLID } from './dogCells';
 import { ROOM } from './dogTypes';
 import { FlightHud, HUD_RGB, filled, levelOf, linesOf, newFlightHudInput } from './flightHud';
 import { STYLE } from './uiPanel';
@@ -56,6 +56,17 @@ describe('painting', () => {
   const row = (c: CellCanvas, h: FlightHud, y: number): string => {
     let s = ''; for (let x = 0; x < h.cols; x++) s += c.at(x, y)?.glyph ?? '?'; return s;
   };
+  it('every cell of the box, the border and the empty ones too, is painted solid, and the shader caps what shows through', async () => {
+    const { c, h } = paint();
+    for (let y = 0; y < h.rows; y++) for (let x = 0; x < h.cols; x++) {
+      const e = c.at(x, y);
+      expect(e, `cell ${x},${y}`).not.toBeNull();
+      expect(e!.flags & SOLID, `cell ${x},${y}`).toBe(SOLID);
+    }
+    const { FS_DOG_GLYPH, SOLID_MAX } = await import('./dogShaders');
+    expect(SOLID_MAX).toBeLessThan(0.03);
+    expect(FS_DOG_GLYPH).toContain(`min(under * uBgK * 0.04, vec3(${SOLID_MAX.toFixed(3)}))`);
+  });
   it('writes a double-line box at the bottom left holding the lines', () => {
     const { c, h } = paint();
     expect(h.rows).toBe(9);
