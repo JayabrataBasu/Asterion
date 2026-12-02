@@ -12,6 +12,7 @@ import { COLOUR, type CellCanvas, Pri, type Rgb, Role } from './dogCells';
 import { FLAGS, paintBox } from './flightHud';
 import { type Quat, type Vec3, qRotate, v3 } from './math';
 import { SITE_GLYPH, SITE_RGB, type Sites } from './sites';
+import type { Signals } from './surfaceSignals';
 import { STYLE } from './uiPanel';
 
 // ------------------------------------------------------------------ the model
@@ -27,6 +28,7 @@ export function niceRange(x: number): number {
 
 /** The local range is this many radii of the active body (its moon's orbit is 3, its ring's edge 2.2); the radar goes
  *  local while the ship is within LOCAL_AT radii of the centre. */
+const SIGNAL_RGB: Rgb = [0.5, 1.5, 1.3];
 export const LOCAL_RADII = 5, LOCAL_AT = 6;
 /** A target's range leaves this much room round the target. */
 const TARGET_ROOM = 1.2, SYSTEM_ROOM = 1.1;
@@ -103,6 +105,8 @@ export interface NavView {
   /** The system's sites (sites.ts), shown when enabled and known; null where there are none. A target from
    *  `rel.length` on is a site (`target - rel.length`), named in `names` after the bodies. */
   sites: Sites | null;
+  /** The active land world's surface signals in sight (surfaceSignals.ts); null in a fight's small view. */
+  signals?: Signals | null;
 }
 export function newNavView(names: readonly string[], radii: readonly number[], system: string, star: string, rel: readonly Readonly<Vec3>[]): NavView {
   const zero = v3(), q: Quat = { x: 0, y: 0, z: 0, w: 1 };
@@ -245,6 +249,13 @@ export class NavHud {
       const s = st.list[i], c = st.rel[i];
       this.blip(canvas, c.x - p.x, c.y - p.y, c.z - p.z, q, SITE_GLYPH[s.kind] ?? '?', SITE_RGB[s.kind] ?? FAR_RGB, D_BLIP, cx, cy, rx, ry, range, false,
         s.state === 'resolved' ? 0.45 : s.state === 'scanned' ? 0.7 : 1);
+    }
+    // the surface signals in sight: a wreck or a detected marker, near
+    const sg = v.signals;
+    if (sg && sg.enabled) for (let i = 0; i < sg.list.length; i++) {
+      if (!sg.shown(i)) continue;
+      const c = sg.list[i].pos;
+      this.blip(canvas, c.x - p.x, c.y - p.y, c.z - p.z, q, sg.list[i].kind === 1 ? '%' : '+', SIGNAL_RGB, D_BLIP, cx, cy, rx, ry, range, false);
     }
     const t = v.target, c = targetAt(v);
     if (c) this.blip(canvas, c.x - p.x, c.y - p.y, c.z - p.z, q, t < n ? '◉' : SITE_GLYPH[st!.list[t - n].kind] ?? '?', STYLE.sel, D_TARGET, cx, cy, rx, ry, range, true);

@@ -1,7 +1,7 @@
 /** The joined game's menu (blueprint A13): the title, the pause screen, the jumps, the options and the controls as
  *  character panels (uiPanel.ts) and the system map (systemMap.ts), and what keys and the mouse do on them. Pure:
  *  gamePage.ts gives it what the game is at (`MenuView`) and carries out the commands it gives back. */
-import { type Codex, entryLabel, entryLines, findEntry, findSite, siteLabel, siteLines } from './codex';
+import { type Codex, entryLabel, entryLines, findEntry, findSite, findWorld, siteLabel, siteLines, worldFindsLabel, worldFindsLines } from './codex';
 import { wrap } from './scanCard';
 import { FRAGMENTS } from '../src/sim/galaxy';
 import { NAME_MAX, entryKey, typeInto } from './naming';
@@ -294,8 +294,8 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
     };
     case 'codex': {
       const c = view.codex?.() ?? null;
-      const sites = c?.sites ?? [], frags = c?.frags ?? [], logs = c?.logs ?? [];
-      if (!c || (c.total === 0 && !sites.length && !frags.length && !logs.length)) return {
+      const sites = c?.sites ?? [], frags = c?.frags ?? [], logs = c?.logs ?? [], finds = c?.finds ?? [];
+      if (!c || (c.total === 0 && !sites.length && !frags.length && !logs.length && !finds.length)) return {
         title: 'CODEX',
         rows: [text('Nothing scanned yet.'), text('Hold Q near a world in range to scan it.'), BLANK, BACK],
         footer: 'Enter or Esc back   N closes',
@@ -311,6 +311,7 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
             BLANK,
           ]),
           ...(!sites.length ? [] : [text(`SITES ${sites.length}`), ...sites.map(s => action(`s:${s.id}`, `  ${siteLabel(s)}`)), BLANK]),
+          ...(!finds.length ? [] : [text(`SURFACE FINDS ${finds.reduce((n, w) => n + w.finds.length, 0)}`), ...finds.map(w => action(`w:${w.id}`, `  ${worldFindsLabel(w)}`)), BLANK]),
           ...(!frags.length ? [] : [text(`LANE FRAGMENTS ${frags.length} OF ${FRAGMENT_COUNT}`), ...frags.map((_, i) => action(`f:${i}`, `  FRAGMENT ${i + 1}`)), BLANK]),
           ...(!logs.length ? [] : [text(`SHIP LOGS ${logs.length}`), ...logs.map((l, i) => action(`l:${i}`, `  ${l.slice(0, l.indexOf(':') > 0 ? l.indexOf(':') : 24)}`)), BLANK]),
           BACK,
@@ -321,11 +322,12 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
     case 'lore': {
       const c = view.codex?.() ?? null, kind = arg.slice(0, 1), at = arg.slice(2);
       const site = c && kind === 's' ? findSite(c, at) : null;
-      const body = site ? siteLines(site)
+      const world = c && kind === 'w' ? findWorld(c, at) : null;
+      const body = site ? siteLines(site) : world ? worldFindsLines(world).flatMap(l => (l.length > 60 ? wrap(l, 60) : [l]))
         : kind === 'f' && c?.frags?.[Number(at)] ? [`LANE FRAGMENT ${Number(at) + 1} OF ${FRAGMENT_COUNT}`, '', ...wrap(c.frags[Number(at)], 60)]
         : kind === 'l' && c?.logs?.[Number(at)] ? ['SHIP LOG', '', ...wrap(c.logs[Number(at)], 60)]
         : ['Nothing here.'];
-      return { title: site ? 'SITE' : kind === 'f' ? 'FRAGMENT' : kind === 'l' ? 'SHIP LOG' : 'CODEX', rows: [...body.map(text), BLANK, BACK], footer: 'Enter or Esc back' };
+      return { title: site ? 'SITE' : world ? 'SURFACE FINDS' : kind === 'f' ? 'FRAGMENT' : kind === 'l' ? 'SHIP LOG' : 'CODEX', rows: [...body.map(text), BLANK, BACK], footer: 'Enter or Esc back' };
     }
     case 'entry': {
       const c = view.codex?.() ?? null, e = c ? findEntry(c, arg) : null;
@@ -693,7 +695,7 @@ export class Menu {
       return this.root === 'pause' ? { type: 'resume' } : null; // the title and the DESTROYED screen have nothing behind them
     }
     const id = event.id;
-    if ((id.startsWith('s:') || id.startsWith('f:') || id.startsWith('l:')) && this.screen === 'codex') {
+    if ((id.startsWith('s:') || id.startsWith('f:') || id.startsWith('l:') || id.startsWith('w:')) && this.screen === 'codex') {
       this.stack.push({ screen: 'lore', state: newState('back'), arg: id });
       this.invalidate();
       return null;

@@ -15,7 +15,8 @@ import type { GameRenderer } from './gameRenderer';
 import { arrivalPose } from './hyperspace';
 import { type Arc, NavHud, newNavView } from './navHud';
 import { Scanner } from './scan';
-import { LargePainter } from './largeDraw';
+import { SignalPainter } from './signalDraw';
+import { Signals } from './surfaceSignals';
 import { Large } from './largeSites';
 import { Salvage, isSalvageKind, placeCaches } from './salvage';
 import { Hazards } from './hazards';
@@ -72,7 +73,10 @@ export class Game {
   /** The large sites (largeSites.ts, largeDraw.ts): the wormhole's swirl and its eye, the megastructure's arc, the rogue
    *  planet's cue; live like the hazards. */
   readonly large: Large;
-  private readonly hazardPaint = new LargePainter();
+  /** The surface signals and wrecks of the active land world (surfaceSignals.ts, signalDraw.ts): off in Free flight; the
+   *  page enters a world's signals on arrival and runs the low-pass scan. */
+  readonly signals: Signals;
+  private readonly hazardPaint = new SignalPainter();
   hazardClock = 0;
   /** Cells the hazards took in the last frame (the harness reads it). */
   get hazardCells(): number { return this.hazardPaint.taken; }
@@ -119,6 +123,7 @@ export class Game {
     this.salvage = new Salvage(this.sites, placeCaches(system, this.sites.list));
     this.sites.manual.add(Poi.Mega);   // reached along its arc (largeSites.ts), not at its centre
     this.large = new Large(this.sites, i => this.sites.radius[i]);
+    this.signals = new Signals(system);
     this.names.push(...this.sites.names);
     this.flight = new SystemFlight(system, dest, startOf(system, dest, start), {
       beforeStep: (ship, input) => this.dog?.beforeStep(ship, input),
@@ -129,6 +134,7 @@ export class Game {
     });
     this.nav = new NavHud(newNavView(this.names, system.bodies.map(b => b.radius), system.name, system.starName, this.flight.rel));
     this.nav.view.sites = this.sites;
+    this.nav.view.signals = this.signals;
     this.points = [...this.flight.rel, ...this.sites.rel];
     this.sites.look(this.flight.origin); this.salvage.look(this.flight.origin);
     this.scan = new Scanner(system, undefined, undefined, this.sites);
@@ -380,6 +386,7 @@ export class Game {
     proj.set(camera.pos, camera.q, renderer.cols, renderer.rows, TAN_Y);
     this.hazardPaint.paintAll(this.cells, proj, this.hazards, this.salvage, this.hazardClock);
     this.hazardPaint.paintLarge(this.large, this.hazardClock);
+    this.hazardPaint.paintSignals(this.signals, this.hazardClock);
   }
 
   /** The sites' markers in the world (D4 placeholders; their staging comes in D5-D8): each kind's glyph, lit, where the

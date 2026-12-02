@@ -10,6 +10,7 @@ import { resolvedKey, siteKey, siteName, siteValue } from './sites';
 import { HOME_SYSTEM, type BodyKind, type LocalSystem, makeSystem } from './system';
 import { bodiesIn, bodyKey, bodyValue, factsOf, moonKey, surveyOf } from './scan';
 import { SCALE } from './scale';
+import { SIGNAL_SLOTS, SignalKind, describeSignal, isSignalKey } from './surfaceSignals';
 import { nameId } from './naming';
 import type { Voyage } from './voyage';
 
@@ -52,6 +53,15 @@ export interface CodexGroup {
   readonly entries: readonly CodexEntry[];
 }
 
+/** What was found on the ground of one world (surfaceSignals.ts): kept apart from the survey, which the 2D formula keeps to
+ *  bodies and sites. */
+export interface CodexWorldFinds {
+  /** Unique: `<system>:<body index>`. */
+  readonly id: string;
+  readonly system: number; readonly systemName: string; readonly body: number; readonly bodyName: string;
+  readonly finds: readonly { readonly name: string; readonly line: string; readonly log: string; readonly reward: string }[];
+}
+
 export interface Codex {
   /** The systems with discoveries, the one scanned in last first. */
   readonly groups: readonly CodexGroup[];
@@ -62,6 +72,8 @@ export interface Codex {
   readonly sites?: readonly CodexSite[];
   readonly frags?: readonly string[];
   readonly logs?: readonly string[];
+  /** The surface finds by world, the system scanned in last first. */
+  readonly finds?: readonly CodexWorldFinds[];
 }
 
 /** A way to the system's local bodies, made once per system by the caller (a page keeps them). */
@@ -121,12 +133,35 @@ export function codexOf(v: Voyage, systemOf: SystemOf = systemFrom(v.galaxy)): C
     total += entries.length + found;
     groups.push({ system: id, name: sys.name, scanned: entries.length + found, bodies: bodies + sys.pois.length, survey: surveyOf(g, id, bodies), entries });
   }
+  const finds: CodexWorldFinds[] = [];
+  for (let n = v.recent.length - 1; n >= 0; n--) {
+    const id = v.recent[n], keys = g.st.scanned[id] ?? [], byBody = new Map<number, number[]>();
+    for (const k of keys) {
+      if (!isSignalKey(k)) continue;
+      const code = -4000 - k, b = Math.floor(code / SIGNAL_SLOTS);
+      let a = byBody.get(b); if (!a) byBody.set(b, a = []);
+      a.push(code % SIGNAL_SLOTS);
+    }
+    if (!byBody.size) continue;
+    const sys = systemOf(id);
+    for (const [b, ns] of [...byBody].sort((x, y) => x[0] - y[0])) {
+      const body = sys.bodies[b];
+      if (!body) continue;
+      finds.push({
+        id: `${id}:${b}`, system: id, systemName: sys.name, body: b, bodyName: `${body.name} ${body.label}`,
+        finds: ns.sort((x, y) => x - y).map(i => {
+          const d = describeSignal(g.seed, id, b, i);
+          return { name: d.name, line: d.line, log: d.log, reward: d.kind === SignalKind.Wreck ? `+${d.scrap} SCRAP` : `+${d.data} DATA` };
+        }),
+      });
+    }
+  }
   let have = 0, all = 0;
   for (const id of g.st.visited) {
     const sys = systemOf(id), n = bodiesIn(sys), m = n + sys.pois.length;
     all += m; have += Math.round(surveyOf(g, id, n) * m);
   }
-  return { groups, total, named, survey: all ? have / all : 0, sites, frags: g.st.frags.map(f => FRAGMENTS[f] ?? ''), logs: [...g.st.logs] };
+  return { groups, total, named, survey: all ? have / all : 0, sites, frags: g.st.frags.map(f => FRAGMENTS[f] ?? ''), logs: [...g.st.logs], finds };
 }
 
 /** The entry with this id, or null. */
@@ -154,6 +189,18 @@ export function siteLines(s: CodexSite): string[] {
   return [s.name, ...(s.catalogue ? [`CATALOGUE ${s.catalogue}`] : []), `SYSTEM ${s.systemName}`,
     s.resolved ? 'REACHED' : 'SCANNED, NOT YET REACHED', `DATA ${s.scanned ? s.value : 0}`];
 }
+
+/** One row of the codex's surface finds: the world and how many were found there. */
+export function worldFindsLabel(w: CodexWorldFinds): string { return `${w.bodyName}  ${w.systemName}  ${w.finds.length} FOUND`; }
+
+/** The lines of one world's finds, top to bottom (each find's name and reward, its line, the log if any). */
+export function worldFindsLines(w: CodexWorldFinds): string[] {
+  const out = [`SURFACE FINDS  ${w.bodyName}`, `SYSTEM ${w.systemName}`, `FOUND ${w.finds.length}`];
+  for (const f of w.finds) { out.push('', `${f.name}  ${f.reward}`, f.line); if (f.log) out.push(f.log); }
+  return out;
+}
+
+export function findWorld(c: Codex, id: string): CodexWorldFinds | null { return c.finds?.find(w => w.id === id) ?? null; }
 
 /** One row of the codex list: the title, then the body. */
 export function entryLabel(e: CodexEntry): string { return `${e.title}  ${e.body}`; }

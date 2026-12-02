@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { Galaxy } from '../src/sim/galaxy';
 import { isDry, surfaceRadius } from './planet';
@@ -6,10 +5,14 @@ import { v3 } from './math';
 import { newVoyage, parseVoyage, serialiseVoyage } from './voyage';
 import {
   COLLECT_RANGE, DETECT_RANGE, DETECT_TIME, COLLECT_TIME, LOG_SHIP, LOW_SHARE, SIGNALS_PER_WORLD, SHORE_CLEAR, SPREAD, SignalKind, Signals,
-  carriesSignals, isLow, placeSignals, signalKey,
+  carriesSignals, describeSignal, isLow, placeSignals, signalKey,
 } from './surfaceSignals';
 import { makeSystem } from './system';
+import { codexOf, worldFindsLabel, worldFindsLines } from './codex';
+import { ScanDisplay } from './scanCard';
 
+/** node:fs without node's types (the spike compiles with none). */
+const { readFileSync } = (globalThis as unknown as { process: { getBuiltinModule(n: string): { readFileSync(p: URL, e: 'utf8'): string } } }).process.getBuiltinModule('node:fs');
 const g = new Galaxy(1);
 const systems = [0, 3, 7, 12, 24].map(id => (id === 0 ? makeSystem() : makeSystem(g.systems[id], g.seed)));
 const land = (sys: ReturnType<typeof makeSystem>): number[] => sys.bodies.map((b, i) => (carriesSignals(b) ? i : -1)).filter(i => i >= 0);
@@ -129,5 +132,34 @@ describe('finding', () => {
     const per = (performance.now() - t1) / 20000;
     console.log(`place ${place.toFixed(2)} ms, step ${(per * 1000).toFixed(2)} us`);
     expect(place).toBeLessThan(40); expect(per).toBeLessThan(0.05);
+  });
+});
+
+describe('the codex and the card', () => {
+  it('describes a find from the seeds alone, as the placement does', () => {
+    for (const sys of systems) for (const i of land(sys)) {
+      const l = placeSignals(sys, i, sys.world(i).planet);
+      for (const s of l) {
+        const d = describeSignal(sys.galaxySeed, sys.id, i, s.n);
+        expect([d.kind, d.line, d.log, d.data, d.scrap]).toEqual([s.kind, s.line, s.log, s.data, s.scrap]);
+      }
+    }
+  });
+  it('lists the collected finds per world with a count, apart from the survey', () => {
+    const v = newVoyage(1), sys = makeSystem(), b = land(sys)[0];
+    v.galaxy.recordScan(signalKey(b, 0)); v.galaxy.recordScan(signalKey(b, 2)); v.noteScan(0);
+    const before = v.galaxy.survey(0, 4), c = codexOf(v);
+    expect(before).toBe(0);
+    expect(c.finds?.length).toBe(1);
+    expect(c.finds![0].finds.length).toBe(2);
+    expect(worldFindsLabel(c.finds![0])).toContain('2 FOUND');
+    expect(worldFindsLines(c.finds![0]).join(' ')).toContain('WRECK');
+    expect(c.total).toBe(0);
+  });
+  it('shows a find card in the scan card', () => {
+    const d = new ScanDisplay();
+    d.showFind('WRECK', 'HELIX I TERRAN', ['WRECK OF THE PELL-12: A LONG LINE OF WORDS THAT WRAPS ROUND', '+20 SCRAP'], '%', [1, 1, 1], 'WRECK COLLECTED');
+    expect(d.showing).toBe(true); expect(d.cardText.length).toBeGreaterThan(4); expect(d.toast).toBe('WRECK COLLECTED');
+    for (const l of d.cardText) expect(l.length).toBeLessThanOrEqual(26);
   });
 });

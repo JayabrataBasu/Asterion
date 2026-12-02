@@ -32,9 +32,9 @@ const GAS_A: Rgb = [0.95, 0.66, 0.38], GAS_B: Rgb = [0.62, 0.38, 0.22], RING_RGB
 const OCEAN: Rgb = [0.12, 0.3, 0.8], LAND: Rgb = [0.2, 0.62, 0.28];
 
 /** The picture of a site: its glyph at the middle of rings of dots, as a signal is drawn (`site`: its Poi kind). */
-export function siteDisc(site: number): Disc {
+export function siteDisc(site: number, glyphOf?: string, rgbOf?: Rgb): Disc {
   const dx: number[] = [], dy: number[] = [], glyph: string[] = [], rgb: Rgb[] = [];
-  const c = SITE_RGB[site] ?? SITE_RGB[10], g = SITE_GLYPH[site] ?? '?';
+  const c = rgbOf ?? SITE_RGB[site] ?? SITE_RGB[10], g = glyphOf ?? SITE_GLYPH[site] ?? '?';
   for (let y = DISC_RY; y >= -DISC_RY; y--) for (let x = -DISC_RX; x <= DISC_RX; x++) {
     const r = Math.hypot(x / DISC_RX, y / DISC_RY);
     if (x === 0 && y === 0) { dx.push(0); dy.push(0); glyph.push(g); rgb.push(c); continue; }
@@ -139,6 +139,14 @@ export class ScanDisplay {
     this.disc = discOf(r.kind, r.ring, r.seed, r.site);
     this.lines = cardLines(r);
     this.toastText = `SCANNED ${r.name}   +${r.value} DATA   SURVEY ${Math.round(r.survey * 100)}%`; this.toastAge = 0;
+  }
+  /** A surface find collected (surfaceSignals.ts): a card in the scan card's frame, `lines` of text after the name and the
+   *  body, a picture of rings round `glyph`, and the toast. */
+  showFind(name: string, body: string, lines: readonly string[], glyph: string, rgb: Rgb, toast: string): void {
+    this.report = { name, body, kind: 'site', site: -1, ring: false, seed: 0, value: 0, temp: 0, comp: '', km: 0, survey: 0, fully: false };
+    this.age = 0; this.disc = siteDisc(-1, glyph, rgb);
+    this.lines = [clip(name, TEXT_W), clip(body, TEXT_W), ...lines.flatMap(l => wrap(l, TEXT_W))];
+    this.toastText = toast; this.toastAge = 0;
   }
   announce(text: string): void { this.newsText = text; this.newsAge = 0; }
   clear(): void { this.report = null; this.disc = null; this.toastAge = TOAST_S; this.newsAge = NEWS_S; }

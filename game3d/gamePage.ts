@@ -23,6 +23,7 @@ import { HudExtras } from './hudExtras';
 import { len } from './math';
 import { finishScan } from './scan';
 import { resolveSite, resolvedKey } from './sites';
+import { DETECTED_TEXT, SignalKind, carriesSignals, signalKey } from './surfaceSignals';
 import { ALERT as SALVAGE_ALERT, AMBUSH_FOES, BEACON_SCRAP, DERELICT_SCRAP, ambushAt, cacheKey, hullAxes, salvagedKey, tradeStub } from './salvage';
 import { Poi } from '../src/sim/galaxy';
 import { element, intParam, params, watchScreen } from './page';
@@ -398,6 +399,21 @@ function play(): void {
     document.exitPointerLock?.();
   }
 
+  /** A surface find collected (surfaceSignals.ts): recorded in the scan list (version safe, apart from the survey), its data or
+   *  scrap taken, a ship log kept when it has one, the scan card and a line. */
+  function collectSignal(i: number): void {
+    const v = active!, sg = game.signals, s = sg.list[i], g = v.galaxy, b = game.system.bodies[sg.body];
+    if (!g.recordScan(signalKey(sg.body, s.n))) return;
+    v.data += s.data; v.scrap += s.scrap;
+    let logged = false;
+    if (s.log && !g.st.logs.includes(s.log)) { g.st.logs.push(s.log); if (g.st.logs.length > 24) g.st.logs.shift(); logged = true; }
+    const reward = s.kind === SignalKind.Wreck ? `+${s.scrap} SCRAP` : `+${s.data} DATA`, n = sg.collected();
+    game.scanned.showFind(s.name, `${b.name} ${b.label}`, [s.line, reward, ...(logged ? ['SHIP LOG RECOVERED'] : []), `SURFACE FINDS HERE ${n}`],
+      s.kind === SignalKind.Wreck ? '%' : '+', [0.5, 1.5, 1.3], `${s.name} COLLECTED   ${reward}`);
+    v.noteScan(game.system.id);
+    saveNow();
+  }
+
   const LISTENING = 'LISTENING...';
   // ---- scanning (scan.ts): hold Q in a Voyage; nothing of it exists in Free flight or a fight
   function scanTick(seconds: number): void {
@@ -405,14 +421,34 @@ function play(): void {
     // the sites (sites.ts) show in a Voyage of the system flown, as its record has them
     const here = !!active && !dead && game.system.id === active.galaxy.st.current;
     sites.enabled = here;
-    if (here) { sites.sync(active!.galaxy.scannedIn(game.system.id)); game.salvage.sync(active!.galaxy.scannedIn(game.system.id)); }
+    const sg = game.signals;
+    sg.enabled = here;
+    if (here) {
+      sites.sync(active!.galaxy.scannedIn(game.system.id)); game.salvage.sync(active!.galaxy.scannedIn(game.system.id));
+      // the world's surface signals, made once on arrival at it (Free flight never gets here)
+      if (sg.body !== game.flight.active) {
+        const b = game.system.bodies[game.flight.active];
+        sg.enter(game.flight.active, b && carriesSignals(b) ? game.flight.world.planet : null);
+      }
+      sg.sync(active!.galaxy.scannedIn(game.system.id));
+    }
     if (!active || dead || game.title || game.holding || game.dog || controls.paused || cover.up || hyperBusy(hyper) ||
       game.system.id !== active.galaxy.st.current) {
+      sg.idle();
       if (sc.progress > 0 || sc.prompt) sc.reset();
       v.scanPrompt = ''; v.scanProgress = 0;
       return;
     }
     sc.slowed = game.hazards.storm > STORM_LEVEL;   // an ion storm: the scan takes twice as long
+    // a low pass over a land world: the surface signals take the key when one is in reach (the body scan waits)
+    sg.step(sc.slowed ? seconds * 0.5 : seconds, controls.scanning, v.pos, game.session.ship.cruising);
+    if (sg.detectedNow >= 0) game.scanned.announce(DETECTED_TEXT);
+    if (sg.collectedNow >= 0) collectSignal(sg.collectedNow);
+    if (sg.engaged) {
+      if (sc.progress > 0 || sc.prompt) sc.reset();
+      v.scanPrompt = sg.prompt; v.scanProgress = sg.progress;
+      return;
+    }
     const id = sc.step(seconds, controls.scanning, v, active.galaxy.scannedIn(game.system.id));
     v.scanPrompt = sc.prompt; v.scanProgress = sc.progress;
     // listening for quiet signals: the key held near one, with nothing else to scan, fills the ring
@@ -458,6 +494,9 @@ function play(): void {
       ship.vel.x = ship.vel.y = ship.vel.z = 0; ship.cruising = false;
       game.session.moved();
     },
+    // surface signals: the list, what is in sight, the ship put over signal i (`h` over the ground, looking down)
+    asterionSignals: () => { const sg = game.signals; return `body ${sg.body} enabled ${sg.enabled} n ${sg.list.length} ms ${sg.lastMs.toFixed(2)} ${sg.list.map((x, i) => `${x.n}${x.kind ? 'W' : 'm'}${sg.found[i] ? 'x' : sg.detected[i] ? 'd' : '-'}${sg.near[i] ? 's' : '.'}`).join(' ')} prompt '${sg.prompt}' data ${active?.data} scrap ${active?.scrap} logs ${active?.galaxy.st.logs.length} scanned ${active?.galaxy.scannedIn(game.system.id).join(',')}`; },
+    asterionToSignal: (i: number, h: number) => { const s = game.signals.list[i], ship = game.session.ship; if (!s) return false; ship.pos.x = s.pos.x + s.up.x * h; ship.pos.y = s.pos.y + s.up.y * h; ship.pos.z = s.pos.z + s.up.z * h; Object.assign(ship.prevPos, ship.pos); ship.vel.x = ship.vel.y = ship.vel.z = 0; ship.cruising = false; game.session.moved(); return true; },
     asterionSalvage: () => { const sv = game.salvage; return `scrap ${active?.scrap} hull ${active?.hull.hull.toFixed(1)} beaconSalvaged ${[...sv.salvaged].join('')} pieces ${[...sv.pieces].join(',')} caches ${sv.caches.map(c => c.n + (sv.cacheTaken[c.n] ? 'x' : '')).join(',')} live ${[...sv.live].join('')} alert '${sv.alert}' ambush ${ambush} done ${ambushDone} ms ${ambushMs.toFixed(1)} (${ambushParts}) fight ${!!game.dog} scanned ${active?.galaxy.scannedIn(game.system.id).join(',')} frags ${active?.galaxy.st.frags.length} logs ${active?.galaxy.st.logs.length}`; },
     // the ship put by cache n (index in the list), alongside a hull (site i) and by a convoy's lead ship
     asterionToCache: (n: number, by: number) => { const r = game.salvage.cacheRel[n], ship = game.session.ship; if (!r) return false; ship.pos.x = r.x; ship.pos.y = r.y; ship.pos.z = r.z + by; Object.assign(ship.prevPos, ship.pos); ship.vel.x = ship.vel.y = ship.vel.z = 0; game.session.moved(); return true; },
@@ -629,7 +668,7 @@ function play(): void {
         if (command.mode === 'new' && store) eraseVoyage(store);
         active = v;
         charge = IDLE; crushSeen = 0;
-        dead = false; fought = null; seenFor = null; ambush = -1; game.salvage.reset(); game.hazards.dispose(); game.large.reset();
+        dead = false; fought = null; seenFor = null; ambush = -1; game.salvage.reset(); game.signals.reset(); game.hazards.dispose(); game.large.reset();
         voyageNote = null;
         game.title = false;
         menu.open('pause', performance.now());
@@ -645,7 +684,7 @@ function play(): void {
       case 'relaunch': {
         // after a destruction (already saved as relaunched): HELIX's orbit; the flight starts again as a Voyage's does
         if (!active) break;
-        dead = false; fought = null; seenFor = null; charge = IDLE; ambush = -1; game.salvage.reset(); game.large.reset();
+        dead = false; fought = null; seenFor = null; charge = IDLE; ambush = -1; game.salvage.reset(); game.signals.reset(); game.large.reset();
         menu.open('pause', performance.now());
         refresh();
         jump({ dest: 'home', start: 'orbit', once: true });

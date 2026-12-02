@@ -91,6 +91,24 @@ const rngOf = (...n: number[]): Rng => {
 const gw: Ground = { ground: 0, water: 0 };
 const dirTmp = v3();
 
+/** What signal `n` of body `b` is, from the seeds alone (no ground needed, so the codex can read a find without making
+ *  the world's land): its kind (the first one or two of a world's are wrecks), reward, line and log. */
+export interface Describe { readonly kind: SignalKind; readonly seed: number; readonly data: number; readonly scrap: number; readonly line: string; readonly log: string; readonly name: string }
+export function describeSignal(galaxySeed: number, systemId: number, b: number, n: number): Describe {
+  const wrecks = 1 + (rngOf(galaxySeed, systemId, b, 0x77ec).next() < 0.5 ? 1 : 0);
+  const kind = n < wrecks ? SignalKind.Wreck : SignalKind.Marker, wreck = kind === SignalKind.Wreck;
+  const seed = rngOf(galaxySeed, systemId, b, n, 0x5eed).next();
+  const ship = LOG_SHIP[Math.floor(seed * LOG_SHIP.length)], num = 10 + Math.floor(hash2(systemId * 64 + b, seed * 1000) * 89);
+  const lines = wreck ? WRECK_LINES : MARKER_LINES;
+  const line = (wreck ? `WRECK OF THE ${ship}-${num}: ` : '') + lines[Math.floor(hash2(systemId + b * 7, seed * 1000 + 3) * lines.length)];
+  const hasLog = wreck && hash2(systemId + 11, seed * 1000 + 5) < 0.4;
+  return {
+    kind, seed, data: wreck ? 0 : 10 + Math.floor(seed * 21), scrap: wreck ? 12 + Math.floor(seed * 29) : 0, line,
+    log: hasLog ? `LOG ${ship}-${num}: ${LOG_LINES[Math.floor(hash2(systemId, seed * 1000 + 9) * LOG_LINES.length)]}` : '',
+    name: wreck ? 'WRECK' : 'SURFACE SIGNAL',
+  };
+}
+
 /** The signals of body `b` of `system`, on its `planet`. The same for the same galaxy seed, system and body; each lies on
  *  the true ground (the planet's surfaceRadius), on land clear of the water, in the lower half of the land found, and
  *  at least SPREAD from the others. Made once per world on arrival: it samples the land TRIES times. */
@@ -118,31 +136,19 @@ export function placeSignals(system: LocalSystem, b: number, planet: Planet, gal
     for (const p of picked) if (Math.hypot(c.x - p.x, c.y - p.y, c.z - p.z) * planet.radius < SPREAD) { ok = false; break; }
     if (ok) picked.push(c);
   }
-  // wrecks: one or two of the handful, by the world's own draw
-  const wrecks = 1 + (r.next() < 0.5 ? 1 : 0);
   const out: Signal[] = [];
   for (let n = 0; n < picked.length; n++) {
-    const c = picked[n], kind = n < wrecks ? SignalKind.Wreck : SignalKind.Marker, seed = r.next();
+    const c = picked[n], d = describeSignal(galaxySeed, system.id, b, n);
     dirTmp.x = c.x; dirTmp.y = c.y; dirTmp.z = c.z;
     const rad = surfaceRadius(planet, dirTmp);
-    const ship = LOG_SHIP[Math.floor(seed * LOG_SHIP.length)], num = 10 + Math.floor(hash2(system.id * 64 + b, seed * 1000) * 89);
-    const wreck = kind === SignalKind.Wreck;
-    const lines = wreck ? WRECK_LINES : MARKER_LINES;
-    const line = (wreck ? `WRECK OF THE ${ship}-${num}: ` : '') + lines[Math.floor(hash2(system.id + b * 7, seed * 1000 + 3) * lines.length)];
-    const hasLog = wreck && hash2(system.id + 11, seed * 1000 + 5) < 0.4;
     out.push({
-      n, kind, seed, height: rad - planet.radius,
+      n, kind: d.kind, seed: d.seed, height: rad - planet.radius,
       pos: v3(planet.center.x + c.x * rad, planet.center.y + c.y * rad, planet.center.z + c.z * rad), up: v3(c.x, c.y, c.z),
-      data: wreck ? 0 : 10 + Math.floor(seed * 21), scrap: wreck ? 12 + Math.floor(seed * 29) : 0,
-      line, log: hasLog ? `LOG ${ship}-${num}: ${LOG_LINES[Math.floor(hash2(system.id, seed * 1000 + 9) * LOG_LINES.length)]}` : '',
-      name: wreck ? 'WRECK' : 'SURFACE SIGNAL',
+      data: d.data, scrap: d.scrap, line: d.line, log: d.log, name: d.name,
     });
   }
   return out;
 }
-
-/** What one collected find is worth to the codex's reader: its line and its log. */
-export interface Find { readonly body: number; readonly n: number; readonly name: string; readonly line: string; readonly log: string; readonly data: number; readonly scrap: number }
 
 /** True where a ship at `pos` over a world of `radius` and centre `centre` is low enough to detect a signal. */
 export function isLow(radius: number, centre: Readonly<Vec3>, pos: Readonly<Vec3>): boolean {
@@ -193,6 +199,9 @@ export class Signals {
     }
     this.list = l; this.centre = planet.center; this.radius = planet.radius;
   }
+
+  /** A new voyage in the same Game: this visit's detections are forgotten. */
+  reset(): void { this.detected.fill(0); this.found.fill(0); this.idle(); }
 
   /** Lets go of the whole world (a jump). */
   dispose(): void { this.cache.clear(); this.body = -1; this.list = []; this.prompts = []; }

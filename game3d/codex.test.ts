@@ -22,7 +22,7 @@ function scan(v: ReturnType<typeof newVoyage>, id: number) {
 describe('the codex of a voyage', () => {
   it('is empty before any scan', () => {
     const c = codexOf(newVoyage(1));
-    expect(c).toEqual({ groups: [], total: 0, named: 0, survey: 0, sites: [], frags: [], logs: [] });
+    expect(c).toEqual({ groups: [], total: 0, named: 0, survey: 0, sites: [], frags: [], logs: [], finds: [] });
   });
 
   it('lists what was scanned, newest first, with the card data', () => {
