@@ -9,13 +9,14 @@
  *   - a Survey commission [NEW]: chart a named world nobody has scanned, in a system within range; paid at the issuing station.
  *  Pure over a Voyage: the page saves at once after each change. */
 import { applyRep, canAccept, hunted, huntDone, offers, repLabel, CKind, type Contract } from '../src/game/contracts';
-import { Galaxy, COMMODITIES } from '../src/sim/galaxy';
+import { Galaxy, COMMODITIES, Poi } from '../src/sim/galaxy';
 import { hash2 } from '../src/core/util';
 import { WREN } from '../src/sim/ships';
 import { addDelivered } from './economy';
 import { foreignUnits, removeForeign } from './lots';
 import { DONE_MAX, JOB_DELIVER, JOB_HUNT, JOB_SURVEY, MAX_JOBS, type Job } from './jobSave';
 import { bodyKey } from './scan';
+import { AMBUSH_FOES, ambushAt, salvagedKey } from './salvage';
 import { SCALE } from './scale';
 import { HOME_SYSTEM, type LocalSystem, makeSystem } from './system';
 import { hasStation, nameOf, stationTypeOf } from './stations';
@@ -28,11 +29,18 @@ export const BUCKET_S = 600;
 export const TIER_REP = 0.1;
 /** Standing lost with the issuing faction for walking away from a job. */
 export const ABANDON_COST = 0.02;
-/** Chart light years to the world units the 2D pay formula divides by 1200 (a 10 ly job pays about 1.9 x the goods). */
+/** Chart light years to the world units the 2D offers() formula divides by 1200 (kept so offers() still places the jobs; the pay is NOT
+ *  its pay, see below). */
 const LY = 50;
 /** The goods' base prices (the Galaxy's, fixed here so a board does not move with the market). */
 const UNIT_VALUE = [12, 18, 15, 34, 26, 48];
-export const SURVEY_BASE = 45, SURVEY_PER_LY = 3, SURVEY_REP = 0.04;
+/** Pay (M5-T). The 2D pay (units x value x (1.5 + distance/1200)) gave 615 scrap for 9 medicine over 12.25 ly, 2x the goods, against +119 for the best
+ *  full-hold trade run. Now: a delivery pays DELIVER_VALUE_K x the goods' base value plus DELIVER_PER_LY a light year (9 medicine over 12.25 ly: 398);
+ *  a hunt pays HUNT_BASE + HUNT_PIRACY x piracy (0..1) a kill (25..35); a better (tier 1) job pays 1.5x. */
+export const DELIVER_VALUE_K = 1.1, DELIVER_PER_LY = 5, HUNT_BASE = 25, HUNT_PIRACY = 10, TIER_PAY = 1.5;
+export const deliverPay = (com: number, units: number, ly: number, tier: number): number => Math.round((DELIVER_VALUE_K * units * (UNIT_VALUE[com] ?? 20) + DELIVER_PER_LY * ly) * (tier ? TIER_PAY : 1));
+export const huntPay = (kills: number, piracy: number, tier: number): number => Math.round(kills * (HUNT_BASE + HUNT_PIRACY * Math.min(1, Math.max(0, piracy))) * (tier ? TIER_PAY : 1));
+export const SURVEY_BASE = 40, SURVEY_PER_LY = 2.5, SURVEY_REP = 0.04;   // 40 to 75 scrap (M5-T)
 
 export const bucketOf = (clock: number): number => Math.max(0, Math.floor(clock / BUCKET_S));
 export const factionOf = (v: Voyage, system = v.galaxy.st.current): number => v.galaxy.systems[system]?.faction ?? 0;
@@ -86,6 +94,20 @@ export function unscannedWorlds(g: Galaxy, id: number): { key: number; name: str
   return out;
 }
 
+/** Ambush sources in a system: distress beacons that are bait (ambushAt) and not yet resolved. Each gives AMBUSH_FOES kills, once. */
+export function ambushSources(g: Galaxy, system: number): number {
+  const done = g.st.scanned[system] ?? [];
+  let n = 0;
+  (g.systems[system]?.pois ?? []).forEach((p, i) => { if (p.kind === Poi.Beacon && ambushAt(p.seed) && !done.includes(salvagedKey(i))) n++; });
+  return n;
+}
+/** The kills a hunt offered in `system` could ever get: unlimited where F fights count (piracy >= PRACTICE_PIRACY), else AMBUSH_FOES for each
+ *  unresolved ambush source. 0: no hunt is offered there (M5-T: a hunt is offered only where kills are obtainable). */
+export function huntCapacity(g: Galaxy, system: number): number {
+  if ((g.st.sys[system]?.piracy ?? 0) >= PRACTICE_PIRACY) return Infinity;
+  return ambushSources(g, system) * AMBUSH_FOES;
+}
+
 const piracyOf = (v: Voyage): number => Math.round(Math.min(1, Math.max(0, v.galaxy.st.sys[v.galaxy.st.current]?.piracy ?? 0)) * 4) / 4;
 
 /** Up to three offers at the station of the current system. Same Voyage state, same board; it changes with the clock bucket.
@@ -98,7 +120,7 @@ export function boardFor(v: Voyage): Job[] {
     seed: g.seed, sys: here, faction, from: { sx: me.x, sy: me.y }, others: dests.map(d => ({ sx: g.systems[d.id].x, sy: g.systems[d.id].y })),
     piracy: piracyOf(v), unitValue: UNIT_VALUE, bucket, sector: LY, rep: v.rep[faction] ?? 0,
   });
-  const out: Job[] = [];
+  const out: Job[] = [], cap = huntCapacity(g, here);
   raw.forEach((c, slot) => {
     const key = `${here}:${bucket}:${slot}`;
     let j: Job | null = null;
@@ -106,10 +128,15 @@ export function boardFor(v: Voyage): Job[] {
     if (h < 0.3) j = surveyOffer(v, key, faction, bucket, slot);
     if (!j && c.kind === CKind.Deliver) {
       const to = g.systems.find(s => s.x === c.toX && s.y === c.toY && s.id !== here && dests.some(d => d.id === s.id));
-      if (to) j = { key, kind: JOB_DELIVER, faction, from: here, to: to.id, com: c.com, units: c.units, kills: 0, got: 0, bodyKey: 0, bodyName: '', reward: c.reward, rep: c.rep, tier: c.tier as 0 | 1 };
+      if (to) j = { key, kind: JOB_DELIVER, faction, from: here, to: to.id, com: c.com, units: c.units, kills: 0, got: 0, bodyKey: 0, bodyName: '', reward: deliverPay(c.com, c.units, g.dist(here, to.id), c.tier), rep: c.rep, tier: c.tier as 0 | 1 };
     }
-    if (!j && c.kind === CKind.Hunt) j = { key, kind: JOB_HUNT, faction, from: here, to: here, com: 0, units: 0, kills: c.kills, got: 0, bodyKey: 0, bodyName: '', reward: c.reward, rep: c.rep, tier: c.tier as 0 | 1 };
-    if (!j) j = { key, kind: JOB_HUNT, faction, from: here, to: here, com: 0, units: 0, kills: 4 + (slot % 3), got: 0, bodyKey: 0, bodyName: '', reward: Math.round((4 + (slot % 3)) * 22), rep: 0.05, tier: 0 };
+    if (!j && cap > 0) {
+      // a hunt (the 2D offer, or the stand-in when no delivery fits): only where kills can be had, and never more than the ambushes can give
+      const kills = Math.min(c.kind === CKind.Hunt ? c.kills : 4 + (slot % 3), cap), tier = c.kind === CKind.Hunt ? c.tier as 0 | 1 : 0;
+      j = { key, kind: JOB_HUNT, faction, from: here, to: here, com: 0, units: 0, kills, got: 0, bodyKey: 0, bodyName: '', reward: huntPay(kills, piracyOf(v), tier), rep: c.kind === CKind.Hunt ? c.rep : 0.05, tier };
+    }
+    if (!j) j = surveyOffer(v, key, faction, bucket, slot);   // nothing else fits here: a commission
+    if (!j) return;
     if (!v.jobs.some(a => a.key === key) && !v.done.includes(key)) out.push(j);
   });
   return out;
@@ -231,6 +258,9 @@ export function jobProgress(v: Voyage, j: Job): string {
   if (j.kind === JOB_HUNT) return `${hunted(asContract(j), j.got)}/${j.kills} DESTROYED`;
   return (v.galaxy.st.scanned[j.to] ?? []).includes(j.bodyKey) ? 'CHARTED - RETURN TO THE STATION' : 'NOT YET SCANNED';
 }
+/** Where a hunt's kills count (M5-T): in a fight near here (F) where piracy is high, else in ambushes at distress beacons. */
+export const huntWhere = (g: Galaxy, system: number): string =>
+  (g.st.sys[system]?.piracy ?? 0) >= PRACTICE_PIRACY ? 'Kills in a fight near here count (F), and in ambushes.' : 'Kills in ambushes at distress beacons count; a fight near here does not.';
 /** The detail lines of an offer or an active job (the screens show each as a row). */
 export function jobDetail(v: Voyage, j: Job): string[] {
   const g = v.galaxy, out: string[] = [`FOR ${factionName(v, j.faction)}${j.tier ? '  (BETTER JOB)' : ''}`];
@@ -239,7 +269,7 @@ export function jobDetail(v: Voyage, j: Job): string[] {
     out.push(`Carry ${j.units} ${COMMODITIES[j.com]} from elsewhere to ${d?.name ?? '?'}, ${d?.system ?? '?'}.`);
     if (d) out.push(`Jump ${d.distance.toFixed(1)} LY, fuel ${d.fuel}. Paid on docking there with the goods held (goods bought there do not count).`);
   } else if (j.kind === JOB_HUNT) {
-    out.push(`Destroy ${j.kills} hostiles in ${g.systems[j.from]?.name ?? '?'} (ambushes count; F fights only where piracy is high).`);
+    out.push(`Destroy ${j.kills} hostiles in ${g.systems[j.from]?.name ?? '?'}. ${huntWhere(g, j.from)}`);
     out.push(`Paid on docking at ${destOf(v, j.from)?.name ?? 'the station'} here.`);
   } else {
     out.push(`Scan ${j.bodyName} in ${g.systems[j.to]?.name ?? '?'}${j.to === j.from ? '' : ` (${g.dist(j.from, j.to).toFixed(1)} LY away)`}.`);

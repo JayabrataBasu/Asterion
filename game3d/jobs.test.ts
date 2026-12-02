@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { repLabel, repPriceMod, applyRep } from '../src/game/contracts';
 import { WREN } from '../src/sim/ships';
-import { N_FAC } from '../src/sim/galaxy';
+import { N_FAC, Poi } from '../src/sim/galaxy';
+import { salvagedKey } from './salvage';
 import { buyPrice } from './economy';
 import { JOB_DELIVER, JOB_HUNT, JOB_SURVEY, cleanJobs, type Job } from './jobSave';
 import {
-  ABANDON_COST, BUCKET_S, MAX_JOBS, abandonJob, acceptJob, boardFor, bucketOf, creditKills, PRACTICE_PIRACY, destinations, factionOf, jobDetail, jobProgress, jobTitle,
+  ABANDON_COST, ambushSources, deliverPay, huntCapacity, huntPay, BUCKET_S, MAX_JOBS, abandonJob, acceptJob, boardFor, bucketOf, creditKills, PRACTICE_PIRACY, destinations, factionOf, jobDetail, jobProgress, jobTitle,
   readyAt, repHere, settleJobs, standingLabel, unscannedWorlds, whyNot,
 } from './jobs';
 import { hasStation } from './stations';
@@ -28,7 +29,7 @@ describe('the offers board', () => {
     for (const seed of [1, 2, 3]) for (const id of stationed(seed)) {
       const a = boardFor(at(seed, id)), b = boardFor(at(seed, id));
       expect(b).toEqual(a);
-      expect(a.length).toBeGreaterThan(0); expect(a.length).toBeLessThanOrEqual(3);
+      expect(a.length).toBeLessThanOrEqual(3);
     }
   });
   it('is empty in a system with no station', () => {
@@ -68,7 +69,7 @@ describe('the offers board', () => {
         if (j.kind === JOB_SURVEY) {
           expect(unscannedWorlds(v.galaxy, j.to).some(w => w.key === j.bodyKey && w.name === j.bodyName)).toBe(true);
           expect(j.to === id || v.galaxy.dist(id, j.to) <= WREN.jumpRange).toBe(true);
-          expect(j.reward).toBeLessThan(120);
+          expect(j.reward).toBeGreaterThanOrEqual(40); expect(j.reward).toBeLessThanOrEqual(76);
         }
       }
     }
@@ -348,4 +349,52 @@ describe('save version 9', () => {
     expect(cleanJobs(new Array(9).fill(o.jobs[1]), 40, 6).length).toBe(1);
   });
   it('a new voyage has neutral standing and no jobs', () => { const v = newVoyage(1); expect(v.rep).toEqual([0, 0, 0, 0]); expect(v.jobs).toEqual([]); });
+});
+
+describe('pay (M5-T)', () => {
+  it('a delivery pays 1.1 x the goods plus 5 a light year, a better job 1.5x; 9 medicine over 12.25 ly is about 400, not 615', () => {
+    expect(deliverPay(3, 9, 12.25, 0)).toBe(Math.round(1.1 * 9 * 34 + 5 * 12.25));
+    expect(deliverPay(3, 9, 12.25, 0)).toBeGreaterThanOrEqual(380); expect(deliverPay(3, 9, 12.25, 0)).toBeLessThanOrEqual(420);
+    expect(deliverPay(3, 9, 12.25, 1)).toBe(Math.round(1.5 * (1.1 * 9 * 34 + 5 * 12.25)));
+  });
+  it('every offered delivery is paid 1.1 to 3 x the goods value (small loads over long jumps pay more per unit) over the whole of seeds 1 to 4', () => {
+    let n = 0;
+    for (const seed of [1, 2, 3, 4]) for (const id of stationed(seed)) for (const bucket of [0, 1, 2]) {
+      const v = at(seed, id, bucket * BUCKET_S);
+      for (const j of boardFor(v)) if (j.kind === JOB_DELIVER) {
+        n++; const val = [12, 18, 15, 34, 26, 48][j.com] * j.units, x = j.reward / val / (j.tier ? 1.5 : 1);
+        expect(x).toBeGreaterThanOrEqual(1.1); expect(x).toBeLessThanOrEqual(3); expect(j.reward).toBe(deliverPay(j.com, j.units, v.galaxy.dist(id, j.to), j.tier));
+      }
+    }
+    expect(n).toBeGreaterThan(10);
+  });
+  it('a hunt pays 25 to 35 a kill by piracy (x1.5 better)', () => {
+    expect(huntPay(6, 0, 0)).toBe(150); expect(huntPay(6, 1, 0)).toBe(210); expect(huntPay(6, 0.42, 0)).toBe(Math.round(6 * 29.2)); expect(huntPay(4, 0.5, 1)).toBe(180);
+  });
+});
+
+describe('hunts are offered only where kills can be had (M5-T)', () => {
+  it('a system needs piracy at the F threshold, or an unresolved ambush beacon, and no hunt asks more kills than its source gives', () => {
+    let hunts = 0, byPiracy = 0, byBeacon = 0;
+    for (const seed of [1, 2, 3, 4, 5]) for (const id of stationed(seed)) for (const bucket of [0, 1, 2, 3, 4, 5]) {
+      const v = at(seed, id, bucket * BUCKET_S), g = v.galaxy, cap = huntCapacity(g, id), hot = g.st.sys[id].piracy >= PRACTICE_PIRACY;
+      for (const j of boardFor(v)) if (j.kind === JOB_HUNT) {
+        hunts++; expect(cap).toBeGreaterThan(0); expect(j.kills).toBeLessThanOrEqual(cap);
+        if (hot) byPiracy++; else { byBeacon++; expect(ambushSources(g, id)).toBeGreaterThan(0); expect(j.kills).toBeLessThanOrEqual(3 * ambushSources(g, id)); }
+        expect(jobDetail(v, j).join(' ')).toMatch(hot ? /fight near here count \(F\)/ : /Kills in ambushes at distress beacons count; a fight near here does not/);
+        expect(j.reward).toBe(huntPay(j.kills, Math.round(Math.min(1, Math.max(0, g.st.sys[id].piracy)) * 4) / 4, j.tier));
+      }
+    }
+    expect(hunts).toBeGreaterThan(0); expect(byPiracy + byBeacon).toBe(hunts);
+    console.log('HUNT offers', hunts, 'by piracy', byPiracy, 'by beacon only', byBeacon);
+  });
+  it('a resolved beacon is no source, a bait-free one never was; with none and low piracy there is no hunt at all', () => {
+    const v = at(1, 0), g = v.galaxy; g.st.sys[0].piracy = 0.2;
+    g.systems[0].pois = [{ kind: Poi.Beacon, x: 0, y: 0, seed: 0.2, link: -1 }, { kind: Poi.Beacon, x: 1, y: 0, seed: 0.9, link: -1 }];
+    expect(ambushSources(g, 0)).toBe(1); expect(huntCapacity(g, 0)).toBe(3);
+    g.recordScan(salvagedKey(0));
+    expect(ambushSources(g, 0)).toBe(0); expect(huntCapacity(g, 0)).toBe(0);
+    for (let b = 0; b < 12; b++) { v.clock = b * BUCKET_S; expect(boardFor(v).some(j => j.kind === JOB_HUNT)).toBe(false); }
+    g.st.sys[0].piracy = 0.6; expect(huntCapacity(g, 0)).toBe(Infinity);
+  });
 });
