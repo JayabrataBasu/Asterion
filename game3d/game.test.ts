@@ -596,7 +596,7 @@ describe('arrival in another system by hyperspace', () => {
 });
 
 describe('the HUD helpers in the game', () => {
-  const cellsOf = (g: { extras: unknown }, log: { last: Frame3 | null }, role = 4) => log.last!.overlay!.count(role);
+  const cellsOf = (_g: unknown, log: { last: Frame3 | null }, role = 4) => log.last!.overlay!.count(role);
   const topRow = (o: NonNullable<Frame3['overlay']>): string => { let s = ''; for (let c = 0; c < o.cols; c++) s += o.at(c, o.rows - 1)?.glyph ?? ' '; return s.trim().replace(/\s+/g, ' '); };
 
   it('shows the key hints of the mode at the top centre, and they fade once their key is used', () => {
@@ -631,8 +631,6 @@ describe('the HUD helpers in the game', () => {
     const o = log.last!.overlay!;
     expect(o.count(4)).toBe(0);
     g.startFight(); g.panel = layoutPanel({ title: 'PAUSED', rows: [] }, newState(), 160, 45); g.tick(DT);
-    const hud = [0, 1, 2, 3].some(() => false);
-    expect(hud).toBe(false);
     expect(topRow(log.last!.overlay!)).not.toContain('Esc menu');
   });
   it('H toggles through the key', () => {
