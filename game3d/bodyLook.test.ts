@@ -47,3 +47,16 @@ describe('one look for a body near and far', () => {
     expect(FS_RESOLVE_T).toContain('if (uRingOn == 1) overRing(');
   });
 });
+
+describe('a rogue planet\'s light (D7)', () => {
+  it('L = L0 + uSunD is ROGUE_LIGHT long, pointing away from the camera; its air is dark', async () => {
+    const { darkSunD, ROGUE_LIGHT, DARK_AIR, airOf: air } = await import('./bodyLook');
+    const { SUN } = await import('./terrain/sun');
+    const { makePlanet } = await import('./planet');
+    const o = darkSunD(0, 0, -50_000, new Float32Array(3)), L = [SUN[0] + o[0], SUN[1] + o[1], SUN[2] + o[2]];
+    expect(L[0]).toBeCloseTo(0, 6); expect(L[1]).toBeCloseTo(0, 6); expect(L[2]).toBeCloseTo(-ROGUE_LIGHT, 6);
+    const p = makePlanet(5, 50, 'ice'); p.dark = true;
+    expect(air(p, 'ice')).toBe(DARK_AIR);
+    expect(Math.max(...DARK_AIR.zen, ...DARK_AIR.hor, ...DARK_AIR.haze)).toBeLessThan(0.1);
+  });
+});

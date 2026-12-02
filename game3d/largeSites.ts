@@ -32,31 +32,35 @@ export function wormLink(systems: readonly { readonly id: number; readonly pois:
   return { to: def.link, partner, mutual: partner >= 0 };
 }
 
-/** The arrival by a wormhole at `centre` (system coordinates; the star at the origin): WORM_ARRIVE out from its eye on
- *  the star's side, a little off the line by the site's seed, nose to the star (away from the eye, so it is not
- *  entered again at once). */
-export function wormArrival(centre: Readonly<Vec3>, seed: number): { pos: Vec3; fwd: Vec3; up: Vec3 } {
-  const toStar = norm(v3(), v3(-centre.x, -centre.y, -centre.z));
-  if (!(toStar.x || toStar.y || toStar.z)) toStar.x = 1;
-  const helper = Math.abs(toStar.y) < 0.9 ? v3(0, 1, 0) : v3(1, 0, 0);
-  const side = norm(v3(), cross(v3(), toStar, helper)), up = norm(v3(), cross(v3(), side, toStar));
-  const off = (seed * 2 - 1) * 0.35;
-  const dir = norm(v3(), v3(toStar.x + side.x * off, toStar.y + side.y * off, toStar.z + side.z * off));
-  const pos = v3(centre.x + dir.x * WORM_ARRIVE, centre.y + dir.y * WORM_ARRIVE, centre.z + dir.z * WORM_ARRIVE);
-  return { pos, fwd: toStar, up };
+/** How far to the side of the eye's line a ship thrown out of it stands, in WORM_ARRIVE. */
+export const WORM_SIDE = 0.6;
+/** The arrival by a wormhole at `centre` (system coordinates), the system's sun toward `sun` (unit): WORM_ARRIVE back
+ *  from the eye on the side away from the sun and WORM_SIDE of that off to one side (by the site's seed), nose to the
+ *  sun, so the swirl is seen beside the star (as hyperspace.ts arrivalPose shows a body) and flying on misses its eye. */
+export function wormArrival(centre: Readonly<Vec3>, seed: number, sun: Readonly<Vec3>): { pos: Vec3; fwd: Vec3; up: Vec3 } {
+  const fwd = norm(v3(), v3(sun.x, sun.y, sun.z));
+  const helper = Math.abs(fwd.y) < 0.9 ? v3(0, 1, 0) : v3(1, 0, 0);
+  const side = norm(v3(), cross(v3(), fwd, helper)), up = norm(v3(), cross(v3(), side, fwd));
+  const k = seed < 0.5 ? -WORM_SIDE : WORM_SIDE;
+  const pos = v3(centre.x + (-fwd.x + side.x * k) * WORM_ARRIVE, centre.y + (-fwd.y + side.y * k) * WORM_ARRIVE, centre.z + (-fwd.z + side.z * k) * WORM_ARRIVE);
+  return { pos, fwd, up };
 }
 
-/** A point of the swirl, centre-relative (into `out`): arm `arm`, `u` 0 at the eye to 1 at the rim, at clock `t`. The
- *  swirl's plane is the site's seed's. */
+/** A point of the swirl, centre-relative (into `out`): arm `arm`, `u` 0 at the eye to 1 at the rim, at clock `t`, in
+ *  the plane of `a`, `b` (orthonormal; the painter turns it to face the viewer, so the spiral always reads as one). */
+export function swirlIn(a: Readonly<Vec3>, b: Readonly<Vec3>, arm: number, u: number, t: number, out: Vec3): Vec3 {
+  const r = WORM_EYE + (WORM_RADIUS - WORM_EYE) * u;
+  // the inner turns spin faster than the rim, so the arms wind in
+  const ang = arm * (2 * Math.PI / WORM_ARMS) + u * WORM_TURNS * 2 * Math.PI - t * WORM_SPIN * 2 * Math.PI * (1.6 - u);
+  const c = Math.cos(ang) * r, s = Math.sin(ang) * r;
+  out.x = a.x * c + b.x * s; out.y = a.y * c + b.y * s; out.z = a.z * c + b.z * s;
+  return out;
+}
+/** The same in the plane fixed by the site's seed. */
 const e1 = v3(), e2 = v3();
 export function swirlPoint(seed: number, arm: number, u: number, t: number, out: Vec3): Vec3 {
   axes(seed, 21, e1, e2);
-  const r = WORM_EYE + (WORM_RADIUS - WORM_EYE) * u;
-  // the inner turns spin faster than the rim, so the arms wind in
-  const a = arm * (2 * Math.PI / WORM_ARMS) + u * WORM_TURNS * 2 * Math.PI - t * WORM_SPIN * 2 * Math.PI * (1.6 - u);
-  const c = Math.cos(a) * r, s = Math.sin(a) * r;
-  out.x = e1.x * c + e2.x * s; out.y = e1.y * c + e2.y * s; out.z = e1.z * c + e2.z * s;
-  return out;
+  return swirlIn(e1, e2, arm, u, t, out);
 }
 
 /** Whether a step from `a` to `b` passes within `r` of `c` (all in one frame). */

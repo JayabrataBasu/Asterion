@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Galaxy, N_SYS, POI_VALUE, Poi } from '../src/sim/galaxy';
 import {
-  Large, MEGA_R, MEGA_REACH, WORM_ARRIVE, WORM_EYE, WORM_RADIUS, megaDistance, megaPieces, megaPoint, onPiece, passesWithin,
+  Large, MEGA_R, MEGA_REACH, WORM_ARRIVE, WORM_EYE, WORM_RADIUS, WORM_SIDE, megaDistance, megaPieces, megaPoint, onPiece, passesWithin,
   rogueRadius2d, swirlPoint, wormArrival, wormLink,
 } from './largeSites';
 import { v3 } from './math';
@@ -59,21 +59,24 @@ describe('wormhole links', () => {
 });
 
 describe('the wormhole arrival and swirl', () => {
-  it('puts the ship outside the eye, inside the swirl, nose to the star, the same each time', () => {
+  it('puts the ship outside the eye, inside the swirl, nose to the sun, the eye beside it and missed flying on', () => {
+    const sun = { x: 0.6, y: 0.5, z: 0.6245 };
     for (const c of [v3(300_000, 20_000, -100_000), v3(-50_000, -30_000, 400_000), v3(0, 0, 0)]) {
-      const a = wormArrival(c, 0.3), d = Math.hypot(a.pos.x - c.x, a.pos.y - c.y, a.pos.z - c.z);
-      expect(d).toBeCloseTo(WORM_ARRIVE, 3);
-      expect(d).toBeGreaterThan(WORM_EYE * 2); expect(d).toBeLessThan(WORM_RADIUS);
-      expect(Math.hypot(a.fwd.x, a.fwd.y, a.fwd.z)).toBeCloseTo(1, 6);
-      expect(Math.hypot(a.up.x, a.up.y, a.up.z)).toBeCloseTo(1, 6);
-      expect(a.fwd.x * a.up.x + a.fwd.y * a.up.y + a.fwd.z * a.up.z).toBeCloseTo(0, 6);
-      if (c.x || c.y || c.z) {
-        const toStar = Math.hypot(c.x, c.y, c.z);
-        expect(-(a.fwd.x * c.x + a.fwd.y * c.y + a.fwd.z * c.z) / toStar).toBeCloseTo(1, 6);
-        // the ship stands nearer the star than the eye, so it flies away from the eye
-        expect(Math.hypot(a.pos.x, a.pos.y, a.pos.z)).toBeLessThan(toStar);
+      for (const seed of [0.2, 0.8]) {
+        const a = wormArrival(c, seed, sun), d = Math.hypot(a.pos.x - c.x, a.pos.y - c.y, a.pos.z - c.z);
+        expect(d).toBeCloseTo(WORM_ARRIVE * Math.hypot(1, WORM_SIDE), 3);
+        expect(d).toBeGreaterThan(WORM_EYE * 2); expect(d).toBeLessThan(WORM_RADIUS);
+        const sl = Math.hypot(sun.x, sun.y, sun.z);
+        expect(a.fwd.x).toBeCloseTo(sun.x / sl, 6); expect(a.fwd.z).toBeCloseTo(sun.z / sl, 6);
+        expect(Math.hypot(a.up.x, a.up.y, a.up.z)).toBeCloseTo(1, 6);
+        expect(a.fwd.x * a.up.x + a.fwd.y * a.up.y + a.fwd.z * a.up.z).toBeCloseTo(0, 6);
+        // the eye is ahead, off to the side, and flying straight on misses it
+        const ex = c.x - a.pos.x, ey = c.y - a.pos.y, ez = c.z - a.pos.z;
+        expect(ex * a.fwd.x + ey * a.fwd.y + ez * a.fwd.z).toBeGreaterThan(0);
+        const L = 200_000;
+        expect(passesWithin(a.pos.x, a.pos.y, a.pos.z, a.pos.x + a.fwd.x * L, a.pos.y + a.fwd.y * L, a.pos.z + a.fwd.z * L, c.x, c.y, c.z, WORM_EYE)).toBe(false);
+        expect(wormArrival(c, seed, sun)).toEqual(a);
       }
-      expect(wormArrival(c, 0.3)).toEqual(a);
     }
   });
   it('the arms run from the eye to the rim and turn with the clock', () => {

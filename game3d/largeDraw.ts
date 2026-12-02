@@ -5,7 +5,7 @@
  *  is a body: the renderer draws it. */
 import { Poi } from '../src/sim/galaxy';
 import { CRISP, Pri, Role, type Rgb } from './dogCells';
-import { type Large, MEGA_HALF, MEGA_THICK, WORM_ARMS, WORM_EYE, megaPieces, megaPoint, swirlPoint } from './largeSites';
+import { type Large, MEGA_HALF, MEGA_THICK, WORM_ARMS, WORM_EYE, megaPieces, megaPoint, swirlIn } from './largeSites';
 import { SitePainter } from './siteDraw';
 import { v3 } from './math';
 
@@ -31,26 +31,32 @@ export class LargePainter extends SitePainter {
   }
 
   private wormhole(lg: Large, i: number, t: number): void {
-    const r = lg.sites.rel[i], seed = lg.sites.list[i].seed, a = this.p0, b = this.p1;
+    const r = lg.sites.rel[i], a = this.p0, b = this.p1, u1 = this.q0, u2 = this.q1;
+    // the swirl's plane faces the camera (at the projector's origin), so its spiral is always seen whole
+    const c0 = this.p.camPos, wx = r.x - c0.x, wy = r.y - c0.y, wz = r.z - c0.z;
+    const d = Math.sqrt(wx * wx + wy * wy + wz * wz) || 1, vx = wx / d, vy = wy / d, vz = wz / d;
+    if (Math.abs(vy) < 0.9) { u1.x = vz; u1.y = 0; u1.z = -vx; } else { u1.x = 0; u1.y = -vz; u1.z = vy; }
+    const l1 = Math.sqrt(u1.x * u1.x + u1.y * u1.y + u1.z * u1.z) || 1; u1.x /= l1; u1.y /= l1; u1.z /= l1;
+    u2.x = vy * u1.z - vz * u1.y; u2.y = vz * u1.x - vx * u1.z; u2.z = vx * u1.y - vy * u1.x;
     for (let arm = 0; arm < WORM_ARMS; arm++) {
       const rgb = arm & 1 ? ARM_B : ARM_A;
-      swirlPoint(seed, arm, 0, t, a);
+      swirlIn(u1, u2, arm, 0, t, a);
       for (let k = 1; k <= ARM_STEPS; k++) {
         const u = k / ARM_STEPS;
-        swirlPoint(seed, arm, u, t, b);
+        swirlIn(u1, u2, arm, u, t, b);
         // bright at the eye, fading to the rim; a slow pulse runs out along the arms
         const pulse = 0.5 + 0.5 * Math.sin(u * 9 - t * 3 + arm);
         const k0 = (1.9 - 1.5 * (u - 1 / ARM_STEPS)) * (0.7 + 0.3 * pulse), k1 = (1.9 - 1.5 * u) * (0.7 + 0.3 * pulse);
-        this.line(r.x + a.x, r.y + a.y, r.z + a.z, r.x + b.x, r.y + b.y, r.z + b.z, u < 0.35 ? '@' : u < 0.7 ? '*' : '·', '·', rgb,
-          k0, k1, Pri.Trail, Role.Flare, CRISP, false);
+        this.line(r.x + a.x, r.y + a.y, r.z + a.z, r.x + b.x, r.y + b.y, r.z + b.z, u < 0.35 ? '@' : u < 0.7 ? '*' : '·', u < 0.5 ? '*' : '·', rgb,
+          k0, k1, Pri.Trail, Role.Flare, CRISP, u < 0.6);
         a.x = b.x; a.y = b.y; a.z = b.z;
       }
     }
     // the eye: a bright ring turning the other way, and its core
     const N = 20;
     for (let j = 0; j < N; j++) {
-      swirlPoint(seed, 0, 0, -t * 1.5 + j / N * 6.2832 / (0.35 * 6.2832 * 1.6), a);
-      b.x = r.x + a.x; b.y = r.y + a.y; b.z = r.z + a.z;
+      const th = j / N * 6.2832 - t * 2.2, c = Math.cos(th) * WORM_EYE, s = Math.sin(th) * WORM_EYE;
+      b.x = r.x + u1.x * c + u2.x * s; b.y = r.y + u1.y * c + u2.y * s; b.z = r.z + u1.z * c + u2.z * s;
       if (this.p.project(b, at)) this.put(at.x, at.y, j & 1 ? 'o' : 'O', EYE, 1.6 + 0.6 * Math.sin(t * 4 + j), at.depth, Pri.Hull, Role.Flare, CRISP);
     }
     this.blob(r, WORM_EYE * 0.45, 4, '█', '▓', EYE, 0.9, Pri.Hull, Role.Flare, CRISP);

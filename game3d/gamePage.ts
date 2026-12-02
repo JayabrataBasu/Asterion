@@ -161,7 +161,7 @@ function play(): void {
     game.arriveDeep();
     // thrown by a wormhole whose far end leads back: out of that one's eye
     const far = wormPartner >= 0 ? game.sites.list[wormPartner] : undefined;
-    if (far) { const a = wormArrival(far.pos, far.seed); game.arriveAt(a.pos, a.fwd, a.up); }
+    if (far) { const a = wormArrival(far.pos, far.seed, game.system.sun); game.arriveAt(a.pos, a.fwd, a.up); }
     switches = game.flight.switches;
     refresh();
     if (measuring) measuring.buildMs = performance.now() - t0;
@@ -465,8 +465,10 @@ function play(): void {
     asterionToConvoy: (i: number, by: number) => { const a = game.salvage.ships[i], ship = game.session.ship; if (!a) return false; ship.pos.x = a[0].x; ship.pos.y = a[0].y; ship.pos.z = a[0].z + by; Object.assign(ship.prevPos, ship.pos); ship.vel.x = ship.vel.y = ship.vel.z = 0; game.session.moved(); return true; },
     // large sites: what they do now; the ship put on a megastructure's arc (`up` over its first piece's middle), and
     // over a rogue planet (`alt` over its surface, looking down at it)
-    asterionLarge: () => { const lg = game.large; return `live ${[...lg.live].join('')} alert '${lg.alert}' system ${game.system.id} current ${active?.galaxy.st.current} fuel ${active?.fuel} body ${game.flight.active} visited ${active?.galaxy.st.visited.join(',')} scanned ${active?.galaxy.scannedIn(game.system.id).join(',')} hyper ${hyper.phase}${hyper.phase === 'flash' || hyper.phase === 'tunnel' ? ':' + hyper.kind : ''} bodies ${game.system.bodies.length}`; },
+    asterionLarge: () => { const lg = game.large; return `live ${[...lg.live].join('')} alert '${lg.alert}' system ${game.system.id} current ${active?.galaxy.st.current} fuel ${active?.fuel} body ${game.flight.active} visited ${active?.galaxy.st.visited.join(',')} scanned ${active?.galaxy.scannedIn(game.system.id).join(',')} hyper ${hyper.phase}${hyper.phase === 'flash' || hyper.phase === 'tunnel' ? ':' + hyper.kind : ''} bodies ${game.system.bodies.length} rogueR ${[...lg.rogueR].join(',')} data ${active?.data} enabled ${game.sites.enabled}`; },
     asterionWorms: () => { const g = active?.galaxy; if (!g) return ''; const out: string[] = []; for (const s of g.systems) s.pois.forEach((_, i) => { const l = wormLink(g.systems, s.id, i); if (l) out.push(`${s.id}:${i}->${l.to}:${l.partner}`); }); return out.join(' '); },
+    // a wormhole's link turned (to try a mutual pair where the galaxy has none)
+    asterionLink: (sys: number, i: number, to: number) => { const p = active?.galaxy.systems[sys]?.pois[i]; if (!p) return false; (p as { link: number }).link = to; return true; },
     asterionToMega: (i: number, up: number) => {
       const s = game.sites.list[i], r = game.sites.rel[i], ship = game.session.ship, o = { x: 0, y: 0, z: 0 };
       if (!s) return false;
