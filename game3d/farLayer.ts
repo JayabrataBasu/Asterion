@@ -20,7 +20,7 @@ import { beyondHorizon } from './cull';
 import { BIOME_ID, reliefGain } from './terrain/look';
 import { TILE_N, type TileMesh, buildTile, morphRange, tileIndices } from './tiles';
 import type { LocalSystem } from './system';
-import { FAR_LOOK, type FarKind, GAS_MAT } from './bodyLook';
+import { DARK_LOOK, FAR_LOOK, type FarKind, GAS_MAT } from './bodyLook';
 import type { FarReply, FarRequest } from './farWorker';
 
 /** A body is never drawn smaller than this radius, in cells: the marker. */
@@ -203,6 +203,9 @@ export interface TerrainProg {
   program: WebGLProgram; u: Loc; noise: WebGLTexture | null;
   /** Sets uBiome (BIOME_ID) of the program in use, only when it changes. */
   biome(id: number): void;
+  /** The light of the program in use for a planet centred at `c` from the camera: a dark (rogue) planet's own faint
+   *  light, else the system's sun (bodyLook.ts darkSunD). */
+  light(cx: number, cy: number, cz: number, dark: boolean): void;
 }
 
 const VERTS = (TILE_N + 1) ** 2 + 4 * TILE_N;
@@ -397,6 +400,7 @@ export class FarLayer {
       gl.uniform3f(u.uPlanet, c.x, c.y, c.z);
       gl.uniform1f(u.uR, p.radius); gl.uniform1f(u.uRelief, p.relief);
       terrain.biome(BIOME_ID[p.biome ?? 'terran']);
+      terrain.light(c.x, c.y, c.z, !!p.dark);
       gl.uniform1f(u.uGain, reliefGain(d.dist - p.radius));
       const mr = morphRange(p, 0);
       gl.uniform2f(u.uMorphR, mr[0], mr[1]);
@@ -430,7 +434,7 @@ export class FarLayer {
         gl.uniform3f(u.uCamR, this.camR.x, this.camR.y, this.camR.z); gl.uniform3f(u.uCamU, this.camU.x, this.camU.y, this.camU.z);
         gl.uniform3f(u.uFwd, this.fwd.x, this.fwd.y, this.fwd.z);
       }
-      const look = FAR_LOOK[it.kind], c = d.centre;
+      const look = it.kind !== 'moon' && sys.world(it.body).planet.dark ? DARK_LOOK : FAR_LOOK[it.kind], c = d.centre;
       const outer = it.ring ? OUTER_RADII * it.radius : 0, br = Math.max(d.radius, outer);
       gl.uniform3f(u.uC, c.x, c.y, c.z);
       // the square's half side: a sphere's outline seen from `dist` is a little wider than its radius

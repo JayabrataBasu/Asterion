@@ -15,7 +15,8 @@ import type { GameRenderer } from './gameRenderer';
 import { arrivalPose } from './hyperspace';
 import { type Arc, NavHud, newNavView } from './navHud';
 import { Scanner } from './scan';
-import { SitePainter } from './siteDraw';
+import { LargePainter } from './largeDraw';
+import { Large } from './largeSites';
 import { Salvage, isSalvageKind, placeCaches } from './salvage';
 import { Hazards } from './hazards';
 import { Poi } from '../src/sim/galaxy';
@@ -68,14 +69,19 @@ export class Game {
   readonly hazards: Hazards;
   /** The salvage and story sites (salvage.ts, siteDraw.ts): beacon, derelict, nomad fleet, cargo caches; live like the hazards. */
   readonly salvage: Salvage;
-  private readonly hazardPaint = new SitePainter();
+  /** The large sites (largeSites.ts, largeDraw.ts): the wormhole's swirl and its eye, the megastructure's arc, the rogue
+   *  planet's cue; live like the hazards. */
+  readonly large: Large;
+  private readonly hazardPaint = new LargePainter();
   hazardClock = 0;
   /** Cells the hazards took in the last frame (the harness reads it). */
   get hazardCells(): number { return this.hazardPaint.taken; }
   /** Every body's centre, then every site's, from the active body: what T picks among (the same vectors as
    *  `flight.rel` and `sites.rel`). */
   private readonly points: Vec3[];
-  private readonly usable = (i: number): boolean => i < this.system.bodies.length || this.sites.shown(i - this.system.bodies.length);
+  /** A rogue planet is targeted as its body, not again as its site. */
+  private readonly usable = (i: number): boolean => i < this.system.bodies.length ||
+    (this.sites.shown(i - this.system.bodies.length) && this.sites.list[i - this.system.bodies.length].kind !== Poi.Rogue);
   /** The key hints, the warnings and H, the HUD's switch (hudExtras.ts): the page's, kept across systems. */
   readonly extras: HudExtras;
   frame!: Frame3;
@@ -111,6 +117,8 @@ export class Game {
     this.hazards = new Hazards(this.sites);
     for (const k of [Poi.Beacon, Poi.Derelict, Poi.Nomads]) if (isSalvageKind(k)) this.sites.manual.add(k);
     this.salvage = new Salvage(this.sites, placeCaches(system, this.sites.list));
+    this.sites.manual.add(Poi.Mega);   // reached along its arc (largeSites.ts), not at its centre
+    this.large = new Large(this.sites, i => this.sites.radius[i]);
     this.names.push(...this.sites.names);
     this.flight = new SystemFlight(system, dest, startOf(system, dest, start), {
       beforeStep: (ship, input) => this.dog?.beforeStep(ship, input),
@@ -252,6 +260,22 @@ export class Game {
     this.snap();
   }
 
+  /** Thrown out of a wormhole (largeSites.ts wormArrival): after arriveDeep, the ship put at `pos` (system coordinates),
+   *  nose along `fwd`, still. The flight takes the nearest body as its active one on its next step. */
+  arriveAt(pos: Readonly<Vec3>, fwd: Readonly<Vec3>, up: Readonly<Vec3>): void {
+    const ship = this.session.ship, o = this.flight.origin;
+    ship.pos.x = pos.x - o.x; ship.pos.y = pos.y - o.y; ship.pos.z = pos.z - o.z;
+    Object.assign(ship.prevPos, ship.pos);
+    const back = v3(-fwd.x, -fwd.y, -fwd.z), right = cross(v3(), up, back);
+    Object.assign(ship.q, qFromBasis(right, up, back)); Object.assign(ship.prevQ, ship.q);
+    ship.vel.x = ship.vel.y = ship.vel.z = 0;
+    ship.cruising = false;
+    ship.alt = len(ship.pos) - this.flight.body.radius;
+    this.large.reset();
+    this.session.moved();
+    this.snap();
+  }
+
   /** What the system map shows now. */
   chart(): Chart { return chartOf(this.flight, this.target.index, this.given, this.sites); }
 
@@ -355,6 +379,7 @@ export class Game {
     const { proj, camera, renderer } = this;
     proj.set(camera.pos, camera.q, renderer.cols, renderer.rows, TAN_Y);
     this.hazardPaint.paintAll(this.cells, proj, this.hazards, this.salvage, this.hazardClock);
+    this.hazardPaint.paintLarge(this.large, this.hazardClock);
   }
 
   /** The sites' markers in the world (D4 placeholders; their staging comes in D5-D8): each kind's glyph, lit, where the

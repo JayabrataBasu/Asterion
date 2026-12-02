@@ -6,6 +6,7 @@
  *  a marker. Pure: no GL. */
 import type { Planet } from './planet';
 import type { BodyKind } from './system';
+import { SUN } from './terrain/sun';
 
 export type FarKind = BodyKind | 'moon';
 type RGB = readonly [number, number, number];
@@ -40,6 +41,21 @@ export const BODY_AIR: Record<BodyKind, AirLook> = {
   gas: { style: AIR_STYLE.gas, zen: [0.92, 0.66, 0.42], hor: [0.92, 0.66, 0.42], haze: [0.92, 0.66, 0.42] },
 };
 
+/** A rogue planet's air (Planet.dark, D7): no star lights it, so its sky and haze are near black. */
+export const DARK_AIR: AirLook = { style: AIR_STYLE.land, zen: [0.010, 0.012, 0.022], hor: [0.020, 0.024, 0.040], haze: [0.030, 0.036, 0.060] };
+/** A rogue planet seen from far before its land is built: dark ice. */
+export const DARK_LOOK: { col: RGB; mat: number } = { col: [0.16, 0.19, 0.26], mat: 3 };
+/** The faint starlight a rogue planet is lit by: a light this strong from the viewer's side, so its land shows as
+ *  dim relief with no day side and no terminator (night only). */
+export const ROGUE_LIGHT = 0.15;
+/** The terrain program's uSunD (terrain/sun.ts sunGlsl: L = L0 + uSunD) for a dark planet whose centre is at `c` from
+ *  the camera: L becomes ROGUE_LIGHT toward the camera. Set per draw, no recompiling. Allocates nothing. */
+export function darkSunD(cx: number, cy: number, cz: number, out: Float32Array): Float32Array {
+  const k = -ROGUE_LIGHT / (Math.sqrt(cx * cx + cy * cy + cz * cz) || 1);
+  out[0] = cx * k - SUN[0]; out[1] = cy * k - SUN[1]; out[2] = cz * k - SUN[2];
+  return out;
+}
+
 /** The most bodies whose air one frame draws (the active one and the system's others). */
 export const AIR_BODIES = 6;
 
@@ -47,6 +63,7 @@ export const AIR_BODIES = 6;
  *  has none (the moon, an airless world). */
 export function airOf(p: Planet, kind?: BodyKind): AirLook | null {
   if (p.kind === 'moon' || !(p.atmo > 0)) return null;
+  if (p.dark) return DARK_AIR;
   return BODY_AIR[kind ?? (p.kind === 'gas' ? 'gas' : 'terran')];
 }
 

@@ -28,7 +28,7 @@ import { GroundScatter, TREE } from './scatter';
 import { type Planet, atmoDensity, sharedLayout } from './planet';
 import { SCALE } from './scale';
 import { type LayerKit, type Loc, type SceneFrame, type SceneLayer, T_RESOLVE_UNIFORMS, gasDeep, makeSceneLayer, prewarmScene } from './sceneLayer';
-import { AIR_BODIES, airOf, putAir } from './bodyLook';
+import { AIR_BODIES, airOf, darkSunD, putAir } from './bodyLook';
 import { RING_UNIT, RingLayer } from './ringLayer';
 import * as S from './shaders';
 import {
@@ -396,7 +396,8 @@ export class Renderer3 {
     };
 
     this.far = new FarLayer({ gl, sync: this.sync, prog: this.kit.prog, locs: this.kit.locs });
-    this.farTerrain = { program: this.pTerrain, u: this.uTerrain, noise: this.noiseTex, biome: id => this.setBiome(id) };
+    this.farTerrain = { program: this.pTerrain, u: this.uTerrain, noise: this.noiseTex, biome: id => this.setBiome(id),
+      light: (x, y, z, dark) => this.terrainLight(x, y, z, dark) };
     // a far gas giant or moon is drawn by its own world's layer (FS_GAS, FS_MOON), the camera put in that world's
     // coordinates (MoonLayer moves its moon on as when near)
     this.far.own = {
@@ -507,6 +508,20 @@ export class Renderer3 {
     }
     this.cold = [...next];
     this.warming = null;
+  }
+
+  /** The terrain program's light now (uSunD): a dark (rogue) planet's own (bodyLook.ts darkSunD), set per draw, and put
+   *  back to the system's sun at the next draw of any other planet. The terrain program must be in use. */
+  private terrainDark = false;
+  private terrainSunLoc: WebGLUniformLocation | null | undefined = undefined;
+  private readonly darkD = new Float32Array(3);
+  private terrainLight(cx: number, cy: number, cz: number, dark: boolean): void {
+    if (!dark && !this.terrainDark) return;
+    const gl = this.gl;
+    if (this.terrainSunLoc === undefined) this.terrainSunLoc = gl.getUniformLocation(this.pTerrain, 'uSunD');
+    if (!this.terrainSunLoc) return;
+    gl.uniform3fv(this.terrainSunLoc, dark ? darkSunD(cx, cy, cz, this.darkD) : this.sunD);
+    this.terrainDark = dark;
   }
 
   /** The light comes from `sun` (unit): every program is given it before it next draws (giveSun). */
@@ -1112,6 +1127,7 @@ export class Renderer3 {
       gl.uniform3f(u.uPlanet, this.planetRel.x, this.planetRel.y, this.planetRel.z);
       gl.uniform1f(u.uR, p.radius); gl.uniform1f(u.uFC, fc); gl.uniform1f(u.uCellK, cellK); gl.uniform1f(u.uRelief, p.relief);
       this.setBiome(BIOME_ID[p.biome ?? 'terran']);
+      this.terrainLight(this.planetRel.x, this.planetRel.y, this.planetRel.z, !!p.dark);
       gl.uniform1f(u.uGain, reliefGain(len(this.planetRel) - p.radius));
       gl.activeTexture(gl.TEXTURE10); gl.bindTexture(gl.TEXTURE_3D, this.noiseTex); gl.uniform1i(u.uNoise, 10);
       // the ship's shadow on the ground (FS_TERRAIN): where it is and which way its wings and nose point
