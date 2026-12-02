@@ -333,6 +333,7 @@ export class FarLayer {
       return;
     }
     const msg: FarRequest = { body: i, seed: p.seed, radius2d: p.radius / SCALE.radiusK, scale: { ...SCALE }, roots, layout, biome: p.biome };
+    if (p.sun) msg.sun = p.sun;
     this.worker!.postMessage(msg);
   }
 

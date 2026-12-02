@@ -526,7 +526,9 @@ describe('arrival in another system by hyperspace', () => {
     const ship = g.session.ship, r = system.bodies[0].radius;
     expect(len(ship.pos) / r).toBeCloseTo(ARRIVE_RADII, 3);
     const nose = qRotate(v3(), ship.q, v3(0, 0, -1));
-    expect(nose.x * SUN_DIR.x + nose.y * SUN_DIR.y + nose.z * SUN_DIR.z).toBeCloseTo(1, 5);
+    const sun = system.sun;   // this system's own sun, not HELIX's
+    expect(sun.x * SUN_DIR.x + sun.y * SUN_DIR.y + sun.z * SUN_DIR.z).toBeLessThan(0.999);
+    expect(nose.x * sun.x + nose.y * sun.y + nose.z * sun.z).toBeCloseTo(1, 5);
     expect(g.target.index).toBe(0);
     expect(g.jumpFor('place')).toEqual({ dest: 0, start: g.nextStart() });
     controls.resume();

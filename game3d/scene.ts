@@ -9,7 +9,7 @@ import {
 } from './math';
 import { PATH_SECONDS, type PathPose, type Phase, pathFocus, pose } from './path';
 import { CELL, type Ring } from './ring';
-import { CARRY_RADII, type Moon, ORBIT_NORMAL, ORBIT_START, moonPosition } from './moon';
+import { CARRY_RADII, type Moon, ORBIT_NORMAL, moonPosition, orbitOf } from './moon';
 import { type Planet, surfaceRadius } from './planet';
 import { SUN } from './shaders';
 import type { World } from './world';
@@ -33,7 +33,9 @@ const DEG = Math.PI / 180;
 const SPEED = 143;
 const SPAN = 1 / 120; // half the time over which headings are measured
 
-const L = norm(v3(), v3(...SUN));
+/** HELIX's sun; another system's planet has its own (lightOf). */
+const L_HELIX = norm(v3(), v3(...SUN));
+const lightOf = (p: Planet): Vec3 => p.sun ?? L_HELIX;
 const smooth = (t: number): number => t * t * (3 - 2 * t);
 /** Cubic from y0 (slope m0) to y1 (slope m1) over u in 0..1. */
 function hermite(y0: number, m0: number, y1: number, m1: number, u: number): number {
@@ -42,7 +44,7 @@ function hermite(y0: number, m0: number, y1: number, m1: number, u: number): num
 }
 
 /** The direction `fromSun` degrees away from the sun, toward the horizontal direction square to it. */
-function dayside(fromSun: number): Vec3 {
+function dayside(L: Vec3, fromSun: number): Vec3 {
   const side = norm(v3(), v3(-L.z, 0, L.x)), c = Math.cos(fromSun * DEG), s = Math.sin(fromSun * DEG);
   return norm(v3(), addScaled(v3(), scale(v3(), L, c), side, s));
 }
@@ -142,7 +144,7 @@ function orbitPose(center: Vec3, tr: Track, h: Profile, datum: (t: number) => nu
 const GAS_HEADING = 25;
 
 function gasScene(world: World): Scene {
-  const p: Planet = world.planet, focus = dayside(52);
+  const p: Planet = world.planet, focus = dayside(lightOf(world.planet), 52);
   const tr = steady(focus, GAS_HEADING, p.radius, 260);
   // heights above the cloud tops: the low pass dips to about 250 below them, 150 above the crush depth
   const heights: Profile = { start: 20000, edge: p.atmo, low: 150, sag: 400, end: 80, top: 1500 };
@@ -174,7 +176,7 @@ const PASS_SUN = 45, START_AT = CARRY_RADII - 0.04, START_OFF = 42;
 
 /** The moon's track: square to the sun's direction, so that it stays lit from the side, over the point whose
  *  approach starts nearest the moon's outward side, with the planet behind the moon. */
-function moonTrack(radius: number): Track {
+function moonTrack(radius: number, L: Vec3, ORBIT_START: Vec3): Track {
   const side = norm(v3(), v3(-L.z, 0, L.x)), other = cross(v3(), L, side), c = Math.cos(PASS_SUN * DEG), r = Math.sin(PASS_SUN * DEG);
   const angle = (t: number): number => MOON_SPEED * (eased(t) - eased(MOON_PASS)) / radius;
   let best: Track | null = null, score = -Infinity;
@@ -192,7 +194,7 @@ function moonTrack(radius: number): Track {
 }
 
 function moonScene(world: World, moon: Moon): Scene {
-  const p = world.planet, body = moon.body, tr = moonTrack(body.radius);
+  const p = world.planet, L = lightOf(p), ORBIT_START = orbitOf(p).start, body = moon.body, tr = moonTrack(body.radius, L, ORBIT_START);
   const heights: Profile = { start: 15000, edge: 600, low: 170, sag: 60, end: 130, top: 900 };
   const centre = (t: number): Vec3 => moonPosition(v3(), p, t);
   const probe = v3();

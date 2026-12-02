@@ -18,21 +18,34 @@ export function makeMoonBody(seed: number): Planet {
 
 /** The orbit's plane: its normal, the direction at time 0 and the one a quarter of a turn on. */
 export const ORBIT_NORMAL = norm(v3(), v3(0.18, 0.97, -0.16));
-const sun = norm(v3(), v3(...SUN));
-export const ORBIT_START = (() => {
+/** The orbit's direction at time 0 under the sun `sun` (unit), START_SUN round from it toward the sun. */
+function orbitStart(sun: Vec3): Vec3 {
   const inPlane = addScaled(v3(), sun, ORBIT_NORMAL, -dot(sun, ORBIT_NORMAL));
   const share = len(inPlane);
   norm(inPlane, inPlane);
   const quarter = cross(v3(), ORBIT_NORMAL, inPlane), angle = Math.acos(Math.min(1, START_SUN / share));
   return norm(v3(), addScaled(v3(), scale(v3(), inPlane, Math.cos(angle)), quarter, Math.sin(angle)));
-})();
+}
+/** HELIX's orbit start. */
+export const ORBIT_START = orbitStart(norm(v3(), v3(...SUN)));
 const QUARTER = cross(v3(), ORBIT_NORMAL, ORBIT_START);
+/** Other systems' orbits, by their sun (Planet.sun): start and quarter, made once. */
+const orbits = new WeakMap<Vec3, { start: Vec3; quarter: Vec3 }>();
+/** The orbit's direction at time 0 and a quarter of a turn on, round `planet` (its system's sun). */
+export function orbitOf(planet: Planet): { start: Vec3; quarter: Vec3 } {
+  const sun = planet.sun;
+  if (!sun) return HELIX_ORBIT;
+  let o = orbits.get(sun);
+  if (!o) { const start = orbitStart(sun); o = { start, quarter: cross(v3(), ORBIT_NORMAL, start) }; orbits.set(sun, o); }
+  return o;
+}
+const HELIX_ORBIT = { start: ORBIT_START, quarter: QUARTER };
 
 /** Where the moon's centre is at time `t`. */
 export function moonPosition(out: Vec3, planet: Planet, t: number): Vec3 {
-  const a = 2 * Math.PI * t / ORBIT_PERIOD, r = ORBIT_RADII * planet.radius;
-  scale(out, ORBIT_START, r * Math.cos(a));
-  addScaled(out, out, QUARTER, r * Math.sin(a));
+  const a = 2 * Math.PI * t / ORBIT_PERIOD, r = ORBIT_RADII * planet.radius, o = orbitOf(planet);
+  scale(out, o.start, r * Math.cos(a));
+  addScaled(out, out, o.quarter, r * Math.sin(a));
   return addScaled(out, out, planet.center, 1);
 }
 

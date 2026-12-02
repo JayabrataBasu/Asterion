@@ -7,7 +7,7 @@ import { type Planet, groundWater, layoutOf, makePlanet, material, rawSurfaceRad
 import { MORPH_EXACT, SUN_MAX, SUN_SHIFT, TILE_N, type TileId, type TileMesh, buildTile, morphRange, selectTiles, tileIndices, tileKey } from '../tiles';
 import { faceDir, faceOf, faceUV, finestDepth } from './cube';
 import { startPlaces, sunBearingCos, sunUp } from './layout';
-import { PENUMBRA, SUN_DIR, makeSunField, sunLevel, sunVisibility } from './sun';
+import { PENUMBRA, SUN_DIR, makeSunField, sunLevel, sunOf, sunVisibility } from './sun';
 
 /** The environment without node's types. */
 const ENV = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env;
@@ -264,5 +264,24 @@ describe.skipIf(!ENV.DOG_PERF)('sun and morph timing', () => {
     (globalThis as unknown as { process: { stderr: { write(s: string): void } } }).process.stderr.write(`sun per tile: mean ${mean.toFixed(2)} ms, worst ${ms[w].toFixed(2)} ms (tile ${w}, depth ${ids[w].depth}; ${ids.length} tiles), first five ${ms.slice(0, 5).map(x => x.toFixed(1)).join(' ')}\n`);
     expect(mean).toBeLessThanOrEqual(1.5);
     expect(Math.max(...ms)).toBeLessThanOrEqual(4);
+  });
+});
+
+describe('another system\'s sun (Planet.sun)', () => {
+  it('lights the ground under it and leaves its far side dark, as HELIX\'s does its own', async () => {
+    const { systemSun } = await import('../system');
+    const { sunOfLayout } = await import('./layout');
+    const sun = systemSun(1, 5), p = makePlanet(1, 46, undefined, sun), f = makeSunField(p);
+    expect(sunOf(p)).toBe(sun);
+    expect(sunOf(makePlanet(1))).toBe(SUN_DIR);
+    expect(sunVisibility(f, sun, 1)).toBe(1);
+    expect(sunVisibility(f, v3(-sun.x, -sun.y, -sun.z), 1)).toBe(0);
+    // its land is made for its sun: every start is in that sun's daylight
+    const l = layoutOf(p), s = startPlaces(l);
+    expect(sunOfLayout(l)).toEqual([sun.x, sun.y, sun.z]);
+    for (const k of ['chain', 'valley', 'coast'] as const) {
+      expect(sunUp(s[k].dir, sunOfLayout(l)), k).toBeGreaterThanOrEqual(0.3);
+      expect(sunUp(s[k].dir, sunOfLayout(l)), k).toBeLessThanOrEqual(0.8);
+    }
   });
 });

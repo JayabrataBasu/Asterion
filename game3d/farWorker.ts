@@ -10,6 +10,8 @@ import { type TileMesh, buildTile } from './tiles';
 export interface FarRequest {
   body: number; seed: number; radius2d: number; scale: typeof SCALE;
   roots: boolean; layout: boolean; biome?: Biome;
+  /** The system's sun outside HELIX (Planet.sun). */
+  sun?: Vec3;
 }
 /** `focus` comes with the layout (path.ts pathFocus: a restart and a fight need it, and it is too slow for a frame). */
 export interface FarReply { body: number; roots?: TileMesh[]; layout?: Layout; focus?: Vec3; ms: number }
@@ -25,13 +27,13 @@ export function buffersOf(o: unknown, out = new Set<ArrayBuffer>()): Set<ArrayBu
 }
 
 self.onmessage = (e: MessageEvent<FarRequest>) => {
-  const { body, seed, radius2d, scale, roots, layout, biome } = e.data;
+  const { body, seed, radius2d, scale, roots, layout, biome, sun } = e.data;
   const t0 = performance.now();
   Object.assign(SCALE, scale);
   let p = planets.get(body);
   if (!p) {
-    p = makePlanet(seed, radius2d, biome);
-    adoptLayout(p, makeLayout(p.seed, p.radius, reliefOf(p)));   // not through layoutOf's cache: this one may be handed over
+    p = makePlanet(seed, radius2d, biome, sun);
+    adoptLayout(p, makeLayout(p.seed, p.radius, reliefOf(p), p.sun));   // not through layoutOf's cache: this one may be handed over
     planets.set(body, p);
   }
   const reply: FarReply = { body, ms: 0 };

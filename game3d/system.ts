@@ -9,7 +9,10 @@ import { Rng } from '../src/core/util';
 import { Galaxy, STAR_NAME, STAR_TINT, type StarSystem } from '../src/sim/galaxy';
 import { DESTS, DEST_IDS, DEST_SEEDS, type DestId, type Destination, type StartId, START_LABELS, destinationOf, makeDestWorld, startLabel } from './gameDest';
 import { GAS_RADIUS2D } from './gas';
-import { type Vec3, v3 } from './math';
+import { type Vec3, dot, v3 } from './math';
+import { ORBIT_NORMAL } from './moon';
+import { RING_NORMAL } from './ring';
+import { SUN_DIR } from './terrain/sun';
 import { type Biome, makePlanet } from './planet';
 import { SCALE } from './scale';
 import { type World, makeWorld } from './world';
@@ -181,9 +184,34 @@ function generatedBodies(sys: StarSystem, galaxySeed: number): Body[] {
 }
 
 /** The world of a generated body: what its row says, nothing built. */
-function generatedWorld(b: Body, radius2d: number): World {
-  if (b.kind === 'gas') return makeWorld('gas', b.seed);
-  return makeWorld(b.ring ? 'ring' : b.moon ? 'moon' : null, b.seed, b.biome, radius2d);
+function generatedWorld(b: Body, radius2d: number, sun: Vec3): World {
+  if (b.kind === 'gas') return makeWorld('gas', b.seed, undefined, undefined, sun);
+  return makeWorld(b.ring ? 'ring' : b.moon ? 'moon' : null, b.seed, b.biome, radius2d, sun);
+}
+
+// ------------------------------------------------------------------ the sun
+
+/** The sun's elevation over the system's plane (y = 0), degrees: HELIX's is 31. */
+export const SUN_UP_MIN = 24, SUN_UP_MAX = 50;
+/** The sine of the sun's angle over a ring's plane or a moon's orbit: they are lit neither edge-on nor from straight
+ *  above. */
+const SIDE_MIN = 0.3, SIDE_MAX = 0.85;
+
+/** The direction of the sun, the same over every body of the system (the bodies are far from one another, the star
+ *  farther): HELIX's own (SUN_DIR, exactly); elsewhere drawn from the galaxy seed and the system's id, SUN_UP_MIN to
+ *  SUN_UP_MAX degrees up at any bearing, and far enough over the ring and the moon's orbit to light them from the
+ *  side. */
+export function systemSun(galaxySeed: number, id: number): Vec3 {
+  if (id === HOME_SYSTEM) return SUN_DIR;
+  const r = new Rng(Math.imul(galaxySeed ^ 0x5bd1e995, 0x27d4eb2f) ^ Math.imul(id + 1, 0x165667b1));
+  const s = v3();
+  for (let tries = 0; tries < 64; tries++) {
+    const up = (SUN_UP_MIN + r.next() * (SUN_UP_MAX - SUN_UP_MIN)) * Math.PI / 180, a = r.next() * 2 * Math.PI;
+    s.x = Math.cos(up) * Math.cos(a); s.y = Math.sin(up); s.z = Math.cos(up) * Math.sin(a);
+    const ring = Math.abs(dot(s, RING_NORMAL)), orbit = Math.abs(dot(s, ORBIT_NORMAL));
+    if (ring >= SIDE_MIN && ring <= SIDE_MAX && orbit >= SIDE_MIN && orbit <= SIDE_MAX) break;
+  }
+  return s;
 }
 
 // ------------------------------------------------------------------ the system
@@ -198,6 +226,8 @@ export class LocalSystem {
   readonly tint: Readonly<[number, number, number]>;
   /** Seeds the sky, the same from every body of the system. HELIX: 1, the sky the home planet had. */
   readonly skySeed: number;
+  /** The sun's direction (systemSun): HELIX's is SUN_DIR, and its planets carry none. */
+  readonly sun: Vec3;
   readonly bodies: readonly Body[];
   private readonly worlds: (World | undefined)[] = [];
   private readonly destinations: (BodyDestination | undefined)[] = [];
@@ -211,6 +241,7 @@ export class LocalSystem {
     this.tint = STAR_TINT[here.star];
     this.skySeed = here.id === HOME_SYSTEM ? SYSTEM_SEED
       : 1 + ((Math.imul(galaxySeed, 0x2c1b3c6d) ^ Math.imul(here.id, 7919)) >>> 1) % 0x7ffffffe;
+    this.sun = systemSun(galaxySeed, here.id);
     this.bodies = here.id === HOME_SYSTEM ? helixBodies(here.name) : generatedBodies(here, galaxySeed);
   }
 
@@ -220,7 +251,7 @@ export class LocalSystem {
   /** The world of body `i`: made on first use and kept. Cheap: no land is built. */
   world(i: number): World {
     const b = this.bodies[i];
-    return this.worlds[i] ??= b.dest ? makeDestWorld(b.dest) : generatedWorld(b, Math.round(b.radius / SCALE.radiusK));
+    return this.worlds[i] ??= b.dest ? makeDestWorld(b.dest) : generatedWorld(b, Math.round(b.radius / SCALE.radiusK), this.sun);
   }
 
   /** The world with its scene and focus, which the start places and the renderer's rocks need: made on first use and

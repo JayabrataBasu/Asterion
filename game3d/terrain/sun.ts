@@ -8,8 +8,14 @@ import { TILE_N, faceDir, faceOf, faceUV, finestDepth } from './cube';
 /** Sun direction as the shaders write it (FS_SCENE's L). */
 export const SUN = [0.568, 0.5165, 0.640] as const;
 const SN = Math.hypot(SUN[0], SUN[1], SUN[2]);
-/** SUN, normalised. */
+/** SUN, normalised: HELIX's sun. */
 export const SUN_DIR: Vec3 = { x: SUN[0] / SN, y: SUN[1] / SN, z: SUN[2] / SN };
+/** The sun over planet `p`: its system's (Planet.sun, set only outside HELIX) or HELIX's. */
+export const sunOf = (p: { readonly sun?: Vec3 }): Vec3 => p.sun ?? SUN_DIR;
+/** GLSL for a shader's sun direction L: HELIX's `base` (as the shader always wrote it) plus uSunD, the system's sun
+ *  less HELIX's. A program's uniforms start at zero, so HELIX's programs need no call; another system's are set
+ *  once a jump (render.ts), never recompiled. */
+export const sunGlsl = (base: string): string => `const vec3 L0 = vec3(${base});\nuniform vec3 uSunD;\n#define L (L0 + uSunD)`;
 
 /** Lattice steps, in steps of the finest tile grid: 4 x and 16 x (42 and 170 units at the default radius). */
 const LATTICE = [4, 16] as const;
@@ -95,7 +101,7 @@ function lattice(f: SunField, level: number, x: number, y: number, z: number): n
  *  penumbra of +-PENUMBRA in tangent of elevation; 0 once the sun is that far below the horizon. A pure function of
  *  (dir, level): the lattice only caches the planet's heights. */
 export function sunVisibility(f: SunField, dir: Vec3, level: number): number {
-  const s = SUN_DIR, su = dir.x * s.x + dir.y * s.y + dir.z * s.z, ce = Math.sqrt(Math.max(0, 1 - su * su));
+  const s = sunOf(f.planet), su = dir.x * s.x + dir.y * s.y + dir.z * s.z, ce = Math.sqrt(Math.max(0, 1 - su * su));
   if (ce < 1e-9) return su > 0 ? 1 : 0;
   const tanS = su / ce;
   if (tanS <= -PENUMBRA) return 0;

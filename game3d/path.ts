@@ -10,6 +10,7 @@ import {
 } from './math';
 import { type Planet, height, surfaceRadius } from './planet';
 import { SUN } from './shaders';
+import { sunOf } from './terrain/sun';
 
 export const PATH_SECONDS = 60;
 export type Phase = 'approach' | 'descent' | 'low' | 'climb';
@@ -25,7 +26,9 @@ const TURN_RATE = 0.35, TURN_S = 7.5, BANK = 35 * Math.PI / 180; // low phase: r
 const RELIEF_WINDOW = 2, RELIEF_SAMPLES = 16;
 const DEG = Math.PI / 180;
 
-const L = norm(v3(), v3(...SUN));
+/** HELIX's sun; another system's planet has its own (lightOf). */
+const L_HELIX = norm(v3(), v3(...SUN));
+const lightOf = (p: Planet): Vec3 => p.sun ? sunOf(p) : L_HELIX;
 const smooth = (t: number): number => t * t * (3 - 2 * t);
 
 /** Cubic from y0 (slope m0) to y1 (slope m1) over u in 0..1. */
@@ -38,7 +41,7 @@ function hermite(y0: number, m0: number, y1: number, m1: number, u: number): num
 
 /** Heading at the ground point `s`: the sun's direction along the ground turned 70 degrees, so slopes are lit
  *  from the side. */
-function heading(s: Vec3): Vec3 {
+function heading(s: Vec3, L: Vec3): Vec3 {
   const lt = norm(v3(), addScaled(v3(), L, s, -dot(L, s)));
   const turn = 70 * DEG;
   return norm(v3(), addScaled(v3(), scale(v3(), lt, Math.cos(turn)), cross(v3(), s, lt), Math.sin(turn)));
@@ -70,7 +73,7 @@ function fly(p: Planet, s: Vec3, f: Vec3, mid: number, dt: number): void {
 
 /** Share of land among points beside and ahead of the low flight that starts at `start`. */
 function landShare(p: Planet, start: Vec3): number {
-  const s = { ...start }, f = heading(start), q = v3();
+  const s = { ...start }, f = heading(start, lightOf(p)), q = v3();
   let land = 0, n = 0;
   for (let t = 0; t <= PHASE_S; t++) {
     const right = cross(v3(), f, s);
@@ -89,6 +92,7 @@ function landShare(p: Planet, start: Vec3): number {
 /** Where the low flight starts: of the land points 54 to 70 degrees from the sun (sun 20 to 36 degrees up, so
  *  relief shows) away from the ice, the one whose low flight has the most land around and ahead of it. */
 function findStart(p: Planet): Vec3 {
+  const L = lightOf(p);
   const a = norm(v3(), v3(-L.z, 0, L.x)), b = cross(v3(), L, a), d = v3();
   let best = norm(v3(), addScaled(v3(), scale(v3(), L, Math.cos(62 * DEG)), a, Math.sin(62 * DEG))), bestShare = -1;
   for (const fromSun of [62, 58, 66, 54, 70]) {
@@ -114,7 +118,7 @@ let cached: Track | null = null;
 /** The track of a planet, built once and kept until another planet is asked for. It runs both ways from the start of
  *  the low flight at a steady angle per second (SPEED at low altitude), straight except for the low-phase turns. */
 function track(p: Planet): Track {
-  const key = [p.seed, p.radius, p.relief].join('|');
+  const key = [p.seed, p.radius, p.relief, p.sun ? `${p.sun.x},${p.sun.y},${p.sun.z}` : ''].join('|');
   if (cached?.key === key) return cached;
   const data = new Float64Array(SAMPLES * 6);
   const start = pathFocus(p);
@@ -122,7 +126,7 @@ function track(p: Planet): Track {
   const s = v3(), f = v3();
   const store = (i: number): void => { data.set([s.x, s.y, s.z, f.x, f.y, f.z], i * 6); };
   for (const dir of [1, -1]) {
-    Object.assign(s, start); Object.assign(f, heading(start));
+    Object.assign(s, start); Object.assign(f, heading(start, lightOf(p)));
     store(first);
     for (let i = first + dir; i >= 0 && i < SAMPLES; i += dir) {
       fly(p, s, f, T_MIN + (i - dir / 2) / HZ, dir / HZ);

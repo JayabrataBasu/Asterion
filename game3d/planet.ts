@@ -22,6 +22,9 @@ export interface Planet {
   /** Absent: a Terran world. Ice, desert, lava (T9): the same planned land shaped by its RELIEF row and drawn in its
    *  own look (FS_TERRAIN uBiome); a desert has no water. Only set on those, so Terran planets compare as before. */
   biome?: Biome;
+  /** Its system's sun direction (unit; system.ts systemSun), only set outside HELIX, so HELIX's planets compare as
+   *  before; absent: HELIX's (terrain/sun.ts sunOf). */
+  sun?: Vec3;
   /** The default planet's geography, built on first use (layoutOf) and kept, not enumerable: planets still compare
    *  and copy as plain values. */
   layout?: Layout;
@@ -34,11 +37,11 @@ const ICE_Y = 0.86;
 const layouts = new Map<string, Layout>();
 export function layoutOf(p: Planet): Layout {
   if (p.layout) return p.layout;
-  const key = `${p.seed}|${p.radius}|${p.biome ?? ''}`;
+  const key = `${p.seed}|${p.radius}|${p.biome ?? ''}|${p.sun ? `${p.sun.x},${p.sun.y},${p.sun.z}` : ''}`;
   let l = layouts.get(key);
   if (!l) {
     if (layouts.size >= 4) layouts.delete(layouts.keys().next().value!);
-    l = makeLayout(p.seed, p.radius, reliefOf(p));
+    l = makeLayout(p.seed, p.radius, reliefOf(p), p.sun);
     layouts.set(key, l);
   }
   Object.defineProperty(p, 'layout', { value: l, enumerable: false, writable: true, configurable: true });
@@ -63,7 +66,7 @@ export function reliefOf(p: Pick<Planet, 'biome'>): (typeof RELIEF)[keyof typeof
 /** A planet without water anywhere (the desert): its ground below sea level is dry land, drawn and hit at its height. */
 export function isDry(p: Planet): boolean { return p.biome === 'desert'; }
 
-export function makePlanet(seed: number, radius2d = 46, biome?: Biome): Planet {
+export function makePlanet(seed: number, radius2d = 46, biome?: Biome, sun?: Vec3): Planet {
   const radius = radius2d * SCALE.radiusK;
   const p: Planet = {
     center: v3(), radius, seed,
@@ -71,6 +74,7 @@ export function makePlanet(seed: number, radius2d = 46, biome?: Biome): Planet {
     atmo: radius * SCALE.atmoFrac, relief: CEIL * Math.min(1, radius / RS),
   };
   if (biome) p.biome = biome;
+  if (sun) p.sun = sun;
   return p;
 }
 

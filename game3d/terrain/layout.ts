@@ -53,6 +53,8 @@ export interface Layout {
   seg: Float64Array; index: Index; contFloor: number; delta: number;
   /** How the land is shaped (RELIEF), and the bound on its slope that follows (sample.ts reliefSlope). */
   relief: Readonly<Relief>; maxSlope: number;
+  /** The sun the land was made under (Planet.sun, unit) outside HELIX; absent: HELIX's, SUN as written. */
+  sun?: P3;
   /** Build time in milliseconds (performance.now where present). */
   buildMs: number;
   /** Build time by phase, milliseconds. */
@@ -336,7 +338,8 @@ const ptOf = (line: Line, i: number): P3 => ({ x: line.pts[3 * i], y: line.pts[3
 const CREST_TOP = 460;
 const CONT_STEP = 700, CHAIN_STEP = 120, VALLEY_STEP = 50, FOOT_EVERY = 4;
 
-export function makeLayout(seed: number, radius: number, relief: Readonly<Relief> = RELIEF.terran): Layout {
+/** `sun`: the system's sun direction (unit) outside HELIX; absent: HELIX's. */
+export function makeLayout(seed: number, radius: number, relief: Readonly<Relief> = RELIEF.terran, sun?: P3): Layout {
   const t0 = typeof performance === 'undefined' ? 0 : performance.now();
   const r = rngOf(seed), k = radius / RS, hk = Math.min(k, 1);
   const L: Layout = {
@@ -344,11 +347,12 @@ export function makeLayout(seed: number, radius: number, relief: Readonly<Relief
     seg: new Float64Array(0), index: { start: [], items: [], ub: [] }, contFloor: SHELF + COAST_AMP, delta: 0, buildMs: 0, phases: {},
     relief, maxSlope: reliefSlope(relief),
   };
+  if (sun) L.sun = { x: sun.x, y: sun.y, z: sun.z };
   const segs = new Segs();
   const now = (): number => typeof performance === 'undefined' ? 0 : performance.now();
   let tp = t0;
   const phase = (name: string): void => { const t = now(); L.phases[name] = (L.phases[name] ?? 0) + t - tp; tp = t; };
-  const conts = continents(r);
+  const conts = continents(r, sunOfLayout(L));
   phase('contGen');
   // calibrate the coast offset to the land share wanted, on an even spread of points
   const contSegs = (floor: number): void => {
@@ -482,7 +486,7 @@ export function makeLayout(seed: number, radius: number, relief: Readonly<Relief
 }
 
 // ---- continents ---------------------------------------------------------------------------------------------------
-function continents(r: () => number): Poly[] {
+function continents(r: () => number, sun: readonly number[]): Poly[] {
   const n = 4 + Math.floor(r() * 4), area = 4 * Math.PI * RS * RS;
   const weights = Array.from({ length: n }, (_, i) => i === 0 ? 1.5 : 0.6 + 0.8 * r()), wsum = weights.reduce((a, b) => a + b, 0);
   const out: Poly[] = [], centres: P3[] = [];
@@ -496,7 +500,7 @@ function continents(r: () => number): Poly[] {
       p = { x: q * Math.cos(a), y, z: q * Math.sin(a) };
       // the first and largest one in daylight: about 55 degrees from the point under the sun (the sun is fixed)
       if (c === 0) {
-        const sn = Math.hypot(SUN[0], SUN[1], SUN[2]), su = { x: SUN[0] / sn, y: SUN[1] / sn, z: SUN[2] / sn }, t = randomTangent(su, r);
+        const sn = Math.hypot(sun[0], sun[1], sun[2]), su = { x: sun[0] / sn, y: sun[1] / sn, z: sun[2] / sn }, t = randomTangent(su, r);
         p = unit({ x: su.x * Math.cos(0.96) + t.x * Math.sin(0.96), y: su.y * Math.cos(0.96) + t.y * Math.sin(0.96), z: su.z * Math.cos(0.96) + t.z * Math.sin(0.96) });
         if (Math.abs(p.y) > 0.72) continue;
       }
@@ -1172,26 +1176,30 @@ function riversFor(vb: VB[]): RB[] {
 
 // ---- starts -------------------------------------------------------------------------------------------------------
 export interface Start { dir: Vec3; heading: Vec3; alt: number }
-/** Sine of the sun's elevation at a unit direction (the sun is fixed and the planet does not turn). */
-export function sunUp(d: P3): number {
-  const n = Math.hypot(SUN[0], SUN[1], SUN[2]);
-  return (d.x * SUN[0] + d.y * SUN[1] + d.z * SUN[2]) / n;
+/** A layout's sun as SUN is written: its own (unit) outside HELIX, else SUN. */
+export const sunOfLayout = (l: { sun?: P3 }): readonly number[] => l.sun ? [l.sun.x, l.sun.y, l.sun.z] : SUN;
+/** Sine of the sun's elevation at a unit direction (the sun is fixed and the planet does not turn). `sun`: as SUN is
+ *  written (sunOfLayout). */
+export function sunUp(d: P3, sun: readonly number[] = SUN): number {
+  const n = Math.hypot(sun[0], sun[1], sun[2]);
+  return (d.x * sun[0] + d.y * sun[1] + d.z * sun[2]) / n;
 }
 /** Daylight wanted at a start: the sun 0.3..0.8 up (sine), with a margin. */
 const DAY_LO = 0.34, DAY_HI = 0.76;
-const lit = (d: P3): boolean => { const u = sunUp(d); return u >= DAY_LO && u <= DAY_HI; };
+const lit = (d: P3, sun: readonly number[]): boolean => { const u = sunUp(d, sun); return u >= DAY_LO && u <= DAY_HI; };
 /** Across the sun: the heading `h` at `d` is at least 60 degrees from the sun's bearing. */
-export function sunBearingCos(d: P3, h: P3): number {
-  const u = sunUp(d), n = Math.hypot(SUN[0], SUN[1], SUN[2]);
-  const tx = SUN[0] / n - d.x * u, ty = SUN[1] / n - d.y * u, tz = SUN[2] / n - d.z * u;
+export function sunBearingCos(d: P3, h: P3, sun: readonly number[] = SUN): number {
+  const u = sunUp(d, sun), n = Math.hypot(sun[0], sun[1], sun[2]);
+  const tx = sun[0] / n - d.x * u, ty = sun[1] / n - d.y * u, tz = sun[2] / n - d.z * u;
   return (h.x * tx + h.y * ty + h.z * tz) / (Math.hypot(tx, ty, tz) || 1);
 }
-const across = (d: P3, h: P3): boolean => Math.abs(sunBearingCos(d, h)) <= 0.5;
+const across = (d: P3, h: P3, sun: readonly number[]): boolean => Math.abs(sunBearingCos(d, h, sun)) <= 0.5;
 /** Floor depth below the ground beside it wanted at an across-the-sun valley start. */
 const ACROSS_DEEP = 100;
 /** Starting places in daylight (alt: height above `radius`): over the highest lit crest, at the mouth of the longest
  *  lit valley trunk heading up it, and along a lit coast where a valley reaches the sea. */
 export function startPlaces(l: Layout): Record<'chain' | 'valley' | 'coast', Start> {
+  const sun = sunOfLayout(l);
   const vec = (q: Float32Array, i: number): Vec3 => v3(q[3 * i], q[3 * i + 1], q[3 * i + 2]);
   const tangent = (q: Float32Array, i: number, j: number): Vec3 => {
     const a = vec(q, i), b = vec(q, j), d = v3(b.x - a.x, b.y - a.y, b.z - a.z), k = dot3(d, a);
@@ -1201,7 +1209,7 @@ export function startPlaces(l: Layout): Record<'chain' | 'valley' | 'coast', Sta
   let ch = l.chains[0], cm = 0, best = -Infinity;
   for (const pass of [true, false]) {
     for (const c of l.chains) for (let i = 1; i + 1 < c.level.length; i++) {
-      if (pass && !lit(vec(c.pts, i))) continue;
+      if (pass && !lit(vec(c.pts, i), sun)) continue;
       if (c.level[i] > best) { best = c.level[i]; ch = c; cm = i; }
     }
     if (best > -Infinity) break;
@@ -1213,7 +1221,7 @@ export function startPlaces(l: Layout): Record<'chain' | 'valley' | 'coast', Sta
   for (const v of l.valleys) {
     const deep = (i: number): boolean => v.side[i] - v.level[i] >= ACROSS_DEEP;
     for (let m = v.level.length - 2; m > 6; m--) {
-      if (!deep(m) || !lit(vec(v.pts, m)) || !across(vec(v.pts, m), tangent(v.pts, m, m - 2))) continue;
+      if (!deep(m) || !lit(vec(v.pts, m), sun) || !across(vec(v.pts, m), tangent(v.pts, m, m - 2), sun)) continue;
       let t = 1;
       while (t < 20 && m - t >= 0 && deep(m - t)) t++;
       if (t >= 6 && t > bestT) { bestT = t; va = v; mouth = m; }
@@ -1224,7 +1232,7 @@ export function startPlaces(l: Layout): Record<'chain' | 'valley' | 'coast', Sta
     for (const v of l.valleys) {
       if (v.trunk[1] <= v.trunk[0]) continue;
       for (let m = Math.min(v.level.length - 2, v.trunk[1] + 8); m > v.trunk[0] + 2; m--) {
-        if (pass && !lit(vec(v.pts, m))) continue;
+        if (pass && !lit(vec(v.pts, m), sun)) continue;
         const t = Math.min(m, v.trunk[1]) - v.trunk[0];
         if (t > bestT) { bestT = t; va = v; mouth = m; }
         break;
@@ -1240,7 +1248,7 @@ export function startPlaces(l: Layout): Record<'chain' | 'valley' | 'coast', Sta
       const n = v.level.length;
       let i = 1;
       while (i < n - 1 && v.side[i] > 0) i++;
-      if (pass && !lit(vec(v.pts, i))) continue;
+      if (pass && !lit(vec(v.pts, i), sun)) continue;
       if (n > bestL) { bestL = n; cdir = vec(v.pts, i); along = tangent(v.pts, i - 1, i); }
     }
     if (bestL >= 0) break;

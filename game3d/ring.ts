@@ -31,7 +31,9 @@ export interface RingRock {
 }
 export const newRingRock = (): RingRock => ({ u: 0, v: 0, h: 0, r: 0, kind: 0, q: qIdentity() });
 
-const NORMAL = norm(v3(), v3(0.25, 0.93, -0.27));
+/** The ring's axis (every ring's). */
+export const RING_NORMAL = norm(v3(), v3(0.25, 0.93, -0.27));
+const NORMAL = RING_NORMAL;
 
 export class Ring {
   readonly inner: number; readonly outer: number; readonly thickness = THICKNESS;

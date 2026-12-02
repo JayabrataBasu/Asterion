@@ -5,8 +5,9 @@ import { adoptFocus, pathFocus, pose } from './path';
 import { makePlanet } from './planet';
 import { addScaled, dot, len, sub, v3 } from './math';
 import type { Planet } from './planet';
+import { orbitOf } from './moon';
 import { SCALE } from './scale';
-import { BODY_IDS, MAX_BODIES, MIN_BODIES, SYSTEM_SEED, makeSystem } from './system';
+import { BODY_IDS, MAX_BODIES, MIN_BODIES, SYSTEM_SEED, makeSystem, systemSun } from './system';
 
 const system = makeSystem();
 const GALAXY = new Galaxy(SYSTEM_SEED);
@@ -212,6 +213,49 @@ describe('the other systems', () => {
       expect([w.planet.radius, w.planet.seed, w.planet.biome, !!w.moon, !!w.ring]).toEqual([b.radius, b.seed, b.biome, b.moon, b.ring]);
       expect(w.planet.kind).toBe(b.kind === 'gas' ? 'gas' : undefined);
       expect(w.scene).toBe(b.kind === 'gas' ? 'gas' : b.ring ? 'ring' : b.moon ? 'moon' : null);
+    });
+  });
+});
+
+describe('the sun of a system', () => {
+  it('is HELIX\'s own, exactly, in HELIX; its planets carry none (they compare as before)', async () => {
+    const { SUN_DIR } = await import('./terrain/sun');
+    expect(system.sun).toBe(SUN_DIR);
+    expect(systemSun(SYSTEM_SEED, 0)).toBe(SUN_DIR);
+    expect([SUN_DIR.x, SUN_DIR.y, SUN_DIR.z].map(x => +x.toFixed(4))).toEqual([0.5683, 0.5168, 0.6403]);
+    system.bodies.forEach((_, i) => expect(system.world(i).planet.sun).toBeUndefined());
+  });
+  it('elsewhere is the same every time, from the galaxy seed and system, a unit vector 24 to 50 degrees up', () => {
+    const suns = others.map(s => s.sun);
+    for (const s of suns) {
+      expect(len(s)).toBeCloseTo(1, 12);
+      const up = Math.asin(s.y) * 180 / Math.PI;
+      expect(up).toBeGreaterThanOrEqual(24); expect(up).toBeLessThanOrEqual(50);
+    }
+    expect(makeSystem(GALAXY.systems[5]).sun).toEqual(others[4].sun);
+    expect(systemSun(2, 5)).not.toEqual(systemSun(SYSTEM_SEED, 5));
+    const apart = new Set(suns.map(s => `${s.x.toFixed(3)},${s.z.toFixed(3)}`));
+    expect(apart.size).toBe(suns.length);
+  });
+  it('lights rings and moon orbits from the side: neither edge-on nor straight down on them', async () => {
+    const { ORBIT_NORMAL } = await import('./moon');
+    for (const s of others.map(o => o.sun)) {
+      const k = Math.abs(dot(s, ORBIT_NORMAL));
+      expect(k).toBeGreaterThan(0.25); expect(k).toBeLessThan(0.9);
+    }
+  });
+  it('is every body\'s planet\'s sun, moons and rings included', () => {
+    for (const s of others.slice(0, 12)) s.bodies.forEach((_, i) => {
+      const w = s.world(i);
+      expect(w.planet.sun).toBe(s.sun);
+      // the moon starts with this sun over its outward side (moon.ts START_SUN), as HELIX's does with its own
+      if (w.moon) expect(dot(orbitOf(w.planet).start, s.sun)).toBeCloseTo(0.35, 9);
+      if (!w.ring) return;
+      // the ring's lit quarter faces this sun (ring.ts: e2 is 50 degrees round from the sun's part in the plane)
+      const n = w.ring.n, flat = addScaled(v3(), s.sun, n, -dot(s.sun, n));
+      expect(dot(w.ring.e2, flat) / len(flat)).toBeCloseTo(Math.cos(50 * Math.PI / 180), 9);
+      const k = Math.abs(dot(s.sun, n));
+      expect(k).toBeGreaterThan(0.25); expect(k).toBeLessThan(0.9);
     });
   });
 });

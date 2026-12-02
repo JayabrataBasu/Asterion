@@ -8,7 +8,6 @@ import { CellCanvas, Projector } from './dogCells';
 import { DogFlight } from './dogFlying';
 import { easeFlare, newFlare, newSwish, resetSwish, stepSwish } from './flare';
 import { type DestId, type Destination, type StartId, parseStartId } from './gameDest';
-import { SUN_DIR } from './terrain/sun';
 import { makeGround } from './gameGround';
 import type { GameRenderer } from './gameRenderer';
 import { arrivalPose } from './hyperspace';
@@ -183,7 +182,7 @@ export class Game {
    *  body the target; cruise can be switched on at once. */
   arriveDeep(): void {
     this.endFight();
-    const ship = this.session.ship, a = arrivalPose(this.flight.body.radius, SUN_DIR);
+    const ship = this.session.ship, a = arrivalPose(this.flight.body.radius, this.flight.system.sun);
     Object.assign(ship.pos, a.pos); Object.assign(ship.prevPos, a.pos);
     const back = v3(-a.fwd.x, -a.fwd.y, -a.fwd.z), right = cross(v3(), a.up, back);
     Object.assign(ship.q, qFromBasis(right, a.up, back)); Object.assign(ship.prevQ, ship.q);

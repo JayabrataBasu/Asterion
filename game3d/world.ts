@@ -1,6 +1,6 @@
 /** The world scenes of the prototype (?scene=gas|moon|ring): which bodies there are. Without a scene, the default planet. */
 import { GAS_RADIUS2D } from './gas';
-import { v3 } from './math';
+import { type Vec3, v3 } from './math';
 import { Moon } from './moon';
 import { Ring } from './ring';
 import { SUN } from './shaders';
@@ -21,10 +21,11 @@ export interface World {
   ring?: Ring;
 }
 
-export function makeWorld(scene: SceneName | null, seed = 1, biome?: Biome, radius2d?: number): World {
-  if (scene === 'gas') return { scene, planet: { ...makePlanet(seed, GAS_RADIUS2D), relief: 0, kind: 'gas' } };
-  const planet = makePlanet(seed, radius2d, biome);
+/** `sun`: the system's sun direction (system.ts systemSun) outside HELIX; absent: HELIX's. */
+export function makeWorld(scene: SceneName | null, seed = 1, biome?: Biome, radius2d?: number, sun?: Vec3): World {
+  if (scene === 'gas') return { scene, planet: { ...makePlanet(seed, GAS_RADIUS2D, undefined, sun), relief: 0, kind: 'gas' } };
+  const planet = makePlanet(seed, radius2d, biome, sun);
   if (scene === 'moon') return { scene, planet, moon: new Moon(planet, seed) };
-  if (scene === 'ring') return { scene, planet, ring: new Ring(planet, v3(...SUN)) };
+  if (scene === 'ring') return { scene, planet, ring: new Ring(planet, sun ?? v3(...SUN)) };
   return { scene, planet };
 }

@@ -945,6 +945,7 @@ export class Renderer3 {
           if (this.inFlight[w] >= this.inFlight[least] + 2) w = least;
           const msg: TileRequest = { seed: p.seed, radius2d: p.radius / SCALE.radiusK, scale: { ...SCALE }, id };
           if (p.biome) msg.biome = p.biome;
+          if (p.sun) msg.sun = p.sun;
           // the page's layout goes with each worker's first request, so no worker builds its own
           if (!this.layoutSent[w]) { if (!this.workersOwnLayout) msg.layout = sharedLayout(p); this.layoutSent[w] = true; }
           this.workers[w].postMessage(msg);
