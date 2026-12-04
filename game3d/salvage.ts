@@ -14,7 +14,7 @@ import { Rng, hash2 } from '../src/core/util';
 import { COMMODITIES, Poi } from '../src/sim/galaxy';
 import { axes, draw, segment } from './hazards';
 import { type Vec3, v3 } from './math';
-import { type Site, type Sites, VISIT_RANGE, extentOf, keepOut } from './sites';
+import { type Site, type Sites, VISIT_RANGE, salvagedKey, extentOf, keepOut } from './sites';
 import type { LocalSystem } from './system';
 import { MODS } from './shipMods';
 
@@ -33,7 +33,7 @@ export const HULL_LEN = 3200, HULL_NEAR = 700;
 export const CACHE_SLOTS = 8, CACHE_CHANCE = 1 - 0.72, CACHE_SCRAP = 32, CACHE_HEAL = 2, CACHE_MAGNET = 400;
 /** The scan-list keys (2D scanned list): a cache taken, a beacon salvaged. */
 export const cacheKey = (n: number): number => -2000 - n;
-export const salvagedKey = (i: number): number => -3000 - i;
+export { salvagedKey };
 /** The convoy: ships, the circle it keeps round its site, its speed (a third of the Wren's 118 u/s), the gap between ships,
  *  and how near counts as meeting it. */
 export const CONVOY_SHIPS = 4, CONVOY_R = 5_000, CONVOY_SPEED = 40, CONVOY_GAP = 140, MEET_RANGE = 1_500;
@@ -201,6 +201,7 @@ export class Salvage {
     for (let i = 0; i < sites.count; i++) {
       const s = sites.list[i], kind = s.kind;
       if (!isSalvageKind(kind) || s.state === 'hidden') continue;
+      if (kind === Poi.Beacon && s.state === 'resolved') { this.live[i] = 0; this.ships[i] = null; continue; }   // finished: gone
       const d = sites.distance(i, pos), range = LIVE_RANGE[kind];
       if (d < range) this.live[i] = 1; else if (d > range * 1.25) { this.live[i] = 0; this.ships[i] = null; }
       if (kind === Poi.Beacon) this.beaconAt(i, s, d);

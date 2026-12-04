@@ -116,12 +116,14 @@ export function placeSites(system: SiteSystem, pois: readonly PoiDef[] = system.
 /** The scan-list key of a site scanned, and of one resolved (2D explore.ts). */
 export const siteKey = (i: number): number => -1 - i;
 export const resolvedKey = (i: number): number => -1000 - i;
+/** A distress beacon salvaged (salvage.ts re-exports it): the beacon is finished for good, with or without its resolve. */
+export const salvagedKey = (i: number): number => -3000 - i;
 /** The site index of a scan key that is a site's (scanned), else -1. */
 export function siteOfKey(key: number): number { return key < 0 && key > -1000 ? -1 - key : -1; }
 
 /** What a Voyage's record says of site `i` of `kind`: `heard` for a quiet signal heard this visit. */
 export function stateFrom(kind: number, i: number, scanned: readonly number[], heard: boolean): SiteState {
-  if (scanned.includes(resolvedKey(i))) return 'resolved';
+  if (scanned.includes(resolvedKey(i)) || (kind === Poi.Beacon && scanned.includes(salvagedKey(i)))) return 'resolved';
   if (scanned.includes(siteKey(i))) return 'scanned';
   return kind === Poi.Signal && !heard ? 'hidden' : 'known';
 }
@@ -173,8 +175,13 @@ export class Sites {
     for (let i = 0; i < this.list.length; i++) { const s = this.list[i] as Site; s.state = stateFrom(s.kind, i, scanned, this.heard[i] === 1); }
   }
 
-  /** Shown (radar, map, marker, target) when enabled and not hidden. */
-  shown(i: number): boolean { return this.enabled && i >= 0 && i < this.list.length && this.list[i].state !== 'hidden'; }
+  /** Shown (radar, map, marker, target, scan) when enabled and not hidden. A finished distress beacon (resolved or salvaged)
+   *  is gone from all of them, for good: the state is read from the saved record at every visit. */
+  shown(i: number): boolean {
+    if (!this.enabled || i < 0 || i >= this.list.length) return false;
+    const s = this.list[i];
+    return s.state !== 'hidden' && !(s.state === 'resolved' && s.kind === Poi.Beacon);
+  }
 
   /** Listening: `held` the scan key, `pos` the ship (active body's coordinates). Returns a quiet signal just heard,
    *  else -1. Allocates nothing. */

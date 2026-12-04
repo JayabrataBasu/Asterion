@@ -29,7 +29,9 @@ export class SitePainter extends HazardPainter {
     const sites = sv.sites;
     for (let i = 0; i < sites.count; i++) {
       if (!sv.live[i]) continue;
-      const s = sites.list[i], dim = s.state === 'resolved' ? 0.5 : 1;
+      const s = sites.list[i];
+      if (s.kind === Poi.Beacon && s.state === 'resolved') continue;
+      const dim = s.state === 'resolved' ? 0.5 : 1;
       switch (s.kind) {
         case Poi.Beacon: this.beacon(sv, i, t, dim); break;
         case Poi.Derelict: this.derelict(sv, i, t, dim); break;

@@ -3,7 +3,7 @@ import { Galaxy, N_SYS, Poi } from '../src/sim/galaxy';
 import { v3 } from './math';
 import {
   FAR_SHARE, LISTEN_RANGE, LISTEN_TIME, SITE_APART, SITE_CLEAR, SITE_GLYPH, SITE_HEIGHT, Sites, VISIT_RANGE, extentOf, keepOut,
-  placeSites, resolveSite, resolvedKey, siteKey, siteOfKey, stateFrom,
+  placeSites, resolveSite, resolvedKey, salvagedKey, siteKey, siteOfKey, stateFrom,
 } from './sites';
 import { makeSystem } from './system';
 import { SystemFlight } from './systemFlight';
@@ -72,6 +72,33 @@ describe('keys and states', () => {
     const s = new Sites(systems[0]);
     s.sync(back.voyage.galaxy.scannedIn(0));
     expect(s.list.map(x => x.state)).toEqual(['scanned', 'resolved']);
+  });
+});
+
+describe('a finished distress beacon is gone', () => {
+  const mk = (kinds: number[]) => new Sites(makeSystem(), kinds.map((k, i) => ({ index: i, kind: k, pos: v3(i * 90_000, 0, -50_000), seed: 0.3, link: -1, state: 'known' as const })));
+  it('is shown while open or only scanned, hidden once resolved or salvaged, in every list that asks shown()', () => {
+    const s = mk([Poi.Beacon, Poi.Beacon, Poi.Beacon, Poi.Derelict]); s.enabled = true;
+    s.sync([siteKey(0)]); expect(s.shown(0)).toBe(true);   // scanned only: its scrap is still there
+    s.sync([resolvedKey(1)]); expect(s.shown(1)).toBe(false); expect(s.list[1].state).toBe('resolved');
+    s.sync([salvagedKey(2)]); expect(s.shown(2)).toBe(false);   // salvaged, a fight or a jump before it was settled
+    s.sync([resolvedKey(3)]); expect(s.shown(3)).toBe(true);   // derelicts and the like stay, dimmed
+  });
+  it('stays gone after a save, a reload and a new visit of the system, the same every time', () => {
+    const v = newVoyage();
+    v.galaxy.recordScan(resolvedKey(0)); v.galaxy.recordScan(salvagedKey(1));
+    const back = parseVoyage(serialiseVoyage(v));
+    expect(back.kind).toBe('ok');
+    if (back.kind !== 'ok') return;
+    for (let visit = 0; visit < 2; visit++) {
+      const s = mk([Poi.Beacon, Poi.Beacon, Poi.Beacon]); s.enabled = true;
+      s.sync(back.voyage.galaxy.scannedIn(0));
+      expect([0, 1, 2].map(i => s.shown(i))).toEqual([false, false, true]);
+    }
+  });
+  it('a resolved beacon is not reached again and the target cycle skips it (usable: shown)', () => {
+    const s = mk([Poi.Beacon]); s.enabled = true; s.look(v3()); s.sync([resolvedKey(0)]);
+    expect(s.reached(s.rel[0])).toBe(-1);
   });
 });
 

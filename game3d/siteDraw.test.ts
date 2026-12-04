@@ -27,6 +27,17 @@ const glyphs = (c: CellCanvas, cols = 160, rows = 45): Set<string> => {
   return s;
 };
 
+describe('a finished beacon', () => {
+  it('is not drawn once resolved, and is drawn open', () => {
+    const open = scene([site(0, Poi.Beacon, 0, 0, -9000)]);
+    expect(open.painter.taken).toBeGreaterThan(10);
+    const done = site(0, Poi.Beacon, 0, 0, -9000); done.state = 'resolved';
+    const gone = scene([done]);
+    expect(gone.painter.taken).toBe(0);
+    expect(gone.sv.live[0]).toBe(0);
+  });
+});
+
 describe('the salvage sites in cells', () => {
   it('a beacon ahead shows its light, ring and wreck', () => {
     const { painter, canvas } = scene([site(0, Poi.Beacon, 0, 0, -9000)]);
