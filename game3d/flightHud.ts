@@ -103,6 +103,9 @@ export function linesOf(i: Readonly<FlightHudInput>): HudLine[] {
 
 /** The double-line box of the cluster blocks: columns x to x + w - 1, rows 0 to h - 1 from the bottom (border only;
  *  the caller fills the inside, with `gap` for its empty cells). */
+/** Columns left empty at the screen's left and right edges, so that no box or line of text starts or ends on the edge. */
+export const MARGIN = 1;
+
 export function paintBox(canvas: CellCanvas, x: number, w: number, h: number): void {
   const b = STYLE.border, P = Pri.Hud, R = Role.Hud;
   canvas.put(x, h - 1, '╔', P, R, b, 1, 0, FLAGS); canvas.put(x + w - 1, h - 1, '╗', P, R, b, 1, 0, FLAGS);
@@ -144,7 +147,7 @@ export class FlightHud {
     }
     let w = MIN_WIDTH;
     for (const l of this.lines) w = Math.max(w, l.bar >= 0 ? LABEL + 1 + BAR_CELLS + 1 + l.value.length : l.label ? LABEL + 1 + l.value.length : LABEL + 1 + l.note.length);
-    this.cols = w + 4; this.rows = this.lines.length + 2;
+    this.cols = w + 4 + MARGIN; this.rows = this.lines.length + 2;
     return true;
   }
 
@@ -153,19 +156,19 @@ export class FlightHud {
   /** Writes the block at the bottom left. Rows from the bottom; the first line is the top one. */
   paint(canvas: CellCanvas): void {
     this.update();
-    const L = this.lines, w = this.cols, h = this.rows;
+    const L = this.lines, w = this.cols - MARGIN, h = this.rows, m = MARGIN;
     if (!L.length || w > canvas.cols || h > canvas.rows) return;
     const P = Pri.Hud, R = Role.Hud;
-    paintBox(canvas, 0, w, h);
+    paintBox(canvas, m, w, h);
     for (let j = 0; j < L.length; j++) {
-      const l = L[j], y = h - 2 - j, rgb = HUD_RGB[l.level], x0 = 2;
+      const l = L[j], y = h - 2 - j, rgb = HUD_RGB[l.level], x0 = 2 + m;
       if (l.label) canvas.text(x0, y, l.label, P, R, COLOUR.hud, 0.8, FLAGS);
       if (l.bar >= 0) {
         for (let c = 0; c < BAR_CELLS; c++) canvas.put(x0 + LABEL + 1 + c, y, c < l.bar ? '█' : '░', P, R, rgb, c < l.bar ? 1 : 0.5, 0, FLAGS);
         canvas.text(x0 + LABEL + 1 + BAR_CELLS + 1, y, l.value, P, R, rgb, 1, FLAGS);
       } else if (l.label) canvas.text(x0 + LABEL + 1, y, l.value, P, R, COLOUR.hud, 1, FLAGS);
       else canvas.text(x0 + LABEL + 1, y, l.note, P, R, COLOUR.hud, 0.8, FLAGS);
-      for (let x = 1; x < w - 1; x++) canvas.gap(x, y, P, R, FLAGS);
+      for (let x = 1; x < w - 1; x++) canvas.gap(m + x, y, P, R, FLAGS);
     }
   }
 }

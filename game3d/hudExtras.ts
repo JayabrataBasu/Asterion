@@ -4,7 +4,7 @@
  *  and below the menu panels as the status block does. Text says it first and colour second; nothing flashes.
  *  Makes nothing per frame while the figures and the used keys are as they were. */
 import { COLOUR, type CellCanvas, Pri, Role } from './dogCells';
-import { FLAGS, type FlightHudInput, HUD_RGB, LEVELS, type Level, levelOf, newFlightHudInput } from './flightHud';
+import { FLAGS, type FlightHudInput, MARGIN, HUD_RGB, LEVELS, type Level, levelOf, newFlightHudInput } from './flightHud';
 import { STYLE } from './uiPanel';
 
 export type HintMode = 'voyage' | 'free' | 'fight';
@@ -103,6 +103,8 @@ export class HudExtras {
   visible = true;
   /** The option "Show key hints". */
   showHints = true;
+  /** The radar's legend line (V; remembered by the page). */
+  legend = true;
   readonly hints: KeyHints;
   readonly warn = new Warnings();
 
@@ -120,10 +122,10 @@ export class HudExtras {
     const W = this.warn.list;
     if (W.length) {
       const y = this.visible ? blockRows : 0;
-      let x = 0;
+      let x = MARGIN;
       for (let n = 0; n < W.length && y < rows; n++) {
         const w = W[n];
-        if (x + w.text.length > cols) break;
+        if (x + w.text.length > cols - MARGIN) break;
         canvas.text(x, y, w.text, P, R, HUD_RGB[w.level], 1, FLAGS);
         for (let j = 0; j < w.text.length + (n < W.length - 1 ? GAP : 0); j++) canvas.gap(x + j, y, P, R, FLAGS);
         x += w.text.length + GAP;

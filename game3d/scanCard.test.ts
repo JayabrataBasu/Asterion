@@ -59,8 +59,8 @@ describe('the card', () => {
     c.begin(160, 60); d.paint(c, 18);
     const t = screen(c);
     expect(t).toContain('HELIX-417 [AB42]'); expect(t).toContain('TEMPERATURE 288 K'); expect(t).toContain('SCANNED HELIX-417 [AB42]   +45 DATA   SURVEY 25%');
-    expect(c.at(160 - CARD_W, 59)?.glyph).toBe('╔'); expect(c.at(159, 59)?.glyph).toBe('╗');
-    expect(c.at(160 - CARD_W, 59 - d.rows + 1)?.glyph).toBe('╚');
+    expect(c.at(160 - CARD_W - 1, 59)?.glyph).toBe('╔'); expect(c.at(158, 59)?.glyph).toBe('╗');
+    expect(c.at(160 - CARD_W - 1, 59 - d.rows + 1)?.glyph).toBe('╚');
     expect(d.rows).toBe(d.cardText.length + PIC_H + 3);
     for (let i = 0; i < 100; i++) d.update(0.1);
     c.begin(160, 60); d.paint(c, 18);

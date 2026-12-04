@@ -4,7 +4,7 @@
  *  the top centre (the toast, the news of a system fully surveyed). The disc is made once per scan (cold path); the
  *  painter makes nothing. Pure: cells only, no graphics. */
 import { COLOUR, type CellCanvas, Pri, type Rgb, Role } from './dogCells';
-import { FLAGS } from './flightHud';
+import { FLAGS, MARGIN } from './flightHud';
 import type { ScanReport } from './scan';
 import { STYLE } from './uiPanel';
 import { FAR_LOOK } from './bodyLook';
@@ -177,8 +177,8 @@ export class ScanDisplay {
     if (!r || !d) return;
     // the picture too where there is room for it; else the text alone (a larger UI SIZE leaves fewer rows)
     const w = CARD_W, pic = rows >= this.rows + 2 + navRows, h = pic ? this.rows : this.lines.length + 2;
-    if (cols < w + 2 || rows < h + 2 + navRows) return;
-    const k = Math.min(1, (CARD_S - this.age) / FADE_S), x0 = cols - w, y0 = rows - h;   // the corner
+    if (cols < w + 2 + MARGIN || rows < h + 2 + navRows) return;
+    const k = Math.min(1, (CARD_S - this.age) / FADE_S), x0 = cols - w - MARGIN, y0 = rows - h;   // the corner, a column in from the edge
     box(canvas, x0, y0, w, h);
     if (pic) { // the picture, centred over the text
       const cx = x0 + (w >> 1), cy = y0 + h - 2 - DISC_RY;

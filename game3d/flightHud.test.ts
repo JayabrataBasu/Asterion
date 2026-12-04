@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CellCanvas, type Rgb, SOLID } from './dogCells';
 import { ROOM } from './dogTypes';
-import { FlightHud, HUD_RGB, filled, levelOf, linesOf, newFlightHudInput } from './flightHud';
+import { FlightHud, HUD_RGB, MARGIN, filled, levelOf, linesOf, newFlightHudInput } from './flightHud';
 import { STYLE } from './uiPanel';
 
 const full = () => {
@@ -61,11 +61,11 @@ describe('painting', () => {
     return { c, h };
   };
   const row = (c: CellCanvas, h: FlightHud, y: number): string => {
-    let s = ''; for (let x = 0; x < h.cols; x++) s += c.at(x, y)?.glyph ?? '?'; return s;
+    let s = ''; for (let x = MARGIN; x < h.cols; x++) s += c.at(x, y)?.glyph ?? '?'; return s;
   };
   it('every cell of the box, the border and the empty ones too, is painted solid, and the shader caps what shows through', async () => {
     const { c, h } = paint();
-    for (let y = 0; y < h.rows; y++) for (let x = 0; x < h.cols; x++) {
+    for (let y = 0; y < h.rows; y++) for (let x = MARGIN; x < h.cols; x++) {
       const e = c.at(x, y);
       expect(e, `cell ${x},${y}`).not.toBeNull();
       expect(e!.flags & SOLID, `cell ${x},${y}`).toBe(SOLID);
