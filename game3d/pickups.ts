@@ -10,7 +10,7 @@
 import { segment } from './hazards';
 import { type Vec3, v3 } from './math';
 
-export const enum PickKind { Scrap = 0, Repair = 1, Ammo = 2 }
+export const enum PickKind { Scrap = 0, Repair = 1, Ammo = 2, Ore = 3 }
 /** Pool size, lifetime (2D), the magnet's base reach and the distance a pickup is taken at, the range beyond which one is
  *  banked, the drag (2D) and the pull's strength near and far. */
 export const MAX_PICKUPS = 64, PICK_LIFE = 25, MAGNET_BASE = 600, TAKE_RANGE = 110, LEAVE_RANGE = 30_000, DRAG = 1.5;
@@ -35,7 +35,7 @@ export class Pickups {
   /** Live pickups. */
   count = 0;
   /** Taken by flying through since the last `flush`, and credited without being taken (expired, left behind, pool full, banked). */
-  scrap = 0; heal = 0; ammo = 0; bankScrap = 0; bankHeal = 0; bankAmmo = 0;
+  scrap = 0; heal = 0; ammo = 0; ore = 0; bankScrap = 0; bankHeal = 0; bankAmmo = 0; bankOre = 0;
   private cur = 0; private seed = 0x9e3779b1;
   private readonly prev = v3(); private havePrev = false; private readonly near = v3();
 
@@ -62,6 +62,7 @@ export class Pickups {
   private credit(kind: number, v: number, banked: boolean): void {
     if (kind === PickKind.Repair) { if (banked) this.bankHeal += v; else this.heal += v; }
     else if (kind === PickKind.Ammo) { if (banked) this.bankAmmo += v; else this.ammo += v; }
+    else if (kind === PickKind.Ore) { if (banked) this.bankOre += v; else this.ore += v; }
     else if (banked) this.bankScrap += v; else this.scrap += v;
   }
   private drop(i: number, banked: boolean): void { this.credit(this.kind[i], this.val[i], banked); this.life[i] = 0; this.count--; }
@@ -73,7 +74,7 @@ export class Pickups {
   /** Forgets every pickup and every credit (a new voyage). */
   clear(): void { this.life.fill(0); this.count = 0; this.flush(); this.havePrev = false; }
   /** The credits handed on. */
-  flush(): void { this.scrap = this.heal = this.ammo = this.bankScrap = this.bankHeal = this.bankAmmo = 0; }
+  flush(): void { this.scrap = this.heal = this.ammo = this.ore = this.bankScrap = this.bankHeal = this.bankAmmo = this.bankOre = 0; }
   /** Forgets the last position (a new flight or a jump of the ship). */
   idle(): void { this.havePrev = false; }
 
@@ -121,14 +122,18 @@ export function killRepair(spent: FightDrops, hullFrac: number, roll: number): n
 /** The toast of what was taken, batched: a line once the taking has paused for QUIET seconds (or MOST seconds after the first). */
 export class PickupToast {
   static readonly QUIET = 0.7; static readonly MOST = 2.0;
-  private scrap = 0; private heal = 0; private since = 0; private idle = 0;
-  note(scrap: number, heal: number): void { if (scrap <= 0 && heal <= 0) return; this.scrap += scrap; this.heal += heal; this.idle = 0; }
+  private scrap = 0; private heal = 0; private ore = 0; private since = 0; private idle = 0;
+  note(scrap: number, heal: number, ore = 0): void { if (scrap <= 0 && heal <= 0 && ore <= 0) return; this.scrap += scrap; this.heal += heal; this.ore += ore; this.idle = 0; }
   /** The line to show now, or ''. */
   step(dt: number): string {
-    if (this.scrap <= 0 && this.heal <= 0) { this.since = 0; return ''; }
+    if (this.scrap <= 0 && this.heal <= 0 && this.ore <= 0) { this.since = 0; return ''; }
     this.since += dt; this.idle += dt;
     if (this.idle < PickupToast.QUIET && this.since < PickupToast.MOST) return '';
-    const s = this.scrap, h = this.heal; this.scrap = this.heal = this.since = this.idle = 0;
-    return s > 0 && h > 0 ? `+${Math.round(s)} SCRAP  +${Math.round(h)} HULL` : s > 0 ? `+${Math.round(s)} SCRAP` : `+${Math.round(h)} HULL`;
+    const s = this.scrap, h = this.heal, o = this.ore; this.scrap = this.heal = this.ore = this.since = this.idle = 0;
+    const parts: string[] = [];
+    if (s > 0) parts.push(`+${Math.round(s)} SCRAP`);
+    if (o > 0) parts.push(`+${Math.round(o)} ORE`);
+    if (h > 0) parts.push(`+${Math.round(h)} HULL`);
+    return parts.join('  ');
   }
 }

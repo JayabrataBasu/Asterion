@@ -7,13 +7,14 @@ import { type Hull, HULL_MAX, SHIELD_MAX, newHull, relaunch } from './voyageHull
 import { NAME_MAX, cleanName, nameId } from './naming';
 import { type Lots, cleanLots, newLots } from './lots';
 import { type Job, cleanDone, cleanJobs, cleanRep, newRep } from './jobSave';
+import { RICH_KEPT, richnessOf } from './richness';
 import { type LifeStats, MODULE_MAX, MODULE_N, moduleMult, newLevels, newLifeStats, parseLifeStats } from './economy';
 
 export const SAVE_KEY = 'asterion3d.voyage.v1';
 export const BACKUP_PREFIX = 'asterion3d.voyage.v1.bak.';
 /** 2: data, scrap, hull and shield (M4 D1); a version 1 save has none and loads with 0 and a whole ship. 3: the names given
  *  to discoveries and the order systems were last scanned in (M4 D3); an older save has none and loads with none. */
-export const SAVE_VERSION = 10;
+export const SAVE_VERSION = 11;
 /** (Version 4, M4 F: per site progress that outlives a visit, `Voyage.taken`: derelict pieces 'p', belt scrap 'b'; an
  *  older save loads with none.) (Version 5, M5 E2: `docked` at the current system's station and `docks`, the systems
  *  whose station was docked at; an older save loads flying, with none.) */
@@ -23,6 +24,8 @@ export const SAVE_VERSION = 10;
  *  older save has none and loads with 0.) */
 /** (Version 8, M5 E5: `cargo`, the units held of each of the six goods, and `paid`, the scrap paid for what is held (for the average price shown);
  *  an older save has none and loads with an empty hold.) */
+/** (Version 11, M6 I1: `ore`, the ore held, and `rich`, the ore each system's rocks have already given (richness.ts); an older save has
+ *  none and loads with 0 ore and untouched rocks. Migration only adds; a save is never rewritten before it is loaded and played.) */
 /** (Version 10, fix I3: `lots`, where each good held was bought, so a delivery needs goods from elsewhere; an older save has them unrecorded, which count as from elsewhere.) */
 /** (Version 9, M5 E6: `rep`, the standing with the four factions (-1 to 1), `jobs`, the active contracts, and `done`, the offers
  *  already done or turned away; an older save has none and loads with neutral standing and no jobs.) */
@@ -58,6 +61,10 @@ export class Voyage {
   /** Unsold survey data (lost on destruction) and scrap (kept); both spent or sold in M5. */
   data = 0;
   scrap = 0;
+  /** Ore from shattered rocks (M6 I1): sold at a station, kept on destruction. */
+  ore = 0;
+  /** Per system, the ore its rocks have given so far (richness.ts); never lowered, so re-entering does not refill it. */
+  readonly rich = new Map<number, number>();
   /** The ship's hull and shield (voyageHull.ts). */
   readonly hull: Hull = newHull();
   /** The names the pilot gave discoveries, by `nameId(system, scan key)`; a catalogue name stays where there is none. */
@@ -108,6 +115,16 @@ export class Voyage {
     this.scrap += n; this.stats.scrap += Math.floor(n);
   }
 
+  /** Ore found (a pickup): added. */
+  collectOre(n: number): void { if (n > 0 && Number.isFinite(n)) this.ore = Math.min(1e9, this.ore + n); }
+  /** The ore the rocks of `system` still hold. */
+  richLeft(system: number): number { return Math.max(0, richnessOf(this.galaxy.seed, system) - (this.rich.get(system) ?? 0)); }
+  /** Records `n` ore given by the rocks of `system` (capped at what is left, so the figure never passes the pool). */
+  spendRich(system: number, n: number): void {
+    if (!(n > 0) || !Number.isFinite(n) || (!this.rich.has(system) && this.rich.size >= RICH_KEPT)) return;
+    this.rich.set(system, (this.rich.get(system) ?? 0) + Math.min(n, this.richLeft(system)));
+  }
+
   /** The progress held for a site (0 when none). */
   takenAt(system: number, tag: 'p' | 'b' | 'n', site: number): number { return this.taken.get(`${system}:${tag}${site}`) ?? 0; }
   /** Keeps a site's progress (never lowered: what was given stays given). */
@@ -155,7 +172,7 @@ export function newVoyage(seed = DEFAULT_SEED): Voyage { const v = new Voyage(se
 
 export function serialiseVoyage(v: Voyage): string {
   return JSON.stringify({ v: SAVE_VERSION, seed: v.galaxy.seed, galaxy: v.galaxy.state(), fuel: v.fuel, ship: v.ship, clock: v.clock,
-    data: v.data, scrap: v.scrap, hull: v.hull.hull, shield: v.hull.shield, names: Object.fromEntries(v.names), recent: v.recent, taken: Object.fromEntries(v.taken),
+    data: v.data, scrap: v.scrap, ore: v.ore, rich: Object.fromEntries(v.rich), hull: v.hull.hull, shield: v.hull.shield, names: Object.fromEntries(v.names), recent: v.recent, taken: Object.fromEntries(v.taken),
     docked: v.docked, docks: v.docks, stats: v.stats, levels: v.levels, parts: v.parts, cargo: v.cargo, paid: v.paid, lots: v.lots, rep: v.rep, jobs: v.jobs, done: v.done });
 }
 
@@ -173,6 +190,7 @@ function migrate(old: Record<string, unknown>): Record<string, unknown> {
   if (o.v === 7) o = { ...o, v: 8, cargo: null, paid: null };
   if (o.v === 8) o = { ...o, v: 9, rep: null, jobs: null, done: null };
   if (o.v === 9) o = { ...o, v: 10, lots: null };
+  if (o.v === 10) o = { ...o, v: 11, ore: 0, rich: null };
   return o;
 }
 
@@ -213,6 +231,17 @@ function loadRecent(v: Voyage, raw: unknown): void {
   v.recent.unshift(...missing);
 }
 
+/** The ore given so far per system: only systems the galaxy has, whole counts, never more than the pool. */
+function loadRich(v: Voyage, raw: unknown): void {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+  for (const [k, n] of Object.entries(raw)) {
+    const id = Number(k);
+    if (v.rich.size >= RICH_KEPT) return;
+    if (/^\d+$/.test(k) && id < v.galaxy.systems.length && typeof n === 'number' && Number.isFinite(n) && n > 0)
+      v.rich.set(id, Math.min(richnessOf(v.galaxy.seed, id), Math.floor(n)));
+  }
+}
+
 /** The progress of a save: only well formed keys and whole, bounded counts. */
 function loadTaken(v: Voyage, raw: unknown): void {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
@@ -241,7 +270,7 @@ export function parseVoyage(text: string): Parsed {
   loadLevels(v, m.levels); v.parts = pos0(m.parts); loadCargo(v, m.cargo, m.paid); v.lots = cleanLots(m.lots, v.cargo, v.galaxy.systems.length);
   v.fuel = Math.min(v.fuelMax, Math.max(0, fuel));
   v.clock = Math.max(0, clock);
-  v.data = stock(m.data); v.scrap = stock(m.scrap);
+  v.data = stock(m.data); v.scrap = stock(m.scrap); v.ore = Math.min(1e9, Math.floor(stock(m.ore))); loadRich(v, m.rich);
   // a hull of 0 was never saved (a destruction relaunches at once); a hand-made one is made live
   v.hull.hull = typeof m.hull === 'number' && Number.isFinite(m.hull) ? Math.min(v.hullMax, Math.max(1, m.hull)) : v.hullMax;
   v.hull.shield = typeof m.shield === 'number' && Number.isFinite(m.shield) ? Math.min(SHIELD_MAX, Math.max(0, m.shield)) : SHIELD_MAX;
@@ -289,7 +318,11 @@ export function loadVoyage(s: VoyageStorage): Loaded {
   try { text = s.getItem(SAVE_KEY); } catch { return { kind: 'none' }; }
   if (text === null) return { kind: 'none' };
   const r = parseVoyage(text);
-  if (r.kind === 'ok') return r;
+  if (r.kind === 'ok') {
+    // an older save is kept as it was (a copy) before the first save in this version writes over it
+    try { if ((JSON.parse(text) as { v?: unknown }).v !== SAVE_VERSION) keepAside(s, text); } catch { /* the copy is a courtesy */ }
+    return r;
+  }
   return { kind: 'aside', reason: r.kind, backupKey: keepAside(s, text) };
 }
 

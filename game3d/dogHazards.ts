@@ -127,6 +127,7 @@ export class FightHazards {
       if (!a || sites.list[i].kind !== Poi.OreBelt) continue;
       const r = sites.rel[i];
       for (let k = 0, n = hz.rockCount[i]; k < n && rocks.count < ROOM.rocks; k++) {
+        if (a[k * 4 + 3] <= 0) continue;   // shot to pieces in Voyage flight
         const x = r.x + a[k * 4], y = r.y + a[k * 4 + 1], z = r.z + a[k * 4 + 2];
         const dx = x - at.x, dy = y - at.y, dz = z - at.z, d = Math.sqrt(dx * dx + dy * dy + dz * dz);
         const g = rockGrowth(d);

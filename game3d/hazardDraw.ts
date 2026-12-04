@@ -160,6 +160,7 @@ export class HazardPainter {
     for (let k = 0; k < n; k++) {
       p.x = r.x + rocks[k * 4]; p.y = r.y + rocks[k * 4 + 1]; p.z = r.z + rocks[k * 4 + 2];
       const rad = rocks[k * 4 + 3];
+      if (rad <= 0) continue;   // shot to pieces
       this.blob(p, rad, 5, '▓', 'O', ROCK, 0.9, Pri.Trail, Role.Smoke, CRISP);
     }
   }

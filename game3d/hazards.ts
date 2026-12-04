@@ -177,6 +177,8 @@ export function beltRocks(seed: number, out: Float32Array): number {
 }
 /** A rock's size class by radius (2D asteroid sizes 2 and 3): the scrap a chip gives. */
 export const rockSize = (r: number): number => (r > (BELT_ROCK_MIN + BELT_ROCK_MAX) * 0.5 ? 3 : 2);
+/** Hit points of a rock by size class (2D: 2.5 a size at 1 damage a bolt; here 10 a size at GUN.damage 10). */
+export const rockHp = (size: number): number => size * 10;
 /** Damage from striking a rock at `speed` (voyageHull.ts's contact rule); 0 at a chip's speed or under. */
 export function rockDamage(speed: number): number {
   return speed <= CHIP_SPEED ? 0 : Math.min(CONTACT_MAX, CONTACT_BASE + (speed - CHIP_SPEED) * CONTACT_K);
@@ -237,6 +239,10 @@ export class Hazards {
   /** Per site: in range (made and drawn). */
   readonly live: Uint8Array;
   private readonly chipped: (Uint8Array | null)[];
+  /** Per belt site: the rocks' hit points (made with its rocks) and which rocks have been destroyed (kept for the Game's life, so
+   *  a belt left and met again does not give its rocks back; a destroyed rock's radius is 0). */
+  readonly hp: (Float32Array | null)[];
+  private readonly broke: (Uint8Array | null)[];
   /** Per belt site: scrap it has given for good (the Voyage's record, loaded once a visit; at most CHIP_SCRAP_MAX ever). */
   readonly gathered: Int32Array;
   private loaded = false;
@@ -253,6 +259,8 @@ export class Hazards {
     this.points = sites.list.map(() => null);
     this.rocks = sites.list.map(() => null);
     this.chipped = sites.list.map(() => null);
+    this.hp = sites.list.map(() => null);
+    this.broke = sites.list.map(() => null);
     this.rockCount = new Int32Array(n);
     this.gathered = new Int32Array(n);
     this.live = new Uint8Array(n);
@@ -271,7 +279,17 @@ export class Hazards {
   /** Lets go of every site's data (the Game ends: a jump). */
   dispose(): void {
     this.loaded = false;
-    for (let i = 0; i < this.points.length; i++) { this.points[i] = null; this.rocks[i] = null; this.chipped[i] = null; this.live[i] = 0; }
+    for (let i = 0; i < this.points.length; i++) { this.points[i] = null; this.rocks[i] = null; this.chipped[i] = null; this.hp[i] = null; this.broke[i] = null; this.live[i] = 0; }
+  }
+
+  /** `dmg` to rock `k` of belt site `i` (its hit points then are returned: 0 or less means destroyed, and the rock is gone: its
+   *  radius 0, for the ship, the picture and the next visit). 1 for a rock that is not there. */
+  damageRock(i: number, k: number, dmg: number): number {
+    const a = this.rocks[i], hp = this.hp[i];
+    if (!a || !hp || a[k * 4 + 3] <= 0) return 1;
+    hp[k] -= dmg;
+    if (hp[k] <= 0) { a[k * 4 + 3] = 0; (this.broke[i] ??= new Uint8Array(BELT_ROCKS))[k] = 1; }
+    return hp[k];
   }
 
   private offer(text: string, level: AlertLevel): void {
@@ -297,7 +315,7 @@ export class Hazards {
       if (!isHazard(kind)) continue;
       const d = sites.distance(i, pos), seed = sites.list[i].seed, range = LIVE_RANGE[kind];
       if (d < range) this.live[i] = 1;
-      else if (d > range * 1.25) { this.live[i] = 0; this.points[i] = null; this.rocks[i] = null; this.chipped[i] = null; }
+      else if (d > range * 1.25) { this.live[i] = 0; this.points[i] = null; this.rocks[i] = null; this.chipped[i] = null; this.hp[i] = null; }
       if (kind === Poi.Pulsar) this.pulsar(i, seed, t, d, pos);
       else if (kind === Poi.IonStorm) this.stormAt(i, seed, d);
       else if (kind === Poi.Comet) this.comet(i, seed, t, d, pos);
@@ -347,12 +365,16 @@ export class Hazards {
     if (this.live[i] && !this.rocks[i]) {
       const a = new Float32Array(BELT_ROCKS * 4);
       this.rockCount[i] = beltRocks(seed, a); this.rocks[i] = a; this.chipped[i] = new Uint8Array(BELT_ROCKS);
+      const hp = new Float32Array(BELT_ROCKS), gone = this.broke[i];
+      for (let k = 0; k < this.rockCount[i]; k++) { hp[k] = rockHp(rockSize(a[k * 4 + 3])); if (gone && gone[k]) a[k * 4 + 3] = 0; }
+      this.hp[i] = hp;
     }
     if (d < BELT_RADIUS * 3) this.offer(d < BELT_RADIUS * 1.2 ? ALERT.beltIn : ALERT.beltNear, 'low');
     const a = this.rocks[i];
     if (!a || !this.collide || d > BELT_RADIUS + BELT_ROCK_MAX + 400) return;
     const r = this.sites.rel[i], chipped = this.chipped[i]!, reach = SHIP_RADIUS;
     for (let k = 0; k < this.rockCount[i]; k++) {
+      if (a[k * 4 + 3] <= 0) continue;   // shot to pieces
       const x = r.x + a[k * 4], y = r.y + a[k * 4 + 1], z = r.z + a[k * 4 + 2], rad = a[k * 4 + 3] + reach;
       if (segment(this.prev.x, this.prev.y, this.prev.z, pos.x, pos.y, pos.z, x, y, z, this.near) >= rad * rad) continue;
       // out to the rock's surface, along the line from its centre to where the ship came nearest
