@@ -64,6 +64,16 @@ describe('the gun painted', () => {
     const t0 = performance.now(); for (let i = 0; i < 200; i++) run(); const ms = (performance.now() - t0) / 200;
     expect(ms).toBeLessThan(0.5);
   });
+  it('still draws the bolts when the sites have used their whole cell budget', () => {
+    const { w, sh, proj, cv, p } = rig();
+    w.count = 1; w.x[0] = 60; w.y[0] = 10; w.z[0] = -800; w.vz[0] = -1100;
+    cv.begin(COLS, ROWS);
+    p.paintWeaponAlone(cv, proj, w, sh);
+    (p as unknown as { used: number }).used = 3200;   // what a dense belt leaves
+    const before = (p as unknown as { used: number }).used;
+    p.paintWeapon(w, sh);
+    expect((p as unknown as { used: number }).used).toBeGreaterThan(before);
+  });
   it('paints nothing for a gun that is quiet', () => {
     const { w, sh, proj, cv, p } = rig();
     cv.begin(COLS, ROWS); p.paintWeaponAlone(cv, proj, w, sh); paintMarker(cv, proj, w, v3(0, 0, -900)); cv.finish();

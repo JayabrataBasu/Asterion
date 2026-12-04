@@ -11,6 +11,8 @@ const TRACER: Rgb = [3.6, 3.2, 1.7], TRAIL: Rgb = [2.4, 1.3, 0.45], FLASH: Rgb =
 const SPARK_HOT: Rgb = [3.6, 3.0, 1.6], SPARK_COOL: Rgb = [2.2, 0.8, 0.3];
 const FRAG: Rgb = [1.45, 1.0, 0.58], HITFLASH: Rgb = [3.2, 2.7, 1.8];
 const MARK: Rgb = [3.0, 3.0, 3.0], MARK_KILL: Rgb = [3.4, 1.0, 0.6];
+/** Cells the gun may take over the sites' budget. */
+export const WEAPON_CELLS = 600;
 const at = { x: 0, y: 0, depth: 0 };
 const spk: [number, number, number] = [0, 0, 0], sp: Rgb = spk;
 const UI_FLAGS = NEVER_HIDDEN | CRISP;
@@ -26,6 +28,14 @@ export class WeaponPainter extends SignalPainter {
   /** The gun's bolts, flash, sparks and the rocks' fragments and flashes, after paintSignals (the same frame's projector). */
   paintWeapon(w: Weapon, sh: Shatter): void {
     if (!this.c) return;
+    // the gun has cells of its own beyond the sites' budget: a belt that has used them all still shows the bolts
+    const keep = this.budget;
+    this.budget = Math.max(keep, this.used) + WEAPON_CELLS;
+    this.draw(w, sh);
+    this.budget = keep;
+  }
+
+  private draw(w: Weapon, sh: Shatter): void {
     const T = GUN.tracer;
     for (let i = 0; i < w.count; i++) {
       const vx = w.vx[i], vy = w.vy[i], vz = w.vz[i], hx = w.x[i], hy = w.y[i], hz = w.z[i];

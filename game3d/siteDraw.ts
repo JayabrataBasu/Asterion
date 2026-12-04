@@ -14,7 +14,7 @@ import { CONVOY_SHIPS, HULL_LEN, type Salvage, hullAxes } from './salvage';
 import { vanishesWhenDone } from './sites';
 
 const BEACON: Rgb = [2.4, 0.7, 0.45], WRECK: Rgb = [0.75, 0.8, 0.95], HULL: Rgb = [0.85, 1.0, 1.3], LIGHT: Rgb = [1.9, 1.5, 0.6];
-const P_SCRAP: Rgb = [2.0, 1.6, 0.35], P_REPAIR: Rgb = [0.5, 2.0, 0.8], P_AMMO: Rgb = [0.6, 1.1, 2.4];
+const P_SCRAP: Rgb = [2.0, 1.6, 0.35], P_REPAIR: Rgb = [0.5, 2.0, 0.8], P_AMMO: Rgb = [0.6, 1.1, 2.4], P_ORE: Rgb = [2.3, 1.0, 0.45];
 const SHIP: Rgb = [0.6, 1.5, 0.85], TRAIL: Rgb = [0.4, 0.9, 0.7], CRATE: Rgb = [1.9, 1.35, 0.5];
 /** Half-widths of the derelict's hull at nine stations from bow to stern, as a share of its length; the stern is torn. */
 const PROFILE = [0, 0.05, 0.085, 0.1, 0.1, 0.085, 0.07, 0.11, 0.04];
@@ -42,7 +42,7 @@ export class SitePainter extends HazardPainter {
     for (let n = 0; n < sv.caches.length; n++) if (sv.liveCache[n]) this.crate(sv.cacheRel[n], t, n);
   }
 
-  /** The pickups in range: scrap a gold diamond, repair a green plus, ammunition a blue triangle (M6); the last five seconds
+  /** The pickups in range: scrap a gold diamond, repair a green plus, ammunition a blue triangle (M6), ore a copper diamond outline; the last five seconds
    *  of a life blink. One cell each; nothing is made per frame. */
   paintPickups(pk: Pickups, t: number): void {
     if (pk.count <= 0) return;
@@ -51,8 +51,8 @@ export class SitePainter extends HazardPainter {
       const k = pk.kind[i], fade = pk.life[i] < 5 && Math.sin(t * 14) < 0 ? 0.3 : 1;
       this.q.x = pk.x[i]; this.q.y = pk.y[i]; this.q.z = pk.z[i];
       if (!this.p.project(this.q, at)) continue;
-      const rgb = k === PickKind.Repair ? P_REPAIR : k === PickKind.Ammo ? P_AMMO : P_SCRAP, x = at.x, y = at.y, d = at.depth;
-      this.put(x, y, k === PickKind.Repair ? '+' : k === PickKind.Ammo ? '▲' : '◆', rgb, 2.6 * fade, d, Pri.Hull, Role.Flare, CRISP);
+      const rgb = k === PickKind.Repair ? P_REPAIR : k === PickKind.Ammo ? P_AMMO : k === PickKind.Ore ? P_ORE : P_SCRAP, x = at.x, y = at.y, d = at.depth;
+      this.put(x, y, k === PickKind.Repair ? '+' : k === PickKind.Ammo ? '▲' : k === PickKind.Ore ? '◇' : '◆', rgb, 2.6 * fade, d, Pri.Hull, Role.Flare, CRISP);
       this.put(x - 1, y, '[', rgb, 1.0 * fade, d, Pri.Hull, Role.Flare, CRISP);   // a bracket round it: findable from afar
       this.put(x + 1, y, ']', rgb, 1.0 * fade, d, Pri.Hull, Role.Flare, CRISP);
     }

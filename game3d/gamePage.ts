@@ -693,6 +693,18 @@ function play(): void {
       game.session.moved();
       return true;
     },
+    // the gun (M6 I1): the counters, and the ship put `dist` units before rock `k` (-1: the first large one) of belt site `i`, nose to it
+    asterionGun: () => { const w = game.weapon, sh = game.shatter, g = w.gun; return `shots ${w.shots} hits ${w.hits} kills ${w.kills} heat ${g.heat.toFixed(2)} locked ${g.locked} bolts ${w.count} sparks ${w.sparks} frags ${sh.count} destroyed ${sh.destroyed} pool ${sh.pool} ore ${active?.ore ?? '-'} left ${active ? active.richLeft(game.system.id) : '-'} warn '${w.warning}' pickups ${game.pickups.count} scrap ${active?.scrap ?? '-'} cells ${game.hazardCells}`; },
+    asterionAim: (i: number, k: number, dist: number) => {
+      const a = game.hazards.rocks[i], r = game.sites.rel[i], ship = game.session.ship;
+      if (!a) return false;
+      if (k < 0) { k = 0; for (let j = 0; j < game.hazards.rockCount[i]; j++) if (a[j * 4 + 3] > 100) { k = j; break; } }
+      ship.pos.x = r.x + a[k * 4]; ship.pos.y = r.y + a[k * 4 + 1]; ship.pos.z = r.z + a[k * 4 + 2] + dist;
+      Object.assign(ship.prevPos, ship.pos); ship.q.x = 0; ship.q.y = 0; ship.q.z = 0; ship.q.w = 1; Object.assign(ship.prevQ, ship.q);
+      ship.vel.x = ship.vel.y = ship.vel.z = 0; ship.cruising = false;
+      game.session.moved();
+      return k;
+    },
     asterionToComet: (i: number, by: number) => {
       const r = game.sites.rel[i], ship = game.session.ship, o = cometOffset(game.sites.list[i].seed, game.hazardClock + 0.5, { x: 0, y: 0, z: 0 });
       ship.pos.x = r.x + o.x; ship.pos.y = r.y + o.y; ship.pos.z = r.z + o.z + by;
