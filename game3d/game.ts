@@ -29,7 +29,7 @@ import { type Pose, Station, poseQ, stationOf } from './stations';
 import { StationPainter } from './stationDraw';
 import { TRAFFIC_CAP, Traffic } from './traffic';
 import { TrafficPainter } from './trafficDraw';
-import { ApproachHud, putDist, readApproach } from './approachHud';
+import { ApproachHud, forTarget, putDist, readApproach } from './approachHud';
 import { lookOf } from './stationLook';
 import { ScanDisplay } from './scanCard';
 import { ORBIT_RADII, orbitOf } from './moon';
@@ -442,16 +442,17 @@ export class Game {
     if (!dog && !this.title && this.station.shown && frame.overlay) this.stationMarks();
     // the ambient ships, also behind a panel (docked)
     if (!dog && !this.title && this.traffic.enabled && frame.overlay) this.trafficMarks();
+    { const b = this.approachHud.box, c = this.clear; c.bx = b.x; c.by = b.y; c.bw = b.w; c.bh = b.h; }   // the last frame's panel: the marker keeps off it
     if (marked) this.mark();
     if (!dog && shown && hudOn) {
       this.hud.paint(ui); this.clear.cols = this.hud.cols + 1; this.clear.rows = this.hud.rows + 1;
       this.nav.paint(ui, false, this.hud.cols); this.clear.rcols = this.nav.cols + 1; this.clear.rrows = this.nav.rows + 1;
     } else if (!dog) { this.clear.cols = 0; this.clear.rows = 0; this.clear.rcols = 0; this.clear.rrows = 0; }
-    if (!dog && shown) extras.paint(ui, this.mode(), this.hud.rows, covered);
+    if (!dog && shown) extras.paint(ui, this.mode(), this.hud.rows, covered, { cols: this.nav.cols + 1, rows: this.nav.rows + 1 }, this.approachHud.box);
     // the approach panel near the station, and the station's name tag from afar
     const st = this.station, ap = this.approachHud;
     if (!dog && st.shown && st.def) readApproach(ap.input, session.ship.pos, session.ship.vel, session.ship.q, st);
-    ap.model.update(ap.input, !dog && !this.title && !this.holding && !covered && hudOn && st.shown, st.canDock, session.ship.cruising);
+    ap.model.update(ap.input, !dog && !this.title && !this.holding && !covered && hudOn && st.shown && forTarget(this.target.index, this.stationIndex), st.canDock, session.ship.cruising);
     if (!dog && shown && hudOn) ap.paint(ui, st, this.approach.state, this.hud.cols, this.hud.rows, this.nav.cols, this.nav.rows);
     if (!dog && shown && hudOn && st.shown && !this.holding && this.target.index !== this.stationIndex) this.stationTag();
     if (!dog && shown && hudOn) this.scanned.paint(ui, this.nav.rows);
@@ -532,6 +533,8 @@ export class Game {
     if (x0 < 1 || x0 + w >= cols - 1 || y < 1 || y >= renderer.uiRows - 2) return;
     if (x0 < this.clear.cols && y < this.clear.rows) return;
     if (x0 + w > cols - (this.clear.rcols ?? 0) && y < (this.clear.rrows ?? 0)) return;
+    const b = this.approachHud.box;
+    if (b.w > 0 && x0 < b.x + b.w && x0 + w > b.x && y >= b.y - 1 && y < b.y + b.h) return;   // not over the approach panel
     ui.put(x0, y, look.glyph, Pri.Hud, Role.Hud, look.tag, 1.2, 0, TAG_FLAGS);
     for (let i = 0; i < name.length; i++) if (name[i] !== ' ') ui.put(x0 + 2 + i, y, name[i], Pri.Hud, Role.Hud, look.tag, 0.95, 0, TAG_FLAGS);
     putDist(ui, x0 + 3 + name.length, y, station.distance, look.edge, 0.8);

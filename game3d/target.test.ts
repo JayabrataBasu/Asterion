@@ -140,6 +140,17 @@ describe('the target marker', () => {
     }
   });
 
+  it('keeps its label, arrow and brackets out of a box it is given (the approach panel), at the box and all round it', () => {
+    const box = { bx: 60, by: 0, bw: 40, bh: 8 }, clear = { cols: 0, rows: 0, ...box };
+    const spots = [v3(0, 0, -379000), v3(0, -60000, -379000), v3(0, -150000, -300000), v3(-30000, -90000, -379000), v3(40000, -100000, -379000), v3(300000, -300000, -1000)];
+    for (const at of spots) {
+      const { lines, find } = paint(at, clear);
+      for (let r = box.by; r < box.by + box.bh; r++) expect(lines[r].slice(box.bx, box.bx + box.bw).trim(), `${at.x},${at.y}`).toBe('');
+      expect(find('HELIX II RINGED'), `${at.x},${at.y}`).not.toBeNull();
+      expect(find('372000')).not.toBeNull();
+    }
+  });
+
   it('stays on screen with a huge body close by', () => {
     const { find } = paint(v3(2000, 0, -8000));
     expect(find('HELIX II RINGED')).not.toBeNull();

@@ -271,10 +271,10 @@ function play(): void {
     game.showHull = !!active;
     if (!active) { i.fuelMax = 0; i.data = 0; i.scrap = 0; i.parts = 0; i.cargo = 0; i.cargoCap = 0; i.alert = ''; return; }
     const hz = game.hazards, sv = game.salvage;
-    if (game.station.prompt && game.station.canDock && !game.dog && !active.docked && !launching) { i.alert = game.station.prompt; i.alertLevel = 'low'; }
+    if (game.station.prompt && game.station.canDock && game.approachHud.box.w === 0 && !game.dog && !active.docked && !launching) { i.alert = game.station.prompt; i.alertLevel = 'low'; }
     else if (hz.alert) { i.alert = hz.alert; i.alertLevel = hz.alertLevel; }
     else if (game.approach.line && !game.dog && !active.docked) { i.alert = game.approach.line; i.alertLevel = 'low'; }
-    else if (game.station.prompt && !game.dog && !active.docked && !launching) { i.alert = game.station.prompt; i.alertLevel = 'low'; }
+    else if (game.station.prompt && game.approachHud.box.w === 0 && !game.dog && !active.docked && !launching) { i.alert = game.station.prompt; i.alertLevel = 'low'; }
     else if (ambush >= 0 && game.dog) { i.alert = ambushDone ? AMBUSH_CLEARED : AMBUSH_ON; i.alertLevel = ambushDone ? 'low' : 'critical'; }
     else if (sv.alert) { i.alert = sv.alert; i.alertLevel = sv.alertLevel; }
     else if (jobNote && performance.now() < jobNoteUntil) { i.alert = jobNote; i.alertLevel = 'low'; }

@@ -86,6 +86,20 @@ describe('painting', () => {
     expect(rowText(c, 11).replace(/\./g, ' ').trim()).toBe('CRITICAL HULL  JUMP CHARGING 2s');
     expect(rowText(c, 44).replace(/\./g, '').trim()).toBe('');
   });
+  it('cuts a long warning with an ellipsis before the radar and the approach panel, and keeps it whole where nothing stands', () => {
+    const e = new HudExtras(), c = new CellCanvas(), name = 'THE VERY LONG NAMED STATION OF THE FAR OUTER REACHES - E TO DOCK';
+    e.showHints = false; e.input.alert = name; e.input.alertLevel = 'low';
+    c.begin(100, 45); e.paint(c, 'voyage', 11, false, { cols: 40, rows: 20 });
+    const spaced = (y: number) => { let r = ''; for (let x = 0; x < c.cols; x++) r += c.at(x, y)?.glyph ?? ' '; return r; };
+    const t = spaced(11).trim();
+    expect(t.length).toBeLessThanOrEqual(100 - 41 - 2);
+    expect(t.endsWith('...')).toBe(true);
+    expect(rowText(c, 11).slice(100 - 41)).not.toMatch(/[A-Z]/);
+    c.begin(100, 45); e.paint(c, 'voyage', 25, false, { cols: 40, rows: 20 });   // above the radar's rows: the whole line
+    expect(rowText(c, 25).replace(/\./g, ' ').trim()).toBe(name);
+    c.begin(100, 45); e.paint(c, 'voyage', 11, false, { cols: 40, rows: 20 }, { x: 30, y: 0, w: 45, h: 12 });   // a panel over the row
+    expect(rowText(c, 11).slice(29)).not.toMatch(/[A-Z]/);
+  });
   it('keeps the warnings but hides the rest when the HUD is hidden, at the corner', () => {
     const e = new HudExtras(), c = new CellCanvas();
     e.visible = false;

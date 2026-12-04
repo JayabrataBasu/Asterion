@@ -38,6 +38,14 @@ export const STATE_LINE: Readonly<Record<Exclude<ApproachState, 'hidden'>, strin
 };
 export const FAR_SIDE = 'ALIGN: BAY ON FAR SIDE';
 
+/** The panel is the station's: shown while the station is the target (`stationIndex`) or nothing is. */
+export const forTarget = (target: number, stationIndex: number): boolean => stationIndex >= 0 && (target === stationIndex || target < 0);
+
+/** `s` cut to `max` cells, ending in three dots where it was cut (the atlas has no single ellipsis glyph). */
+export function ellipsis(s: string, max: number): string {
+  return s.length <= max ? s : max <= 3 ? s.slice(0, Math.max(0, max)) : s.slice(0, max - 3) + '...';
+}
+
 /** The safe speed at `distance` from the centre: the dock speed near, more allowed farther out. */
 export function safeSpeed(distance: number): number {
   return distance <= DOCK_RANGE + 2_000 ? DOCK_SPEED : DOCK_SPEED + (distance - DOCK_RANGE - 2_000) * 0.1;
@@ -174,7 +182,7 @@ export class ApproachHud {
     // the title on the top border: glyph and name
     canvas.put(x0, top, '╔', P, R, b, 1, 0, FLAGS); canvas.put(x0 + 1, top, '═', P, R, b, 1, 0, FLAGS);
     canvas.put(x0 + 3, top, look.glyph, P, R, look.tag, 1.2, 0, FLAGS);
-    const nw = put(canvas, x0 + 5, top, st.name, STYLE.title, 1, W - 8);
+    const nw = put(canvas, x0 + 5, top, ellipsis(st.name, W - 8), STYLE.title, 1, W - 8);
     canvas.gap(x0 + 2, top, P, R, FLAGS); canvas.gap(x0 + 4, top, P, R, FLAGS); canvas.gap(x0 + 5 + nw, top, P, R, FLAGS);
     for (let x = x0 + 6 + nw; x < x0 + W - 1; x++) canvas.put(x, top, '═', P, R, b, 1, 0, FLAGS);
     canvas.put(x0 + W - 1, top, '╗', P, R, b, 1, 0, FLAGS);

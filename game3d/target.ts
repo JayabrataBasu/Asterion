@@ -64,7 +64,8 @@ export function settleTarget(t: Target, active: number, there: boolean): void {
 // ------------------------------------------------------------------ the marker
 
 /** A block of cells at the bottom left that the marker keeps out of (the page's figures). */
-export interface Clear { cols: number; rows: number; /** The navigation cluster's block at the bottom right (navHud.ts). */ rcols?: number; rrows?: number }
+export interface Clear { cols: number; rows: number; /** The navigation cluster's block at the bottom right (navHud.ts). */ rcols?: number; rrows?: number;
+  /** A box anywhere (the approach panel): cells from the left and from the bottom. */ bx?: number; by?: number; bw?: number; bh?: number }
 
 const MARK = NEVER_HIDDEN | CRISP | DARK;
 /** The brackets: thin lines, dark ink over a bright sky (dogShaders.ts), as the fight's aiming marks. */
@@ -80,6 +81,9 @@ const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.m
 
 /** The two lines of the label: the name over the distance, each centred in `w` columns from `col`, on a dark ground.
  *  `row`: the name's (from the bottom). */
+const inBox = (c: Readonly<Clear>, x: number, y: number): boolean =>
+  (c.bw ?? 0) > 0 && x >= c.bx! && x < c.bx! + c.bw! && y >= c.by! && y < c.by! + c.bh!;
+
 function label(canvas: CellCanvas, col: number, row: number, w: number, name: string, distance: number): void {
   const left = col + ((w - name.length) >> 1);
   for (let i = 0; i < name.length; i++) {
@@ -100,8 +104,8 @@ export function paintTarget(canvas: CellCanvas, proj: Projector, centre: Vec3, r
     const x = Math.floor(at.x), y = Math.floor(at.y);
     // the body's radius in columns (a cell is twice as tall as wide)
     const half = clamp(Math.ceil(radius / (at.depth * proj.tanY) * rows) + 1, LEAST, MOST);
-    canvas.put(x - half, y, '[', Pri.Hud, Role.Hud, STYLE.sel, 1, 0, BRACKET);
-    canvas.put(x + half, y, ']', Pri.Hud, Role.Hud, STYLE.sel, 1, 0, BRACKET);
+    if (!inBox(clear, x - half, y)) canvas.put(x - half, y, '[', Pri.Hud, Role.Hud, STYLE.sel, 1, 0, BRACKET);
+    if (!inBox(clear, x + half, y)) canvas.put(x + half, y, ']', Pri.Hud, Role.Hud, STYLE.sel, 1, 0, BRACKET);
     // above the body, clear of the ship; under it where there is no room above
     const over = (half >> 1) + 1;
     row = y + over + 1 < rows ? y + over + 1 : y - over;
@@ -115,6 +119,7 @@ export function paintTarget(canvas: CellCanvas, proj: Projector, centre: Vec3, r
     // out of the figures' block: the arrow and the two lines go above it
     if (x < clear.cols + 1 && y < clear.rows + 1) y = clear.rows + 1;
     if (x >= cols - rc - 1 && y < rr + 1) y = rr + 1;
+    if (inBox(clear, Math.floor(x), Math.floor(y))) y = clear.by! + clear.bh!;
     canvas.put(x, y, glyph, Pri.Hud, Role.Hud, STYLE.sel, 1, 0, MARK);
     if (side) { col = dir.x > 0 ? x - w - 1 : x + 2; row = y; }
     else { col = x - (w >> 1); row = dir.y > 0 ? y - 1 : y + 2; }
@@ -123,5 +128,9 @@ export function paintTarget(canvas: CellCanvas, proj: Projector, centre: Vec3, r
   row = clamp(row, 1, rows - 1);
   if (col < clear.cols && row - 1 < clear.rows) row = Math.min(rows - 1, clear.rows + 1);
   if (col + w > cols - rc && row - 1 < rr) row = Math.min(rows - 1, rr + 1);
+  if ((clear.bw ?? 0) > 0 && col < clear.bx! + clear.bw! && col + w > clear.bx! && row >= clear.by! && row - 1 < clear.by! + clear.bh!) {
+    row = clear.by! + clear.bh! + 1;   // over the box (the label is two rows: the name over the distance)
+    if (row >= rows) row = rows - 1;
+  }
   label(canvas, col, row, w, name, distance);
 }

@@ -114,21 +114,26 @@ export class HudExtras {
   update(dt: number): void { this.hints.update(dt); }
 
   /** Writes the hints (top centre) and the warnings (above the status block, `blockRows` high; in the corner when the
-   *  HUD is hidden). `covered`: a full-screen panel is up, nothing is written. */
-  paint(canvas: CellCanvas, mode: HintMode, blockRows: number, covered = false): void {
+   *  HUD is hidden). `covered`: a full-screen panel is up, nothing is written. `right`: the radar's block at the bottom
+   *  right and `box`: the approach panel (cells, rows from the bottom): a warning is cut with an ellipsis before them. */
+  paint(canvas: CellCanvas, mode: HintMode, blockRows: number, covered = false, right?: { cols: number; rows: number },
+    box?: { x: number; y: number; w: number; h: number }): void {
     if (covered) return;
     const P = Pri.Hud, R = Role.Hud, { cols, rows } = canvas;
     this.warn.update(this.input);
     const W = this.warn.list;
     if (W.length) {
       const y = this.visible ? blockRows : 0;
-      let x = MARGIN;
+      let x = MARGIN, end = cols - MARGIN;
+      if (right && y < right.rows) end = Math.min(end, cols - right.cols - 2);
+      if (box && box.w > 0 && y >= box.y && y < box.y + box.h && box.x > x) end = Math.min(end, box.x - 1);
       for (let n = 0; n < W.length && y < rows; n++) {
-        const w = W[n];
-        if (x + w.text.length > cols - MARGIN) break;
-        canvas.text(x, y, w.text, P, R, HUD_RGB[w.level], 1, FLAGS);
-        for (let j = 0; j < w.text.length + (n < W.length - 1 ? GAP : 0); j++) canvas.gap(x + j, y, P, R, FLAGS);
-        x += w.text.length + GAP;
+        const w = W[n], room = end - x;
+        if (room < 4) break;
+        const text = w.text.length <= room ? w.text : w.text.slice(0, room - 3) + '...';
+        canvas.text(x, y, text, P, R, HUD_RGB[w.level], 1, FLAGS);
+        for (let j = 0; j < text.length + (n < W.length - 1 ? GAP : 0); j++) canvas.gap(x + j, y, P, R, FLAGS);
+        x += text.length + GAP;
       }
     }
     if (!this.visible || !this.showHints || rows < 3) return;

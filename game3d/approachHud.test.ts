@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { CHARSET } from '../src/gfx/atlas';
 import { Galaxy } from '../src/sim/galaxy';
 import { ASSIST_LINES } from './approach';
-import { APPROACH_RANGE, ALIGN_IN, ALIGN_OUT, ApproachHud, ApproachModel, PANEL_H, PANEL_W, STATE_LINE, FAR_SIDE, approachSpot, assistHint, newApproachInput, putDist, readApproach, safeSpeed } from './approachHud';
+import { APPROACH_RANGE, ellipsis, forTarget, ALIGN_IN, ALIGN_OUT, ApproachHud, ApproachModel, PANEL_H, PANEL_W, STATE_LINE, FAR_SIDE, approachSpot, assistHint, newApproachInput, putDist, readApproach, safeSpeed } from './approachHud';
 import { CellCanvas, Role } from './dogCells';
 import { FlightHud, MARGIN } from './flightHud';
 import { HudExtras } from './hudExtras';
@@ -127,4 +127,51 @@ describe('approach panel: layout at every UI size', () => {
     for (let i = 0; i < 2000; i++) { c.begin(160, 41); p.input.speed = i % 300; p.paint(c, st, 'fly', 44, 13, 47, 24); }
     expect((performance.now() - t0) / 2000).toBeLessThan(0.5);
   });
+});
+
+describe('approach panel: only for the station, lines that never run together', () => {
+  it('shows for the station or with no target, not while another target is selected', () => {
+    expect(forTarget(5, 5)).toBe(true);
+    expect(forTarget(-1, 5)).toBe(true);
+    expect(forTarget(2, 5)).toBe(false);
+    expect(forTarget(2, -1)).toBe(false);
+  });
+  it('ellipsis cuts to the width with three dots', () => {
+    expect(ellipsis('SHORT', 10)).toBe('SHORT');
+    expect(ellipsis('ABCDEFGHIJKL', 10)).toBe('ABCDEFG...');
+    expect(ellipsis('ABCDEFGHIJKL', 12)).toBe('ABCDEFGHIJKL');
+    expect(ellipsis('ABCDEFGHIJKL', 2)).toBe('AB');
+  });
+  const s = makeSystem(), tooLong = 'THE VERY LONG NAMED STATION OF THE FAR OUTER REACHES OF NOWHERE';
+  for (const [W, H] of [[1280, 720], [1920, 1080]] as const) for (const level of UI_LEVELS) {
+    it(`every row stays in its own columns: a name of ${tooLong.length} letters, huge figures, every state, ${UI_LABEL[level]} ${W}x${H}`, () => {
+      const eff = levelFor(level, W, H, 8, NEED_HUD), { cols, rows } = uiGrid(W, H, 8, eff);
+      const p = new ApproachHud(), st = new Station({ ...stationOf(s)!, name: tooLong }); st.enabled = true;
+      for (const assist of ['off', 'far', 'swing', 'turn', 'fly', 'ready', 'cancelled'] as const)
+        for (const [speed, dist, behind, canDock] of [[99999, 9_999, true, false], [0, 3, false, true], [210, 3_400, false, false]] as const) {
+          Object.assign(p.input, { distance: dist, speed, closing: 200, along: -0.9, right: 123, up: -88, off: 179.6, behind });
+          p.model.update(p.input, true, canDock, false);
+          const c = new CellCanvas(); c.begin(cols, rows);
+          p.paint(c, st, assist, 44, 13, 47, 24);
+          const b = p.box, where = `${assist} ${speed} ${dist}`;
+          expect(b.w, where).toBe(PANEL_W);
+          for (let yy = 0; yy < rows; yy++) for (let xx = 0; xx < cols; xx++) {
+            if (!c.at(xx, yy)) continue;
+            expect(xx >= b.x && xx < b.x + b.w && yy >= b.y && yy < b.y + b.h, `${where} stray ${xx},${yy}`).toBe(true);
+          }
+          const row = (y: number) => { let t = ''; for (let xx = b.x; xx < b.x + b.w; xx++) t += c.at(xx, y)?.glyph ?? ' '; return t; };
+          const top = row(b.y + b.h - 1);
+          expect(top, where).toContain('...');
+          expect(top.endsWith('╗'), where).toBe(true);
+          // the text column: the first six cells of rows 1..4 below the title are the labels, left of them the scope
+          const labels = ['DIST  ', 'SPEED ', '', 'SLOT  ', ''];
+          for (let r = 0; r < 5; r++) {
+            const t = row(b.y + b.h - 2 - r);
+            expect(t.slice(0, 13), `${where} scope row ${r}`).toMatch(/^║ [┌│└─ ■+▲▼◀▶┐┘]{9} ?/);
+            if (labels[r]) expect(t.slice(13, 19), `${where} row ${r}`).toBe(labels[r]);
+            expect(t.endsWith('║'), `${where} row ${r}`).toBe(true);
+          }
+        }
+    });
+  }
 });
