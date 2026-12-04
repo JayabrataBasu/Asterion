@@ -235,7 +235,7 @@ export class DogFlight {
     this.fx.paint(canvas, proj, v);
     paintMarks(canvas, proj, v, this.marks);
     const block = this.hudBlock;
-    paintHud(canvas, proj, v, this.hud, this.params.hud, !block);
+    paintHud(canvas, proj, v, this.hud, this.params.hud, !block, ui);
     if (block) {
       const i = block.input;
       i.hull = v.player.hull; i.hullMax = MODS.hullMax; i.shield = v.player.shield; i.shieldMax = DOG.shield;

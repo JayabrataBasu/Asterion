@@ -101,7 +101,7 @@ export function inQuiet(q: Quiet, col: number, row: number): boolean {
 /** Whether enemy i is alive and in play. */
 const alive = (view: DogView, i: number): boolean => i >= 0 && i < view.foes && i < ROOM.enemies && view.enemies[i].state !== EState.Dead;
 
-export function paintHud(canvas: CellCanvas, proj: Projector, view: DogView, state: HudState, mode: HudMode, ownBars = true): void {
+export function paintHud(canvas: CellCanvas, proj: Projector, view: DogView, state: HudState, mode: HudMode, ownBars = true, text?: CellCanvas): void {
   readEvents(view, state);
   watchBolts(view, state);
   const aim = view.aim, target = alive(view, aim.target) ? aim.target : -1;
@@ -138,7 +138,7 @@ export function paintHud(canvas: CellCanvas, proj: Projector, view: DogView, sta
     else arrow(canvas, proj, e.pos, isTarget || mode === 'full', isTarget, warm, aimRange(view, i));
   }
 
-  bars(canvas, view, state, ownBars);
+  bars(text ?? canvas, view, state, ownBars);   // the figures are the interface's: its own grid where the page has one
 }
 
 /** The distance to enemy i (the target's from the aim record). */

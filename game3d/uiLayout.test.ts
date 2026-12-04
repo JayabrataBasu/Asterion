@@ -143,6 +143,26 @@ describe('UI SIZE: the flight HUD', () => {
   }
 });
 
+describe('UI SIZE: cost', () => {
+  for (const [level, W, H] of [['normal', 1920, 1080], ['large', 1920, 1080], ['xl', 1920, 1080]] as const) {
+    it(`the status block, the cluster and the panel cost under 0.5 ms each, a frame at ${UI_LABEL[level]}`, () => {
+      const g = uiGrid(W, H, CW, level), s = systems[0], c = new CellCanvas();
+      const nv = newNavView(s.bodies.map(b => `${b.name} ${b.label}`), s.bodies.map(b => b.radius), s.name, s.starName, s.bodies.map((_, i) => v3(i * 90000, 0, -150000)));
+      Object.assign(nv, { pos: v3(0, 0, 12000), vel: v3(0, 0, -50), target: 2 });
+      const nav = new NavHud(nv), hud = new FlightHud(), e = new HudExtras(hud.input);
+      Object.assign(hud.input, { hull: 20, hullMax: 100, shield: 5, shieldMax: 20, boost: 50, boostMax: 100, fuel: 5, fuelMax: 100, speed: 1234, alt: 98765 });
+      const layout = layoutPanel(panelOf('help', view(), 'pause'), newState(), g.cols, g.rows);
+      const time = (f: () => void): number => { for (let i = 0; i < 300; i++) f(); const t0 = performance.now(); for (let i = 0; i < 2000; i++) f(); return (performance.now() - t0) / 2000; };
+      const frame = () => { c.begin(g.cols, g.rows); };
+      expect(time(() => { frame(); hud.input.speed++; hud.paint(c); })).toBeLessThan(0.5);
+      expect(time(() => { frame(); nav.update(0.016); nav.paint(c, false, 40); })).toBeLessThan(0.5);
+      expect(time(() => { frame(); e.paint(c, 'voyage', 12); })).toBeLessThan(0.5);
+      expect(time(() => { frame(); paintPanel(c, layout); })).toBeLessThan(0.5);
+      expect(time(() => { frame(); paintPanel(c, layout); c.finish(); })).toBeLessThan(0.5);   // and the instances for the graphics chip
+    });
+  }
+});
+
 describe('UI SIZE: pixels', () => {
   it('states the font and cell sizes at 1280x720 and 1920x1080 for each level, the smallest text at least 14 px at Large', () => {
     const table: Record<string, string> = {};

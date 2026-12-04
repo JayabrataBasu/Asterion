@@ -401,7 +401,7 @@ export class Game {
       if (!this.showHull) { i.hullMax = 0; i.shieldMax = 0; }   // free flight has neither; a Voyage's page has set them
       fromShip(i, session.ship);
     }
-    if (!dog && (marked || shown || (this.station.shown && !this.title))) {
+    if (!dog && (shown || (this.station.shown && !this.title))) {
       this.cells.begin(renderer.cols, renderer.rows);
       frame.overlay = this.cells;
     }
@@ -412,10 +412,8 @@ export class Game {
     if (!dog && !this.title && this.station.shown && frame.overlay) this.stationMarks();
     if (marked) this.mark();
     if (!dog && shown && hudOn) {
-      // the target marker keeps out of them: their sizes in the scene's cells
-      const k = renderer.uiCwPx / renderer.cwPx;
-      this.hud.paint(ui); this.clear.cols = Math.ceil((this.hud.cols + 1) * k); this.clear.rows = Math.ceil((this.hud.rows + 1) * k);
-      this.nav.paint(ui, false, this.hud.cols); this.clear.rcols = Math.ceil((this.nav.cols + 1) * k); this.clear.rrows = Math.ceil((this.nav.rows + 1) * k);
+      this.hud.paint(ui); this.clear.cols = this.hud.cols + 1; this.clear.rows = this.hud.rows + 1;
+      this.nav.paint(ui, false, this.hud.cols); this.clear.rcols = this.nav.cols + 1; this.clear.rrows = this.nav.rows + 1;
     } else if (!dog) { this.clear.cols = 0; this.clear.rows = 0; this.clear.rcols = 0; this.clear.rrows = 0; }
     if (!dog && shown) extras.paint(ui, this.mode(), this.hud.rows, covered);
     if (!dog && shown && hudOn) this.scanned.paint(ui, this.nav.rows);
@@ -481,8 +479,8 @@ export class Game {
     const centre = this.points[i], radius = i < n ? this.system.bodies[i].radius : 0, at = this.session.ship.pos;
     // from the ship to the datum, as the altitude is read
     const away = Math.hypot(centre.x - at.x, centre.y - at.y, centre.z - at.z) - radius;
-    proj.set(camera.pos, camera.q, renderer.cols, renderer.rows, TAN_Y);
-    paintTarget(this.cells, proj, centre, radius, this.names[i], Math.max(0, Math.round(away)), this.clear);
+    proj.set(camera.pos, camera.q, renderer.uiCols, renderer.uiRows, TAN_Y);   // the marker's text is the interface's
+    paintTarget(this.uiCells, proj, centre, radius, this.names[i], Math.max(0, Math.round(away)), this.clear);
   }
 
   /** The flight has changed its active body (or several, since the last frame): the renderer goes over to the new

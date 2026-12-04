@@ -218,7 +218,7 @@ describe('the game in the star system', () => {
     g.target.index = 1; g.extras.showHints = false;
     const marked = (): boolean => {
       g.tick(DT);
-      const o = log.last!.overlay;
+      const o = log.last!.ui;
       if (!o) return false;
       // the marker: instruments outside the status block and the navigation cluster
       for (let r = 0; r < o.rows; r++) for (let c = 0; c < o.cols; c++) {
