@@ -95,17 +95,21 @@ export class Shatter {
     for (let b = w.count - 1; b >= 0; b--) {
       const ax = w.px[b], ay = w.py[b], az = w.pz[b], bx = w.x[b], by = w.y[b], bz = w.z[b];
       if (hostile && hostile.strike(ax, ay, az, bx, by, bz, GUN.damage)) { w.remove(b); continue; }
+      // the step's bounding sphere (midpoint and half length): most rocks are turned away by plain arithmetic, with no call
+      const mx = (ax + bx) * 0.5, my = (ay + by) * 0.5, mz = (az + bz) * 0.5, hl = Math.sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay) + (bz - az) * (bz - az)) * 0.5;
       let best = Infinity, kind = 0, bi = -1, bk = -1, brad = 0, bd2 = 0;   // kind 1 a belt's rock, 2 a fragment
       if (sites.enabled) {
         for (let i = 0; i < sites.count; i++) {
           const rocks = hz.rocks[i];
           if (!rocks || !hz.live[i] || sites.list[i].kind !== Poi.OreBelt) continue;
-          const r = sites.rel[i];
-          if (segment(ax, ay, az, bx, by, bz, r.x, r.y, r.z, near) > BELT_REACH * BELT_REACH) continue;
+          const r = sites.rel[i], reach = BELT_REACH + hl, cx0 = r.x - mx, cy0 = r.y - my, cz0 = r.z - mz;
+          if (cx0 * cx0 + cy0 * cy0 + cz0 * cz0 > reach * reach) continue;
           for (let k = 0, n = hz.rockCount[i]; k < n; k++) {
             const rad = rocks[k * 4 + 3];
             if (rad <= 0) continue;
-            const d2 = segment(ax, ay, az, bx, by, bz, r.x + rocks[k * 4], r.y + rocks[k * 4 + 1], r.z + rocks[k * 4 + 2], near);
+            const ex = r.x + rocks[k * 4], ey = r.y + rocks[k * 4 + 1], ez = r.z + rocks[k * 4 + 2], fx = ex - mx, fy = ey - my, fz = ez - mz, lim = rad + hl;
+            if (fx * fx + fy * fy + fz * fz > lim * lim) continue;
+            const d2 = segment(ax, ay, az, bx, by, bz, ex, ey, ez, near);
             if (d2 >= rad * rad) continue;
             const t = (near.x - ax) * (near.x - ax) + (near.y - ay) * (near.y - ay) + (near.z - az) * (near.z - az);
             if (t < best) { best = t; kind = 1; bi = i; bk = k; brad = rad; bd2 = d2; }
@@ -113,7 +117,9 @@ export class Shatter {
         }
       }
       for (let f = 0; f < this.count; f++) {
-        const rad = this.r[f], d2 = segment(ax, ay, az, bx, by, bz, this.x[f], this.y[f], this.z[f], near);
+        const rad = this.r[f], fx = this.x[f] - mx, fy = this.y[f] - my, fz = this.z[f] - mz, lim = rad + hl;
+        if (fx * fx + fy * fy + fz * fz > lim * lim) continue;
+        const d2 = segment(ax, ay, az, bx, by, bz, this.x[f], this.y[f], this.z[f], near);
         if (d2 >= rad * rad) continue;
         const t = (near.x - ax) * (near.x - ax) + (near.y - ay) * (near.y - ay) + (near.z - az) * (near.z - az);
         if (t < best) { best = t; kind = 2; bk = f; brad = rad; bd2 = d2; }
