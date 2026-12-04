@@ -5,7 +5,7 @@ import { qIdentity, v3 } from './math';
 import { stationOf } from './stations';
 import { makeSystem } from './system';
 import { Role, Traffic, buildPlan } from './traffic';
-import { FACTION_RGB, MESHES, TRAFFIC_BUDGET, TrafficPainter } from './trafficDraw';
+import { FACTION_RGB, TRAFFIC_BUDGET, TrafficPainter } from './trafficDraw';
 
 const helix = makeSystem(), st = stationOf(helix)!;
 const plan = (w = 0.9, p = 0.05, f = 1) => buildPlan(helix, st, { wealth: w, piracy: p, faction: 'THE ASH CONCORD', factionIndex: f });
@@ -28,26 +28,22 @@ function paint(tr: Traffic, cols = 240, rows = 67) {
   return { painter, canvas, glyphs, tr, proj };
 }
 
-describe('the ambient ships in cells', () => {
-  it('each role is drawn near, with its own cell count and only glyphs of the atlas', () => {
-    const counts: number[] = [];
+describe('the ambient ships in cells (the hulls are meshes: props.ts)', () => {
+  it('each role near: its running lights and exhaust, only glyphs of the atlas', () => {
     for (const role of [Role.Hauler, Role.Shuttle, Role.Patrol, Role.Drifter]) {
-      const { painter, glyphs } = one(role, 900);
-      expect(painter.taken).toBeGreaterThan(30); expect(painter.drawn).toBe(1);
+      const { painter, glyphs } = one(role, 600);
+      expect(painter.drawn).toBe(1);
+      expect(painter.taken, `${role}`).toBeGreaterThan(2);
       for (const g of glyphs) expect(CHARSET.includes(g), `${role}: ${g}`).toBe(true);
-      expect(glyphs.has('─') || glyphs.has('│') || glyphs.has('╱') || glyphs.has('╲')).toBe(true);
-      counts.push(painter.taken);
     }
-    // the hauler is the biggest silhouette, the shuttle the smallest of the three hulls
-    expect(counts[Role.Hauler]).toBeGreaterThan(counts[Role.Patrol]); expect(counts[Role.Patrol]).toBeGreaterThan(counts[Role.Shuttle]);
   });
-  it('shows running lights: red, green and the engine, and a strobe sometimes', () => {
-    const { glyphs } = one(Role.Hauler, 700);
-    expect(glyphs.has('●')).toBe(true);
+  it('shows red and green running lights near', () => {
+    const { glyphs } = one(Role.Hauler, 500);
+    expect(glyphs.has('•')).toBe(true);
   });
   it('far away a ship is a single blinking light; farther than the screen, nothing', () => {
     const far = one(Role.Hauler, 40_000);
-    expect(far.painter.taken).toBeGreaterThanOrEqual(1); expect(far.painter.taken).toBeLessThanOrEqual(2);
+    expect(far.painter.taken).toBe(1);
     const behind = (() => { const tr = new Traffic(); tr.configure(plan(), []); tr.enabled = true; tr.step(100, 0.016, v3(0, 0, 0)); tr.ship[0] = 0; tr.visible[0] = 1; tr.rel[0].z = 5000; return paint(tr); })();
     expect(behind.painter.taken).toBe(0);
   });
@@ -68,13 +64,7 @@ describe('the ambient ships in cells', () => {
     const ms = (performance.now() - t0) / N;
     expect(ms).toBeLessThan(0.5);
   });
-  it('factions colour the hulls apart and every mesh is tidy', () => {
+  it('factions colour the liveries apart', () => {
     expect(new Set(FACTION_RGB.map(c => c.join())).size).toBe(4);
-    for (const m of MESHES) {
-      expect(m.verts.length / 3).toBeLessThanOrEqual(40);
-      for (const v of m.edges) expect(v).toBeLessThan(m.verts.length / 3);
-      expect(m.keys).toBeLessThanOrEqual(m.edges.length / 2);
-      expect(m.lights.some(l => l.kind === 3)).toBe(true);
-    }
   });
 });
