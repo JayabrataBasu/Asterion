@@ -86,11 +86,11 @@ describe('the galaxy chart', () => {
     let l = layoutChart(ch, 0, 120, 40);
     const all = (): string => l.runs.map(r => r.text).join('|');
     expect(l.runs.filter(r => r.text === SIGNAL)).toHaveLength(1);
-    expect(all()).toContain('SITES    2   2 UNRESOLVED');
+    expect(all()).toContain('SITES    2 KNOWN  2 TO RESOLVE');
     v.galaxy.recordScan(resolvedKey(0)); v.galaxy.recordScan(resolvedKey(1));
     ch = galaxyChartOf(v); l = layoutChart(ch, 0, 120, 40);
     expect(ch.systems[0].unresolved).toBe(0);
     expect(l.runs.filter(r => r.text === SIGNAL)).toHaveLength(0);
-    expect(all()).toContain('SITES    2   0 UNRESOLVED');
+    expect(all()).toContain('SITES    2 KNOWN  0 TO RESOLVE');
   });
 });

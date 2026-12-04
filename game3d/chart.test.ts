@@ -138,13 +138,13 @@ describe('the layout', () => {
 
   it('shows the info of the selected system: star, faction, distance, fuel, range, piracy, surveyed, news', () => {
     const t = text(layoutChart(fresh, 0, 120, 45));
-    for (const s of ['YELLOW DWARF', fresh.systems[0].faction, 'YOU ARE HERE', 'RANGE', 'PIRACY', 'SURVEYED', 'NEWS']) expect(t).toContain(s);
+    for (const s of ['YELLOW DWARF', fresh.systems[0].faction, 'YOU ARE HERE', 'RANGE', 'DANGER', 'SCANNED', 'WEALTH', 'STANDING', 'NEWS']) expect(t).toContain(s);
     const sel = near[0], u = fresh.systems[sel];
     const t2 = text(layoutChart(fresh, sel, 120, 45));
     expect(t2).toContain('UNKNOWN SIGNAL');
     expect(t2).toContain(`DISTANCE ${u.distance.toFixed(1)} LY`);
-    expect(t2).toContain(`FUEL COST ${u.cost}`);
-    expect(t2).not.toContain(`PIRACY   #`);
+    expect(t2).toContain(`JUMP COST ${u.cost}`);
+    expect(t2).not.toContain(`DANGER   #`);
   });
 
   it('puts the note and the news in the picture', () => {
@@ -227,10 +227,118 @@ describe('wormhole links on the chart (D7)', () => {
     expect(c.systems[s.id].worm).toBe(s.pois[i].link);
     const l = layoutChart(c, s.id, 160, 45), t = text(l);
     expect(t).toContain('~');
-    expect(t).toContain('WORMHOLE >');
+    expect(t).toContain('WORMHOLE ≈');
     sound(l, 'links');
     // resolved (flown through) counts too
     const w = newVoyage(1); w.galaxy.arrive(s.id); w.galaxy.recordScan(-1000 - i);
     expect(wormLinksKnown(w.galaxy)).toEqual([[s.id, s.pois[i].link]]);
+  });
+});
+
+// ------------------------------------------------------------------ M5b F6: the upgraded chart
+
+import { uiGrid, levelFor, UI_LEVELS } from './uiSize';
+import { NEED } from './uiSize';
+import { planRoute } from './chartRoute';
+import { STAR_RGB, STAR_CLASS, HOME, DANGER } from './chart';
+
+/** A galaxy mostly explored, so that the chart has everything on it. */
+function explored(seed = 1): GalaxyChart {
+  const v = newVoyage(seed), g = v.galaxy;
+  for (const id of [0, 3, 5, 9, 14, 20, 27]) g.arrive(id);
+  g.arrive(0);
+  return galaxyChartOf(v);
+}
+
+describe('chart data (F6)', () => {
+  const c = explored();
+  it('has class, standing, wealth, home, station type and price hints for visited systems only', () => {
+    for (const s of c.systems) {
+      if (s.fog === 2) {
+        expect(s.starIdx).toBeGreaterThanOrEqual(0);
+        expect(['ALLIED', 'FRIENDLY', 'NEUTRAL', 'WARY', 'HOSTILE']).toContain(s.standing);
+        expect(s.cheap).not.toBe(''); expect(s.dear).not.toBe('');
+        expect(s.wealth).toBeGreaterThan(0);
+      } else {
+        expect(s.starIdx).toBe(-1); expect(s.standing).toBe(''); expect(s.cheap).toBe(''); expect(s.stationType).toBe(-1);
+      }
+    }
+    expect(c.systems.filter(s => s.home).map(s => s.id)).toEqual([0]);
+    expect(c.systems.filter(s => s.station).every(s => s.stationType >= 0 && s.stationType <= 2)).toBe(true);
+  });
+  it('has a colour and a letter for every star class', () => {
+    expect(STAR_RGB).toHaveLength(5); expect(STAR_CLASS).toHaveLength(5);
+    expect(new Set(STAR_RGB.map(r => r.join())).size).toBe(5);
+  });
+});
+
+describe('the upgraded layout (F6)', () => {
+  const c = explored();
+  const plain = (l: ChartLayout): string => l.runs.map(r => r.text).join('\n');
+  it('shows the legend of star classes and markers, the filters and the keys', () => {
+    const t = plain(layoutChart(c, 0, 120, 45));
+    for (const s of ['STAR ', 'yellow', 'orange', 'you', 'risk', 'SHOW  ', '1 ALL', '2 STATIONS', '3 UNVISITED', '4 DANGER', 'R route', 'G go']) expect(t, s).toContain(s);
+  });
+  it('shows the markers: home, danger, station type, scanned/visited', () => {
+    const t = plain(layoutChart(c, 0, 160, 45));
+    expect(t).toContain(HOME);
+    const some = c.systems.find(s => s.fog === 2 && s.id !== 0 && (s.piracy >= 0.5 || s.hazards > 0));
+    if (some) expect(t).toContain(DANGER);
+    expect(t).toContain('◆');
+  });
+  it('colours visited systems by star class and dims those out of range', () => {
+    const l = layoutChart(c, 0, 160, 45);
+    const near2 = c.systems.find(s => s.fog === 2 && s.id !== 0 && s.inRange), far2 = c.systems.find(s => s.fog === 2 && !s.inRange);
+    const colourAt = (id: number) => { const p = l.cells[id]!; return l.runs.find(r => r.y === p.y && r.x === p.x && r.text.length === 1)?.rgb; };
+    if (near2) expect(colourAt(near2.id)).toEqual(STAR_RGB[near2.starIdx]);
+    if (far2 && l.cells[far2.id]) { const d = colourAt(far2.id)!, base = STAR_RGB[far2.starIdx]; expect(d[0]).toBeLessThan(base[0]); }
+  });
+  it('shows the selected system: faction, standing, wealth, stations, hazards, trade hints, jump cost and the verdict', () => {
+    const s = c.systems.find(x => x.fog === 2 && x.id !== 0 && x.inRange)!;
+    const t = plain(layoutChart(c, s.id, 160, 45));
+    for (const w of [s.name, s.star, s.faction, s.standing, 'WEALTH', 'DANGER', 'STATIONS', 'SCANNED', 'SITES', `JUMP COST ${s.cost}`, 'IN RANGE', s.cheap, s.dear]) expect(t, w).toContain(w);
+    const u = c.systems.find(x => x.fog === 1 && !x.inRange);
+    if (u) expect(plain(layoutChart(c, u.id, 160, 45))).toContain('OUT OF RANGE');
+  });
+  it('says not enough fuel in range', () => {
+    const s = c.systems.find(x => x.fog === 2 && x.id !== 0 && x.inRange)!;
+    const poor: GalaxyChart = { ...c, fuel: s.cost - 1 };
+    expect(plain(layoutChart(poor, s.id, 160, 45))).toContain('NOT ENOUGH FUEL');
+  });
+  it('shows the cost of each hop of a route and its total', () => {
+    const far = c.systems.filter(x => x.fog > 0 && !x.inRange).map(x => planRoute(c, x.id)).find(r => r && r.hops.length >= 2);
+    if (!far) return;
+    const to = far.path[far.path.length - 1];
+    const l = layoutChart(c, to, 160, 45, '', { route: far }), t = text(l);
+    expect(plain(l)).toContain(`ROUTE ${far.hops.length} HOPS  ${far.fuel} FUEL`);
+    expect(t).toContain(`-${far.hops[0].cost}`);
+    expect(t).toContain('•');
+  });
+  it('dims a system the filter hides and keeps its name off', () => {
+    const named = (f: 'all' | 'stations') => plain(layoutChart(c, 0, 160, 45, '', { filter: f }));
+    const noStation = c.systems.find(x => x.fog === 2 && !x.station && x.id !== 0 && x.id !== 99)!;
+    expect(named('all')).toContain(noStation.name);
+    expect(named('stations')).not.toContain(noStation.name);
+  });
+});
+
+describe('the chart at the three UI sizes with the longest names (F6)', () => {
+  const longest = (c: GalaxyChart): GalaxyChart => ({
+    ...c, news: 'A VERY LONG NEWS ITEM THAT GOES ON AND ON PAST THE END OF ANY PANEL',
+    systems: c.systems.map(s => (s.fog === 2 ? { ...s, name: 'WWWWWWWWWWWWWWWWWWWW', faction: 'THE COMPACT OF THULE AND ALL ITS DOMINIONS', hazardText: 'PULSAR, ION STORM, COMET, NOMAD FLEET', station: 'WWWWWWWWWWWW BLACK MARKET', cheap: 'FUEL CELLS 1234', dear: 'LUXURIES 9876' } : s)),
+  });
+  const c = longest(explored());
+  for (const [W, H] of [[1280, 720], [1920, 1080], [2560, 1440]]) for (const chosen of UI_LEVELS) {
+    it(`${W}x${H} ${chosen}`, () => {
+      const level = levelFor(chosen, W, H, 8, NEED.chart), g = uiGrid(W, H, 8, level);
+      for (const sel of [0, c.systems.find(s => s.fog === 2 && s.id)!.id, c.systems.find(s => s.fog === 1)!.id]) {
+        const route = planRoute(c, sel);
+        sound(layoutChart(c, sel, g.cols, g.rows, 'NOTE THAT IS QUITE LONG TOO', { filter: 'stations', route }), `${W}x${H} ${chosen} sel ${sel}`);
+      }
+    });
+  }
+  it('the smallest grid the chart needs still draws without overlap', () => {
+    sound(layoutChart(c, 0, NEED.chart.cols, NEED.chart.rows), 'need');
+    for (const [cols, rows] of SIZES) sound(layoutChart(c, 3, cols, rows, '', { filter: 'danger' }), `${cols}x${rows}`);
   });
 });

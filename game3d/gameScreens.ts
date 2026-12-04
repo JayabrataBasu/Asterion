@@ -6,6 +6,7 @@ import { type Codex, entryLabel, entryLines, findEntry, findSite, findWorld, sit
 import { wrap } from './scanCard';
 import { FRAGMENTS } from '../src/sim/galaxy';
 import { NAME_MAX, entryKey, typeInto } from './naming';
+import { type Filter, type Route, chartKeyOf, cycle, planRoute } from './chartRoute';
 import { type ChartLayout, type GalaxyChart, clickChart, engageRefusal, isReserveJump, layoutChart, pressChart } from './chart';
 import type { DogParams } from './dogConfig';
 import { reserveJumpCost } from './economy';
@@ -628,6 +629,9 @@ export class Menu {
   private galaxyShown: ChartLayout | null = null;
   /** The galaxy chart's line under the news: why ENGAGE was refused. */
   private note = '';
+  /** The galaxy chart's filter (keys 1-4) and the destination of the route plotted (R), -1 for none; they outlast the chart being closed. */
+  private chartFilter: Filter = 'all';
+  private routeTo = -1;
   private cols = 80;
   private rows = 24;
   private openedAt = 0;
@@ -711,7 +715,51 @@ export class Menu {
   /** The top screen, which is the galaxy chart, likewise. Its state's `sel` is the selected system's id. */
   galaxy(cols = this.cols, rows = this.rows): ChartLayout {
     this.sized(cols, rows);
-    return this.galaxyShown ??= layoutChart(this.view().galaxy?.() as GalaxyChart, Number(this.top.state.sel), cols, rows, this.note);
+    if (this.galaxyShown) return this.galaxyShown;
+    const g = this.view().galaxy?.() as GalaxyChart;
+    return this.galaxyShown = layoutChart(g, Number(this.top.state.sel), cols, rows, this.note, { filter: this.chartFilter, route: this.routeOf(g) });
+  }
+
+  /** The route plotted, from where the ship is now (none once it has arrived, or when no way is known any more). */
+  private routeOf(g: GalaxyChart | null | undefined): Route | null {
+    if (!g || this.routeTo < 0) return null;
+    if (this.routeTo === g.current) { this.routeTo = -1; return null; }
+    return planRoute(g, this.routeTo);
+  }
+
+  /** The galaxy chart's own keys: the filters, next and previous system, plotting a route and going along it. */
+  private chartAct(code: string, repeat: boolean): Command | null | undefined {
+    const act = chartKeyOf(code), g = this.view().galaxy?.();
+    if (!act || !g) return undefined;
+    const sel = Number(this.top.state.sel);
+    if (repeat && act.t !== 'cycle') return null;
+    switch (act.t) {
+      case 'filter': this.chartFilter = act.f; this.note = ''; break;
+      case 'cycle': this.select(cycle(g.systems, sel, act.dir, this.chartFilter)); break;
+      case 'home': this.select(g.current); break;
+      case 'route': {
+        if (this.routeTo === sel) { this.routeTo = -1; this.note = ''; break; }
+        const r = planRoute(g, sel);
+        this.routeTo = r ? sel : this.routeTo;
+        this.note = r ? '' : sel === g.current ? 'YOU ARE HERE' : 'NO ROUTE: NO CHAIN OF KNOWN SYSTEMS WITHIN RANGE';
+        break;
+      }
+      case 'go': {
+        const to = this.routeTo >= 0 && this.routeTo !== g.current ? this.routeTo : sel, r = planRoute(g, to);
+        if (!r) { this.note = to === g.current ? 'YOU ARE HERE' : 'NO ROUTE: NO CHAIN OF KNOWN SYSTEMS WITHIN RANGE'; break; }
+        this.routeTo = to;
+        this.select(r.path[1]);
+        const cmd = this.takeChart({ selected: r.path[1], event: 'engage' });
+        if (cmd && r.hops.length > 1) this.note = `ROUTE: HOP 1 OF ${r.hops.length}, ${r.fuel} FUEL IN ALL`;
+        return cmd;
+      }
+    }
+    this.invalidate();
+    return null;
+  }
+
+  private select(id: number): void {
+    if (String(id) !== this.top.state.sel) { this.top.state = newState(String(id)); this.note = ''; }
   }
 
   private sized(cols: number, rows: number): void {
@@ -726,6 +774,11 @@ export class Menu {
     // a name being typed: every key is the entry's, none reaches the flight
     // (Ctrl, Alt, Meta and the function keys stay the browser's)
     if (this.screen === 'naming') return modified || /^F\d+$/.test(code) ? { taken: false, command: null } : taken(this.typeName(code, repeat, ch));
+    // the galaxy chart's own keys (1-4 filters, N P cycle, R route, G go, Home), before the codex key that N is elsewhere
+    if (this.screen === 'chart' && !modified) {
+      const done = this.chartAct(code, repeat);
+      if (done !== undefined) return taken(done);
+    }
     // the codex key: as M does for the chart
     if (code === 'KeyN' && !modified) {
       if (repeat) return taken();

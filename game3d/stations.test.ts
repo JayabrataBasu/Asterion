@@ -202,7 +202,7 @@ describe('on the maps', () => {
     expect(gc.systems[0].station).toBe(st.name);
     expect(gc.systems.filter(s => s.fog !== 2).every(s => s.station === '')).toBe(true);
     const runs = layoutChart(gc, 0, 120, 45).runs.map(r => r.text).join('\n');
-    expect(runs).toContain(STATION_GLYPH); expect(runs).toContain(`STATION  ${st.name}`);
+    expect(runs).toContain(STATION_GLYPH); expect(runs).toContain(st.name); expect(runs).toContain("STATIONS ");
   });
 });
 

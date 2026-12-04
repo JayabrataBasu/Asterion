@@ -10,6 +10,7 @@ import { Galaxy } from '../src/sim/galaxy';
 import { makeSystem } from './system';
 import { SystemFlight } from './systemFlight';
 import { galaxyChartOf } from './chart';
+import { planRoute } from './chartRoute';
 import { chartOf } from './systemMap';
 import { newVoyage } from './voyage';
 import { moduleRows } from './modules';
@@ -607,6 +608,49 @@ describe('the galaxy chart', () => {
   };
   const inRange = galaxy().systems.find(s => s.id !== 0 && s.fog > 0 && s.inRange)!.id;
   const outOfRange = galaxy().systems.find(s => s.fog === 1 && !s.inRange)!.id;
+
+  it('F6: 1-4 set the filter, N and P cycle the known systems, R plots a route, G begins its first hop, Home returns to here', () => {
+    const t = withVoyage();
+    t.enter('chart');
+    const txt = () => JSON.stringify(t.menu.galaxy(160, 45).runs);
+    expect(t.menu.galaxy(160, 45).filter).toBe('all');
+    on(t, 'Digit2'); expect(t.menu.galaxy(160, 45).filter).toBe('stations');
+    on(t, 'Digit4'); expect(t.menu.galaxy(160, 45).filter).toBe('danger');
+    on(t, 'Digit1'); expect(t.menu.galaxy(160, 45).filter).toBe('all');
+    // N is the next known system (not the codex), P goes back, and both are taken by the chart
+    expect(on(t, 'KeyN')).toEqual({ taken: true, command: null });
+    const first = t.menu.galaxy(160, 45).selected;
+    expect(first).not.toBe(0); expect(galaxy().systems[first].fog).toBeGreaterThan(0);
+    on(t, 'KeyP'); expect(t.menu.galaxy(160, 45).selected).toBe(0);
+    on(t, 'KeyN'); on(t, 'KeyN', true);
+    on(t, 'Home'); expect(t.menu.galaxy(160, 45).selected).toBe(0);
+    // R on a system out of range plots the route (an out-of-range one that a chain reaches), R again clears it
+    const far = galaxy().systems.filter(s => s.fog > 0 && !s.inRange).map(s => s.id).find(id => planRoute(galaxy(), id));
+    if (far !== undefined) {
+      while (t.menu.galaxy(160, 45).selected !== far) on(t, 'KeyN');
+      expect(t.menu.galaxy(160, 45).route).toBeNull();
+      on(t, 'KeyR');
+      const r = t.menu.galaxy(160, 45).route!;
+      expect(r.path[r.path.length - 1]).toBe(far);
+      expect(txt()).toContain('ROUTE');
+      const go = on(t, 'KeyG').command;
+      expect(go).toEqual({ type: 'engage', system: r.path[1], reserve: false });
+      expect(t.menu.galaxy(160, 45).route?.path[r.path.length - 1]).toBe(far); // the plan outlasts the first hop
+      while (t.menu.galaxy(160, 45).selected !== far) on(t, 'KeyN');
+      on(t, 'KeyR'); expect(t.menu.galaxy(160, 45).route).toBeNull(); // R on its end clears it
+    }
+  });
+
+  it('F6: G with nothing plotted goes to the selected system; a system without a way says so; the chart keys are the chart\'s only', () => {
+    const t = withVoyage();
+    t.enter('chart');
+    while (t.menu.galaxy(160, 45).selected !== inRange) on(t, 'KeyN');
+    expect(on(t, 'KeyG').command).toEqual({ type: 'engage', system: inRange, reserve: false });
+    // on the pause screen N still opens the codex screen's note and 1-4 do nothing to the chart
+    const u = withVoyage();
+    u.menu.picture(160, 45);
+    expect(u.menu.key('Digit3', false, false, false, LATE).command).toBeNull();
+  });
 
   it('opens from the pause screen by its row and by M, and Esc, M and Tab close it back to the pause screen', () => {
     for (const close of ['Escape', 'KeyM', 'Tab']) {
