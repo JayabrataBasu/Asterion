@@ -4,7 +4,7 @@
  *  the top centre (the toast, the news of a system fully surveyed). The disc is made once per scan (cold path); the
  *  painter makes nothing. Pure: cells only, no graphics. */
 import { COLOUR, type CellCanvas, Pri, type Rgb, Role } from './dogCells';
-import { FLAGS, MARGIN } from './flightHud';
+import { FLAGS, MARGIN, border } from './flightHud';
 import type { ScanReport } from './scan';
 import { STYLE } from './uiPanel';
 import { FAR_LOOK } from './bodyLook';
@@ -112,7 +112,7 @@ export function cardLines(r: ScanReport): string[] {
 
 /** The double-line box of the cluster blocks (flightHud.ts paintBox), at columns x to x + w - 1 and rows y to y + h - 1. */
 function box(canvas: CellCanvas, x: number, y: number, w: number, h: number): void {
-  const b = STYLE.border, P = Pri.Hud, R = Role.Hud, top = y + h - 1;
+  const b = border, P = Pri.Hud, R = Role.Hud, top = y + h - 1;
   canvas.put(x, top, '╔', P, R, b, 1, 0, FLAGS); canvas.put(x + w - 1, top, '╗', P, R, b, 1, 0, FLAGS);
   canvas.put(x, y, '╚', P, R, b, 1, 0, FLAGS); canvas.put(x + w - 1, y, '╝', P, R, b, 1, 0, FLAGS);
   for (let i = 1; i < w - 1; i++) { canvas.put(x + i, top, '═', P, R, b, 1, 0, FLAGS); canvas.put(x + i, y, '═', P, R, b, 1, 0, FLAGS); }

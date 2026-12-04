@@ -10,7 +10,7 @@
  *  per frame: numbers are written digit by digit, every string is made once. */
 import { ASSIST_LINES, ASSIST_RANGE, type AssistState } from './approach';
 import { COLOUR, type CellCanvas, type Rgb, Pri, Role } from './dogCells';
-import { FLAGS, HUD_RGB, MARGIN } from './flightHud';
+import { FLAGS, HUD_RGB, MARGIN, border } from './flightHud';
 import { type Quat, type Vec3, qRotate, v3 } from './math';
 import { CAT_RGB, lookOf } from './stationLook';
 import { shapeOf } from './stationShape';
@@ -177,7 +177,7 @@ export class ApproachHud {
     if (m.state === 'hidden' || !d) return;
     const spot = approachSpot(canvas.cols, canvas.rows, leftCols, leftRows, rightCols, rightRows, this.spot);
     if (!spot) return;
-    const look = lookOf(d.type), W = PANEL_W, H = PANEL_H, x0 = spot.x, y0 = spot.y, top = y0 + H - 1, b = STYLE.border;
+    const look = lookOf(d.type), W = PANEL_W, H = PANEL_H, x0 = spot.x, y0 = spot.y, top = y0 + H - 1, b = border;
     this.box.x = x0; this.box.y = y0; this.box.w = W; this.box.h = H;
     // the title on the top border: glyph and name
     canvas.put(x0, top, '╔', P, R, b, 1, 0, FLAGS); canvas.put(x0 + 1, top, '═', P, R, b, 1, 0, FLAGS);

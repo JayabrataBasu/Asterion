@@ -3,6 +3,7 @@ import { CellCanvas, type Rgb, SOLID } from './dogCells';
 import { ROOM } from './dogTypes';
 import { FlightHud, HUD_RGB, MARGIN, filled, levelOf, linesOf, newFlightHudInput } from './flightHud';
 import { STYLE } from './uiPanel';
+import { CHARSET } from '../src/gfx/atlas';
 
 const full = () => {
   const i = newFlightHudInput();
@@ -78,7 +79,7 @@ describe('painting', () => {
     const { c, h } = paint();
     expect(h.rows).toBe(12);
     expect(row(c, h, 0)[0]).toBe('╚'); expect(row(c, h, h.rows - 1)[0]).toBe('╔');
-    expect(row(c, h, 10)).toContain('HULL'); expect(row(c, h, 10)).toContain('██████████ 100/100');
+    expect(row(c, h, 10)).toContain('HULL'); expect(row(c, h, 10)).toContain('▐██▓██▓█▓██▌100/100');   // end caps, ticks at 25, 50, 75 %
     expect(row(c, h, 1)).toContain('ALTITUDE 4821');
     expect(row(c, h, 6)).toContain('JUMP COST --'); expect(row(c, h, 5)).toMatch(/DATA +0/); expect(row(c, h, 4)).toMatch(/SCRAP +0/); expect(row(c, h, 3)).toMatch(/RELICS +0/);
   });
@@ -89,7 +90,7 @@ describe('painting', () => {
   });
   it('uses only characters the game has: box-drawing, blocks, letters, digits', () => {
     const { c, h } = paint(); const bad: string[] = [];
-    for (let y = 0; y < h.rows; y++) for (const ch of row(c, h, y)) if (!/[A-Za-z0-9 ╔╗╚╝═║█░/+\-.]/.test(ch)) bad.push(ch);
+    for (let y = 0; y < h.rows; y++) for (const ch of row(c, h, y)) if (!CHARSET.includes(ch)) bad.push(ch);
     expect(bad).toEqual([]);
   });
   it('rebuilds only when a rounded figure changes (no work or garbage in between)', () => {

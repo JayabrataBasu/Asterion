@@ -10,7 +10,11 @@ import { COLOUR, CRISP, type CellCanvas, DARK, NEVER_HIDDEN, Pri, type Rgb, Role
 import type { ShipState } from './flight';
 import { len } from './math';
 import { STYLE } from './uiPanel';
-import { MODS } from './shipMods';
+import { MODS, PACE } from './shipMods';
+import { FLIGHT, WREN } from '../src/sim/ships';
+import { type Gauge, ICON, type Level, type MRgb, type Mood, barGlyph, barK, borderRgb, gaugeRgb, labelOn, worse } from './hudLook';
+
+export type { Level };
 
 /** What the block shows. A maximum of 0 leaves the row out. Fuel: `jump` is the selected system's cost (-1: none),
  *  `scoop` the fuel a second a scoop is taking in (0: not scooping), `charge` the seconds left of a charging
@@ -27,22 +31,24 @@ export interface FlightHudInput {
   /** Units in the hold and the hold's size (M5 E5): the row shows in a Voyage (cargoCap above 0). */
   cargo: number; cargoCap: number;
   speed: number; alt: number;
+  /** The ship's name and role (the block's header), the speed the bar is full at, and whether the drive is cruising. */
+  ship: string; speedMax: number; cruise: boolean;
   /** A hazard site's warning line (hazards.ts ALERT; '' none) and how loud it is: the warnings line shows it first. */
   alert: string; alertLevel: 'low' | 'critical';
 }
 export function newFlightHudInput(): FlightHudInput {
   return {
     hull: 0, hullMax: 0, shield: 0, shieldMax: 0, boost: 0, boostMax: 0,
-    fuel: 0, fuelMax: 0, jump: -1, scoop: 0, charge: -1, reserve: false, data: 0, scrap: 0, parts: 0, cargo: 0, cargoCap: 0, speed: 0, alt: 0, alert: '', alertLevel: 'low',
+    fuel: 0, fuelMax: 0, jump: -1, scoop: 0, charge: -1, reserve: false, data: 0, scrap: 0, parts: 0, cargo: 0, cargoCap: 0, speed: 0, alt: 0, ship: `${WREN.name} - ${WREN.role}`, speedMax: 0, cruise: false, alert: '', alertLevel: 'low',
   };
 }
 
 /** Boost, speed and altitude from the ship (every flight mode has them). */
-export function fromShip(i: FlightHudInput, s: Readonly<Pick<ShipState, 'boostE' | 'vel' | 'alt'>>): void {
+export function fromShip(i: FlightHudInput, s: Readonly<Pick<ShipState, 'boostE' | 'vel' | 'alt'> & { cruising?: boolean }>): void {
   i.boost = Math.max(0, s.boostE); i.boostMax = MODS.boostCap; i.speed = len(s.vel); i.alt = s.alt;
+  i.speedMax = WREN.maxSpeed * MODS.top * PACE.k * FLIGHT.BOOST_TOP_K; i.cruise = !!s.cruising;
 }
 
-export type Level = 'ok' | 'low' | 'critical';
 export const BAR_CELLS = 10;
 /** Fractions of the maximum under which a bar is low (amber) and critical (red). */
 export const LEVELS = Object.freeze({
@@ -65,6 +71,8 @@ export function filled(value: number, max: number, cells = BAR_CELLS): number {
 export interface HudLine {
   /** Text from the block's inner left; `bar` filled cells of the bar at column LABEL + 1 (-1: no bar). */
   label: string; bar: number; level: Level; value: string; note: string;
+  /** Which gauge it is (its icon and colour; '' for the note line). */
+  gauge: Gauge | '';
 }
 
 /** The colours: the game's mint, the panels' amber, and a red. */
@@ -74,30 +82,32 @@ export const HUD_RGB: Readonly<Record<Level, Rgb>> = Object.freeze({
 export const FLAGS = NEVER_HIDDEN | CRISP | DARK | SOLID;
 const WORD: Record<Level, string> = { ok: '', low: ' LOW', critical: ' CRITICAL' };
 
+const speedText = (i: Readonly<FlightHudInput>): string => String(Math.round(i.speed)) + (i.cruise ? ' CRUISE' : '');
+
 /** The lines of one frame's input. */
 export function linesOf(i: Readonly<FlightHudInput>): HudLine[] {
   const out: HudLine[] = [];
-  const bar = (label: string, v: number, max: number, [low, crit]: readonly [number, number]): void => {
+  const bar = (g: Gauge, label: string, v: number, max: number, [low, crit]: readonly [number, number]): void => {
     if (!(max > 0)) return;
     const level = levelOf(v / max, low, crit);
-    out.push({ label, bar: filled(v, max), level, value: `${Math.max(0, Math.round(v))}/${Math.round(max)}${WORD[level]}`, note: '' });
+    out.push({ label, gauge: g, bar: filled(v, max), level, value: `${Math.max(0, Math.round(v))}/${Math.round(max)}${WORD[level]}`, note: '' });
   };
-  bar('HULL', i.hull, i.hullMax, LEVELS.hull);
-  bar('SHIELD', i.shield, i.shieldMax, LEVELS.shield);
-  bar('BOOST', i.boost, i.boostMax, LEVELS.boost);
-  bar('FUEL', i.fuel, i.fuelMax, LEVELS.fuel);
+  bar('hull', 'HULL', i.hull, i.hullMax, LEVELS.hull);
+  bar('shield', 'SHIELD', i.shield, i.shieldMax, LEVELS.shield);
+  bar('boost', 'BOOST', i.boost, i.boostMax, LEVELS.boost);
+  bar('fuel', 'FUEL', i.fuel, i.fuelMax, LEVELS.fuel);
   if (i.fuelMax > 0) {
     const parts = [`JUMP COST ${i.jump >= 0 ? Math.round(i.jump) : '--'}`];
     if (i.scoop > 0) parts.push(`SCOOP +${Math.round(i.scoop)}/s`);
     if (i.charge >= 0) parts.push(`${i.reserve ? 'RESERVE ' : ''}CHARGING ${Math.ceil(i.charge)}s  J cancels`);
-    out.push({ label: '', bar: -1, level: 'ok', value: '', note: parts.join('  ') });
+    out.push({ label: '', gauge: '', bar: -1, level: 'ok', value: '', note: parts.join('  ') });
   }
-  if (i.fuelMax > 0 || i.data > 0) out.push({ label: 'DATA', bar: -1, level: 'ok', value: String(Math.round(i.data)), note: '' });
-  if (i.fuelMax > 0 || i.scrap > 0) out.push({ label: 'SCRAP', bar: -1, level: 'ok', value: String(Math.round(i.scrap)), note: '' });
-  if (i.fuelMax > 0 || i.parts > 0) out.push({ label: 'RELICS', bar: -1, level: 'ok', value: String(Math.round(i.parts)), note: '' });
-  if (i.cargoCap > 0) out.push({ label: 'CARGO', bar: -1, level: 'ok', value: `${Math.round(i.cargo)}/${Math.round(i.cargoCap)}`, note: '' });
-  out.push({ label: 'SPEED', bar: -1, level: 'ok', value: String(Math.round(i.speed)), note: '' });
-  out.push({ label: 'ALTITUDE', bar: -1, level: 'ok', value: String(Math.round(i.alt)), note: '' });
+  if (i.fuelMax > 0 || i.data > 0) out.push({ label: 'DATA', gauge: 'data', bar: -1, level: 'ok', value: String(Math.round(i.data)), note: '' });
+  if (i.fuelMax > 0 || i.scrap > 0) out.push({ label: 'SCRAP', gauge: 'scrap', bar: -1, level: 'ok', value: String(Math.round(i.scrap)), note: '' });
+  if (i.fuelMax > 0 || i.parts > 0) out.push({ label: 'RELICS', gauge: 'relics', bar: -1, level: 'ok', value: String(Math.round(i.parts)), note: '' });
+  if (i.cargoCap > 0) out.push({ label: 'CARGO', gauge: 'cargo', bar: filled(i.cargo, i.cargoCap), level: 'ok', value: `${Math.round(i.cargo)}/${Math.round(i.cargoCap)}`, note: '' });
+  out.push({ label: 'SPEED', gauge: 'speed', bar: i.speedMax > 0 ? 0 : -1, level: 'ok', value: speedText(i), note: '' });
+  out.push({ label: 'ALTITUDE', gauge: 'alt', bar: -1, level: 'ok', value: String(Math.round(i.alt)), note: '' });
   return out;
 }
 
@@ -106,12 +116,26 @@ export function linesOf(i: Readonly<FlightHudInput>): HudLine[] {
 /** Columns left empty at the screen's left and right edges, so that no box or line of text starts or ends on the edge. */
 export const MARGIN = 1;
 
+/** The boxes' border colour now (by the ship's state; every cluster box takes it, so the block, the radar, the
+ *  approach panel and the scan card agree). Written by `FlightHud.paint`; calm teal until it has. */
+export const border: MRgb = [STYLE.border[0], STYLE.border[1], STYLE.border[2]];
+const corner: MRgb = [0, 0, 0];
+
 export function paintBox(canvas: CellCanvas, x: number, w: number, h: number): void {
-  const b = STYLE.border, P = Pri.Hud, R = Role.Hud;
-  canvas.put(x, h - 1, '╔', P, R, b, 1, 0, FLAGS); canvas.put(x + w - 1, h - 1, '╗', P, R, b, 1, 0, FLAGS);
-  canvas.put(x, 0, '╚', P, R, b, 1, 0, FLAGS); canvas.put(x + w - 1, 0, '╝', P, R, b, 1, 0, FLAGS);
-  for (let i = 1; i < w - 1; i++) { canvas.put(x + i, h - 1, '═', P, R, b, 1, 0, FLAGS); canvas.put(x + i, 0, '═', P, R, b, 1, 0, FLAGS); }
-  for (let y = 1; y < h - 1; y++) { canvas.put(x, y, '║', P, R, b, 1, 0, FLAGS); canvas.put(x + w - 1, y, '║', P, R, b, 1, 0, FLAGS); }
+  const b = border, P = Pri.Hud, R = Role.Hud;
+  corner[0] = b[0] * 1.8; corner[1] = b[1] * 1.8; corner[2] = b[2] * 1.8;
+  const c = corner;
+  canvas.put(x, h - 1, '╔', P, R, c, 1, 0, FLAGS); canvas.put(x + w - 1, h - 1, '╗', P, R, c, 1, 0, FLAGS);
+  canvas.put(x, 0, '╚', P, R, c, 1, 0, FLAGS); canvas.put(x + w - 1, 0, '╝', P, R, c, 1, 0, FLAGS);
+  // the corners' arms: the border brightens over two cells either way, like a bracket
+  for (let i = 1; i < w - 1; i++) {
+    const arm = i <= 2 || i >= w - 3;
+    canvas.put(x + i, h - 1, '═', P, R, arm ? c : b, 1, 0, FLAGS); canvas.put(x + i, 0, '═', P, R, arm ? c : b, 1, 0, FLAGS);
+  }
+  for (let y = 1; y < h - 1; y++) {
+    const arm = y <= 1 || y >= h - 2;
+    canvas.put(x, y, '║', P, R, arm ? c : b, 1, 0, FLAGS); canvas.put(x + w - 1, y, '║', P, R, arm ? c : b, 1, 0, FLAGS);
+  }
 }
 
 /** A whole number as text, the common ones made once (the speed and altitude rows change nearly every frame). */
@@ -121,13 +145,25 @@ function digits(n: number): string {
   return DIGITS[n] ??= String(n);
 }
 
+/** True when the player prefers reduced motion: nothing blinks, pulses or breathes then (steady colours only). */
+export const motion = { calm: typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches };
+
+const FLASH_S = 0.5, BOOST_HOLD_S = 0.25;
+
 export class FlightHud {
   readonly input = newFlightHudInput();
   private lines: HudLine[] = [];
-  private readonly key = new Float64Array(19).fill(NaN);
-  private readonly now = new Float64Array(19);
+  private readonly key = new Float64Array(20).fill(NaN);
+  private readonly now = new Float64Array(20);
   /** The block's size in cells, box included. */
   cols = 0; rows = 0;
+  /** The header strip (in the top border): the ship, and the state word at its right ('' calm). */
+  header = ''; state: Level = 'ok';
+  // what the last paint saw, to tell a hit from a refill and a burn from a rest (raw figures: no rounding)
+  private lastShield = NaN; private lastHull = NaN; private lastBoost = NaN;
+  private hitUntil = -1; private hurtUntil = -1; private burnUntil = -1;
+  private readonly rgb: MRgb = [0, 0, 0];
+  private readonly mood: Mood = { level: 'ok', hit: false, boosting: false, down: false, t: 0, calm: false };
 
   /** Rebuilds the lines when a rounded figure differs from the last build; false when nothing did. */
   update(): boolean {
@@ -137,38 +173,85 @@ export class FlightHud {
     n[8] = Math.round(i.jump); n[9] = Math.round(i.scoop); n[10] = i.charge < 0 ? -1 : Math.ceil(i.charge);
     n[11] = i.reserve ? 1 : 0; n[12] = Math.round(i.speed); n[13] = Math.round(i.alt);
     n[14] = Math.round(i.data); n[15] = Math.round(i.scrap); n[16] = Math.round(i.parts); n[17] = Math.round(i.cargo); n[18] = Math.round(i.cargoCap);
+    n[19] = i.cruise ? 1 : 0;
     let same = true, shape = false;
-    for (let j = 0; j < 19; j++) if (k[j] !== n[j]) { same = false; if (j !== 12 && j !== 13) shape = true; k[j] = n[j]; }
+    for (let j = 0; j < 20; j++) if (k[j] !== n[j]) { same = false; if (j !== 12 && j !== 13) shape = true; k[j] = n[j]; }
     if (same) return false;
-    if (shape || this.lines.length < 2) this.lines = linesOf(i);
-    else {   // only speed and altitude moved (every frame in flight): the last two rows take new words in place
+    if (shape || this.lines.length < 2) {
+      this.lines = linesOf(i);
+      let st: Level = 'ok';
+      for (const l of this.lines) if (l.gauge === 'hull' || l.gauge === 'fuel') st = worse(st, l.level); else if (l.gauge === 'shield' && l.level !== 'ok') st = worse(st, 'low');
+      this.state = st;
+      this.header = ` ${i.ship} `;
+    } else {   // only speed and altitude moved (every frame in flight): the last two rows take new words in place
       const L = this.lines;
       L[L.length - 2].value = digits(n[12]); L[L.length - 1].value = digits(n[13]);
     }
     let w = MIN_WIDTH;
-    for (const l of this.lines) w = Math.max(w, l.bar >= 0 ? LABEL + 1 + BAR_CELLS + 1 + l.value.length : l.label ? LABEL + 1 + l.value.length : LABEL + 1 + l.note.length);
+    for (const l of this.lines) w = Math.max(w, l.bar >= 0 ? LABEL + 1 + BAR_CELLS + 1 + l.value.length : l.label ? LABEL + 3 + l.value.length : LABEL + 1 + l.note.length);
     this.cols = w + 4 + MARGIN; this.rows = this.lines.length + 2;
     return true;
   }
 
   get text(): readonly HudLine[] { return this.lines; }
 
-  /** Writes the block at the bottom left. Rows from the bottom; the first line is the top one. */
-  paint(canvas: CellCanvas): void {
+  /** Notes a hit (shield or hull lost since the last paint) and a burn (boost falling). */
+  private watch(t: number): void {
+    const i = this.input;
+    if (i.shield < this.lastShield - 1e-6) this.hitUntil = t + FLASH_S;
+    if (i.hull < this.lastHull - 1e-6) this.hurtUntil = t + FLASH_S;
+    if (i.boost < this.lastBoost - 1e-6) this.burnUntil = t + BOOST_HOLD_S;
+    this.lastShield = i.shield; this.lastHull = i.hull; this.lastBoost = i.boost;
+  }
+
+  /** Writes the block at the bottom left. Rows from the bottom; the first line is the top one. `t`: seconds (the
+   *  blinks and pulses; the clock when not given). */
+  paint(canvas: CellCanvas, t: number = performance.now() / 1000): void {
     this.update();
     const L = this.lines, w = this.cols - MARGIN, h = this.rows, m = MARGIN;
     if (!L.length || w > canvas.cols || h > canvas.rows) return;
-    const P = Pri.Hud, R = Role.Hud;
+    this.watch(t);
+    const P = Pri.Hud, R = Role.Hud, calm = motion.calm, mood = this.mood, rgb = this.rgb, inp = this.input;
+    borderRgb(border, this.state, t, calm);
+    // the header strip, in the top border: written first, so that the border does not cover it
+    const head = this.header, hx = m + 3;
+    if (head.length + 6 < w) {
+      strip(canvas, hx, h - 1, head, STYLE.title);
+      const word = this.state === 'critical' ? ' CRITICAL ' : this.state === 'low' ? ' ALERT ' : ' SYSTEMS OK ';
+      if (word.length + head.length + 8 < w) strip(canvas, m + w - 3 - word.length, h - 1, word, this.state === 'ok' ? border : this.state === 'low' ? HUD_RGB.low : HUD_RGB.critical);
+    }
     paintBox(canvas, m, w, h);
     for (let j = 0; j < L.length; j++) {
-      const l = L[j], y = h - 2 - j, rgb = HUD_RGB[l.level], x0 = 2 + m;
-      if (l.label) canvas.text(x0, y, l.label, P, R, COLOUR.hud, 0.8, FLAGS);
+      const l = L[j], y = h - 2 - j, x0 = 2 + m, g = l.gauge;
+      if (g) {
+        mood.level = l.level; mood.t = t; mood.calm = calm;
+        mood.hit = g === 'shield' ? t < this.hitUntil : g === 'hull' && t < this.hurtUntil;
+        mood.boosting = g === 'boost' && t < this.burnUntil;
+        mood.down = g === 'shield' && inp.shield <= 0;
+        gaugeRgb(rgb, g, mood);
+        canvas.put(x0, y, ICON[g], P, R, rgb, 1, 0, FLAGS);
+        if (labelOn(g === 'shield' && mood.down ? 'critical' : l.level, t, calm)) canvas.text(x0 + 2, y, l.label, P, R, l.bar >= 0 || g === 'speed' || g === 'alt' ? COLOUR.hud : rgb, 0.85, FLAGS);
+      }
       if (l.bar >= 0) {
-        for (let c = 0; c < BAR_CELLS; c++) canvas.put(x0 + LABEL + 1 + c, y, c < l.bar ? '█' : '░', P, R, rgb, c < l.bar ? 1 : 0.5, 0, FLAGS);
-        canvas.text(x0 + LABEL + 1 + BAR_CELLS + 1, y, l.value, P, R, rgb, 1, FLAGS);
-      } else if (l.label) canvas.text(x0 + LABEL + 1, y, l.value, P, R, COLOUR.hud, 1, FLAGS);
+        const n = g === 'speed' ? filled(inp.speed, inp.speedMax) : l.bar, cruising = g === 'speed' && inp.cruise;
+        const bx = x0 + LABEL + 1;
+        canvas.put(bx - 1, y, '▐', P, R, border, 1.4, 0, FLAGS);
+        for (let c = 0; c < BAR_CELLS; c++) {
+          const full = cruising || c < n;
+          canvas.put(bx + c, y, barGlyph(c, cruising ? BAR_CELLS : n, BAR_CELLS), P, R, full ? rgb : GAP_RGB, barK(c, cruising ? BAR_CELLS : n, BAR_CELLS), 0, FLAGS);
+        }
+        canvas.put(bx + BAR_CELLS, y, '▌', P, R, border, 1.4, 0, FLAGS);
+        canvas.text(bx + BAR_CELLS + 1, y, l.value, P, R, l.level === 'ok' ? rgb : HUD_RGB[l.level], 1, FLAGS);
+      } else if (l.label) canvas.text(x0 + LABEL + 3, y, l.value, P, R, g === 'alt' ? COLOUR.hud : rgb, 1, FLAGS);
       else canvas.text(x0 + LABEL + 1, y, l.note, P, R, COLOUR.hud, 0.8, FLAGS);
       for (let x = 1; x < w - 1; x++) canvas.gap(m + x, y, P, R, FLAGS);
     }
   }
 }
+/** Text in the border: its spaces are empty cells, so that the border does not show through. */
+function strip(canvas: CellCanvas, x: number, y: number, s: string, rgb: Rgb): void {
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === ' ') canvas.gap(x + i, y, Pri.Hud, Role.Hud, FLAGS); else canvas.put(x + i, y, s[i], Pri.Hud, Role.Hud, rgb, 1, 0, FLAGS);
+  }
+}
+const GAP_RGB: Rgb = [0.4, 0.5, 0.55];
