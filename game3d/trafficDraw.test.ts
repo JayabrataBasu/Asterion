@@ -1,0 +1,80 @@
+import { describe, expect, it } from 'vitest';
+import { CHARSET } from '../src/gfx/atlas';
+import { CellCanvas, Projector } from './dogCells';
+import { qIdentity, v3 } from './math';
+import { stationOf } from './stations';
+import { makeSystem } from './system';
+import { Role, Traffic, buildPlan } from './traffic';
+import { FACTION_RGB, MESHES, TRAFFIC_BUDGET, TrafficPainter } from './trafficDraw';
+
+const helix = makeSystem(), st = stationOf(helix)!;
+const plan = (w = 0.9, p = 0.05, f = 1) => buildPlan(helix, st, { wealth: w, piracy: p, faction: 'THE ASH CONCORD', factionIndex: f });
+
+/** One ship of `role` placed `dist` ahead of a camera at the origin, heading across the view. */
+function one(role: Role, dist: number, cols = 240, rows = 67, state = 1) {
+  const tr = new Traffic(); const pl = plan().filter(d => d.role === role).slice(0, 1);
+  tr.configure(pl, []); tr.enabled = true; tr.step(100, 0.016, v3(0, 0, 0));
+  // put the slot ahead of the camera by hand: the painter reads rel, fwd, speed, state
+  tr.ship[0] = 0; tr.visible[0] = 1; tr.role[0] = role; tr.rel[0].x = 0; tr.rel[0].y = 0; tr.rel[0].z = -dist; tr.fwd[0].x = 1; tr.fwd[0].y = 0; tr.fwd[0].z = 0; tr.speed[0] = 90; tr.state[0] = state;
+  return paint(tr, cols, rows);
+}
+function paint(tr: Traffic, cols = 240, rows = 67) {
+  const proj = new Projector(); proj.set(v3(0, 0, 0), qIdentity(), cols, rows, Math.tan(Math.PI / 6));
+  const canvas = new CellCanvas(); canvas.begin(cols, rows);
+  const painter = new TrafficPainter(); painter.paintTraffic(canvas, proj, tr, 12.3);
+  canvas.finish();
+  const glyphs = new Set<string>();
+  for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) { const a = canvas.at(x, y); if (a) glyphs.add(a.glyph); }
+  return { painter, canvas, glyphs, tr, proj };
+}
+
+describe('the ambient ships in cells', () => {
+  it('each role is drawn near, with its own cell count and only glyphs of the atlas', () => {
+    const counts: number[] = [];
+    for (const role of [Role.Hauler, Role.Shuttle, Role.Patrol, Role.Drifter]) {
+      const { painter, glyphs } = one(role, 900);
+      expect(painter.taken).toBeGreaterThan(30); expect(painter.drawn).toBe(1);
+      for (const g of glyphs) expect(CHARSET.includes(g), `${role}: ${g}`).toBe(true);
+      expect(glyphs.has('─') || glyphs.has('│') || glyphs.has('╱') || glyphs.has('╲')).toBe(true);
+      counts.push(painter.taken);
+    }
+    // the hauler is the biggest silhouette, the shuttle the smallest of the three hulls
+    expect(counts[Role.Hauler]).toBeGreaterThan(counts[Role.Patrol]); expect(counts[Role.Patrol]).toBeGreaterThan(counts[Role.Shuttle]);
+  });
+  it('shows running lights: red, green and the engine, and a strobe sometimes', () => {
+    const { glyphs } = one(Role.Hauler, 700);
+    expect(glyphs.has('●')).toBe(true);
+  });
+  it('far away a ship is a single blinking light; farther than the screen, nothing', () => {
+    const far = one(Role.Hauler, 40_000);
+    expect(far.painter.taken).toBeGreaterThanOrEqual(1); expect(far.painter.taken).toBeLessThanOrEqual(2);
+    const behind = (() => { const tr = new Traffic(); tr.configure(plan(), []); tr.enabled = true; tr.step(100, 0.016, v3(0, 0, 0)); tr.ship[0] = 0; tr.visible[0] = 1; tr.rel[0].z = 5000; return paint(tr); })();
+    expect(behind.painter.taken).toBe(0);
+  });
+  it('a docked (hidden) or disabled ship is not drawn', () => {
+    const tr = new Traffic(); tr.configure(plan(), []); tr.enabled = true; tr.step(100, 0.016, v3(0, 0, 0));
+    tr.ship[0] = 0; tr.visible[0] = 0; tr.rel[0].z = -900;
+    expect(paint(tr).painter.taken).toBe(0);
+    tr.visible[0] = 1; tr.enabled = false; expect(paint(tr).painter.taken).toBe(0);
+  });
+  it('twelve ships close by stay within the cell budget and under 0.5 ms a frame', () => {
+    const tr = new Traffic(); tr.configure([...plan(), ...plan()].slice(0, 14), []); tr.enabled = true; tr.step(100, 0.016, v3(0, 0, 0));
+    for (let k = 0; k < 12; k++) { tr.ship[k] = k; tr.visible[k] = 1; tr.role[k] = k % 4; tr.rel[k].x = (k % 4 - 1.5) * 400; tr.rel[k].y = (k % 3 - 1) * 200; tr.rel[k].z = -800 - k * 300; tr.fwd[k].x = 1; tr.speed[k] = 100; tr.state[k] = 1; }
+    const r = paint(tr); expect(r.painter.taken).toBeLessThanOrEqual(TRAFFIC_BUDGET); expect(r.painter.drawn).toBe(12);
+    const proj = r.proj, canvas = new CellCanvas(), painter = new TrafficPainter();
+    for (let i = 0; i < 50; i++) { canvas.begin(240, 67); painter.paintTraffic(canvas, proj, tr, i / 60); canvas.finish(); }
+    const t0 = performance.now(), N = 500;
+    for (let i = 0; i < N; i++) { canvas.begin(240, 67); painter.paintTraffic(canvas, proj, tr, i / 60); }
+    const ms = (performance.now() - t0) / N;
+    expect(ms).toBeLessThan(0.5);
+  });
+  it('factions colour the hulls apart and every mesh is tidy', () => {
+    expect(new Set(FACTION_RGB.map(c => c.join())).size).toBe(4);
+    for (const m of MESHES) {
+      expect(m.verts.length / 3).toBeLessThanOrEqual(40);
+      for (const v of m.edges) expect(v).toBeLessThan(m.verts.length / 3);
+      expect(m.keys).toBeLessThanOrEqual(m.edges.length / 2);
+      expect(m.lights.some(l => l.kind === 3)).toBe(true);
+    }
+  });
+});
