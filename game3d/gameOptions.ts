@@ -3,6 +3,7 @@
  *  override what is stored. */
 import { type DogParams, parseDog } from './dogConfig';
 import { type DestId, type StartId, parseDest, parseStartId } from './gameDest';
+import { type LegendChoice, parseLegend } from './radarKinds';
 import { type UiLevel, parseUi } from './uiSize';
 
 export const STORE_KEY = 'asterion3d.game';
@@ -18,6 +19,9 @@ export interface Saved {
   hints: boolean; hintsUsed: string[];
   /** `ui`: the UI SIZE (uiSize.ts); Large for a new player and for options saved before it existed. */
   ui: UiLevel;
+  /** `legend`: the radar's legend line (radarKinds.ts): auto (shown for the first sessions), or as the player chose with V;
+   *  `runs`: the sessions begun, counted once each by the page. */
+  legend: LegendChoice; runs: number;
 }
 
 const KEYS = ['steer', 'cam', 'lag', 'hud', 'foes', 'assist', 'blast', 'sound', 'seed'] as const;
@@ -66,15 +70,19 @@ export function parseSaved(raw: string | null, old: string | null = null, url = 
   }
   const dest = parseDest(url.get('game') ?? stored.dest);
   return { options: parseDog(q)!, dest, start: parseStartId(dest, url.get('start') ?? stored.start), debug: (url.get('debug') ?? stored.debug) === '1',
-    hints: (url.get('hints') ?? stored.hints) !== '0', hintsUsed: usedOf(stored.hintsUsed), ui: parseUi(url.get('ui') ?? stored.ui) };
+    hints: (url.get('hints') ?? stored.hints) !== '0', hintsUsed: usedOf(stored.hintsUsed), ui: parseUi(url.get('ui') ?? stored.ui),
+    legend: parseLegend(url.get('legend') ?? stored.legend), runs: runsOf(stored.runs) };
 }
+
+/** The sessions counted: a whole number from 0 to 9999, else none. */
+function runsOf(v: string | undefined): number { const n = Number(v); return Number.isInteger(n) && n >= 0 && n <= 9999 ? n : 0; }
 
 /** The keys of a stored list ("Tab,KeyT"): plain key names only. */
 function usedOf(v: string | undefined): string[] { return (v ?? '').split(',').filter(c => /^[A-Za-z0-9]{1,16}$/.test(c)); }
 
 export function serialise(s: Saved): string {
   const { seed: _seed, ...options } = s.options; // the seed is only ever the address's
-  return JSON.stringify({ ...options, dest: s.dest, start: s.start, debug: s.debug, hints: s.hints, hintsUsed: s.hintsUsed.join(','), ui: s.ui });
+  return JSON.stringify({ ...options, dest: s.dest, start: s.start, debug: s.debug, hints: s.hints, hintsUsed: s.hintsUsed.join(','), ui: s.ui, legend: s.legend, runs: s.runs });
 }
 
 export function load(url = new URLSearchParams()): Saved {

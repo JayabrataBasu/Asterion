@@ -78,4 +78,15 @@ describe('a page brought back by the browser (Back, Forward)', () => {
     expect(parseSaved('{"ui":"normal"}', null, new URLSearchParams('ui=xl')).ui).toBe('xl');
     expect(parseSaved(null, '{"steer=aim":true}').ui).toBe('large');   // the oldest menu's record
   });
+
+  it('the radar legend is auto for a new player and for old options, and remembers what the player chose and the sessions begun', () => {
+    const d = parseSaved(null);
+    expect(d.legend).toBe('auto'); expect(d.runs).toBe(0);
+    expect(parseSaved('{"steer":"aim"}')).toMatchObject({ legend: 'auto', runs: 0 });
+    expect(parseSaved('{"legend":"junk","runs":"x"}')).toMatchObject({ legend: 'auto', runs: 0 });
+    expect(parseSaved(serialise({ ...d, legend: 'off', runs: 4 }))).toMatchObject({ legend: 'off', runs: 4 });
+    expect(parseSaved(serialise({ ...d, legend: 'on' })).legend).toBe('on');
+    expect(parseSaved('{"legend":"off"}', null, new URLSearchParams('legend=on')).legend).toBe('on');
+    expect(parseSaved('{"runs":"-3"}').runs).toBe(0);
+  });
 });

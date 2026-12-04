@@ -5,13 +5,13 @@ import { Galaxy } from '../src/sim/galaxy';
 import { CellCanvas, Role } from './dogCells';
 import { parseDog } from './dogConfig';
 import { ROOM } from './dogTypes';
-import { FlightHud } from './flightHud';
+import { FlightHud, MARGIN } from './flightHud';
 import { galaxyChartOf, layoutChart } from './chart';
 import type { MenuView, PanelScreen } from './gameScreens';
 import { panelOf } from './gameScreens';
 import { HudExtras } from './hudExtras';
 import { v3 } from './math';
-import { NavHud, newNavView } from './navHud';
+import { FULL, NavHud, newNavView } from './navHud';
 import { type ScanReport } from './scan';
 import { ScanDisplay } from './scanCard';
 import { SYSTEM_SEED, makeSystem } from './system';
@@ -120,9 +120,9 @@ describe('UI SIZE: the flight HUD', () => {
       for (const s of systems) {
         const names = s.bodies.map(b => `${b.name} ${b.label}`);
         const nv = newNavView(names, s.bodies.map(b => b.radius), s.name, s.starName, s.bodies.map((_, i) => v3(i * 90000, 0, -150000)));
-        Object.assign(nv, { pos: v3(0, 0, 12000), vel: v3(0, 0, -50), target: s.bodies.length - 1 });
+        Object.assign(nv, { pos: v3(0, 0, 12000), vel: v3(0, 0, -50), target: s.bodies.length - 1, legend: true });
         const nav = new NavHud(nv), hud = new FlightHud(), e = new HudExtras(hud.input), card = new ScanDisplay();
-        Object.assign(hud.input, { hull: 20, hullMax: 100, shield: 5, shieldMax: 20, boost: 50, boostMax: 100, fuel: 5, fuelMax: 100, jump: 3, scoop: 9, charge: 4, speed: 123456, alt: 9876543, data: 1234, scrap: 99, relics: 3 });
+        Object.assign(hud.input, { hull: 20, hullMax: 100, shield: 5, shieldMax: 20, boost: 50, boostMax: 100, fuel: 5, fuelMax: 100, jump: 3, scoop: 9, charge: 4, speed: 123456, alt: 9876543, data: 1234, scrap: 99, relics: 3, alert: 'LANTERN DEPOT - E TO DOCK', alertLevel: 'low' });
         card.show(report());
         const c = new CellCanvas(); c.begin(cols, rows);
         hud.paint(c); nav.update(0.1); nav.paint(c, false, hud.cols); e.paint(c, 'voyage', hud.rows); card.paint(c, nav.rows);
@@ -130,6 +130,9 @@ describe('UI SIZE: the flight HUD', () => {
         expect(hud.cols + nav.cols + 2, where).toBeLessThanOrEqual(cols);
         expect(Math.max(hud.rows, nav.rows) + 3, where).toBeLessThan(rows);
         expect(nav.rows, where).toBeGreaterThan(8);
+        // the full radar with its legend where the grid is as wide as Large at 1280x720 or more; nothing touches the screen's edges
+        if (cols >= hud.cols + FULL.w + MARGIN + 2 && rows >= 30) { expect(nav.cols, where).toBe(FULL.w + MARGIN); expect(nav.legendShown, where).toBe(true); }
+        for (let y = 0; y < rows; y++) for (const x of [0, cols - 1]) expect(c.at(x, y)?.role === Role.Hud && c.at(x, y)!.glyph !== ' ', `${where} edge ${x},${y}`).toBe(false);
         // the scan card is there (with its picture where there is room) and is not on the cluster
         let cardCells = 0;
         for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {

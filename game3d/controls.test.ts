@@ -78,6 +78,17 @@ describe('key map', () => {
   });
 });
 
+describe('the radar keys', () => {
+  it('are [ and ] for the range and V for the legend, in the joined game only, clashing with nothing', () => {
+    const c = new Controls();
+    expect(c.keyDown('BracketLeft')).toBeNull(); expect(c.keyDown('KeyV')).toBeNull();
+    c.gameKeys = true; c.dogKeys = true;
+    expect(c.keyDown('BracketLeft')).toBe('radarIn'); expect(c.keyDown('BracketRight')).toBe('radarOut'); expect(c.keyDown('KeyV')).toBe('legend');
+    for (const k of ['BracketLeft', 'BracketRight', 'KeyV']) expect(isGameKey(k, true, true)).toBe(true);
+    for (const k of ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyZ', 'KeyC', 'KeyR', 'KeyG', 'KeyY', 'KeyQ', 'KeyX', 'KeyH', 'KeyL', 'KeyF', 'KeyK', 'KeyT', 'KeyM', 'KeyJ', 'KeyP', 'KeyB', 'KeyE', 'KeyN', 'Tab']) expect(['KeyV', 'BracketLeft', 'BracketRight']).not.toContain(k);
+  });
+});
+
 describe('the HUD key', () => {
   it('is H in the joined game, where level horizon moves to L; the other pages keep H for level', () => {
     const c = new Controls();

@@ -3,6 +3,7 @@
  *  are in game.ts and the menu in gameScreens.ts. The document's title is 'ready' whenever the picture of the place is
  *  whole. */
 import { type Action, Controls, modeLabel } from './controls';
+import { legendShown } from './radarKinds';
 import { CHOICES, load, reloadWhenRestored, remember } from './gameOptions';
 import { galaxyChartOf } from './chart';
 import { codexOf, givenNames, systemFrom } from './codex';
@@ -91,6 +92,9 @@ function play(): void {
   /** The key hints, the warnings and the HUD's switch: one for the page, handed to each flight made. */
   const extras = new HudExtras(undefined, saved.hintsUsed);
   extras.showHints = saved.hints;
+  // the radar's legend: shown for the first sessions, then as the player chose (V); this session is counted
+  extras.legend = legendShown(saved.legend, saved.runs + 1);
+  remember({ runs: Math.min(9999, saved.runs + 1) });
   let options = saved.options, pick: Place = { dest: saved.dest, start: saved.start };
   let game = new Game(renderer, controls, options, first, saved.start, params, system, extras);
   game.title = titled;
@@ -966,6 +970,7 @@ function play(): void {
       menu.invalidate();
       paused = null;
     } else game.act(a, performance.now() / 1000);
+    if (a === 'legend') remember({ legend: extras.legend ? 'on' : 'off' });
     if (a === 'fight') {
       game.dog?.audio?.unlock(); // a key or a button: browsers allow sound
       refresh();

@@ -125,6 +125,8 @@ export class Game {
   /** The changes of body the renderer has been told of, and where the active one then was in the system. */
   private switched = 0;
   private readonly origin = v3();
+  /** The star's centre in the active body's coordinates (the radar's star). */
+  private readonly sun = v3();
   private readonly moved = v3();
   private readonly flare = newFlare();
   private readonly swish = newSwish();
@@ -163,6 +165,8 @@ export class Game {
     this.nav.view.sites = this.sites;
     this.nav.view.signals = this.signals;
     this.nav.view.station = this.station;
+    this.nav.view.labels = system.bodies.map(b => b.label);
+    this.nav.view.sun = this.sun;
     this.points = [...this.flight.rel, ...this.sites.rel, this.station.rel];
     this.sites.look(this.flight.origin); this.salvage.look(this.flight.origin); this.station.look(this.flight.origin);
     this.scan = new Scanner(system, undefined, undefined, this.sites);
@@ -268,6 +272,10 @@ export class Game {
       case 'fight': this.toggleFight(); break;
       // the page's own: the readout, the next start (jumpFor) and the map
       case 'readout': case 'place': case 'map': case 'chart': case 'codex': case 'cancel': case 'dock': break;
+      // the radar's range: a step closer in or farther out (the keys [ and ]); its legend is the page's (remembered)
+      case 'radarIn': this.nav.zoomBy(-1); break;
+      case 'radarOut': this.nav.zoomBy(1); break;
+      case 'legend': this.extras.legend = !this.extras.legend; break;
       default: a satisfies never;
     }
   }
@@ -429,13 +437,14 @@ export class Game {
   private navigate(seconds: number): void {
     const v = this.nav.view, ship = this.session.ship;
     v.active = this.flight.active; v.target = this.target.index;
-    v.pos = ship.pos; v.q = ship.q; v.vel = ship.vel;
+    v.pos = ship.pos; v.q = ship.q; v.vel = ship.vel; v.legend = this.extras.legend;
     this.nav.update(seconds);
   }
 
   /** The active world's moon, its orbit and its ring, for the radar: made at each change of world, not per frame. */
   private navWorld(): void {
-    const { planet, moon, ring } = this.flight.world, v = this.nav.view;
+    const { planet, moon, ring } = this.flight.world, v = this.nav.view, o = this.flight.origin;
+    this.sun.x = -o.x; this.sun.y = -o.y; this.sun.z = -o.z;   // the star stands at the system's origin
     v.moon = moon ? moon.body : null;
     if (moon) { const o = orbitOf(planet); v.orbit = { center: planet.center, e1: o.start, e2: o.quarter, radius: ORBIT_RADII * planet.radius } satisfies Arc; } else v.orbit = null;
     v.ring = ring ? { center: ring.center, e1: ring.e1, e2: ring.e2, radius: (ring.inner + ring.outer) / 2 } : null;

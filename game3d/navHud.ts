@@ -9,10 +9,15 @@
  *  glides between them. Pure model first (the functions up to `NavHud`); `NavHud.paint` writes cells above the
  *  world and below the menu panels, as the status block does. Makes nothing per frame. */
 import { COLOUR, type CellCanvas, Pri, type Rgb, Role } from './dogCells';
-import { FLAGS, paintBox } from './flightHud';
+import { FLAGS, MARGIN, paintBox } from './flightHud';
 import { type Quat, type Vec3, qRotate, v3 } from './math';
-import { SITE_GLYPH, SITE_RGB, type Sites } from './sites';
-import { STATION_GLYPH, STATION_RGB, type Station } from './stations';
+import { POI_NAME } from '../src/sim/galaxy';
+import {
+  GLYPH, GROUP_RGB, type Bearing, type Compact, type LegendItem, Neutrals, arrowOf, bearingOf, coneCells, compact, labelAt, legendFor, rimPoint, siteGlyph, siteRgb,
+  stepZoom, zoomed,
+} from './radarKinds';
+import type { Sites } from './sites';
+import type { Station } from './stations';
 import type { Signals } from './surfaceSignals';
 import { STYLE } from './uiPanel';
 
@@ -29,7 +34,6 @@ export function niceRange(x: number): number {
 
 /** The local range is this many radii of the active body (its moon's orbit is 3, its ring's edge 2.2); the radar goes
  *  local while the ship is within LOCAL_AT radii of the centre. */
-const SIGNAL_RGB: Rgb = [0.5, 1.5, 1.3];
 export const LOCAL_RADII = 5, LOCAL_AT = 6;
 /** A target's range leaves this much room round the target. */
 const TARGET_ROOM = 1.2, SYSTEM_ROOM = 1.1;
@@ -67,11 +71,11 @@ export function onDisc(out: Plot, range: number): boolean {
 
 /** The stalk of a body `h` above the plane (negative: below) on a radar of `range` whose disc is `ry` rows tall to a
  *  side: whole cells up (+) or down (-), at most MAX_STALK; heights under a tenth of the range stand on the plane. */
-export const MAX_STALK = 3;
+export const MAX_STALK = 4;
 export function stalkOf(h: number, range: number, ry: number): number {
   const f = h / range;
   if (!(Math.abs(f) >= 0.1)) return 0;
-  const n = Math.min(MAX_STALK, Math.max(1, Math.round(Math.abs(f) * ry * 1.5)));
+  const n = Math.min(MAX_STALK, Math.max(1, Math.round(Math.abs(f) * ry * 2.4)));
   return f > 0 ? n : -n;
 }
 
@@ -110,6 +114,14 @@ export interface NavView {
   signals?: Signals | null;
   /** The system's station (stations.ts), shown when it is; a target of `rel.length` + the sites' count is it. */
   station?: Station | null;
+  /** Each body's short kind (system.ts `label`), for the target's type line; absent: WORLD. */
+  labels?: readonly string[];
+  /** The star's centre in the active body's coordinates (as `rel`), shown as a star; null for none. */
+  sun?: Readonly<Vec3> | null;
+  /** Ambient ships' blips (radarKinds.ts), neutral grey; F5 fills them. */
+  neutral?: Neutrals | null;
+  /** The legend line shows under the radar, and the manual range step (each step halves or doubles the range). */
+  legend?: boolean; zoom?: number;
 }
 export function newNavView(names: readonly string[], radii: readonly number[], system: string, star: string, rel: readonly Readonly<Vec3>[]): NavView {
   const zero = v3(), q: Quat = { x: 0, y: 0, z: 0, w: 1 };
@@ -124,33 +136,61 @@ export function closing(dx: number, dy: number, dz: number, vel: Readonly<Vec3>)
 
 // ------------------------------------------------------------------ the painter
 
-interface Size { w: number; rx: number; ry: number; text: number; rim: { dx: Int8Array; dy: Int8Array }; /** Each rim cell's turn from the top, clockwise, 0..1: the scan's ring fills in this order. */ turn: Float32Array }
+interface Size {
+  w: number; rx: number; ry: number; text: number; big: boolean;
+  rim: { dx: Int8Array; dy: Int8Array }; half: { dx: Int8Array; dy: Int8Array };
+  cone: { dx: Int8Array; dy: Int8Array; left: Uint8Array };
+  /** Each rim cell's turn from the top, clockwise, 0..1: the scan's ring fills in this order. */
+  turn: Float32Array;
+}
 export function rimTurns(rim: { dx: Int8Array; dy: Int8Array }, rx: number, ry: number): Float32Array {
   const t = new Float32Array(rim.dx.length);
   for (let i = 0; i < t.length; i++) { const a = Math.atan2(rim.dx[i] / rx, rim.dy[i] / ry); t[i] = ((a + 2 * Math.PI) % (2 * Math.PI)) / (2 * Math.PI); }
   return t;
 }
-const sized = (w: number, rx: number, ry: number, text: number): Size => { const rim = rimCells(rx, ry); return { w, rx, ry, text, rim, turn: rimTurns(rim, rx, ry) }; };
-/** The full cluster (radar 21 x 11, five lines) and the small one (13 x 7, two lines). */
-export const FULL = sized(32, 10, 5, 5);
-export const SMALL = sized(24, 6, 3, 2);
-export const heightOf = (s: Size): number => s.text + 2 * s.ry + 1 + 2;
+const sized = (w: number, rx: number, ry: number, text: number, big: boolean): Size => {
+  const rim = rimCells(rx, ry);
+  return { w, rx, ry, text, big, rim, half: rimCells(rx >> 1, ry >> 1), cone: coneCells(rx, ry, 28), turn: rimTurns(rim, rx, ry) };
+};
+/** The full cluster (radar 25 x 13, five lines, an optional legend line) and the small one (13 x 7, two lines). */
+export const FULL = sized(46, 12, 6, 5, true);
+export const SMALL = sized(24, 6, 3, 2, false);
+/** The cluster's rows, box included; the legend line adds one to the full cluster. */
+export const heightOf = (s: Size, legend = false): number => s.text + (legend && s.big ? 1 : 0) + 2 * s.ry + 3;
 
 const LABEL = 8;
-const RIM_RGB: Rgb = [0.18, 0.4, 0.5], ORBIT_RGB: Rgb = [0.3, 0.5, 0.6], RING_RGB: Rgb = [0.85, 0.6, 0.3];
-const MOON_RGB: Rgb = [0.7, 0.9, 1.4], FAR_RGB: Rgb = [0.3, 0.55, 0.45];
-/** Depths: the lower wins a cell of the same Pri. */
-const D_SHIP = 0, D_TARGET = 0.1, D_BLIP = 1, D_STALK = 2, D_ARC = 3, D_RIM = 4;
+const RIM_RGB: Rgb = [0.18, 0.4, 0.5], HALF_RGB: Rgb = [0.14, 0.3, 0.38], CONE_RGB: Rgb = [0.2, 0.5, 0.5], SCALE_RGB: Rgb = [0.45, 0.8, 0.95];
+const ORBIT_RGB: Rgb = [0.3, 0.5, 0.6], RING_RGB: Rgb = [0.85, 0.6, 0.3], FAR_BODY_K = 0.5;
+/** Depths: the lower wins a cell of the same Pri. Labels beat the dotted rings and the cone, not a blip. */
+const D_SHIP = 0, D_TARGET = 0.1, D_BLIP = 1, D_STALK = 2, D_ARC = 3, D_LABEL = 3.5, D_RIM = 4, D_CONE = 5;
 const P = Pri.Hud, R = Role.Hud;
 const plot: Plot = { x: 0, y: 0, h: 0 };
+const cmp: Compact = { int: 0, frac: -1, unit: '' }, brg: Bearing = { sector: 0, deg: 0, vert: 0 }, rimAt = { x: 0, y: 0 };
+
+/** A distance in compact figures (12.3k) from (x, y) rightward; the columns it takes. Makes nothing. */
+export function metric(canvas: CellCanvas, x: number, y: number, v: number, rgb: Rgb, k: number, depth = 0): number {
+  const c = compact(cmp, v), unit = c.unit, frac = c.frac;
+  let n = canvas.digits(x, y, c.int, P, R, rgb, k, FLAGS);
+  if (frac >= 0) { canvas.put(x + n, y, '.', P, R, rgb, k, depth, FLAGS); canvas.digits(x + n + 1, y, frac, P, R, rgb, k, FLAGS); n += 2; }
+  if (unit) canvas.put(x + n++, y, unit, P, R, rgb, k, depth, FLAGS);
+  return n;
+}
+/** The columns `metric` takes for `v`. */
+export function metricWidth(v: number): number {
+  const c = compact(cmp, v);
+  return (c.int < 10 ? 1 : c.int < 100 ? 2 : c.int < 1000 ? 3 : 4) + (c.frac >= 0 ? 2 : 0) + (c.unit ? 1 : 0);
+}
 
 export class NavHud {
   /** The radar's range now (eased), and the one it is going to. */
   range = 0; goal = 0;
-  /** The block's size in cells as last painted (0: not painted): the target's marker keeps out of it. */
-  cols = 0; rows = 0;
+  /** The block's size in cells as last painted (0: not painted), the right margin included: the target's marker keeps
+   *  out of it. `x`: its box's left column. */
+  cols = 0; rows = 0; x = 0;
+  /** Whether the legend line was painted, and the glyph size used. */
+  legendShown = false; small = false;
   private toTarget = -1; private toTargetEdge = 0; private closeSpeed = 0;
-  private toActive = 0;
+  private toActive = 0; private auto = 0;
   constructor(readonly view: NavView) {}
 
   /** The figures of this frame: range wanted, target distance and closing. `dt` seconds since the last frame. */
@@ -166,7 +206,8 @@ export class NavHud {
       this.toTargetEdge = Math.max(0, this.toTarget - (t < v.rel.length ? v.radii[t] : 0));
       this.closeSpeed = closing(dx, dy, dz, v.vel);
     } else { this.toTarget = -1; this.toTargetEdge = 0; this.closeSpeed = 0; }
-    this.goal = rangeFor(this.toActive, v.radii[v.active] ?? 1, far, this.toTarget);
+    this.auto = rangeFor(this.toActive, v.radii[v.active] ?? 1, far, this.toTarget);
+    this.goal = zoomed(this.auto, v.zoom ?? 0, niceRange);
     if (!(this.range > 0) || !(dt > 0) || dt > 1) this.range = this.goal;
     else {
       this.range += (this.goal - this.range) * (1 - Math.exp(-3 * dt));
@@ -176,124 +217,232 @@ export class NavHud {
 
   get distance(): number { return this.toTargetEdge; }
   get closingSpeed(): number { return this.closeSpeed; }
+  /** A key step of the manual range: -1 closer in, +1 farther out; false at the end of the steps. */
+  zoomBy(by: number): boolean {
+    const v = this.view, z = v.zoom ?? 0, n = stepZoom(z, by);
+    v.zoom = n;
+    return n !== z;
+  }
 
   /** Writes the cluster at the bottom right, the small one when `small` or when the full one has no room beside a
-   *  block of `reserve` columns at the bottom left. Nothing when not even that fits. Sets `cols` and `rows`. */
+   *  block of `reserve` columns at the bottom left. Nothing when not even that fits. Sets `cols`, `rows` and `x`. */
   paint(canvas: CellCanvas, small = false, reserve = 0): void {
-    this.cols = 0; this.rows = 0;
+    this.cols = 0; this.rows = 0; this.legendShown = false;
     let s = small ? SMALL : FULL;
     if (!fits(canvas, s, reserve)) { s = SMALL; if (!fits(canvas, s, reserve)) return; }
-    const w = s.w, h = heightOf(s), x0 = canvas.cols - w;
-    this.cols = w; this.rows = h;
-    const v = this.view;
-    // the range on the top border, written before the box so that its cells are not the border's
-    if (s === FULL) {
+    const v = this.view, legend = !!v.legend && s.big && canvas.rows >= heightOf(s, true);
+    this.legendShown = legend; this.small = s === SMALL;
+    const w = s.w, h = heightOf(s, legend), x0 = canvas.cols - w - MARGIN;
+    this.cols = w + MARGIN; this.rows = h; this.x = x0;
+    const big = s.big;
+    // words on the top border, written before the box so that its cells are not the border's
+    if (big) {
       canvas.gap(x0 + 1, h - 1, P, R, FLAGS);
       canvas.text(x0 + 2, h - 1, 'RANGE', P, R, STYLE.title, 1, FLAGS);
       canvas.gap(x0 + 7, h - 1, P, R, FLAGS);
-      const n = canvas.digits(x0 + 8, h - 1, this.goal, P, R, STYLE.title, 1, FLAGS);
+      const n = metric(canvas, x0 + 8, h - 1, this.goal, STYLE.title, 1);
+      const zoom = v.zoom ?? 0;
       canvas.gap(x0 + 8 + n, h - 1, P, R, FLAGS);
+      canvas.text(x0 + 9 + n, h - 1, zoom === 0 ? 'AUTO' : 'SET', P, R, zoom === 0 ? STYLE.text : STYLE.sel, 1, FLAGS);
+      canvas.gap(x0 + 9 + n + (zoom === 0 ? 4 : 3), h - 1, P, R, FLAGS);
+      const keys = '[ ] SCALE  V LEGEND', kx = x0 + w - 2 - keys.length;
+      canvas.text(kx, h - 1, keys, P, R, STYLE.text, 0.8, FLAGS);
+      for (let i = -1; i <= keys.length; i++) canvas.gap(kx + i, h - 1, P, R, FLAGS);
+    } else {
+      // the small one: the range alone
+      canvas.gap(x0 + 1, h - 1, P, R, FLAGS);
+      const n = metric(canvas, x0 + 2, h - 1, this.goal, STYLE.title, 1);
+      canvas.gap(x0 + 2 + n, h - 1, P, R, FLAGS);
     }
     // the scan's line on the bottom border, likewise
     const sp = v.scanPrompt;
-    if (s === FULL && sp) {
+    if (big && sp) {
       const t = sp.length > w - 6 ? sp.slice(0, w - 6) : sp;
       canvas.text(x0 + 2, 0, t, P, R, v.scanProgress > 0 ? STYLE.sel : STYLE.title, 1, FLAGS);
       for (let i = 1; i <= t.length + 2; i++) canvas.gap(x0 + i, 0, P, R, FLAGS);
     }
     paintBox(canvas, x0, w, h);
-    const cx = x0 + (w >> 1), cy = s.text + 1 + s.ry, range = this.range > 0 ? this.range : this.goal || 1;
+    const cx = x0 + (w >> 1), cy = s.text + (legend ? 1 : 0) + 1 + s.ry, range = this.range > 0 ? this.range : this.goal || 1;
     // the radar's own cells first (the box's cells below them are gaps filled at the end)
     this.radar(canvas, s, cx, cy, range);
-    // the lines, from the top: target, distance, closing, then the system and its star
-    const t = v.target, has = t >= 0 && t < v.names.length, tx = x0 + 2, text = COLOUR.hud;
-    let y = s.text;
-    const name = has ? v.names[t] : '--', max = w - 4 - LABEL;
-    if (s === SMALL) {
-      canvas.text(tx, y, 'TGT', P, R, text, 0.8, FLAGS);
-      canvas.text(tx + 4, y, name.length > w - 8 ? name.slice(0, w - 8) : name, P, R, has ? STYLE.sel : text, 1, FLAGS);
-      canvas.text(tx, y - 1, 'DIST', P, R, text, 0.8, FLAGS);
-      if (has) canvas.digits(tx + 5, y - 1, this.toTargetEdge, P, R, text, 1, FLAGS); else canvas.text(tx + 5, y - 1, '--', P, R, text, 1, FLAGS);
-    } else {
-      canvas.text(tx, y, 'TARGET', P, R, text, 0.8, FLAGS);
-      canvas.text(tx + LABEL, y, name.length > max ? name.slice(0, max) : name, P, R, has ? STYLE.sel : text, 1, FLAGS);
-      canvas.text(tx, y - 1, 'DIST', P, R, text, 0.8, FLAGS);
-      const closes = this.closeSpeed >= 0;
-      canvas.text(tx, y - 2, closes ? 'CLOSING' : 'OPENING', P, R, text, 0.8, FLAGS);
-      if (has) {
-        canvas.digits(tx + LABEL, y - 1, this.toTargetEdge, P, R, text, 1, FLAGS);
-        canvas.digits(tx + LABEL, y - 2, Math.abs(this.closeSpeed), P, R, closes ? text : STYLE.sel, 1, FLAGS);
-      } else { canvas.text(tx + LABEL, y - 1, '--', P, R, text, 1, FLAGS); canvas.text(tx + LABEL, y - 2, '--', P, R, text, 1, FLAGS); }
-      canvas.text(tx, y - 3, 'SYSTEM', P, R, text, 0.8, FLAGS);
-      canvas.text(tx + LABEL, y - 3, v.system.length > max ? v.system.slice(0, max) : v.system, P, R, STYLE.title, 1, FLAGS);
-      canvas.text(tx, y - 4, 'STAR', P, R, text, 0.8, FLAGS);
-      canvas.text(tx + LABEL, y - 4, v.star.length > max ? v.star.slice(0, max) : v.star, P, R, text, 1, FLAGS);
-    }
+    this.lines(canvas, s, x0, legend);
     // every empty cell inside the box is a solid gap, so nothing of the world shows through
     for (let yy = 1; yy < h - 1; yy++) for (let xx = x0 + 1; xx < x0 + w - 1; xx++) canvas.gap(xx, yy, P, R, FLAGS);
   }
 
-  /** The disc: rim, arcs, blips, stalks, the target and the ship. */
+  /** What the target is, as its type line says: a body's kind, a site's name, the station. */
+  private typeOf(t: number): string {
+    const v = this.view, n = v.rel.length;
+    if (t < n) return v.labels?.[t] ?? 'WORLD';
+    const s = v.sites, k = s ? s.count : 0;
+    return t - n < k ? POI_NAME[s!.list[t - n].kind] ?? 'SITE' : 'STATION';
+  }
+  private glyphOf(t: number): string {
+    const v = this.view, n = v.rel.length, s = v.sites, k = s ? s.count : 0;
+    return t < n ? GLYPH.world : t - n < k ? siteGlyph(s!.list[t - n].kind) : GLYPH.station;
+  }
+  private rgbOf(t: number): Rgb {
+    const v = this.view, n = v.rel.length, s = v.sites, k = s ? s.count : 0;
+    return t < n ? GROUP_RGB.world : t - n < k ? siteRgb(s!.list[t - n].kind) : GROUP_RGB.station;
+  }
+
+  /** The readout under the radar: the legend, then the target in labelled lines and the system. */
+  private lines(canvas: CellCanvas, s: Size, x0: number, legend: boolean): void {
+    const v = this.view, w = s.w, t = v.target, has = t >= 0 && t < v.names.length, tx = x0 + 2, text = COLOUR.hud, y = s.text;
+    const name = has ? v.names[t] : '--';
+    if (!s.big) {
+      canvas.text(tx, y, 'TGT', P, R, text, 0.8, FLAGS);
+      canvas.text(tx + 4, y, name.length > w - 8 ? name.slice(0, w - 8) : name, P, R, has ? STYLE.sel : text, 1, FLAGS);
+      canvas.text(tx, y - 1, 'DIST', P, R, text, 0.8, FLAGS);
+      if (has) {
+        const n = metric(canvas, tx + 5, y - 1, this.toTargetEdge, text, 1);
+        this.bearing(canvas, tx + 6 + n, y - 1, false);
+      } else canvas.text(tx + 5, y - 1, '--', P, R, text, 1, FLAGS);
+      return;
+    }
+    const max = w - 4 - LABEL;
+    if (legend) {
+      const items: readonly LegendItem[] = legendFor(w - 4);
+      let x = tx;
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        canvas.put(x, y + 1, it.glyph, P, R, GROUP_RGB[it.group], 1, 0, FLAGS);
+        canvas.text(x + 1, y + 1, it.word, P, R, STYLE.text, 0.9, FLAGS);
+        x += it.word.length + 2;
+      }
+    }
+    canvas.text(tx, y, 'TARGET', P, R, text, 0.8, FLAGS);
+    canvas.text(tx, y - 1, 'TYPE', P, R, text, 0.8, FLAGS);
+    canvas.text(tx, y - 2, 'DIST', P, R, text, 0.8, FLAGS);
+    canvas.text(tx, y - 3, 'BEARING', P, R, text, 0.8, FLAGS);
+    if (has) {
+      const rgb = this.rgbOf(t);
+      canvas.put(tx + LABEL, y, this.glyphOf(t), P, R, rgb, 1, 0, FLAGS);
+      canvas.text(tx + LABEL + 2, y, name.length > max - 2 ? name.slice(0, max - 2) : name, P, R, STYLE.sel, 1, FLAGS);
+      const type = this.typeOf(t);
+      canvas.text(tx + LABEL, y - 1, type.length > max ? type.slice(0, max) : type, P, R, rgb, 1, FLAGS);
+      metric(canvas, tx + LABEL, y - 2, this.toTargetEdge, text, 1);
+      const closes = this.closeSpeed >= 0;
+      canvas.text(tx + 17, y - 2, closes ? 'CLOSING' : 'OPENING', P, R, text, 0.8, FLAGS);
+      metric(canvas, tx + 25, y - 2, Math.abs(this.closeSpeed), closes ? text : STYLE.sel, 1);
+      this.bearing(canvas, tx + LABEL, y - 3, true);
+    } else {
+      canvas.text(tx + LABEL, y, '--', P, R, text, 1, FLAGS); canvas.text(tx + LABEL, y - 1, '--', P, R, text, 1, FLAGS);
+      canvas.text(tx + LABEL, y - 2, '--', P, R, text, 1, FLAGS); canvas.text(tx + LABEL, y - 3, '--', P, R, text, 1, FLAGS);
+    }
+    // the system and its star, one line
+    const sys = v.system.length > max ? v.system.slice(0, max) : v.system;
+    canvas.text(tx, y - 4, sys, P, R, STYLE.title, 1, FLAGS);
+    const sx = tx + sys.length;
+    if (sx + 5 < x0 + w - 2) {
+      canvas.text(sx, y - 4, ' - ', P, R, text, 0.6, FLAGS);
+      const star = v.star, room = x0 + w - 2 - (sx + 3);
+      canvas.text(sx + 3, y - 4, star.length > room ? star.slice(0, room) : star, P, R, text, 0.8, FLAGS);
+    }
+  }
+
+  /** The target's bearing from the nose: the arrow, the angle off the nose, and (with `long`) UP or DOWN. */
+  private bearing(canvas: CellCanvas, x: number, y: number, long: boolean): void {
+    const v = this.view, c = targetAt(v);
+    if (!c) return;
+    const p = v.pos;
+    toRadar(plot, c.x - p.x, c.y - p.y, c.z - p.z, v.q);
+    const b = bearingOf(brg, plot.x, plot.y, plot.h);
+    canvas.put(x, y, arrowOf(plot.x, plot.y), P, R, STYLE.sel, 1, 0, FLAGS);
+    if (!long) return;
+    const n = canvas.digits(x + 2, y, b.deg, P, R, COLOUR.hud, 1, FLAGS);
+    canvas.put(x + 2 + n, y, '°', P, R, COLOUR.hud, 1, 0, FLAGS);
+    if (b.vert !== 0) canvas.text(x + 4 + n, y, b.vert > 0 ? 'UP' : 'DOWN', P, R, STYLE.sel, 1, FLAGS);
+  }
+
+  /** The disc: rims, cone, arcs, blips, stalks, the target and the ship. */
   private radar(canvas: CellCanvas, s: Size, cx: number, cy: number, range: number): void {
     const v = this.view, p = v.pos, q = v.q, rx = s.rx, ry = s.ry;
     for (let i = 0; i < s.rim.dx.length; i++) canvas.put(cx + s.rim.dx[i], cy + s.rim.dy[i], '·', P, R, RIM_RGB, 1, D_RIM, FLAGS);
+    if (s.big) {
+      for (let i = 0; i < s.half.dx.length; i++) canvas.put(cx + s.half.dx[i], cy + s.half.dy[i], '·', P, R, HALF_RGB, 1, D_RIM, FLAGS);
+      // the ring scale: what each ring is, on its bottom, behind the ship
+      this.ringLabel(canvas, cx, cy - ry, range);
+      this.ringLabel(canvas, cx, cy - (ry >> 1), range / 2);
+    }
+    // the forward cone: the edges of what is ahead
+    for (let i = 0; i < s.cone.dx.length; i++) canvas.put(cx + s.cone.dx[i], cy + s.cone.dy[i], s.cone.left[i] ? '╲' : '╱', P, R, CONE_RGB, 0.7, D_CONE, FLAGS);
     if (v.orbit) this.arc(canvas, v.orbit, '°', ORBIT_RGB, D_ARC, cx, cy, rx, ry, range);
     if (v.ring) this.arc(canvas, v.ring, '•', RING_RGB, D_ARC, cx, cy, rx, ry, range);
-    // the bodies, the moon and the target's course marker
+    // the star, the bodies, the moon
+    if (v.sun) this.blip(canvas, v.sun.x - p.x, v.sun.y - p.y, v.sun.z - p.z, q, GLYPH.star, GROUP_RGB.star, D_BLIP, cx, cy, rx, ry, range, 0, 1);
     for (let i = 0; i < v.rel.length; i++) {
       if (i === v.target) continue;
-      this.blip(canvas, v.rel[i].x - p.x, v.rel[i].y - p.y, v.rel[i].z - p.z, q, '●', COLOUR.hud, D_BLIP, cx, cy, rx, ry, range, false);
+      this.blip(canvas, v.rel[i].x - p.x, v.rel[i].y - p.y, v.rel[i].z - p.z, q, GLYPH.world, GROUP_RGB.world, D_BLIP, cx, cy, rx, ry, range, 0, 1);
     }
-    if (v.moon) this.blip(canvas, v.moon.center.x - p.x, v.moon.center.y - p.y, v.moon.center.z - p.z, q, '○', MOON_RGB, D_BLIP, cx, cy, rx, ry, range, false);
-    // the sites known: each kind's glyph, dimmer once scanned and once resolved
+    if (v.moon) this.blip(canvas, v.moon.center.x - p.x, v.moon.center.y - p.y, v.moon.center.z - p.z, q, GLYPH.moon, GROUP_RGB.moon, D_BLIP, cx, cy, rx, ry, range, 0, 1);
+    // the sites known: each kind's glyph in its group's colour, dimmer once scanned and once resolved
     const st = v.sites, n = v.rel.length;
     if (st && st.enabled) for (let i = 0; i < st.count; i++) {
       if (!st.shown(i) || n + i === v.target) continue;
-      const s = st.list[i], c = st.rel[i];
-      this.blip(canvas, c.x - p.x, c.y - p.y, c.z - p.z, q, SITE_GLYPH[s.kind] ?? '?', SITE_RGB[s.kind] ?? FAR_RGB, D_BLIP, cx, cy, rx, ry, range, false,
-        s.state === 'resolved' ? 0.45 : s.state === 'scanned' ? 0.7 : 1);
+      const k = st.list[i].kind, c = st.rel[i], state = st.list[i].state;
+      this.blip(canvas, c.x - p.x, c.y - p.y, c.z - p.z, q, siteGlyph(k), siteRgb(k), D_BLIP, cx, cy, rx, ry, range, 0,
+        state === 'resolved' ? 0.45 : state === 'scanned' ? 0.7 : 1);
     }
     // the station
     const sn = v.station, si = n + (st ? st.count : 0);
-    if (sn && sn.shown && si !== v.target) this.blip(canvas, sn.rel.x - p.x, sn.rel.y - p.y, sn.rel.z - p.z, q, STATION_GLYPH, STATION_RGB, D_BLIP, cx, cy, rx, ry, range, false);
+    if (sn && sn.shown && si !== v.target) this.blip(canvas, sn.rel.x - p.x, sn.rel.y - p.y, sn.rel.z - p.z, q, GLYPH.station, GROUP_RGB.station, D_BLIP, cx, cy, rx, ry, range, 0, 1);
     // the surface signals in sight: a wreck or a detected marker, near
     const sg = v.signals;
     if (sg && sg.enabled) for (let i = 0; i < sg.list.length; i++) {
       if (!sg.shown(i)) continue;
       const c = sg.list[i].pos;
-      this.blip(canvas, c.x - p.x, c.y - p.y, c.z - p.z, q, sg.list[i].kind === 1 ? '%' : '+', SIGNAL_RGB, D_BLIP, cx, cy, rx, ry, range, false);
+      this.blip(canvas, c.x - p.x, c.y - p.y, c.z - p.z, q, sg.list[i].kind === 1 ? '%' : '+', GROUP_RGB.salvage, D_BLIP, cx, cy, rx, ry, range, 0, 1);
+    }
+    // ambient ships: neutral grey
+    const nu = v.neutral;
+    if (nu) for (let i = 0; i < nu.count; i++) {
+      const c = nu.rel[i];
+      this.blip(canvas, c.x - p.x, c.y - p.y, c.z - p.z, q, GLYPH.neutral, GROUP_RGB.traffic, D_BLIP, cx, cy, rx, ry, range, 0, 1);
     }
     const t = v.target, c = targetAt(v);
-    if (c) this.blip(canvas, c.x - p.x, c.y - p.y, c.z - p.z, q, t < n ? '◉' : t === si ? STATION_GLYPH : SITE_GLYPH[st!.list[t - n].kind] ?? '?', STYLE.sel, D_TARGET, cx, cy, rx, ry, range, true);
+    if (c) this.blip(canvas, c.x - p.x, c.y - p.y, c.z - p.z, q, t < n ? GLYPH.target : this.glyphOf(t), STYLE.sel, D_TARGET, cx, cy, rx, ry, range, 1, 1);
     // the scan's ring: the rim fills clockwise from the top
     const f = v.scanProgress;
-    if (f > 0) for (let i = 0; i < s.rim.dx.length; i++) if (s.turn[i] < f) canvas.put(cx + s.rim.dx[i], cy + s.rim.dy[i], '●', P, R, STYLE.sel, 1, D_TARGET, FLAGS);
-    canvas.put(cx, cy, '▲', P, R, COLOUR.hudSel, 1, D_SHIP, FLAGS);
+    if (f > 0) for (let i = 0; i < s.rim.dx.length; i++) if (s.turn[i] < f) canvas.put(cx + s.rim.dx[i], cy + s.rim.dy[i], '●', P, R, STYLE.sel, 1, -1, FLAGS);
+    canvas.put(cx, cy, GLYPH.ship, P, R, COLOUR.hudSel, 1, D_SHIP, FLAGS);
   }
 
+  /** A ring's distance, centred on (x, y). */
+  private ringLabel(canvas: CellCanvas, x: number, y: number, v: number): void {
+    const n = metricWidth(v);
+    metric(canvas, x - (n >> 1), y, v, SCALE_RGB, 0.85, D_LABEL);
+  }
+
+  /** One blip. `kind` 0: a plain one (past the range it is dimmed on the rim); 1: the target (bracketed in range, an arrow
+   *  on the rim with its distance past it). */
   private blip(canvas: CellCanvas, dx: number, dy: number, dz: number, q: Quat, glyph: string, rgb: Rgb, depth: number,
-    cx: number, cy: number, rx: number, ry: number, range: number, target: boolean, dim = 1): void {
+    cx: number, cy: number, rx: number, ry: number, range: number, kind: number, dim: number): void {
     toRadar(plot, dx, dy, dz, q);
-    const h = plot.h, far = onDisc(plot, range);
+    const h = plot.h, far = onDisc(plot, range), r = Math.hypot(plot.x, plot.y);
     const col = cx + Math.round(plot.x * rx), base = cy + Math.round(plot.y * ry);
     const n = far ? 0 : stalkOf(h, range, ry), top = base + n;
-    const k = (far && !target ? 0.7 : 1) * dim;
-    if (target) {
-      // the course marker, on the rim toward the target; the blip itself is bracketed when it is in range
-      const d = Math.hypot(plot.x, plot.y) || 1, mx = cx + Math.round(plot.x / d * rx), my = cy + Math.round(plot.y / d * ry);
-      canvas.put(mx, my, '◆', P, R, STYLE.sel, 1, D_TARGET, FLAGS);
-      if (far) return;
+    if (kind === 1) {
+      if (far) {
+        // off the radar: an arrow on the rim toward it, and its distance beside the arrow
+        const a = rimPoint(rimAt, plot.x, plot.y, rx, ry), mx = cx + a.x, my = cy + a.y;
+        canvas.put(mx, my, arrowOf(plot.x, plot.y), P, R, STYLE.sel, 1, D_TARGET, FLAGS);
+        const len = metricWidth(this.toTargetEdge);
+        metric(canvas, labelAt(mx, cx, len), my, this.toTargetEdge, STYLE.sel, 1, D_TARGET);
+        return;
+      }
       canvas.put(col - 1, top, '[', P, R, STYLE.sel, 1, D_TARGET, FLAGS);
       canvas.put(col + 1, top, ']', P, R, STYLE.sel, 1, D_TARGET, FLAGS);
     }
+    // a stalk: a foot tick on the plane and a line up or down to the body; dimmer the farther out it stands
     if (n !== 0) {
-      canvas.put(col, base, n > 0 ? '┴' : '┬', P, R, rgb, 0.6, D_STALK, FLAGS);
+      const k = (0.9 - 0.45 * Math.min(1, r)) * dim;
+      canvas.put(col, base, n > 0 ? '┴' : '┬', P, R, rgb, k, D_STALK, FLAGS);
       const step = n > 0 ? 1 : -1;
-      for (let y = base + step; y !== top; y += step) canvas.put(col, y, '│', P, R, rgb, 0.6, D_STALK, FLAGS);
+      for (let y = base + step; y !== top; y += step) canvas.put(col, y, '│', P, R, rgb, k * 0.85, D_STALK, FLAGS);
     }
-    // past the range a body or moon is a small square on the rim; a site keeps its glyph, dimmed
-    const square = far && (glyph === '●' || glyph === '○' || glyph === '◉');
-    canvas.put(col, top, square ? '▪' : glyph, P, R, square ? FAR_RGB : rgb, far && !square && !target ? k * 0.8 : k, depth, FLAGS);
+    // past the range a body keeps its glyph, dimmed, on the rim
+    canvas.put(col, top, glyph, P, R, rgb, far && kind === 0 ? FAR_BODY_K * dim : dim, depth, FLAGS);
   }
 
   /** A dotted circle in space, the points inside the disc only. */
@@ -319,4 +468,4 @@ export function targetAt(v: Readonly<NavView>): Readonly<Vec3> | null {
   return v.station && v.station.shown && t === n + k ? v.station.rel : null;
 }
 
-function fits(canvas: CellCanvas, z: Size, reserve: number): boolean { return canvas.cols >= z.w + reserve + 2 && canvas.rows >= heightOf(z); }
+function fits(canvas: CellCanvas, z: Size, reserve: number): boolean { return canvas.cols >= z.w + MARGIN + reserve + 2 && canvas.rows >= heightOf(z); }

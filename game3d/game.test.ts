@@ -10,6 +10,7 @@ import type { GameRenderer } from './gameRenderer';
 import { type Vec3, addScaled, cross, len, norm, qFromBasis, scale, sub, v3 } from './math';
 import { layoutPanel, newState } from './uiPanel';
 import { Pri } from './dogCells';
+import { MARGIN } from './flightHud';
 import type { Frame3 } from './render';
 import type { World } from './world';
 import { makeSystem } from './system';
@@ -241,7 +242,7 @@ describe('the status block', () => {
     controls.resume(); run(0.2);
     const labels = () => g.hud.text.map(l => l.label).filter(Boolean);
     expect(labels()).toEqual(['BOOST', 'SPEED', 'ALTITUDE']);
-    expect(log.last!.ui?.at(0, 0)?.glyph).toBe('╚');
+    expect(log.last!.ui?.at(MARGIN, 0)?.glyph).toBe('╚');
     g.act('fight', 0); run(0.2);
     expect(labels()).toEqual(['HULL', 'SHIELD', 'BOOST', 'SPEED', 'ALTITUDE']);
     const o = log.last!.ui!;
@@ -344,7 +345,7 @@ describe('the joined game', () => {
     expect(controls.fire).toBe(false);
     run(1 / 60);
     expect(log.last!.dog).toBeUndefined();
-    expect(log.last!.ui?.at(0, 0)?.glyph).toBe('╚'); // only the status block, no instruments
+    expect(log.last!.ui?.at(MARGIN, 0)?.glyph).toBe('╚'); // only the status block, no instruments
     expect(log.last!.ship).not.toBeNull();
     expect(len(sub(v3(), g.session.ship.pos, at))).toBeLessThan(10);
     run(1);
@@ -585,11 +586,11 @@ describe('arrival in another system by hyperspace', () => {
       g.tick(DT);
       const o = log.last!.ui;
       let hud = '';
-      if (o) for (let r = 0; r < g.nav.rows; r++) for (let c = o.cols - g.nav.cols; c < o.cols; c++) hud += o.at(c, r)?.glyph ?? ' ';
+      if (o) for (let r = 0; r < g.nav.rows; r++) for (let c = o.cols - g.nav.cols; c < o.cols - MARGIN; c++) hud += o.at(c, r)?.glyph ?? ' ';
       return { cols: g.nav.cols, rows: g.nav.rows, hud };
     };
     const full = at();
-    expect(full.cols).toBeGreaterThan(24); expect(full.hud).toContain('SYSTEM'); expect(full.hud).toContain('HELIX');
+    expect(full.cols).toBeGreaterThan(24); expect(full.hud).toContain('RANGE'); expect(full.hud).toContain('HELIX - ');
     expect(g.clear.rcols).toBe(full.cols + 1); expect(g.clear.rrows).toBe(full.rows + 1);
     g.title = true; expect(g.clear.rcols).toBe(full.cols + 1); g.tick(DT); expect(g.clear.rcols).toBe(0); g.title = false;
     g.holding = true; g.tick(DT); expect(g.clear.rcols).toBe(0); g.holding = false;
@@ -645,6 +646,16 @@ describe('the HUD helpers in the game', () => {
     expect(o.count(4)).toBe(0);
     g.startFight(); g.panel = layoutPanel({ title: 'PAUSED', rows: [] }, newState(), 160, 45); g.tick(DT);
     expect(topRow(log.last!.ui!)).not.toContain('Esc menu');
+  });
+  it('the radar keys step its range and toggle its legend, which the HUD paints under the radar', () => {
+    const { g, controls, log, run } = game('home', 'space');
+    controls.resume(); run(0.1);
+    expect(controls.keyDown('BracketRight')).toBe('radarOut'); expect(controls.keyDown('KeyV')).toBe('legend');
+    g.act('radarOut', 0); expect(g.nav.view.zoom).toBe(1); g.act('radarIn', 0); g.act('radarIn', 0); expect(g.nav.view.zoom).toBe(-1);
+    expect(g.extras.legend).toBe(true); g.tick(DT);
+    expect(g.nav.legendShown).toBe(true);
+    g.act('legend', 0); expect(g.extras.legend).toBe(false); g.tick(DT); expect(g.nav.legendShown).toBe(false);
+    expect(log.last!.ui).toBeTruthy();
   });
   it('H toggles through the key', () => {
     const { g, controls } = game('home', 'space');
