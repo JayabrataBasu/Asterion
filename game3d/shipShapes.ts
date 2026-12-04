@@ -169,22 +169,24 @@ function corvette(): ShipShape {
 
 // ------------------------------------------------------------------ drifters
 function pod(): ShipShape {
+  // a battered runabout: a nose and canopy, one swept wing, the other bent down and torn short, a lone engine
   const k = new Kit(), l: Lt = { p: [], k: [] };
-  const RUST: C = [0.5, 0.3, 0.18], SCORCH: C = [0.12, 0.11, 0.1];
-  k.prism([-22, 0, 0], [16, 0.5, 0], 14, 13, 7, (i: number) => [GREY, RUST, tone(GREY, 0.8), SCORCH, GREY, RUST, tone(GREY, 0.7)][i], DARK, null, 0.3);
-  k.prism([16, 0.5, 0], [34, 1.5, 0], 13, 5, 7, (i: number) => (i === 3 ? SCORCH : GREY), null, GLASS, 0.3);
-  k.box([2, 12.5, 3], [7, 1.2, 5], RUST);           // a dented plate
-  k.box([-8, -11, -6], [6, 2, 4], SCORCH);
-  k.obox([-6, 3, -18], [8, 1.5, 0], [0, 0.6, 0], [-1.5, 4, 6], [0.15, 0.2, 0.42]);   // an askew solar panel
-  k.prism([-4, 12, -2], [-14, 22, 4], 0.6, 0.5, 4, DARK, null, null);   // a bent antenna
-  k.box([-2, 0, 13.2], [10, 1.5, 0.6], livery(0.7));
-  k.prism([-22, 0, 4], [-34, -1, 5], 4, 5, 7, DARK, null, ENG_D);
-  k.prism([-22, -3, -5], [-28, -5, -7], 3, 3.5, 6, SCORCH, null, DARK);   // a dead engine
-  k.box([-14, 0, -13.6], [5, 4, 0.6], DARK);   // a hatch
-  k.quad([24, 7.5, -4], [24, 7.5, 4], [30, 4.5, 4], [30, 4.5, -4], [1.2, 1.1, 0.7], [20, 0, 0]);   // a lit porthole band
-  k.prism([10, -12, 0], [4, -20, -3], 0.7, 0.5, 4, DARK, null, null);   // a broken strut
-  k.box([-18, 9, 9], [4, 2.5, 2.5], RUST);   // a bolted-on box
-  L(l, -14, 23, 4, 2); L(l, -35, -1, 5, 3); L(l, 10, 0, -14, 0); L(l, 10, 0, 14, 1);
+  const RUST: C = [0.52, 0.3, 0.17], SCORCH: C = [0.12, 0.11, 0.1];
+  k.taper(-26, 14, 0, 0, 8, 10, [DARK, GREY, LIGHT, SCORCH, livery(0.75), RUST], 0.75, 0);    // the hull
+  k.taper(14, 34, 0.5, 0, 6, 7.5, [GREY, DARK, LIGHT, GREY, tone(GREY, 0.8), GREY], 0.2, -1);    // the nose, to a point
+  k.taper(6, 24, 7, 0, 2.6, 4.2, [GLASS, GLASS, [0.25, 0.4, 0.6], GLASS, GLASS, GLASS], 0.35, -1.2);   // the canopy
+  wing(k, -20, -4, 9.5, 0, -30, -22, 34, 1.5, 0.9, [GREY, livery(0.8), LIGHT, DARK, LIGHT, DARK]);   // the good wing, swept
+  wing(k, -18, -6, -9.5, 0, -24, -16, -24, -9, 0.9, [RUST, SCORCH, tone(GREY, 0.8), DARK, RUST, DARK]);   // the bent one, torn short
+  k.prism([-16, -9, -24], [-22, -11, -27], 0.6, 0.4, 4, DARK, null, null);   // a ragged spar
+  fin(k, -24, -14, 8, 0, -30, -25, 18, 0, 0.8, [GREY, GREY, LIGHT, DARK, LIGHT, DARK]);   // a tail fin
+  k.prism([-26, 0, 0], [-34, 0, 0], 6, 6.6, 8, DARK, null, ENG_D, Math.PI / 8);   // the one engine still burning
+  k.prism([-22, -6, -7], [-30, -8, -8], 2.5, 3, 6, SCORCH, null, DARK);   // a dead one
+  k.box([-4, 8.6, -3], [6, 0.6, 3], RUST);   // a dented plate
+  k.box([0, -7.8, 4], [7, 0.6, 3], SCORCH);  // a burn
+  k.box([-12, 0, 9.4], [6, 3, 0.5], DARK);   // a hatch
+  k.box([-12, 9, 2], [4, 2, 2.5], RUST);     // a bolted-on box
+  k.prism([-18, 9, -2], [-26, 17, 2], 0.5, 0.4, 4, DARK, null, null);   // a bent antenna
+  L(l, -26, 17, 2, 2); L(l, -35, 0, 0, 3); L(l, -26, 1.5, 34, 1); L(l, -20, -9, -24, 0);
   return done('pod', k, l);
 }
 function wreck(): ShipShape {
