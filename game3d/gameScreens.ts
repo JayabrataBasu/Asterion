@@ -1,6 +1,7 @@
 /** The joined game's menu (blueprint A13): the title, the pause screen, the jumps, the options and the controls as
  *  character panels (uiPanel.ts) and the system map (systemMap.ts), and what keys and the mouse do on them. Pure:
  *  gamePage.ts gives it what the game is at (`MenuView`) and carries out the commands it gives back. */
+import { CAT_RGB, lookOf, rowInfo, standingRgb } from './stationLook';
 import { type Codex, entryLabel, entryLines, findEntry, findSite, findWorld, siteLabel, siteLines, worldFindsLabel, worldFindsLines } from './codex';
 import { wrap } from './scanCard';
 import { FRAGMENTS } from '../src/sim/galaxy';
@@ -82,7 +83,9 @@ export interface MenuView {
     /** The hold and the six goods for the TRADE screen (trade.ts). */
     trade?: { used: number; cap: number; goods: readonly GoodRow[] };
     /** The standing line, and the CONTRACTS screen's offers and active jobs (jobs.ts). */
-    standing?: string; jobs?: { offers: readonly JobRow[]; active: readonly JobRow[] } };
+    standing?: string; jobs?: { offers: readonly JobRow[]; active: readonly JobRow[] };
+    /** The header (M5b F4): the station type (stations.ts StationType), the system's name, the standing's word. */
+    type?: number; system?: string; standingWord?: string };
   /** The active contracts, one line each, for the pause screen (a Voyage only). */
   jobLines?: readonly string[];
   /** The systems other than HELIX the Voyage save has visited (read only): Free flight can fly to their bodies. At the
@@ -461,20 +464,24 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
       footer: MOVE,
     };
     case 'docked': {
-      const d = view.docked;
+      const d = view.docked, look = lookOf(d?.type ?? 0);
+      const svc = (id: string, label: string): Row => { const r = rowInfo(id); return { kind: 'action', id, label, glyph: r.glyph, rgb: CAT_RGB[r.cat], desc: r.desc }; };
       return {
         title: `${d?.name ?? 'STATION'}   SCRAP ${d?.scrap ?? 0}${d?.parts !== undefined ? `   RELICS ${d.parts}` : ''}`,
         rows: [
+          ...(d?.type !== undefined ? look.emblem.map((l): Row => ({ kind: 'text', text: l, rgb: look.accent, centre: true })) : []),
+          ...(d?.type !== undefined ? [{ kind: 'text', text: `${look.word}  ·  ${d.system ?? '?'} SYSTEM  ·  ${look.blurb}`, rgb: look.tag, centre: true } as Row] : []),
+          ...(d?.standing ? [{ kind: 'text', text: d.standing, rgb: d.standingWord ? standingRgb(d.standingWord) : undefined, centre: d.type !== undefined } as Row] : []),
+          ...(d?.type !== undefined ? [BLANK] : []),
           text(d?.note || (d?.repaired ? 'Hull and shield repaired, boost refilled. No charge.' : 'Hull, shield and boost are whole. Voyage saved.')),
-          ...(d?.standing ? [text(d.standing)] : []),
           BLANK,
-          ...(d?.rows ?? [{ id: 'undock', label: 'UNDOCK' }]).map(r => action(r.id, r.label)),
+          ...(d?.rows ?? [{ id: 'undock', label: 'UNDOCK' }]).map(r => svc(r.id, r.label)),
           BLANK,
-          action('options', 'Options'),
-          action('help', 'Controls'),
-          action('savequit', 'Save and quit'),
+          svc('options', 'Options'),
+          svc('help', 'Controls'),
+          svc('savequit', 'Save and quit'),
         ],
-        footer: MOVE,
+        footer: 'Arrows or W S move   Enter select   Esc stays docked',
       };
     }
     case 'sell': {

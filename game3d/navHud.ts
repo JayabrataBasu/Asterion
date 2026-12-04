@@ -18,6 +18,9 @@ import {
 } from './radarKinds';
 import type { Sites } from './sites';
 import type { Station } from './stations';
+import { LOOKS, lookOf } from './stationLook';
+/** The type line of a station target, by its type (made once). */
+const STATION_TYPE = LOOKS.map(l => `STATION, ${l.word}`);
 import type { Signals } from './surfaceSignals';
 import { STYLE } from './uiPanel';
 
@@ -275,11 +278,11 @@ export class NavHud {
     const v = this.view, n = v.rel.length;
     if (t < n) return v.labels?.[t] ?? 'WORLD';
     const s = v.sites, k = s ? s.count : 0;
-    return t - n < k ? POI_NAME[s!.list[t - n].kind] ?? 'SITE' : 'STATION';
+    return t - n < k ? POI_NAME[s!.list[t - n].kind] ?? 'SITE' : v.station?.def ? STATION_TYPE[v.station.def.type] ?? 'STATION' : 'STATION';
   }
   private glyphOf(t: number): string {
     const v = this.view, n = v.rel.length, s = v.sites, k = s ? s.count : 0;
-    return t < n ? GLYPH.world : t - n < k ? siteGlyph(s!.list[t - n].kind) : GLYPH.station;
+    return t < n ? GLYPH.world : t - n < k ? siteGlyph(s!.list[t - n].kind) : v.station?.def ? lookOf(v.station.def.type).glyph : GLYPH.station;
   }
   private rgbOf(t: number): Rgb {
     const v = this.view, n = v.rel.length, s = v.sites, k = s ? s.count : 0;
@@ -386,7 +389,7 @@ export class NavHud {
     }
     // the station
     const sn = v.station, si = n + (st ? st.count : 0);
-    if (sn && sn.shown && si !== v.target) this.blip(canvas, sn.rel.x - p.x, sn.rel.y - p.y, sn.rel.z - p.z, q, GLYPH.station, GROUP_RGB.station, D_BLIP, cx, cy, rx, ry, range, 0, 1);
+    if (sn && sn.shown && si !== v.target) this.blip(canvas, sn.rel.x - p.x, sn.rel.y - p.y, sn.rel.z - p.z, q, sn.def ? lookOf(sn.def.type).glyph : GLYPH.station, GROUP_RGB.station, D_BLIP, cx, cy, rx, ry, range, 0, 1);
     // the surface signals in sight: a wreck or a detected marker, near
     const sg = v.signals;
     if (sg && sg.enabled) for (let i = 0; i < sg.list.length; i++) {

@@ -54,7 +54,10 @@ describe('the station screen\'s trades', () => {
     expect(r[3].label).toMatch(/NO DATA/); expect(r[4].label).toMatch(/FULL/);
     v.data = 100; v.fuel = 50; v.scrap = 0;
     r = stationRows(v, MAX);
-    expect(r[3].label).toContain(`100 -> ${dataValue(100, wealthOf(v))}`);
+    expect(r[3].label).toMatch(new RegExp(`SELL DATA +100 units +-> ${dataValue(100, wealthOf(v))} scrap`));
+    // the columns line up: quantities start at one cell, prices at another
+    expect(r[1].label.indexOf('HOLD')).toBe(r[2].label.indexOf('ACTIVE')); expect(r[2].label.indexOf('ACTIVE')).toBe(r[3].label.indexOf('->'));
+    expect(r[1].label.indexOf('6 goods')).toBe(r[3].label.indexOf('100 units'));
     expect(r[4].label).toMatch(/NO SCRAP/);
   });
 });

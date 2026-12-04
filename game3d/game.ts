@@ -8,7 +8,7 @@ import { PACE, TRAVEL_PACE } from './shipMods';
 import { parseSwish, type DogParams } from './dogConfig';
 import { CRISP, CellCanvas, DARK, NEVER_HIDDEN, Pri, Projector, Role, SOLID } from './dogCells';
 import { DogFlight } from './dogFlying';
-import { FlightHud, fromShip } from './flightHud';
+import { FLAGS as TAG_FLAGS, FlightHud, fromShip } from './flightHud';
 import { type HintMode, HudExtras } from './hudExtras';
 import { easeFlare, newFlare, newSwish, resetSwish, stepSwish } from './flare';
 import { type DestId, type Destination, type StartId, parseStartId } from './gameDest';
@@ -25,8 +25,10 @@ import { Salvage, isSalvageKind, placeCaches } from './salvage';
 import { Hazards } from './hazards';
 import { Poi } from '../src/sim/galaxy';
 import { SITE_GLYPH, SITE_RGB, Sites } from './sites';
-import { type Pose, STATION_GLYPH, STATION_RGB, Station, poseQ, stationOf } from './stations';
+import { type Pose, Station, poseQ, stationOf } from './stations';
 import { StationPainter } from './stationDraw';
+import { ApproachHud, putDist, readApproach } from './approachHud';
+import { lookOf } from './stationLook';
 import { ScanDisplay } from './scanCard';
 import { ORBIT_RADII, orbitOf } from './moon';
 import { type Vec3, cross, len, qFromBasis, qIdentity, sub, v3 } from './math';
@@ -90,6 +92,11 @@ export class Game {
   readonly station: Station;
   private readonly stationPaint = new StationPainter();
   stationClock = 0;
+  /** The bay's lights, 0..1 (the page: the docking glide raises it, docked full, the launch lets it go), and whether the
+   *  lane runs outward (the launch). */
+  stationGlow = 0; stationLaunch = false;
+  /** The approach panel (approachHud.ts) near the station in a Voyage. */
+  readonly approachHud = new ApproachHud();
   /** Cells the station took in the last frame (the harness reads it). */
   get stationCells(): number { return this.stationPaint.taken; }
   hazardClock = 0;
@@ -424,6 +431,12 @@ export class Game {
       this.nav.paint(ui, false, this.hud.cols); this.clear.rcols = this.nav.cols + 1; this.clear.rrows = this.nav.rows + 1;
     } else if (!dog) { this.clear.cols = 0; this.clear.rows = 0; this.clear.rcols = 0; this.clear.rrows = 0; }
     if (!dog && shown) extras.paint(ui, this.mode(), this.hud.rows, covered);
+    // the approach panel near the station, and the station's name tag from afar
+    const st = this.station, ap = this.approachHud;
+    if (!dog && st.shown && st.def) readApproach(ap.input, session.ship.pos, session.ship.vel, session.ship.q, st);
+    ap.model.update(ap.input, !dog && !this.title && !this.holding && !covered && hudOn && st.shown, st.canDock, session.ship.cruising);
+    if (!dog && shown && hudOn) ap.paint(ui, st, this.approach.state, this.hud.cols, this.hud.rows, this.nav.cols, this.nav.rows);
+    if (!dog && shown && hudOn && st.shown && !this.holding && this.target.index !== this.stationIndex) this.stationTag();
     if (!dog && shown && hudOn) this.scanned.paint(ui, this.nav.rows);
     if (this.panel) paintPanel(frame.ui!, this.panel);
     if (this.uiNote && frame.ui) paintNote(frame.ui, this.uiNote, !!this.panel);
@@ -476,10 +489,28 @@ export class Game {
   private stationMarks(): void {
     const { proj, camera, renderer, station } = this;
     proj.set(camera.pos, camera.q, renderer.cols, renderer.rows, TAN_Y);
-    this.stationPaint.paintStation(this.cells, proj, station, this.stationClock);
+    this.stationPaint.paintStation(this.cells, proj, station, this.stationClock, this.sun, this.stationGlow, this.stationLaunch);
     if (!this.panel && station.distance > 30_000 && proj.project(station.rel, siteAt)) {
-      this.cells.put(siteAt.x, siteAt.y, STATION_GLYPH, Pri.Blast, Role.Flare, STATION_RGB, 1, siteAt.depth, CRISP);
+      const look = lookOf(station.def?.type ?? 0);
+      this.cells.put(siteAt.x, siteAt.y, look.glyph, Pri.Blast, Role.Flare, look.tag, 1, siteAt.depth, CRISP);
     }
+  }
+
+  /** The station's name tag in the interface grid, under it while it is ahead and not the target (the target marker says
+   *  it then): its glyph, name and distance in its type's colour. Allocates nothing. */
+  private stationTag(): void {
+    const { proj, camera, renderer, station } = this, ui = this.uiCells;
+    if (station.distance < 6_000 || station.distance > 2_000_000) return;
+    proj.set(camera.pos, camera.q, renderer.uiCols, renderer.uiRows, TAN_Y);
+    if (!proj.project(station.rel, siteAt)) return;
+    const look = lookOf(station.def?.type ?? 0), name = station.name, y = Math.floor(siteAt.y) - 2, cols = renderer.uiCols;
+    const w = name.length + 9, x0 = Math.floor(siteAt.x) - (name.length >> 1) - 2;
+    if (x0 < 1 || x0 + w >= cols - 1 || y < 1 || y >= renderer.uiRows - 2) return;
+    if (x0 < this.clear.cols && y < this.clear.rows) return;
+    if (x0 + w > cols - (this.clear.rcols ?? 0) && y < (this.clear.rrows ?? 0)) return;
+    ui.put(x0, y, look.glyph, Pri.Hud, Role.Hud, look.tag, 1.2, 0, TAG_FLAGS);
+    for (let i = 0; i < name.length; i++) if (name[i] !== ' ') ui.put(x0 + 2 + i, y, name[i], Pri.Hud, Role.Hud, look.tag, 0.95, 0, TAG_FLAGS);
+    putDist(ui, x0 + 3 + name.length, y, station.distance, look.edge, 0.8);
   }
 
   /** The target's marker into this frame's cells. */

@@ -25,7 +25,7 @@ import { cross, len, qFromBasis, qSlerp, v3 } from './math';
 import { DOCK_TIME, dockedPose, launchPose, newPose, poseQ } from './stations';
 import { doRefuel, doSell, quoteOf, stationRows } from './stationScreen';
 import { syncLots } from './lots';
-import { abandonJob, acceptJob, activeLines, boardFor, creditKills, jobDetail, jobProgress, jobTitle, settleJobs, standingLine, whyNot, bucketOf } from './jobs';
+import { abandonJob, acceptJob, activeLines, boardFor, creditKills, jobDetail, jobProgress, jobTitle, settleJobs, standingLabel, standingLine, whyNot, bucketOf } from './jobs';
 import { addScan, dockRepair, reserveJumpCost, selfRepairLimit } from './economy';
 import { finishScan } from './scan';
 import { resolveSite, resolvedKey } from './sites';
@@ -762,7 +762,7 @@ function play(): void {
     dockedKey = key;
     return dockedMemo = { name: game.station.name, repaired: repairedNow, scrap: Math.floor(v.scrap), rows: stationRows(v, DRIVE.fuelMax), note: stationNote, sell: { units: q.dataUnits, scrap: q.dataScrap },
       parts: v.parts, modules: moduleRows(v, game.station.def?.type ?? 0), trade: { used: holdUsed(v), cap: HOLD_CAP, goods: goodRows(v) },
-      standing: standingLine(v), jobs: { offers: boardFor(v).map(j => ({ key: j.key, title: jobTitle(v, j), progress: '', detail: jobDetail(v, j), why: whyNot(v, j) })),
+      standing: standingLine(v), standingWord: standingLabel(v), type: game.station.def?.type ?? 0, system: game.system.name, jobs: { offers: boardFor(v).map(j => ({ key: j.key, title: jobTitle(v, j), progress: '', detail: jobDetail(v, j), why: whyNot(v, j) })),
         active: v.jobs.map(j => ({ key: j.key, title: jobTitle(v, j), progress: jobProgress(v, j), detail: jobDetail(v, j), why: '' })) } };
   }
   /** Pays the jobs that are ready here (job removed, scrap and standing given, saved at once so a reload cannot pay twice). */

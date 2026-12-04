@@ -13,8 +13,11 @@ export type { Rgb };
 /** One row. `text` cannot be selected: a heading, help (line breaks kept) or, empty, a blank line. The others have
  *  ids, unique in their panel. */
 export type Row =
-  | { readonly kind: 'text'; readonly text: string }
-  | { readonly kind: 'action'; readonly id: string; readonly label: string }
+  | { readonly kind: 'text'; readonly text: string;
+      /** Its own colour (an emblem, a header line) and centred in the panel (M5b F4). */ readonly rgb?: Rgb; readonly centre?: boolean }
+  | { readonly kind: 'action'; readonly id: string; readonly label: string;
+      /** A glyph before the label, the row's colour while not selected, and a line said under the list while it is
+       *  selected (M5b F4: the station screen's categories). */ readonly glyph?: string; readonly rgb?: Rgb; readonly desc?: string }
   | { readonly kind: 'choice'; readonly id: string; readonly label: string; readonly value: string;
       /** [value, what is shown] */ readonly values: readonly (readonly [string, string])[] }
   | { readonly kind: 'toggle'; readonly id: string; readonly label: string; readonly on: boolean };
@@ -63,6 +66,9 @@ export const STYLE: Readonly<Record<'border' | 'title' | 'sel' | 'row' | 'text' 
   text: [0.45, 0.6, 0.7], footer: [0.45, 0.6, 0.7],
 });
 
+/** The colour of the selected row's description. */
+const DESC: Rgb = [0.75, 0.9, 1.0];
+
 export function newState(sel = ''): PanelState { return { sel, top: 0, free: false }; }
 
 /** The key (KeyboardEvent.code) as the panels read it, or null. */
@@ -107,16 +113,17 @@ function valueOf(row: Extract<Row, { kind: 'choice' | 'toggle' }>): { text: stri
 /** The cells a row wants on one line. */
 function wanted(row: Row): number {
   if (row.kind === 'text') return Math.max(...row.text.split('\n').map(l => l.length));
-  if (row.kind === 'action') return row.label.length;
+  if (row.kind === 'action') return row.label.length + (row.glyph ? 2 : 0);
   const v = valueOf(row).width;
   return row.label.length + 2 + v + (row.kind === 'choice' ? 4 : 2);
 }
 
-/** One body line: its row, its label, and the value at its end. */
-interface Line { row: Row; label: string; value: string | null }
+/** One body line: its row, its label, and the value at its end; `glyph` on the first line of a row that has one. */
+interface Line { row: Row; label: string; value: string | null; glyph?: string }
 
 function linesOf(row: Row, width: number): Line[] {
   if (row.kind === 'text') return wrap(row.text, width).map(label => ({ row, label, value: null }));
+  if (row.kind === 'action' && row.glyph) return wrap(row.label, Math.max(1, width - 2)).map((label, i) => ({ row, label, value: null, glyph: i === 0 ? row.glyph : ' ' }));
   const labels: Line[] = wrap(row.label, width).map(label => ({ row, label, value: null }));
   if (row.kind === 'action') return labels;
   // the value's field is as wide as the widest value, so the arrows stay put while it changes
@@ -152,11 +159,15 @@ export function layoutPanel(panel: Panel, state: PanelState, cols: number, rows:
   const n = body.length;
   let foot = footer ? wrap(footer, Math.max(1, w - 4)) : [];
   const maxH = Math.min(rows, Math.floor(UI.maxCells / Math.max(1, w)));
-  // roomy: border, title, blank, body, blank, footer, border
-  const roomy = 4 + (foot.length ? 1 + foot.length : 0) + n <= maxH;
+  // the selected row's description: as many lines as the longest wants (at most 2), so the panel does not jump
+  let descH = 0;
+  for (const r of panel.rows) if (r.kind === 'action' && r.desc) descH = Math.max(descH, Math.min(2, wrap(r.desc, width).length));
+  // roomy: border, title, blank, body, blank, description, footer, border
+  const roomy = 4 + (descH ? descH + 1 : 0) + (foot.length ? 1 + foot.length : 0) + n <= maxH;
+  if (!roomy && maxH - 3 - foot.length - descH < Math.min(3, n)) descH = 0;
   if (!roomy && maxH - 3 - foot.length < Math.min(3, n)) foot = [];
   const bodyAt = roomy ? 3 : 2;
-  const chrome = bodyAt + (foot.length ? foot.length + (roomy ? 1 : 0) : 0) + 1;
+  const chrome = bodyAt + (descH ? descH + (roomy ? 1 : 0) : 0) + (foot.length ? foot.length + (roomy ? 1 : 0) : 0) + 1;
   const view = clamp(maxH - chrome, 0, n);
   const h = Math.min(maxH, chrome + view);
   const box: Box = { x: (cols - w) >> 1, y: (rows - h) >> 1, w, h };
@@ -203,9 +214,14 @@ export function layoutPanel(panel: Panel, state: PanelState, cols: number, rows:
   for (let i = 0; i < view; i++) {
     const line = body[top + i], y = bodyAt + i, row = line.row;
     const on = row.kind !== 'text' && row.id === sel;
-    const rgb = on ? STYLE.sel : row.kind === 'text' ? STYLE.text : STYLE.row;
+    const own = row.kind === 'text' || row.kind === 'action' ? row.rgb : undefined;
+    const rgb = on ? STYLE.sel : own ?? (row.kind === 'text' ? STYLE.text : STYLE.row);
     if (on && (i === 0 || top + i === span!.from)) put(textAt - 2, y, '>', rgb);
-    put(textAt, y, line.label.slice(0, Math.max(0, w - 1 - textAt)), rgb);
+    if (row.kind === 'text' && row.centre) { centred(y, line.label, rgb); continue; }
+    if (line.glyph) {
+      put(textAt, y, line.glyph.trim(), own ?? STYLE.row);
+      put(textAt + 2, y, line.label.slice(0, Math.max(0, w - 3 - textAt)), rgb);
+    } else put(textAt, y, line.label.slice(0, Math.max(0, w - 1 - textAt)), rgb);
     if (row.kind === 'text') continue;
     if (line.value !== null) {
       const at = Math.max(textAt, textAt + width - line.value.length);
@@ -219,6 +235,11 @@ export function layoutPanel(panel: Panel, state: PanelState, cols: number, rows:
     hits.push({ id: row.id, part: 'row', x: box.x + 1, y: box.y + y, w: Math.max(0, w - 2), h: 1 });
   }
   foot.forEach((text, i) => { const y = h - 1 - foot.length + i; if (y > 1) centred(y, text, STYLE.footer); });
+  if (descH) {
+    const r = panel.rows.find(x => x.kind === 'action' && x.id === sel), d = r && r.kind === 'action' ? r.desc ?? '' : '';
+    const at0 = h - 1 - foot.length - (foot.length && roomy ? 1 : 0) - descH;
+    wrap(d, width).slice(0, descH).forEach((t, i) => { if (at0 + i > 1) put(textAt, at0 + i, t, DESC); });
+  }
 
   return { panel, cols, rows, box, state: { sel, top, free }, lines: n, view, spans, runs, hits };
 }

@@ -1,8 +1,8 @@
 /** The station's services (blueprint A10, M5 E3): what SELL DATA and REFUEL show and do. Pure over a Voyage: the page
  *  saves after each. Prices come from economy.ts only, so the quote on the screen is the charge. */
 import { type Wallet, addSurveySold, dataValue, fuelQuote, refuel, sellData } from './economy';
-import { jobsLine } from './jobs';
-import { tradeLine } from './trade';
+import { MAX_JOBS, boardFor } from './jobs';
+import { GOODS, holdCap, holdUsed } from './trade';
 import type { Voyage } from './voyage';
 
 /** The wealth of the system the ship is in (it moves with trade, as in 2D). */
@@ -38,14 +38,17 @@ export function doRefuel(v: Voyage, fuelMax: number): { units: number; cost: num
 export interface StationRow { id: 'modules' | 'trade' | 'jobs' | 'sell' | 'refuel' | 'undock'; label: string }
 const pad = (s: string, n: number): string => s.padEnd(n);
 /** The rows of the station screen that exist in this build (TRADE and CONTRACTS are built; the HANGAR comes later). */
+/** The columns of a row (M5b F4): the service, its quantity, its price or state, each starting at the same cell. */
+export const COL_NAME = 11, COL_QTY = 13;
+const row3 = (name: string, qty: string, right = ''): string => pad(name, COL_NAME) + (right ? pad(qty, COL_QTY) + right : qty);
 export function stationRows(v: Voyage, fuelMax: number): StationRow[] {
   const q = quoteOf(v, fuelMax);
   return [
-    { id: 'modules', label: pad('MODULES', 11) + 'install and upgrade' },
-    { id: 'trade', label: pad('TRADE', 11) + tradeLine(v) },
-    { id: 'jobs', label: pad('CONTRACTS', 11) + jobsLine(v) },
-    { id: 'sell', label: pad('SELL DATA', 11) + (q.dataUnits > 0 ? `${q.dataUnits} -> ${q.dataScrap} scrap` : 'NO DATA TO SELL') },
-    { id: 'refuel', label: pad('REFUEL', 11) + (q.fuelFull ? 'TANK FULL' : q.fuelUnits <= 0 ? 'NO SCRAP' : `${q.fuelUnits} units  ${q.fuelCost} scrap`) },
+    { id: 'modules', label: row3('MODULES', 'install and upgrade') },
+    { id: 'trade', label: row3('TRADE', `${GOODS} goods`, `HOLD ${holdUsed(v)}/${holdCap(v)}`) },
+    { id: 'jobs', label: row3('CONTRACTS', `${boardFor(v).length} offers`, `ACTIVE ${v.jobs.length}/${MAX_JOBS}`) },
+    { id: 'sell', label: q.dataUnits > 0 ? row3('SELL DATA', `${q.dataUnits} units`, `-> ${q.dataScrap} scrap`) : row3('SELL DATA', 'NO DATA TO SELL') },
+    { id: 'refuel', label: q.fuelFull ? row3('REFUEL', 'TANK FULL') : q.fuelUnits <= 0 ? row3('REFUEL', 'NO SCRAP') : row3('REFUEL', `${q.fuelUnits} units`, `${q.fuelCost} scrap`) },
     { id: 'undock', label: 'UNDOCK' },
   ];
 }
