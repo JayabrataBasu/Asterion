@@ -722,6 +722,29 @@ function play(): void {
       p.speed = 0; game.placeShip(p); return true;
     },
     asterionTrafficOff: (b: boolean) => { trafficOff = b; return b; },
+    /** Harness only (M5c G2): this system's traffic plan made again as if its wealth and piracy were these (a busy system
+     *  for a cost measure). */
+    asterionTrafficPlan: (wealth: number, piracy: number) => {
+      if (!active) return false;
+      const g = active.galaxy, sid = game.system.id, info = g.systems[sid];
+      game.traffic.configure(buildPlan(game.system, game.station.def, { wealth, piracy, faction: g.factions[info.faction], factionIndex: info.faction }), game.system.bodies);
+      return game.traffic.count;
+    },
+    /** Harness only (M5c G2): the ship `dist` from traffic slot `k` as drawn now (its keep-clear offset included), square to
+     *  its heading turned by `az`, lifted by `el` (degrees), nose on it (or `lift` of the distance below it, so the ship
+     *  shows above the player's). */
+    asterionViewSlot: (k: number, dist: number, az = 40, el = 12, lift = 0) => {
+      const t = game.traffic; if (!t.isShown(k)) return false;
+      const c = t.rel[k], f = t.fwd[k];
+      let sx = -f.z, sz = f.x; const sl = Math.hypot(sx, sz) || 1; sx /= sl; sz /= sl;
+      const a = az * Math.PI / 180, e = el * Math.PI / 180, cx = Math.cos(a), sn = Math.sin(a);
+      const dx = (sx * cx + f.x * sn) * Math.cos(e), dy = Math.sin(e), dz = (sz * cx + f.z * sn) * Math.cos(e);
+      const p = newPose(); p.pos.x = c.x + dx * dist; p.pos.y = c.y + dy * dist; p.pos.z = c.z + dz * dist;
+      { const fx = -dx, fy = -dy - lift, fz = -dz, fl = Math.hypot(fx, fy, fz) || 1; p.fwd.x = fx / fl; p.fwd.y = fy / fl; p.fwd.z = fz / fl; }
+      const kk = p.fwd.y; p.up.x = -p.fwd.x * kk; p.up.y = 1 - p.fwd.y * kk; p.up.z = -p.fwd.z * kk;
+      const ul = Math.hypot(p.up.x, p.up.y, p.up.z) || 1; p.up.x /= ul; p.up.y /= ul; p.up.z /= ul;
+      p.speed = 0; game.placeShip(p); return true;
+    },
     asterionClock: (t: number) => { if (active) { active.clock = t; } return active?.clock; },
     asterionToConvoy: (i: number, by: number) => { const a = game.salvage.ships[i], ship = game.session.ship; if (!a) return false; ship.pos.x = a[0].x; ship.pos.y = a[0].y; ship.pos.z = a[0].z + by; Object.assign(ship.prevPos, ship.pos); ship.vel.x = ship.vel.y = ship.vel.z = 0; game.session.moved(); return true; },
     // large sites: what they do now; the ship put on a megastructure's arc (`up` over its first piece's middle), and
@@ -958,12 +981,15 @@ function play(): void {
     asterionDock: () => tryDock(),
     /** Harness only (M5b F4): show this system's station as type `t` (0 depot, 1 armory, 2 black market) for a look. */
     asterionStationType: (t: number) => { const d = game.station.def; if (!d) return false; (game.station as unknown as { def: StationDef }).def = { ...d, type: t }; menu.invalidate(); return true; },
-    /** Harness only: the ship `by` out along the bay's axis and `side` across, still, nose on the station's centre. */
-    asterionStationView: (by: number, side = 0) => {
+    /** Harness only: the ship `by` out along the bay's axis, `side` along its up and `across` along the third, still, nose
+     *  on the station's centre (or `lift` of the distance below it, so the station shows above the ship). */
+    asterionStationView: (by: number, side = 0, lift = 0, across = 0) => {
       const d = game.station.def; if (!d) return false;
-      const p = dockedPose(d, game.flight.origin, newPose()), u = d.up;
-      p.pos.x += d.axis.x * (by - DOCK_SIT) + u.x * side; p.pos.y += d.axis.y * (by - DOCK_SIT) + u.y * side; p.pos.z += d.axis.z * (by - DOCK_SIT) + u.z * side;
-      const r = game.station.rel, fx = r.x - p.pos.x, fy = r.y - p.pos.y, fz = r.z - p.pos.z, l = Math.hypot(fx, fy, fz) || 1;
+      const p = dockedPose(d, game.flight.origin, newPose()), u = d.up, a = d.axis;
+      const vx = a.y * u.z - a.z * u.y, vy = a.z * u.x - a.x * u.z, vz = a.x * u.y - a.y * u.x;
+      p.pos.x += a.x * (by - DOCK_SIT) + u.x * side + vx * across; p.pos.y += a.y * (by - DOCK_SIT) + u.y * side + vy * across; p.pos.z += a.z * (by - DOCK_SIT) + u.z * side + vz * across;
+      const r = game.station.rel, l0 = Math.hypot(r.x - p.pos.x, r.y - p.pos.y, r.z - p.pos.z) * lift;
+      const fx = r.x - u.x * l0 - p.pos.x, fy = r.y - u.y * l0 - p.pos.y, fz = r.z - u.z * l0 - p.pos.z, l = Math.hypot(fx, fy, fz) || 1;
       p.fwd.x = fx / l; p.fwd.y = fy / l; p.fwd.z = fz / l;
       const k = p.fwd.x * u.x + p.fwd.y * u.y + p.fwd.z * u.z;   // up square to the nose
       p.up.x = u.x - p.fwd.x * k; p.up.y = u.y - p.fwd.y * k; p.up.z = u.z - p.fwd.z * k;
