@@ -722,6 +722,8 @@ function play(): void {
       p.speed = 0; game.placeShip(p); return true;
     },
     asterionTrafficOff: (b: boolean) => { trafficOff = b; return b; },
+    /** Harness only (M5c G2): hide (or show) the player's ship. */
+    asterionHideShip: (on: boolean) => { game.hideShip = on; return on; },
     /** Harness only (M5c G2): this system's traffic plan made again as if its wealth and piracy were these (a busy system
      *  for a cost measure). */
     asterionTrafficPlan: (wealth: number, piracy: number) => {

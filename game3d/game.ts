@@ -257,6 +257,9 @@ export class Game {
     this.frame.ship = this.ship;
   }
 
+  /** Harness only (M5c G2): leave the player's ship out of the picture (shots of what is in front of it). */
+  hideShip = false;
+
   toggleFight(): void { if (this.dog) this.endFight(); else this.startFight(); }
 
   /** Takes new options: remembered for the next fight, and put into a running one as far as that goes. */
@@ -453,6 +456,7 @@ export class Game {
       props.addTraffic(this.traffic, frame.camPos, renderer.rows, TAN_Y, this.stationClock);
     }
     frame.props = props.n > 0 ? props : undefined;
+    if (!dog) frame.ship = this.hideShip ? null : this.ship;
     { const b = this.approachHud.box, c = this.clear; c.bx = b.x; c.by = b.y; c.bw = b.w; c.bh = b.h; }   // the last frame's panel: the marker keeps off it
     if (marked) this.mark();
     if (!dog && shown && hudOn) {
