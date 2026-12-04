@@ -18,14 +18,19 @@ import { SHAPES, shapeOf } from './stationShape';
 import type { Station } from './stations';
 import { ROLES, Role, TRAFFIC_CAP, type Traffic } from './traffic';
 import { sizeBoost } from './trafficLife';
+import { FOE_CAP, type Foes } from './foes';
+import { FOE_SHAPES, PIRATE_RGB, foeLength } from './foeShapes';
+import { FOES, FoeKind } from './foeTable';
 
 /** Every mesh the props pass can draw, in this order: the two station hulls (Depot, Armory), the Depot's ring, then the ships by role
  *  and variant. */
-export const PROP_MESHES: readonly Built[] = [SHAPES[0].hull, SHAPES[1].hull, SHAPES[0].spin!, ...SHIP_SHAPES.flat().map(s => s.mesh)];
+export const PROP_MESHES: readonly Built[] = [SHAPES[0].hull, SHAPES[1].hull, SHAPES[0].spin!, ...SHIP_SHAPES.flat().map(s => s.mesh), ...FOE_SHAPES.map(s => s.mesh)];
 export const RING_MESH = 2;
 export const shipMesh = (role: number, variant: number): number => 3 + role * 2 + variant;
-/** A frame's most props: the station's two parts and every traffic slot. */
-export const PROP_CAP = 2 + TRAFFIC_CAP;
+/** The hostile kinds' meshes (foeShapes.ts) come after the traffic's. */
+export const foeMesh = (kind: number): number => 3 + SHIP_SHAPES.flat().length + kind;
+/** A frame's most props: the station's two parts, every traffic slot and every foe. */
+export const PROP_CAP = 2 + TRAFFIC_CAP + FOE_CAP;
 /** On-screen size (cells) under which the painters' knot (station) or speck (ship) stands in for the mesh. */
 export const STATION_MIN_PX = 1.2, SHIP_MIN_PX = 0.9;
 /** The drifter's tumble, radians a second (slowest .. fastest by seed). */
@@ -94,6 +99,29 @@ export class Props {
       this.put(shipMesh(role, variantOf(seed, role)), c, F, U, R, boost * length / lengthOf(shipShape(role, seed)), FACTION_RGB[faction % FACTION_RGB.length], 0.7 + 0.9 * thrust + (tr.launch[k] >= 0 ? 1.4 : 0));
     }
   }
+
+  /** Every live foe of `fs` (their `rel` and `fwd` set): its kind's mesh in the pirates' livery (a patrol: the traffic's
+   *  patrol hull in its faction's), banked into its turns, blown up when far as the traffic is (and a red bracket marks it),
+   *  flashing white when hit, the engines glowing with its speed. */
+  addFoes(fs: Foes, cam: Readonly<Vec3>, rows: number, tanY: number, t: number): void {
+    if (!fs.enabled) return;
+    for (let i = 0; i < FOE_CAP; i++) {
+      if (!fs.live[i]) continue;
+      const k = fs.kind[i], c = fs.rel[i], length = FOES[k].length, dist = Math.hypot(c.x - cam.x, c.y - cam.y, c.z - cam.z);
+      const boost = sizeBoost(length, dist, rows, tanY);
+      if (length * boost * rows / (Math.max(dist, 1) * 2 * tanY) < SHIP_MIN_PX) continue;
+      const F = this.a, U = this.b, R = this.c;
+      const patrol = k === FoeKind.Patrol, seed = fs.seedOf[i];
+      shipBasis(fs.fwd[i], Role.Patrol, seed, t, F, U, R, this.d, this.e, fs.bank[i]);
+      const v = fs.vel[i], sp = Math.hypot(v.x, v.y, v.z), thrust = Math.min(1, 0.3 + sp / Math.max(1, FOES[k].sprint));
+      const mesh = patrol ? shipMesh(Role.Patrol, variantOf(seed, Role.Patrol)) : foeMesh(k);
+      const built = patrol ? lengthOf(shipShape(Role.Patrol, seed)) : foeLength(FOE_SHAPES[k]);
+      const fl = fs.flash[i], base = patrol ? FACTION_RGB[Math.max(0, fs.owner[i]) % FACTION_RGB.length] : PIRATE_RGB;
+      const rgb = this.flashRgb; rgb[0] = base[0] + (2.2 - base[0]) * fl; rgb[1] = base[1] + (2.2 - base[1]) * fl; rgb[2] = base[2] + (2.2 - base[2]) * fl;
+      this.put(mesh, c, F, U, R, boost * length / built, rgb, 0.8 + 1.4 * thrust + 1.5 * fl);
+    }
+  }
+  private readonly flashRgb: number[] = [0, 0, 0];
 }
 
 /** A ship's frame: ahead `F` along `fwd`, `U` up (level with the system's +y; +x when heading near vertical), `R` to
