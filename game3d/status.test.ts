@@ -28,7 +28,7 @@ describe('the scene line of the readout', () => {
     const world = makeWorld('moon'), s = newShip(), moon = world.moon!;
     moon.place(0);
     s.pos.x = moon.body.center.x; s.pos.y = moon.body.center.y + 2000; s.pos.z = moon.body.center.z;
-    expect(sceneStatus(world, s, 0).line).toMatch(/^moon: \d+ above its ground   carried with it   cruise ends below 600$/);
+    expect(sceneStatus(world, s, 0).line).toMatch(/^moon: \d+ above its ground   carried with it   cruise ends below 300$/);
     s.pos.y += 5000;
     expect(sceneStatus(world, s, 0).line).toContain('not carried');
   });

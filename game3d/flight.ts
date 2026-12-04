@@ -12,7 +12,7 @@ import type { Ring } from './ring';
 import { type Planet, altitude, atmoDensity, isDry } from './planet';
 import { SCALE } from './scale';
 import { slopeKOf, surfaceAt } from './terrain/surface';
-import { MODS } from './shipMods';
+import { MODS, PACE, TRAVEL_REGEN } from './shipMods';
 
 export const SHIP_R = 5;
 /** Over the default planet the nose (the hull reaches 16 forward) is a second sphere, NOSE_R round, NOSE_AT ahead. */
@@ -21,14 +21,17 @@ export const NOSE_AT = 12, NOSE_R = 4;
 const ROLL_RATE = 3.5, DEAD_ZONE = 0.05, GRAVITY = 9.5, LEVEL_RATE = 1.5;
 const LEVEL_LIMIT = Math.cos(10 * Math.PI / 180); // nose closer than this to straight up or down: no auto-level
 const CRUISE_EXIT = 1.5; // times the atmosphere height
-const AIRLESS_EXIT = 0.5; // of the radius: without an atmosphere, cruise ends no lower than this
+const AIRLESS_EXIT = 0.25; // of the radius: without an atmosphere, cruise ends no lower than this (was 0.5)
 const WALK_BELOW = 500, WALK_STEP = 4;
 /** Over the default planet's steep land: the least piece of movement near the ground. Below a height of SLOPE_K
  *  (about 7.3) a piece may reach into the ground by at most this, and contact then pushes the ship out. */
 const LAND_STEP = 1;
 const BOUNCE = 1.6, HIT_SPEED = 22;
+/** The speed over which a contact hurts, at the current pace (PACE): the same relative speed as at pace 1. */
+export function hitSpeed(): number { return HIT_SPEED * PACE.k; }
 /** Closing on a ring rock faster than this chips the hull. */
 const CHIP_SPEED = 5;
+const chipSpeed = (): number => CHIP_SPEED * PACE.k;
 /** Rocks one stretch of movement may strike; past this the ship stays where it is for the rest of it. */
 const MOST_STRIKES = 8;
 
@@ -48,7 +51,7 @@ export interface Input {
 export interface ShipState {
   pos: Vec3; prevPos: Vec3; q: Quat; prevQ: Quat; vel: Vec3;
   boostE: number; cruising: boolean; level: boolean; hits: number;
-  /** The speed over HIT_SPEED, summed over the hits (what a Voyage's hull takes damage by). */
+  /** The speed over the hit speed (at pace 1: divided by the pace), summed over the hits (what a Voyage's hull takes damage by). */
   hitExcess: number;
   /** Seconds spent below a gas giant's crush depth, and the hull damage counted for them. */
   crushTime: number; crushDamage: number;
@@ -104,7 +107,7 @@ function steer(s: ShipState, input: Input, planet: Planet, dt: number): void {
 /** Everything that changes velocity outside cruise, in the order of the 2D rules. `fwd` holds the nose direction. */
 function accelerate(s: ShipState, input: Input, planet: Planet, boosting: boolean, dt: number): void {
   const vel = s.vel;
-  if (input.thrust) addScaled(vel, vel, fwd, WREN.thrustFwd * MODS.accel / WREN.mass * (boosting ? WREN.boostMult : 1) * dt);
+  if (input.thrust) addScaled(vel, vel, fwd, WREN.thrustFwd * MODS.accel * PACE.k / WREN.mass * (boosting ? WREN.boostMult : 1) * dt);
   const strafe = WREN.thrustLat / WREN.mass * dt;
   if (input.strafeX !== 0) addScaled(vel, vel, qRotate(side, s.q, RIGHT), input.strafeX * strafe);
   if (input.strafeY !== 0) addScaled(vel, vel, qRotate(up, s.q, UP), input.strafeY * strafe);
@@ -126,7 +129,7 @@ function accelerate(s: ShipState, input: Input, planet: Planet, boosting: boolea
   const pull = GRAVITY * atmoDensity(planet, s.pos);
   if (pull > 0) addScaled(vel, vel, norm(radial, sub(radial, planet.center, s.pos)), pull * dt);
 
-  const speed = len(vel), top = boosting ? WREN.maxSpeed * MODS.top * FLIGHT.BOOST_TOP_K : WREN.maxSpeed * MODS.top;
+  const speed = len(vel), cap = WREN.maxSpeed * MODS.top * PACE.k, top = boosting ? cap * FLIGHT.BOOST_TOP_K : cap;
   // the min only matters for steps over 0.4 s, where the 2D formula would overshoot the cap
   if (speed > top) scale(vel, vel, 1 - Math.min(1, FLIGHT.SPEED_CAP_K * dt) * (1 - top / speed));
 }
@@ -195,7 +198,7 @@ function contact(s: ShipState, body: Planet, alt: number): void {
   const closing = -dot(s.vel, radial);
   if (closing <= 0) return;
   addScaled(s.vel, s.vel, radial, BOUNCE * closing);
-  if (closing > HIT_SPEED) { s.hits++; s.hitExcess += closing - HIT_SPEED; }
+  if (closing > hitSpeed()) { s.hits++; s.hitExcess += (closing - hitSpeed()) / PACE.k; }
 }
 
 const touched = v3(), noseTouched = v3();
@@ -225,7 +228,7 @@ function slide(s: ShipState, planet: Planet, near?: Surroundings): void {
     const c = -dot(s.vel, noseTouched);
     if (c > 0) { addScaled(s.vel, s.vel, noseTouched, c); closing = Math.max(closing, c); }
   }
-  if (closing > HIT_SPEED) { s.hits++; s.hitExcess += closing - HIT_SPEED; }
+  if (closing > hitSpeed()) { s.hits++; s.hitExcess += (closing - hitSpeed()) / PACE.k; }
 }
 
 /** Pushes the ship out of the rock the ring last found it meeting, bounces it, and counts a chip. Ends cruise,
@@ -238,11 +241,12 @@ function strike(s: ShipState, ring: Ring): void {
   const closing = -dot(s.vel, radial);
   if (closing <= 0) return;
   addScaled(s.vel, s.vel, radial, BOUNCE * closing);
-  if (closing > CHIP_SPEED) s.chips++;
+  if (closing > chipSpeed()) s.chips++;
   if (!s.cruising) return;
   s.cruising = false;
   const speed = len(s.vel);
-  if (speed > WREN.maxSpeed * MODS.top) scale(s.vel, s.vel, WREN.maxSpeed * MODS.top / speed);
+  const top = WREN.maxSpeed * MODS.top * PACE.k;
+  if (speed > top) scale(s.vel, s.vel, top / speed);
 }
 
 function dropOutOfCruise(s: ShipState, planet: Planet, near?: Surroundings): void {
@@ -270,13 +274,13 @@ export function stepShip(s: ShipState, input: Input, planet: Planet, dt = DT, ne
 
   const boosting = input.thrust && input.boost && !s.cruising && s.boostE > 1;
   if (boosting) s.boostE -= WREN.boostDrain * dt;
-  else s.boostE = Math.min(MODS.boostCap, s.boostE + WREN.boostRegen * dt);
+  else s.boostE = Math.min(MODS.boostCap, s.boostE + WREN.boostRegen * (PACE.k > 1 ? TRAVEL_REGEN : 1) * dt);
   s.burn = s.cruising || boosting ? 2 : input.thrust ? 1 : 0;
 
   if (s.cruising) {
     // the nearer body sets the pace
     const above = Math.min(overDatum - cruiseDatum(planet) - planet.atmo, overMoon - (near?.moon?.body.atmo ?? 0));
-    scale(s.vel, fwd, clamp(above * SCALE.cruiseGain, WREN.maxSpeed, SCALE.cruiseMax));
+    scale(s.vel, fwd, clamp(above * SCALE.cruiseGain, WREN.maxSpeed * PACE.k, SCALE.cruiseMax));
   } else accelerate(s, input, planet, boosting, dt);
 
   move(s, planet, dt, near);

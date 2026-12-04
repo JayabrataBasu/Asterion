@@ -22,3 +22,15 @@ export function setMods(m: Readonly<Mods> | null): void {
   Object.assign(MODS, m ?? PLAIN);
   DRIVE.fuelMax = MODS.fuelMax;
 }
+
+/** Travel pace (M5b F1): the joined game's flight outside a dogfight goes this much faster and quicker (thrust, top speed,
+ *  boost speed, the cruise's slowest pace, the boost tank's refill); contact damage and its speed threshold scale with it,
+ *  so a hit of the same relative speed hurts the same. 1 everywhere else (the dogfight, the standalone flight pages, the
+ *  headless runs); the page's Game sets it before each step (game.ts). */
+export const PACE = { k: 1 };
+/** The pace the game flies at when no fight is on, and how much more the boost tank refills per second at that pace. */
+export const TRAVEL_PACE = 1.75, TRAVEL_REGEN = 1.7;
+/** The pace table for a pace `k`: what flight.ts multiplies the Wren's numbers by. */
+export function paceTable(k: number): { thrust: number; top: number; hit: number; regen: number } {
+  return { thrust: k, top: k, hit: k, regen: k <= 1 ? 1 : TRAVEL_REGEN };
+}

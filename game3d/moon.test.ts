@@ -189,9 +189,9 @@ describe('the moon\'s ground', () => {
 });
 
 describe('cruise by the moon', () => {
-  it('drops out below max(1.5 atmosphere, 0.5 radius) near an airless body, and as before near the planet', () => {
+  it('drops out below max(1.5 atmosphere, 0.25 radius) near an airless body, and as before near the planet', () => {
     const { planet, moon } = scene();
-    expect(cruiseExit(moon.body)).toBe(600);
+    expect(cruiseExit(moon.body)).toBe(300);
     expect(cruiseExit(planet)).toBe(1.5 * planet.atmo);
   });
 
@@ -202,11 +202,11 @@ describe('cruise by the moon', () => {
     expect(s.cruising).toBe(true);
     for (let i = 0; i < 60 * 120 && s.cruising; i++) stepShip(s, input(), planet, DT, { moon });
     expect(s.cruising).toBe(false);
-    expect(altitude(moon.body, s.pos)).toBeLessThan(600);
-    expect(altitude(moon.body, s.pos)).toBeGreaterThan(500);
+    expect(altitude(moon.body, s.pos)).toBeLessThan(300);
+    expect(altitude(moon.body, s.pos)).toBeGreaterThan(250);
     // left alone, it stops well above the ground
     for (let i = 0; i < 60 * 20; i++) stepShip(s, input({ brake: true }), planet, DT, { moon });
-    expect(altitude(moon.body, s.pos)).toBeGreaterThan(300);
+    expect(altitude(moon.body, s.pos)).toBeGreaterThan(150);
     expect(s.hits).toBe(0);
   });
 
@@ -217,7 +217,7 @@ describe('cruise by the moon', () => {
   });
 
   it('cannot be switched on near the ground', () => {
-    const { planet, moon } = scene(), s = overMoon(moon, v3(0, 1, 0), 500);
+    const { planet, moon } = scene(), s = overMoon(moon, v3(0, 1, 0), 250);
     stepShip(s, input({ cruise: true }), planet, DT, { moon });
     expect(s.cruising).toBe(false);
   });
