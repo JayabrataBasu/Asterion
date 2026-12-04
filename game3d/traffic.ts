@@ -455,7 +455,11 @@ export class Traffic {
   lastMs = 0;
   private hide: { pos: Readonly<Vec3>; r: number }[] = [];
   private readonly pose = newShipPose();
-  private clock = 0;
+  /** The Voyage clock of the last step. */
+  clock = 0;
+  /** Per plan entry: 1 taken by foes.ts (a patrol fighting, for or against the pilot), 2 destroyed in this visit; such a ship
+   *  has no slot here. */
+  readonly taken = new Uint8Array(MAX_DEFS);
 
   get isConfigured(): boolean { return this.configured; }
   get count(): number { return this.defs.length; }
@@ -477,7 +481,7 @@ export class Traffic {
   }
 
   /** A new voyage in the same Game. */
-  reset(): void { this.configured = false; this.defs = []; this.dispose(); }
+  reset(): void { this.configured = false; this.defs = []; this.taken.fill(0); this.dispose(); }
 
   /** One step at the Voyage clock `t`, `dt` seconds on, the player at `p` (system coordinates). Ships come into range and
    *  go out of it; those within keep their place from the clock and steer aside from the player. Allocates nothing. */
@@ -488,6 +492,7 @@ export class Traffic {
     this.used = 0; this.shown = 0;
     for (let i = 0; i < this.defs.length; i++) {
       const d = this.defs[i];
+      if (this.taken[i]) { const s0 = this.defSlot[i]; if (s0 >= 0) { this.defSlot[i] = -1; this.ship[s0] = -1; this.visible[s0] = 0; this.name[s0] = ''; this.trails.reset(s0); } continue; }
       const live = poseAt(d, t, pose), dx = pose.x - p.x, dy = pose.y - p.y, dz = pose.z - p.z, d2 = dx * dx + dy * dy + dz * dz;
       let k = this.defSlot[i];
       if (k < 0) {

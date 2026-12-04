@@ -347,4 +347,10 @@ export interface HostileHook {
   strike(ax: number, ay: number, az: number, bx: number, by: number, bz: number, damage: number, kind?: number): boolean;
   /** A missile's blast (I3): radius, kinetic and EM damage at the centre; EM and kinetic ignore shields. Optional. */
   blast?(x: number, y: number, z: number, radius: number, kinetic: number, em: number): boolean;
+  /** I4: where the last strike that returned true hit (the beam ends there). */
+  readonly hit?: Vec3;
+  /** I4: the best hostile in the lock cone (its id, -1 none), and where a locked one is now (false: gone). */
+  scan?(px: number, py: number, pz: number, nx: number, ny: number, nz: number, half: number, reach: number): number;
+  where?(id: number, out: Vec3): boolean;
+  radiusOf?(id: number): number;
 }

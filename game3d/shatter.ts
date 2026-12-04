@@ -14,6 +14,8 @@ import { coneScore, blastDamage, missileSpeed, steer } from './missile';
 import { type Weapon } from './weapon';
 import { BEAM, Dmg, MISSILE } from './weaponTable';
 
+/** A lock's `site` for a hostile ship (its `rock` is then the ship's id, foes.ts idOf). */
+export const HOSTILE_SITE = -2;
 export const FRAG_CAP = 60, FRAG_SCALE = 0.55, FRAG_MIN = 14, FRAG_LIFE = 150;
 export const DROP_CAP = 96, FLASH_CAP = 8, FLASH_S = 0.14;
 /** A belt is tested only by bolts that pass within its bounding sphere (its own cell). */
@@ -182,9 +184,13 @@ export class Shatter {
     const m = w.muzzle, d = w.dir, e = w.beamEnd, range = w.loadout.beam.range || BEAM.range;
     let ex = m.x + d.x * range, ey = m.y + d.y * range, ez = m.z + d.z * range;
     w.beamHit = false;
-    if (w.hostile?.strike(m.x, m.y, m.z, ex, ey, ez, w.loadout.beam.dps * dt, Dmg.Thermal)) w.beamHit = true;
+    const ho = w.hostile;
+    if (ho?.strike(m.x, m.y, m.z, ex, ey, ez, w.loadout.beam.dps * dt, Dmg.Thermal)) {
+      w.beamHit = true;
+      if (ho.hit) { ex = ho.hit.x; ey = ho.hit.y; ez = ho.hit.z; }
+    }
     const g = this.sg; g[0] = m.x; g[1] = m.y; g[2] = m.z; g[3] = ex; g[4] = ey; g[5] = ez; g[6] = 0;
-    if (this.probe(hz)) {
+    if (!w.beamHit && this.probe(hz)) {
       const along = Math.max(0, Math.sqrt(this.hBest) - Math.sqrt(Math.max(0, this.hRad * this.hRad - this.hD2)));
       ex = m.x + d.x * along; ey = m.y + d.y * along; ez = m.z + d.z * along; w.beamHit = true;
       const dead = this.strike(w.loadout.beam.dps * dt, hz, true);
@@ -201,13 +207,13 @@ export class Shatter {
       const ax = w.mx[i], ay = w.my[i], az = w.mz[i];
       w.mage[i] += dt;
       const site = w.msite[i], rk = w.mrock[i];
-      if (site >= 0 && this.rockPos(hz, site, rk, out)) {
+      if ((site >= 0 && this.rockPos(hz, site, rk, out)) || (site === HOSTILE_SITE && !!w.hostile?.where?.(rk, out))) {
         const sv = this.sv, st = this.st;
         sv.x = w.mvx[i]; sv.y = w.mvy[i]; sv.z = w.mvz[i]; st.x = out.x - ax; st.y = out.y - ay; st.z = out.z - az;
         steer(sv, st, MISSILE.turn * dt, missileSpeed(w.mage[i]), out);
         w.mvx[i] = out.x; w.mvy[i] = out.y; w.mvz[i] = out.z;
       } else {
-        if (site >= 0) w.msite[i] = -1;   // its rock is gone: it flies on straight
+        if (site !== -1) w.msite[i] = -1;   // its rock (or ship) is gone: it flies on straight
         const v = missileSpeed(w.mage[i]), l = Math.sqrt(w.mvx[i] * w.mvx[i] + w.mvy[i] * w.mvy[i] + w.mvz[i] * w.mvz[i]) || 1;
         w.mvx[i] *= v / l; w.mvy[i] *= v / l; w.mvz[i] *= v / l;
       }
@@ -221,7 +227,7 @@ export class Shatter {
         bang = true;
         const dx = bx - ax, dy = by - ay, dz = bz - az, l = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1, t = Math.sqrt(this.hBest) / l;
         hx = ax + dx * t; hy = ay + dy * t; hz2 = az + dz * t;
-      } else if (w.hostile?.strike(ax, ay, az, bx, by, bz, MISSILE.kinetic + MISSILE.em, Dmg.Em)) bang = true;
+      } else if (w.hostile?.strike(ax, ay, az, bx, by, bz, 0, Dmg.Em)) { bang = true; const h = w.hostile.hit; if (h) { hx = h.x; hy = h.y; hz2 = h.z; } }   // the touch is the fuse; the blast does the damage
       if (!bang) continue;
       w.removeMissile(i);
       this.blast(hx, hy, hz2, w, hz);
@@ -304,6 +310,15 @@ export class Shatter {
   seek(dt: number, w: Weapon, hz: Hazards, px: number, py: number, pz: number, nx: number, ny: number, nz: number, on: boolean): void {
     const L = w.lock;
     if (!on || !w.loadout.missiles || w.ammo <= 0) { if (L.state !== 0) L.reset(); return; }
+    // a hostile ship comes first (I4): one held stays while in the cone, else the best in it
+    const ho = w.hostile;
+    if (ho?.scan && ho.where) {
+      let id = -1;
+      if (L.site === HOSTILE_SITE && ho.where(L.rock, this.near) &&
+        coneScore(nx, ny, nz, this.near.x - px, this.near.y - py, this.near.z - pz, ho.radiusOf?.(L.rock) ?? 0, MISSILE.cone, MISSILE.reach) > -2) id = L.rock;
+      if (id < 0) { id = ho.scan(px, py, pz, nx, ny, nz, MISSILE.cone, MISSILE.reach); if (id >= 0) ho.where(id, this.near); }
+      if (id >= 0) { L.step(dt, true, HOSTILE_SITE, id, this.near.x, this.near.y, this.near.z, w.loadout.missile.lock); return; }
+    }
     // a target already held stays while it is in the cone (no flicker between two rocks)
     let found = false;
     if (L.site >= 0 && this.rockPos(hz, L.site, L.rock, this.near)) {
