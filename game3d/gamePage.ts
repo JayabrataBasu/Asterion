@@ -31,7 +31,7 @@ import { syncLots } from './lots';
 import { abandonJob, acceptJob, activeLines, boardFor, creditKills, jobDetail, jobProgress, jobTitle, settleJobs, standingLabel, standingLine, whyNot, bucketOf } from './jobs';
 import { addScan, dockRepair, reserveJumpCost, selfRepairLimit } from './economy';
 import { finishScan } from './scan';
-import { ShipScan, buildPlan, newShipPose, poseAt } from './traffic';
+import { ShipScan, buildPlan, countNear, newShipPose, poseAt } from './traffic';
 import { resolveSite, resolvedKey } from './sites';
 import { DETECTED_TEXT, SignalKind, carriesSignals, signalKey } from './surfaceSignals';
 import { ALERT as SALVAGE_ALERT, AMBUSH_FOES, BEACON_SCRAP, CACHE_HEAL, CACHE_SCRAP, DERELICT_SCRAP, ambushAt, cacheKey, hullAxes, salvagedKey, tradeStub } from './salvage';
@@ -722,6 +722,8 @@ function play(): void {
       p.speed = 0; game.placeShip(p); return true;
     },
     asterionTrafficOff: (b: boolean) => { trafficOff = b; return b; },
+    /** Harness only (M5d H1): ships out in the open within `r` of the station now, those in a slot (drawn), and the nearest one's distance from the player. */
+    asterionTrafficNear: (r = 8000) => { const st = game.station.def; if (!st || !active) return 'no station'; const t = game.traffic, near = countNear(t.plan(), st.pos, active.clock, r); let best = -1; const p = game.session.ship.pos; for (let k = 0; k < 12; k++) if (t.isShown(k)) { const c = t.rel[k], d = Math.hypot(c.x - p.x, c.y - p.y, c.z - p.z); if (best < 0 || d < best) best = d; } return `near ${near} slots ${t.shown} nearestShip ${Math.round(best)} clock ${active.clock.toFixed(0)}`; },
     /** Harness only (M5c G2): hide (or show) the player's ship. */
     asterionHideShip: (on: boolean) => { game.hideShip = on; return on; },
     /** Harness only (M5c G2): this system's traffic plan made again as if its wealth and piracy were these (a busy system

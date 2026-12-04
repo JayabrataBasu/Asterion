@@ -324,7 +324,7 @@ describe('ships are there to be seen (M5d H1)', () => {
   });
   it('countNear counts the ships within a radius of a point at a clock, docked ones (hidden inside a station) left out', () => {
     const pl = plan(0.9, 0.05);
-    expect(countNear(pl, helixStation.pos, 0, 1e9)).toBeGreaterThan(pl.length - 3);   // all but those docked inside it
-    expect(countNear(pl, helixStation.pos, 0, 0)).toBe(0);
+    expect(countNear(pl, helixStation!.pos, 0, 1e9)).toBeGreaterThan(pl.length - 3);   // all but those docked inside it
+    expect(countNear(pl, helixStation!.pos, 0, 0)).toBe(0);
   });
 });
