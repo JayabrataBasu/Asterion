@@ -7,7 +7,7 @@ export type UiLevel = 'normal' | 'large' | 'xl';
 export const UI_LEVELS: readonly UiLevel[] = ['normal', 'large', 'xl'];
 export const DEFAULT_UI: UiLevel = 'large';
 /** The cell of each level, as a multiple of the scene's cell (a cell is always twice as tall as wide). */
-export const UI_K: Readonly<Record<UiLevel, number>> = { normal: 1, large: 1.5, xl: 2 };
+export const UI_K: Readonly<Record<UiLevel, number>> = { normal: 1, large: 1.25, xl: 1.75 };
 export const UI_LABEL: Readonly<Record<UiLevel, string>> = { normal: 'normal', large: 'large', xl: 'extra large' };
 
 /** An address or stored value as a level; anything else (also nothing: an old saved option) is the default, Large. */

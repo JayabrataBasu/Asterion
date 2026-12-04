@@ -72,7 +72,9 @@ describe('UI SIZE: the panels', () => {
     const at = (l: UiLevel, W: number, H: number) => levelFor(l, W, H, CW, need);
     expect(at('large', 1920, 1080)).toBe('large');
     expect(at('xl', 1920, 1080)).toBe('xl');
-    expect(at('xl', 1280, 720)).toBe('large');   // 80 x 22 does not hold it
+    expect(at('xl', 1280, 720)).toBe('xl');   // 91 x 25 holds a 72 x 24 panel...
+    expect(levelFor('xl', 1280, 720, CW, NEED.chart)).toBe('large');   // ...not the chart (76 x 26)
+    expect(levelFor('xl', 1280, 720, CW, NEED_HUD)).toBe('large');   // nor the flight HUD (72 x 28)
     expect(at('large', 640, 360)).toBe('normal');
   });
 
@@ -174,10 +176,10 @@ describe('UI SIZE: pixels', () => {
       table[`${W}x${H} ${l}`] = `cell ${c.cw}x${c.ch} font ${fontPx(c.ch)} px grid ${g.cols}x${g.rows}`;
     }
     expect(table).toEqual({
-      '1280x720 normal': 'cell 8x16 font 12 px grid 160x45', '1280x720 large': 'cell 12x24 font 19 px grid 106x30', '1280x720 xl': 'cell 16x32 font 25 px grid 80x22',
-      '1920x1080 normal': 'cell 8x16 font 12 px grid 240x67', '1920x1080 large': 'cell 12x24 font 19 px grid 160x45', '1920x1080 xl': 'cell 16x32 font 25 px grid 120x33',
+      '1280x720 normal': 'cell 8x16 font 12 px grid 160x45', '1280x720 large': 'cell 10x20 font 16 px grid 128x36', '1280x720 xl': 'cell 14x28 font 22 px grid 91x25',
+      '1920x1080 normal': 'cell 8x16 font 12 px grid 240x67', '1920x1080 large': 'cell 10x20 font 16 px grid 192x54', '1920x1080 xl': 'cell 14x28 font 22 px grid 137x38',
     });
-    expect(fontPx(uiCell(CW, 'large').ch)).toBeGreaterThanOrEqual(14);
+    expect(fontPx(uiCell(CW, 'large').ch)).toBe(16);
   });
   it('the HTML overlays scale with the same factor: no px size left over in game.html', () => {
     const { readFileSync } = (globalThis as unknown as { process: { getBuiltinModule(n: string): { readFileSync(p: URL, e: 'utf8'): string } } }).process.getBuiltinModule('node:fs');
