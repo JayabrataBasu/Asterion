@@ -983,7 +983,7 @@ function play(): void {
       game.placeShip(p); game.session.ship.cruising = cruise; return true;
     },
     asterionDock: () => tryDock(),
-    /** Harness only (M5b F4): show this system's station as type `t` (0 depot, 1 armory, 2 black market) for a look. */
+    /** Harness only (M5b F4): show this system's station as type `t` (0 depot, 1 armory) for a look. */
     asterionStationType: (t: number) => { const d = game.station.def; if (!d) return false; (game.station as unknown as { def: StationDef }).def = { ...d, type: t }; menu.invalidate(); return true; },
     /** Harness only: the ship `by` out along the bay's axis, `side` along its up and `across` along the third, still, nose
      *  on the station's centre (or `lift` of the distance below it, so the station shows above the ship). */

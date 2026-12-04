@@ -18,11 +18,11 @@ import { SHAPES, shapeOf } from './stationShape';
 import type { Station } from './stations';
 import { ROLES, Role, TRAFFIC_CAP, type Traffic } from './traffic';
 
-/** Every mesh the props pass can draw, in this order: the three station hulls, the Depot's ring, then the ships by role
+/** Every mesh the props pass can draw, in this order: the two station hulls (Depot, Armory), the Depot's ring, then the ships by role
  *  and variant. */
-export const PROP_MESHES: readonly Built[] = [SHAPES[0].hull, SHAPES[1].hull, SHAPES[2].hull, SHAPES[0].spin!, ...SHIP_SHAPES.flat().map(s => s.mesh)];
-export const RING_MESH = 3;
-export const shipMesh = (role: number, variant: number): number => 4 + role * 2 + variant;
+export const PROP_MESHES: readonly Built[] = [SHAPES[0].hull, SHAPES[1].hull, SHAPES[0].spin!, ...SHIP_SHAPES.flat().map(s => s.mesh)];
+export const RING_MESH = 2;
+export const shipMesh = (role: number, variant: number): number => 3 + role * 2 + variant;
 /** A frame's most props: the station's two parts and every traffic slot. */
 export const PROP_CAP = 2 + TRAFFIC_CAP;
 /** On-screen size (cells) under which the painters' knot (station) or speck (ship) stands in for the mesh. */

@@ -39,7 +39,7 @@ function spy(see: (g: string, rgb: readonly number[], k: number) => void, f: () 
 }
 
 describe('the station in cells (the hull is a mesh: props.ts)', () => {
-  for (const type of [StationType.Depot, StationType.Armory, StationType.BlackMarket]) {
+  for (const type of [StationType.Depot, StationType.Armory]) {
     it(`near, type ${type}: the lane's rings and lights, blinking running lights; within its budget`, () => {
       def = { ...def0, type };
       const s = scene(off(5_000));
@@ -51,14 +51,14 @@ describe('the station in cells (the hull is a mesh: props.ts)', () => {
     });
   }
   it('each type paints in its own colours: the lane takes the type\'s lane colour', () => {
-    const rgbs = [StationType.Depot, StationType.Armory, StationType.BlackMarket].map(type => {
+    const rgbs = [StationType.Depot, StationType.Armory].map(type => {
       def = { ...def0, type };
       const seen = new Set<string>();
       spy((g, rgb) => { if (g === '◆') seen.add(JSON.stringify(rgb)); }, () => scene(off(5_000)));
       def = def0;
       return seen;
     });
-    for (let i = 0; i < 3; i++) expect(rgbs[i].has(JSON.stringify(LOOKS[i].lane)), `type ${i}`).toBe(true);
+    for (let i = 0; i < 2; i++) expect(rgbs[i].has(JSON.stringify(LOOKS[i].lane)), `type ${i}`).toBe(true);
   });
   it('the lane glows brighter as the glide goes in', () => {
     const k = (glow: number) => {

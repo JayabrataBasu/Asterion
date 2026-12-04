@@ -4,14 +4,13 @@
  *  and gameScreens.ts read it.
  *
  *  Colour codes: Depot steel blue and white with a warm lit slot and cyan lane; Armory dark red steel with orange spikes
- *  and red lights; Black market violet hull with mismatched panels and green lights. The glyphs (Depot `╬`, Armory `╳`,
- *  Black market `§`) are from the atlas and none of the sites' or the radar's other marks. */
+ *  and red lights. The glyphs (Depot `╬`, Armory `╳`) are from the atlas and none of the sites' or the radar's other marks. */
 import type { Rgb } from './dogCells';
 import { StationType } from './stations';
 
 export interface StationLook {
   readonly glyph: string;
-  /** "DEPOT", "ARMORY", "BLACK MARKET". */
+  /** "DEPOT", "ARMORY". */
   readonly word: string;
   /** Hull faces (shaded), hull edges, the accent (spikes, trim, emblem), the second accent (mismatched panels). */
   readonly hull: Rgb; readonly edge: Rgb; readonly accent: Rgb; readonly accent2: Rgb;
@@ -32,9 +31,6 @@ export const LOOKS: readonly StationLook[] = [
   { glyph: '╳', word: 'ARMORY', hull: [0.72, 0.48, 0.42], edge: [1.4, 0.85, 0.6], accent: [2.5, 1.15, 0.3], accent2: [1.0, 0.55, 0.45],
     slot: [2.7, 1.3, 0.45], lane: [2.4, 1.05, 0.3], tag: [2.4, 1.0, 0.4], lightA: [2.8, 0.35, 0.25], lightB: [2.6, 1.3, 0.3],
     emblem: ['  ╲  ▲  ╱  ', ' ◀══███══▶ ', '  ╱  ▼  ╲  '], blurb: 'military yard: cheap modules' },
-  { glyph: '§', word: 'BLACK MARKET', hull: [0.62, 0.5, 0.78], edge: [1.15, 0.9, 1.4], accent: [1.8, 0.55, 2.4], accent2: [0.55, 1.9, 0.75],
-    slot: [0.8, 2.6, 1.0], lane: [1.5, 0.6, 2.3], tag: [1.7, 0.75, 2.4], lightA: [0.5, 2.5, 0.8], lightB: [1.9, 0.5, 2.4],
-    emblem: [' ┌─┐┌───┐  ', ' │▒├┤ § ├┐ ', ' └┬┘└───┴┘ '], blurb: 'no questions asked: dear prices' },
 ];
 
 /** The look of a station type (an unknown type reads as a depot). */

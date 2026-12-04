@@ -28,7 +28,7 @@ function traffic(roles: Role[], dist = 900) {
 
 describe('props: the station as meshes', () => {
   it('a Depot is its still hub and its ring; the others one hull; the hub keeps the station\'s pose', () => {
-    for (const type of [StationType.Depot, StationType.Armory, StationType.BlackMarket]) {
+    for (const type of [StationType.Depot, StationType.Armory]) {
       const st = station(type), p = new Props();
       p.addStation(st, camAt(st, 5_000), 67, TAN, 10);
       expect(p.n).toBe(type === StationType.Depot ? 2 : 1);

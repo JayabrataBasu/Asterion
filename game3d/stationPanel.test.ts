@@ -31,7 +31,7 @@ function view(type: number, name = 'HALCYON DEPOT'): MenuView {
 
 describe('the station screen reads at a glance', () => {
   it('the emblem and header in the type\'s colours, centred; the standing in its colour', () => {
-    for (const t of [StationType.Depot, StationType.Armory, StationType.BlackMarket]) {
+    for (const t of [StationType.Depot, StationType.Armory]) {
       const p = panelOf('docked', view(t), 'docked'), look = LOOKS[t];
       const texts = p.rows.filter(r => r.kind === 'text');
       for (const line of look.emblem) expect(texts.some(r => r.kind === 'text' && r.text === line && r.rgb === look.accent && r.centre)).toBe(true);

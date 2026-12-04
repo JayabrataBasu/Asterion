@@ -386,7 +386,7 @@ describe('the map at the three UI sizes with the longest names (F6)', () => {
   const longNames = (c: Chart): Chart => ({
     ...c, system: 'WWWWWWWWWWWWWWWWWWWW',
     bodies: c.bodies.map((b, i) => ({ ...b, name: 'WWWWWWWWWWWWWWWWWWWW', label: 'GAS GIANT OF THE FAR REACHES', ...(i % 2 ? { given: 'THE PILOTS OWN VERY LONG NAME' } : {}) })),
-    station: { name: 'WWWWWWWWWWWW BLACK MARKET', x: 300_000, z: -120_000, type: 2 },
+    station: { name: 'WWWWWWWWWWWWWWWW ARMORY', x: 300_000, z: -120_000, type: 1 },
   });
   const c = longNames(rich());
   for (const [W, H] of [[1280, 720], [1920, 1080], [2560, 1440]]) for (const chosen of UI_LEVELS) {

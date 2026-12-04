@@ -17,12 +17,11 @@ function meanLit(m: Built): number[] {
   return s.map(v => v / n);
 }
 
-describe('station hulls (wheel, bastion, scrapyard)', () => {
-  it('keep the slot contract: the bay face where it was, on the axis but for the black market\'s offset', () => {
+describe('station hulls (wheel, bastion)', () => {
+  it('keep the slot contract: the bay face where it was, on the axis', () => {
     expect(slotOut(StationType.Depot)).toBe(SPINDLE_HALF);
     expect(slotOut(StationType.Armory)).toBe(820);
-    expect(slotOut(StationType.BlackMarket)).toBe(760);
-    expect(shapeOf(StationType.BlackMarket).slot.y).toBe(130); expect(shapeOf(StationType.BlackMarket).slot.z).toBe(-90);
+    expect(SHAPES.length).toBe(2);   // no black market (M5d H1)
     for (const s of SHAPES) {
       expect(s.slot.x).toBeLessThan(DOCK_SIT);
       expect(s.slot.hz).toBeGreaterThan(s.slot.hy * 2);
@@ -71,20 +70,16 @@ describe('station hulls (wheel, bastion, scrapyard)', () => {
     const [hx, hy] = size(d.hull);
     expect(hx).toBeGreaterThan(hy);
   });
-  it('the Armory is a long spine, the Black market lopsided; only the Depot turns', () => {
-    const a = shapeOf(StationType.Armory), b = shapeOf(StationType.BlackMarket);
-    expect(a.spin).toBeNull(); expect(b.spin).toBeNull();
+  it('the Armory is a long spine; only the Depot turns', () => {
+    const a = shapeOf(StationType.Armory);
+    expect(a.spin).toBeNull();
     const [ax, ay, az] = size(a.hull);
     expect(ax).toBeGreaterThan(1.3 * ay); expect(ax).toBeGreaterThan(1.3 * az);
-    // the black market's bulk sits off the centre: its bounds' middle is well away from it
-    const mid = [0, 1, 2].map(i => (b.hull.max[i] + b.hull.min[i]) / 2);
-    expect(Math.hypot(mid[0], mid[1], mid[2])).toBeGreaterThan(100);
   });
-  it('three colour codes: blue-white, red-brown, violet', () => {
-    const [d, a, b] = SHAPES.map(s => meanLit(s.hull));
+  it('two colour codes: blue-white, red-brown', () => {
+    const [d, a] = SHAPES.map(s => meanLit(s.hull));
     expect(d[2]).toBeGreaterThan(d[0]);          // depot bluish
     expect(a[0]).toBeGreaterThan(a[2] * 1.3);     // armory red
-    expect(b[2]).toBeGreaterThan(b[1]);           // black market violet over green
     for (const s of SHAPES) expect(s.lights.length / 3, `type ${s.type}`).toBeGreaterThanOrEqual(5);
   });
 });

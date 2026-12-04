@@ -13,9 +13,10 @@ import type { Stats } from '../src/core/save';
 export interface Wallet { scrap: number; data: number; parts: number }
 
 // ------------------------------------------------------------------ stations and modules
-/** Station types, in the order of the 2D STATION_MULT: Depot 1.0, Armory 0.8, Black market 1.35. */
-export type StationType = 0 | 1 | 2;
-export const STATION_NAMES = ['DEPOT', 'ARMORY', 'BLACK MARKET'] as const;
+/** Station types, in the order of the 2D STATION_MULT: Depot 1.0, Armory 0.8. (The 2D game's Black market, 1.35, is not in the
+ *  3D game: no price factor above 1.0 exists here.) */
+export type StationType = 0 | 1;
+export const STATION_NAMES = ['DEPOT', 'ARMORY'] as const;
 export const stationFactor = (t: number): number => STATION_MULT[t] ?? 1;
 
 /** The milestone the build has reached; modules whose `workFrom` is later are not listed or sold. */

@@ -10,13 +10,9 @@
  *  - Armory: a military bastion. A long armoured spine of three octagonal sections with angled plates, six turrets
  *    with twin barrels, a flared gate at +x with hazard stripes round a wide low slot, fins and an engine block behind.
  *    Gunmetal and red-brown armour, orange and red lights.
- *  - Black market: a scrapyard cluster. An old freighter's body for a core (the slot off its centre), a tank module, a
- *    habitat box on a girder truss, a pod, bolted-on tanks, a dish, odd patches and dark panels. Violet, rust and dull
- *    green, violet and green lights.
  *
- *  The slot contract is as before: the bay face stands `slot.x` out along +x (Depot SPINDLE_HALF, Armory 820, Black
- *  market 760) and nothing of a hull leaves the keep-out sphere (stations.ts KEEP_OUT). Pure; made once at load. */
-import { type Built, type C, Kit, type P, livery, pulse, tone } from './hullKit';
+ *  The slot contract is as before: the bay face stands `slot.x` out along +x (Depot SPINDLE_HALF, Armory 820) and nothing of a hull leaves the keep-out sphere (stations.ts KEEP_OUT). Pure; made once at load. */
+import { type Built, type C, Kit, type P, pulse, tone } from './hullKit';
 import { KEEP_OUT, SPINDLE_HALF, StationType } from './stations';
 
 export interface Shape {
@@ -191,76 +187,7 @@ function armory(): Shape {
   return finish(StationType.Armory, slot, k.done(), null, L);
 }
 
-// ------------------------------------------------------------------ Black market: the scrapyard cluster
-function blackMarket(): Shape {
-  const VIOLET: C = [0.46, 0.33, 0.6], RUST: C = [0.55, 0.3, 0.17], GREEN: C = [0.28, 0.45, 0.3], DARK: C = [0.1, 0.09, 0.12];
-  const SCRAP: C = [0.45, 0.45, 0.42], GIRDER: C = [0.35, 0.33, 0.3];
-  const k = new Kit(), L: Lights = { p: [], s: [] }, X = 760;
-  // the core: an old freighter's body in three mismatched sections joined by collars
-  k.box([530, 0, 0], [230, 300, 450], [DARK, VIOLET, VIOLET, RUST, tone(VIOLET, 0.8), VIOLET]);
-  k.box([60, 30, -20], [210, 370, 330], [RUST, DARK, RUST, tone(RUST, 0.8), SCRAP, RUST]);
-  k.box([-400, -40, 30], [200, 260, 300], [tone(VIOLET, 0.7), DARK, GREEN, tone(VIOLET, 0.7), SCRAP, VIOLET]);
-  k.prism([270, 0, 0], [310, 0, 0], 260, 260, 8, GIRDER, null, null); k.prism([-210, 0, 0], [-140, 0, 0], 220, 220, 8, GIRDER, null, null);
-  const slot = { x: X, y: 130, z: -90, hy: 110, hz: 300 };
-  slotAt(k, X, slot.y, slot.z, slot.hy, slot.hz, pulse(0.6, 1.9, 0.75), RUST);
-  // patches: odd plates proud of the sections, some dark
-  const patches: [P, P, C][] = [
-    [[530, 312, 150], [140, 12, 160], RUST], [[40, 412, -150], [120, 12, 140], DARK], [[-420, 0, 340], [120, 150, 12], DARK],
-    [[560, -120, 462], [120, 110, 12], DARK], [[60, -352, 100], [150, 12, 160], GREEN], [[500, -312, -250], [120, 12, 120], RUST],
-    [[60, 160, -362], [120, 120, 12], SCRAP], [[-380, 232, -100], [120, 12, 120], RUST], [[-420, -200, -282], [100, 120, 12], VIOLET],
-  ];
-  for (const [c, h, col] of patches) k.box(c, h, col);
-  // a habitat drum along the +z side on two girders, its windows lit
-  k.prism([-480, -160, 900], [380, -160, 900], 190, 190, 10, (i: number) => (i % 2 ? VIOLET : DARK), RUST, RUST);
-  k.box([-200, -160, 560], [30, 30, 170], GIRDER); k.box([200, -160, 560], [30, 30, 170], GIRDER); k.prism([-200, -160, 420], [200, -160, 720], 14, 14, 4, GIRDER, null, null);
-  // a tank module across the top on a girder
-  k.prism([-150, 760, -560], [-150, 760, 480], 200, 200, 10, (i: number) => (i % 3 === 0 ? RUST : SCRAP), GREEN, GREEN);
-  k.box([-150, 520, 0], [40, 130, 40], GIRDER); k.box([-150, 520, 300], [30, 130, 30], GIRDER);
-  // a habitat box behind, on a truss of girders, turned a little
-  const hb: P = [-1_080, -430, 380], ang = 0.22, ca = Math.cos(ang), sa = Math.sin(ang);
-  k.obox(hb, [260 * ca, 0, 260 * sa], [0, 220, 0], [-240 * sa, 0, 240 * ca], [VIOLET, GREEN, DARK, VIOLET, RUST, VIOLET]);
-  for (const [ya, za] of [[-250, 250], [-250, 420], [-420, 250], [-420, 420]]) k.prism([-640, ya * 0.7, za * 0.6], [hb[0] + 200, hb[1] + (ya + 335) * 0.6, hb[2] + (za - 335) * 0.6], 22, 22, 4, GIRDER, GIRDER, GIRDER);
-  for (let i = 0; i < 3; i++) { const x = -720 - i * 110; k.prism([x, -170 - i * 70, 150 + i * 60], [x, -320 - i * 40, 330 + i * 30], 14, 14, 4, GIRDER, null, null); }
-  // a pod below, green, a dark band
-  k.prism([280, -800, -320], [280, -620, -320], 230, 260, 8, GREEN, null, null);
-  k.prism([280, -1_000, -320], [280, -800, -320], 40, 230, 8, tone(GREEN, 0.8), null, null);
-  k.prism([280, -820, -320], [280, -780, -320], 262, 262, 8, DARK, null, null);
-  k.box([280, -500, -320], [50, 130, 50], GIRDER);
-  // an open truss boom along the underside, four longerons braced every 200, three big tanks slung under it
-  const by = -560;
-  for (const [y, z] of [[by + 70, -110], [by + 70, 110], [by - 70, -110], [by - 70, 110]]) k.prism([-1_250, y, z], [560, y, z], 16, 16, 4, GIRDER, GIRDER, GIRDER, Math.PI / 4);
-  for (let x = -1_200; x <= 500; x += 200) {
-    k.obox([x, by, 0], [10, 0, 0], [0, 80, 0], [0, 0, 120], [GIRDER, GIRDER, DARK, DARK, DARK, DARK]);
-    k.prism([x, by + 70, -110], [x + 200, by - 70, 110], 9, 9, 4, GIRDER, null, null);
-  }
-  for (const [x, col] of [[-1_050, RUST], [-750, SCRAP], [-450, GREEN]] as const) {
-    k.prism([x, by - 80, 0], [x, by - 140, 0], 60, 160, 10, DARK, null, null);
-    k.prism([x, by - 140, 0], [x, by - 420, 0], 160, 160, 10, (i: number) => (i % 5 === 0 ? DARK : col), null, null);
-    k.prism([x, by - 420, 0], [x, by - 480, 0], 160, 70, 10, tone(col, 0.8), null, DARK);
-    k.prism([x, by - 270, 0], [x, by - 250, 0], 166, 166, 10, GIRDER, null, null);   // a band
-  }
-  k.box([-1_200, by, 0], [60, 90, 140], RUST);   // a counterweight at the boom's end
-  lit(L, [-1_250, by + 100, 0], 0);
-  // bolted-on tanks on the sides
-  for (const [x, y, z, r] of [[-380, -150, -420, 90], [80, 200, -470, 70], [-420, 150, -420, 80]] as const) {
-    k.prism([x - 220, y, z], [x + 220, y, z], r, r, 8, (i: number) => (i % 2 ? SCRAP : RUST), DARK, DARK);
-    k.box([x, y, z - Math.sign(z) * (r + 10)], [30, 20, 30], GIRDER);
-  }
-  // the dish on a mast, tilted toward the bay's side
-  k.prism([420, 380, 250], [420, 900, 250], 22, 18, 6, GIRDER, null, null);
-  k.prism([360, 1_050, 250], [470, 930, 250], 250, 30, 12, (i: number) => (i % 2 ? SCRAP : tone(SCRAP, 0.8)), null, DARK);
-  // scrap spikes at odd angles
-  k.prism([-640, 300, -300], [-1_150, 620, -520], 18, 10, 4, GIRDER, null, null);
-  k.prism([600, -380, 380], [880, -820, 640], 16, 10, 4, GIRDER, null, null);
-  // a few livery-coded trims (the type's accent) and a lit row of windows
-  k.box([530, 305, -300], [200, 8, 20], livery(0.9)); k.box([-602, -40, 0], [8, 200, 20], livery(0.9));
-  for (let i = 0; i < 6; i++) k.quad([-420 + i * 130, -100, 1_092], [-370 + i * 130, -100, 1_092], [-370 + i * 130, -40, 1_092], [-420 + i * 130, -40, 1_092], i === 2 ? DARK : [0.6, 2.2, 0.9], [-395 + i * 130, -160, 900]);
-  lit(L, [420, 935, 250], 1); lit(L, [X + 30, 420, -460], 0); lit(L, [X + 30, -400, 460], 1); lit(L, [hb[0] - 280, hb[1] + 240, hb[2]], 0);
-  lit(L, [280, -1_030, -320], 1); lit(L, [-150, 985, 0], 0);
-  return finish(StationType.BlackMarket, slot, k.done(), null, L);
-}
-
-export const SHAPES: readonly Shape[] = [depot(), armory(), blackMarket()];
+export const SHAPES: readonly Shape[] = [depot(), armory()];
 export const shapeOf = (type: number): Shape => SHAPES[type] ?? SHAPES[0];
 
 /** How far the station's bay face stands out along its axis (the docked and launch poses are beyond it). */

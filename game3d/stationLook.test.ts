@@ -9,10 +9,10 @@ const hue = (c: readonly number[]): number => { const s = c[0] + c[1] + c[2]; re
 const apart = (a: readonly number[], b: readonly number[]): number => { const d = Math.abs(hue(a) - hue(b)); return Math.min(d, 2 * Math.PI - d); };
 
 describe('station looks per type', () => {
-  it('three types, each its own glyph from the atlas, none a site\'s or another radar mark', () => {
-    expect(LOOKS.length).toBe(3);
+  it('two types (no black market), each its own glyph from the atlas, none a site\'s or another radar mark', () => {
+    expect(LOOKS.length).toBe(2);
     const g = LOOKS.map(l => l.glyph);
-    expect(new Set(g).size).toBe(3);
+    expect(new Set(g).size).toBe(2);
     for (const x of g) {
       expect(CHARSET.includes(x)).toBe(true);
       expect(SITE_GLYPH.includes(x)).toBe(false);
@@ -22,14 +22,14 @@ describe('station looks per type', () => {
     expect(lookOf(99)).toBe(LOOKS[0]);
   });
   it('a colour code per type: the tags, accents and slots differ in hue', () => {
-    for (let i = 0; i < 3; i++) for (let j = i + 1; j < 3; j++) {
+    for (let i = 0; i < 2; i++) for (let j = i + 1; j < 2; j++) {
       expect(apart(LOOKS[i].tag, LOOKS[j].tag), `tag ${i} ${j}`).toBeGreaterThan(0.6);
       expect(apart(LOOKS[i].accent, LOOKS[j].accent), `accent ${i} ${j}`).toBeGreaterThan(0.6);
     }
-    // armory reads red/orange, black market violet and green, depot blue
-    const a = LOOKS[StationType.Armory], b = LOOKS[StationType.BlackMarket], d = LOOKS[StationType.Depot];
+    // armory reads red/orange, depot blue
+    const a = LOOKS[StationType.Armory], d = LOOKS[StationType.Depot];
     expect(a.accent[0]).toBeGreaterThan(a.accent[2] * 3);
-    expect(b.accent[2]).toBeGreaterThan(b.accent[1]); expect(b.accent2[1]).toBeGreaterThan(b.accent2[0]);
+    expect(LOOKS.length).toBe(2); expect(LOOKS.some(l => /BLACK|§/.test(l.word + l.glyph))).toBe(false);
     expect(d.hull[2]).toBeGreaterThan(d.hull[0]);
   });
   it('emblems are a few lines of equal width, atlas glyphs only', () => {

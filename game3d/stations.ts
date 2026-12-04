@@ -5,8 +5,8 @@
  *  Which systems: HELIX always (its home depot); every other system by its wealth (the galaxy's first state,
  *  src/sim/galaxy.ts `fresh`, pinned by a test) and its size (its bodies), so that about half have one; and if no
  *  system within the Wren's jump range of HELIX has one, the nearest such system gets one (none in range: the nearest
- *  of all), so the first jump can reach a station. Type from the system's seed in the 2D shares (src/sim/world.ts stationType: 40% depot, 35% armory, 25%
- *  black market); HELIX's a depot. Name from the 2D `stationName` (src/game/contracts.ts).
+ *  of all), so the first jump can reach a station. Type from the system's seed in the 2D shares (src/sim/world.ts stationType: 40% depot, 35% armory; the
+ *  2D black market's 25% is split between the two here: 52.5% depot, 47.5% armory); HELIX's a depot. Name from the 2D `stationName` (src/game/contracts.ts).
  *
  *  Where: in space near one of the system's bodies (the first that has room; HELIX: the home world), clear of every
  *  body's keep-out (sites.ts keepOut: rings and moon orbits), well away from the hazard sites and clear of the others.
@@ -24,7 +24,8 @@ import { keepOut, placeSites } from './sites';
 import { HOME_SYSTEM, type LocalSystem, makeSystem } from './system';
 
 export { STATION_MULT, STATION_NAMES };
-export const enum StationType { Depot = 0, Armory = 1, BlackMarket = 2 }
+/** There is no black market in the 3D game (M5d H1): the 2D game's third type is a Depot or an Armory here. */
+export const enum StationType { Depot = 0, Armory = 1 }
 
 /** The station's size: the ring's radius and half its width, the spindle's half length (its bay at the +axis end). */
 export const STATION_RING = 1_400, RING_HALF = 220, SPINDLE_HALF = 1_100;
@@ -76,7 +77,8 @@ export function firstWealth(seed: number, id: number): number { return 0.3 + 0.5
 export function stationTypeOf(seed: number, id: number): StationType {
   if (id === HOME_SYSTEM) return StationType.Depot;
   const h = hash2(id * 7 + 3, (seed & 0xffff) + 11);
-  return h < 0.4 ? StationType.Depot : h < 0.75 ? StationType.Armory : StationType.BlackMarket;
+  // the 2D game's black market share (the last 25%) has no 3D station: half of it is a Depot, half an Armory
+  return h < 0.4 ? StationType.Depot : h < 0.75 ? StationType.Armory : h < 0.875 ? StationType.Depot : StationType.Armory;
 }
 
 /** The 2D name of a system's station. */

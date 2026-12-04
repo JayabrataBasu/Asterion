@@ -75,7 +75,7 @@ describe('approach panel: the figures', () => {
 describe('approach panel: layout at every UI size', () => {
   const s = makeSystem();
   const names: string[] = [];
-  for (const seed of [1, 2, 3, 7, 11, 42]) for (const sys of new Galaxy(seed).systems) for (const t of [StationType.Depot, StationType.Armory, StationType.BlackMarket]) names.push(nameOf(sys, t));
+  for (const seed of [1, 2, 3, 7, 11, 42]) for (const sys of new Galaxy(seed).systems) for (const t of [StationType.Depot, StationType.Armory]) names.push(nameOf(sys, t));
   const longest = names.reduce((a, b) => (b.length > a.length ? b : a));
   it(`the longest station name (${longest.length}) fits the title`, () => { expect(longest.length).toBeLessThanOrEqual(PANEL_W - 8); });
   for (const [W, H] of [[1280, 720], [1920, 1080]] as const) for (const level of UI_LEVELS) {

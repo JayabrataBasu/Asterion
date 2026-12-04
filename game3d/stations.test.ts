@@ -1,3 +1,4 @@
+import { hash2 } from '../src/core/util';
 import { describe, expect, it } from 'vitest';
 import { Galaxy, N_SYS, Poi } from '../src/sim/galaxy';
 import { WREN } from '../src/sim/ships';
@@ -46,14 +47,23 @@ describe('which systems have a station', () => {
 });
 
 describe('type and name', () => {
-  it('HELIX has a depot; the others in the 2D shares', () => {
+  it('HELIX has a depot; the others in the 2D shares, the black market third split in two (M5d H1)', () => {
     expect(stationTypeOf(1, 0)).toBe(StationType.Depot);
-    const n = [0, 0, 0];
-    for (let seed = 1; seed <= 25; seed++) for (let i = 1; i < N_SYS; i++) n[stationTypeOf(seed, i)]++;
-    const all = n[0] + n[1] + n[2];
-    expect(n[0] / all).toBeGreaterThan(0.33); expect(n[0] / all).toBeLessThan(0.47);
-    expect(n[1] / all).toBeGreaterThan(0.28); expect(n[1] / all).toBeLessThan(0.42);
-    expect(n[2] / all).toBeGreaterThan(0.18); expect(n[2] / all).toBeLessThan(0.32);
+    const n = [0, 0];
+    for (let seed = 1; seed <= 25; seed++) for (let i = 1; i < N_SYS; i++) { const t = stationTypeOf(seed, i); expect(t === 0 || t === 1).toBe(true); n[t]++; }
+    const all = n[0] + n[1];
+    expect(n[0] / all).toBeGreaterThan(0.46); expect(n[0] / all).toBeLessThan(0.6);
+    expect(n[1] / all).toBeGreaterThan(0.4); expect(n[1] / all).toBeLessThan(0.54);
+  });
+  it('a system the 2D game gives a black market gets a Depot or an Armory, the same each time, and the first 75% are as before', () => {
+    let moved = 0;
+    for (let seed = 1; seed <= 25; seed++) for (let i = 1; i < N_SYS; i++) {
+      const h = hash2(i * 7 + 3, (seed & 0xffff) + 11), t = stationTypeOf(seed, i);
+      expect(stationTypeOf(seed, i)).toBe(t);
+      if (h < 0.4) expect(t).toBe(StationType.Depot); else if (h < 0.75) expect(t).toBe(StationType.Armory); else moved++;
+      expect(NAMES2D[t]).not.toBe('BLACK MARKET');
+    }
+    expect(moved).toBeGreaterThan(50);
   });
   it('is named by the 2D stationName with the 2D type names', () => {
     const d = stationOf(systems[0])!;
