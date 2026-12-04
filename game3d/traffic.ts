@@ -1,0 +1,458 @@
+/** Ambient traffic (blueprint A11, M5b F5): neutral ships that live in a system so space is not empty. Haulers shuttle
+ *  between the station and the worlds (or between worlds) on slow curved legs, shuttles go in and out of the station's
+ *  slot or circle it, patrols fly loops in pairs near the station and a busy world, and now and then a lone drifter
+ *  crosses on a straight line. Every ship's place is a pure function of the Voyage clock and its definition, which comes
+ *  from the galaxy seed, the system and the system's wealth and piracy: Continue and a reload agree and nothing is
+ *  saved. Only ships within TRAFFIC_RANGE of the player are given a slot, stepped and drawn (at most TRAFFIC_CAP); the
+ *  rest are not touched, and a jump drops them all.
+ *
+ *  Standing: every ship here is NEUTRAL and never fires (M5b). `Standing.Hostile` and `isHostile` are the hook M6 uses
+ *  (a piracy-driven raider, a faction at war) to turn some of them against the pilot; weapons come with M6, so nothing
+ *  here can be shot.
+ *
+ *  Pure: no DOM, no graphics (trafficDraw.ts paints). Nothing is made per frame once the plan is. */
+import { Rng } from '../src/core/util';
+import { COMMODITIES } from '../src/sim/galaxy';
+import { type Vec3, cross, v3 } from './math';
+import { Neutrals } from './radarKinds';
+import { type Body, type LocalSystem } from './system';
+import { keepOut } from './sites';
+import { type StationDef, SPINDLE_HALF } from './stations';
+
+// ------------------------------------------------------------------ tables
+
+export const enum Role { Hauler = 0, Shuttle = 1, Patrol = 2, Drifter = 3 }
+export const enum Mode { Leg = 0, Orbit = 1, Line = 2 }
+export const enum Standing { Neutral = 0, Hostile = 1 }
+
+/** At most this many ships have a slot (are simulated, drawn, on the radar); the plan itself holds at most MAX_DEFS. */
+export const TRAFFIC_CAP = 12, MAX_DEFS = 14;
+/** A ship is taken up within TRAFFIC_RANGE of the player and let go beyond TRAFFIC_LET_GO (so one on the edge does not flicker). */
+export const TRAFFIC_RANGE = 60_000, TRAFFIC_LET_GO = 75_000;
+/** The keep-clear bubble round the player: a ship inside it steers aside, a little more the nearer it is (no collision). */
+export const KEEP_CLEAR = 700, KEEP_PUSH = 420;
+/** Scanning a ship: seconds at scan rate 1, the reach for the targeted ship and for the nearest one. */
+export const SHIP_SCAN_TIME = 1.5, SHIP_SCAN_RANGE = 3_500, SHIP_NEAR_SCAN = 1_500;
+
+export interface RoleInfo {
+  readonly name: string;
+  /** Letter in the registry name. */
+  readonly letter: string;
+  /** Hull length in units (the painter's scale), and the cruising speed in units a second: the Wren's top speed is 206,
+   *  its boost 390, so every ship can be caught with boost and the slower ones without. */
+  readonly length: number; readonly speed: number;
+  /** Seconds a visit at a port lasts (a range): docked in a station (hidden), or loading in space. */
+  readonly dwell: readonly [number, number];
+}
+export const ROLES: readonly RoleInfo[] = [
+  { name: 'HAULER', letter: 'H', length: 190, speed: 110, dwell: [50, 140] },
+  { name: 'SHUTTLE', letter: 'S', length: 70, speed: 140, dwell: [20, 55] },
+  { name: 'PATROL', letter: 'P', length: 110, speed: 165, dwell: [0, 0] },
+  { name: 'DRIFTER', letter: 'D', length: 60, speed: 240, dwell: [0, 0] },
+];
+
+/** Who has the first places: the plan takes the first `count` entries (a patrol pair is both or neither). `v` picks the
+ *  variant of the role: a hauler's route (0 station to its own world, 1 station to another world, 2 world to world), a
+ *  shuttle's (0 goes in and out of the slot, 1 circles), a patrol's (0 leads, 1 follows; pair 0 near the station, pair 1 at
+ *  a busy world). */
+export interface Entry { readonly role: Role; readonly v: number; readonly pair?: number }
+export const ROSTER: readonly Entry[] = [
+  { role: Role.Hauler, v: 0 }, { role: Role.Shuttle, v: 0 }, { role: Role.Patrol, v: 0, pair: 0 }, { role: Role.Patrol, v: 1, pair: 0 },
+  { role: Role.Hauler, v: 1 }, { role: Role.Shuttle, v: 1 }, { role: Role.Drifter, v: 0 }, { role: Role.Hauler, v: 2 },
+  { role: Role.Patrol, v: 0, pair: 1 }, { role: Role.Patrol, v: 1, pair: 1 }, { role: Role.Shuttle, v: 0 }, { role: Role.Hauler, v: 2 },
+  { role: Role.Drifter, v: 0 }, { role: Role.Hauler, v: 1 },
+];
+
+/** How many ships a system has: richer systems have more, pirate-heavy ones fewer (wealth and piracy 0..1, the galaxy's). */
+export function trafficCount(wealth: number, piracy: number): number {
+  const n = Math.round(3 + 9 * wealth - 6 * piracy);
+  return Math.max(2, Math.min(MAX_DEFS, n));
+}
+
+/** The roster's first `count` entries, a patrol pair kept whole (a leader left last on its own is dropped). */
+export function rosterFor(count: number): readonly Entry[] {
+  const out = ROSTER.slice(0, Math.max(0, Math.min(MAX_DEFS, count)));
+  const last = out[out.length - 1];
+  if (last && last.role === Role.Patrol && last.v === 0) out.pop();
+  return out;
+}
+
+// ------------------------------------------------------------------ a ship
+
+export interface Climate { readonly wealth: number; readonly piracy: number; /** The faction's name as the galaxy gives it ("THE ASH CONCORD"). */ readonly faction: string; readonly factionIndex: number }
+
+/** One ship of the plan: what it is and the path it flies. Fields of the other modes stay zero. */
+export interface ShipDef {
+  readonly index: number; readonly role: Role; readonly mode: Mode; readonly seed: number; readonly standing: Standing;
+  /** "CON-H4271". */
+  readonly name: string; readonly faction: number; readonly factionName: string;
+  readonly cargo: string;
+  readonly prompt: string; readonly promptHeld: string;
+  // leg: from A to B and back; ports, outward directions (toward the partner, or the bay's axis), control lengths
+  readonly A: Vec3; readonly B: Vec3; readonly dA: Vec3; readonly dB: Vec3; kA: number; kB: number;
+  dockA: boolean; dockB: boolean; nameA: string; nameB: string;
+  legT: number; dwellA: number; dwellB: number; phase: number;
+  // orbit: centre, plane, radii, angular speed (signed), start angle, seconds behind its leader
+  readonly c: Vec3; readonly e1: Vec3; readonly e2: Vec3; ra: number; rb: number; w: number; a0: number; lag: number; centreName: string;
+  // line: start, direction, speed, length of the line
+  readonly p0: Vec3; readonly dir: Vec3; v: number; span: number;
+}
+
+const blank = (index: number, role: Role, mode: Mode, seed: number, name: string, faction: number, factionName: string, cargo: string): ShipDef => ({
+  index, role, mode, seed, standing: Standing.Neutral, name, faction, factionName, cargo, prompt: ('Q SCAN ' + name).slice(0, 26), promptHeld: ('SCANNING ' + name).slice(0, 26),
+  A: v3(), B: v3(), dA: v3(), dB: v3(), kA: 0, kB: 0, dockA: false, dockB: false, nameA: '', nameB: '', legT: 1, dwellA: 0, dwellB: 0, phase: 0,
+  c: v3(), e1: v3(), e2: v3(), ra: 0, rb: 0, w: 0, a0: 0, lag: 0, centreName: '', p0: v3(), dir: v3(), v: 0, span: 1,
+});
+
+/** M6's hook: whether a ship opens fire on the pilot. Always false in M5b. */
+export const isHostile = (d: Pick<ShipDef, 'standing'>): boolean => d.standing === Standing.Hostile;
+/** The word the scan card gives for a ship's standing. */
+export const standingWord = (d: Pick<ShipDef, 'standing'>): string => isHostile(d) ? 'HOSTILE' : 'NEUTRAL';
+
+/** The short faction word of the registry and the card: "THE ASH CONCORD" -> "CONCORD". */
+export function factionWord(name: string): string { const w = name.split(' ').filter(Boolean); return w[w.length - 1] ?? name; }
+
+const rngOf = (...n: number[]): Rng => {
+  let h = 0x811c9dc5;
+  for (const x of n) h = Math.imul(h ^ (x | 0), 0x01000193) ^ (h >>> 13);
+  return new Rng((h >>> 0) || 1);
+};
+const unit = (o: Vec3, x: number, y: number, z: number): Vec3 => { const l = Math.hypot(x, y, z) || 1; o.x = x / l; o.y = y / l; o.z = z / l; return o; };
+const pick = (r: Rng, a: number, b: number): number => a + (b - a) * r.next();
+
+/** Two unit vectors square to `n` (and to each other): a plane to orbit in. */
+function planeOf(n: Vec3, e1: Vec3, e2: Vec3): void {
+  const ref = Math.abs(n.y) < 0.9 ? v3(0, 1, 0) : v3(1, 0, 0);
+  cross(e1, n, ref); unit(e1, e1.x, e1.y, e1.z);
+  cross(e2, n, e1); unit(e2, e2.x, e2.y, e2.z);
+}
+
+/** What the plan needs of a system. */
+export type PlanSystem = Pick<LocalSystem, 'id' | 'bodies' | 'galaxySeed'>;
+
+const real = (s: PlanSystem): Body[] => s.bodies.filter(b => b.rogue === undefined);
+const bodyName = (b: Body): string => `${b.name} ${b.label}`;
+/** The port of a world toward a partner: out past its keep-out, on the partner's side. */
+function portOf(b: Body, toward: Readonly<Vec3>, out: Vec3, dir: Vec3): void {
+  unit(dir, toward.x - b.pos.x, toward.y - b.pos.y, toward.z - b.pos.z);
+  const d = keepOut(b) + 6_000;
+  out.x = b.pos.x + dir.x * d; out.y = b.pos.y + dir.y * d; out.z = b.pos.z + dir.z * d;
+}
+
+/** The ships of a system, in the roster's order, for its climate. The same for the same inputs; made once per visit. */
+export function buildPlan(system: PlanSystem, station: StationDef | null, climate: Climate): ShipDef[] {
+  const bodies = real(system), roster = rosterFor(trafficCount(climate.wealth, climate.piracy)), out: ShipDef[] = [];
+  if (bodies.length === 0) return out;
+  const tag = factionWord(climate.faction).slice(0, 3), seed = system.galaxySeed, sid = system.id;
+  const anchor = station ? bodies.find(b => b.index === station.anchor) ?? bodies[0] : bodies[0];
+  // the busiest other world: a ring or a moon, else the biggest
+  const busy = [...bodies].sort((a, b) => (Number(b.ring) + Number(b.moon)) - (Number(a.ring) + Number(a.moon)) || b.radius - a.radius)[0];
+  const patrolBody = station ? (busy.index === anchor.index && bodies.length > 1 ? bodies.find(b => b.index !== anchor.index)! : busy) : (busy.index === anchor.index && bodies.length > 1 ? bodies.find(b => b.index !== anchor.index)! : busy);
+  const others = bodies.filter(b => b.index !== anchor.index);
+  const slot = station ? SPINDLE_HALF : 0;
+  for (let i = 0; i < roster.length; i++) {
+    const e = roster[i], info = ROLES[e.role], r = rngOf(seed, sid, i, 0x7a5c);
+    const num = 1000 + Math.floor(r.next() * 9000), name = `${tag}-${info.letter}${num}`;
+    const faction = climate.factionIndex;
+    let def: ShipDef;
+    if (e.role === Role.Hauler) {
+      const good = Math.floor(r.next() * COMMODITIES.length), units = 8 + Math.floor(r.next() * 33);
+      def = blank(i, e.role, Mode.Leg, num, name, faction, climate.faction, `${units} UNITS ${COMMODITIES[good]}`);
+      // endpoints: the station (its slot) or a world, and a world
+      let from: Body | null, to: Body;
+      if (e.v === 0) { to = station ? anchor : (others[0] ?? anchor); from = station ? null : anchor; }
+      else if (e.v === 1) { to = others.length ? others[(i + Math.floor(r.next() * 7)) % others.length] : anchor; from = station ? null : anchor; }
+      else { const n = bodies.length, a = (i * 3 + 1) % n; let b2 = (a + 1 + Math.floor(r.next() * (n - 1))) % n; if (b2 === a) b2 = (a + 1) % n; from = bodies[a]; to = bodies[b2]; }
+      const d = def;
+      if (from === null && station) {
+        d.A.x = station.pos.x + station.axis.x * slot; d.A.y = station.pos.y + station.axis.y * slot; d.A.z = station.pos.z + station.axis.z * slot;
+        d.dA.x = station.axis.x; d.dA.y = station.axis.y; d.dA.z = station.axis.z;
+        d.dockA = true; d.nameA = station.name;
+        portOf(to, station.pos, d.B, d.dB); unit(d.dB, station.pos.x - d.B.x, station.pos.y - d.B.y, station.pos.z - d.B.z);
+        d.nameB = bodyName(to);
+      } else {
+        const f = from ?? anchor;
+        portOf(f, to.pos, d.A, d.dA); portOf(to, f.pos, d.B, d.dB);
+        d.nameA = bodyName(f); d.nameB = bodyName(to);
+      }
+      const len = Math.hypot(d.B.x - d.A.x, d.B.y - d.A.y, d.B.z - d.A.z), v = Math.max(info.speed, Math.min(300, len / 900));
+      d.kA = Math.min(len * 0.35, 6_000); d.kB = Math.min(len * 0.35, 6_000);
+      d.legT = Math.max(60, len * 1.25 / v);
+      d.dwellA = pick(r, info.dwell[0], info.dwell[1]); d.dwellB = pick(r, info.dwell[0], info.dwell[1]);
+      d.phase = r.next() * (2 * d.legT + d.dwellA + d.dwellB);
+    } else if (e.role === Role.Shuttle && e.v === 0 && station) {
+      def = blank(i, e.role, Mode.Leg, num, name, faction, climate.faction, r.next() < 0.5 ? 'CREW AND MAIL' : `${2 + Math.floor(r.next() * 9)} PASSENGERS`);
+      const d = def, ax = station.axis, up = station.up, side = cross(v3(), ax, up), s = r.next() < 0.5 ? -1 : 1;
+      d.A.x = station.pos.x + ax.x * slot; d.A.y = station.pos.y + ax.y * slot; d.A.z = station.pos.z + ax.z * slot;
+      d.dA.x = ax.x; d.dA.y = ax.y; d.dA.z = ax.z; d.dockA = true;
+      d.nameA = station.name; d.nameB = 'HOLDING POINT';
+      const out = pick(r, 8_000, 14_000), lat = s * pick(r, 3_000, 7_000), hi = pick(r, -2_000, 2_000);
+      d.B.x = station.pos.x + ax.x * out + side.x * lat + up.x * hi; d.B.y = station.pos.y + ax.y * out + side.y * lat + up.y * hi; d.B.z = station.pos.z + ax.z * out + side.z * lat + up.z * hi;
+      unit(d.dB, d.A.x - d.B.x, d.A.y - d.B.y, d.A.z - d.B.z);
+      const len = Math.hypot(d.B.x - d.A.x, d.B.y - d.A.y, d.B.z - d.A.z);
+      d.kA = Math.min(len * 0.45, 5_000); d.kB = len * 0.3;
+      d.legT = len * 1.2 / info.speed;
+      d.dwellA = pick(r, info.dwell[0], info.dwell[1]); d.dwellB = pick(r, 4, 14);
+      d.phase = r.next() * (2 * d.legT + d.dwellA + d.dwellB);
+    } else if (e.role === Role.Shuttle) {
+      // circles the station, or a world where there is none
+      def = blank(i, e.role, Mode.Orbit, num, name, faction, climate.faction, r.next() < 0.5 ? 'CREW AND MAIL' : `${2 + Math.floor(r.next() * 9)} PASSENGERS`);
+      const centre = station ? station.pos : anchor.pos, R = station ? pick(r, 4_500, 7_000) : keepOut(anchor) + pick(r, 5_000, 9_000);
+      orbit(def, r, centre, R, 0.9, info.speed * 0.8, station ? station.name : bodyName(anchor));
+    } else if (e.role === Role.Patrol) {
+      def = blank(i, e.role, Mode.Orbit, num, name, faction, climate.faction, 'NONE - PATROL CRAFT');
+      const pairR = rngOf(seed, sid, (e.pair ?? 0) + 100, 0x7a5d);   // both of a pair fly the same loop
+      const body = e.pair === 0 && station ? null : patrolBody;
+      const centre = body ? body.pos : (station ? station.pos : anchor.pos), R = body ? keepOut(body) + pairR.next() * 8_000 + 9_000 : pairR.next() * 5_000 + 9_000;
+      orbit(def, pairR, centre, R, 0.75, info.speed, body ? bodyName(body) : station ? station.name : bodyName(anchor));
+      if (e.v === 1) { def.lag = 2.4; }
+    } else {
+      // a drifter: a straight line past a world, a long way
+      def = blank(i, e.role, Mode.Line, num, name, faction, climate.faction, r.next() < 0.5 ? 'EMPTY' : 'SALVAGE LOAD');
+      const b = bodies[Math.floor(r.next() * bodies.length)], d = def;
+      const dir = unit(d.dir, r.next() - 0.5, (r.next() - 0.5) * 0.3, r.next() - 0.5), off = v3(); unit(off, r.next() - 0.5, (r.next() - 0.5) * 0.3, r.next() - 0.5);
+      // an offset square to the line, 12-45k from the world
+      const k = off.x * dir.x + off.y * dir.y + off.z * dir.z, dist = keepOut(b) + pick(r, 12_000, 45_000);
+      unit(off, off.x - dir.x * k, off.y - dir.y * k, off.z - dir.z * k);
+      d.span = 600_000; d.v = pick(r, info.speed * 0.9, info.speed * 1.3);
+      d.p0.x = b.pos.x + off.x * dist - dir.x * d.span / 2; d.p0.y = b.pos.y + off.y * dist - dir.y * d.span / 2; d.p0.z = b.pos.z + off.z * dist - dir.z * d.span / 2;
+      d.phase = r.next() * d.span; d.centreName = bodyName(b);
+    }
+    out.push(def);
+  }
+  return out;
+}
+
+/** Sets an orbit: a tilted ellipse about `c`, going round at `speed`. */
+function orbit(d: ShipDef, r: Rng, c: Readonly<Vec3>, R: number, flat: number, speed: number, name: string): void {
+  const n = unit(v3(), r.next() - 0.5, 0.5 + r.next() * 0.5, r.next() - 0.5);
+  planeOf(n, d.e1, d.e2);
+  d.c.x = c.x; d.c.y = c.y; d.c.z = c.z; d.ra = R; d.rb = R * flat;
+  d.w = (r.next() < 0.5 ? -1 : 1) * speed / R; d.a0 = r.next() * Math.PI * 2; d.centreName = name;
+}
+
+// ------------------------------------------------------------------ where a ship is
+
+/** A ship's place and heading at an instant (system coordinates). `state`: 0 gone (inside the station), 1 under way, 2 holding. */
+export interface Pose { x: number; y: number; z: number; fx: number; fy: number; fz: number; speed: number; state: 0 | 1 | 2 }
+export const newPose = (): Pose => ({ x: 0, y: 0, z: 0, fx: 1, fy: 0, fz: 0, speed: 0, state: 1 });
+
+const smooth = (u: number): number => u * u * (3 - 2 * u);
+const dsmooth = (u: number): number => 6 * u * (1 - u);
+const T = v3();
+
+/** The place of a ship at clock `t`: a pure function of the definition and the clock. False when it is inside the station
+ *  (docked), where `out` is left at the slot. Allocates nothing. */
+export function poseAt(d: ShipDef, t: number, out: Pose): boolean {
+  out.state = 1;
+  if (d.mode === Mode.Orbit) {
+    const a = d.a0 + d.w * (t - d.lag), c = Math.cos(a), s = Math.sin(a), sg = d.w < 0 ? -1 : 1;
+    out.x = d.c.x + d.e1.x * d.ra * c + d.e2.x * d.rb * s; out.y = d.c.y + d.e1.y * d.ra * c + d.e2.y * d.rb * s; out.z = d.c.z + d.e1.z * d.ra * c + d.e2.z * d.rb * s;
+    const tx = (-d.e1.x * d.ra * s + d.e2.x * d.rb * c) * sg, ty = (-d.e1.y * d.ra * s + d.e2.y * d.rb * c) * sg, tz = (-d.e1.z * d.ra * s + d.e2.z * d.rb * c) * sg, l = Math.hypot(tx, ty, tz) || 1;
+    out.fx = tx / l; out.fy = ty / l; out.fz = tz / l; out.speed = Math.abs(d.w) * l;
+    return true;
+  }
+  if (d.mode === Mode.Line) {
+    const s = (((d.v * t + d.phase) % d.span) + d.span) % d.span;
+    out.x = d.p0.x + d.dir.x * s; out.y = d.p0.y + d.dir.y * s; out.z = d.p0.z + d.dir.z * s;
+    out.fx = d.dir.x; out.fy = d.dir.y; out.fz = d.dir.z; out.speed = d.v;
+    return true;
+  }
+  // a leg: wait at A, A to B, wait at B, B to A
+  const period = 2 * d.legT + d.dwellA + d.dwellB, u = (((t + d.phase) % period) + period) % period;
+  let fromA: boolean, v: number;
+  if (u < d.dwellA) return hold(d, d.A, d.dA, d.dockA, d.dwellA > 0 ? u / d.dwellA : 1, out);
+  if (u < d.dwellA + d.legT) { fromA = true; v = (u - d.dwellA) / d.legT; }
+  else if (u < d.dwellA + d.legT + d.dwellB) return hold(d, d.B, d.dB, d.dockB, d.dwellB > 0 ? (u - d.dwellA - d.legT) / d.dwellB : 1, out);
+  else { fromA = false; v = (u - d.dwellA - d.legT - d.dwellB) / d.legT; }
+  const s = smooth(v), P0 = fromA ? d.A : d.B, P3 = fromA ? d.B : d.A, D0 = fromA ? d.dA : d.dB, D3 = fromA ? d.dB : d.dA, k0 = fromA ? d.kA : d.kB, k3 = fromA ? d.kB : d.kA;
+  const x1 = P0.x + D0.x * k0, y1 = P0.y + D0.y * k0, z1 = P0.z + D0.z * k0, x2 = P3.x + D3.x * k3, y2 = P3.y + D3.y * k3, z2 = P3.z + D3.z * k3;
+  const q = 1 - s, a = q * q * q, b = 3 * q * q * s, c = 3 * q * s * s, e = s * s * s;
+  out.x = a * P0.x + b * x1 + c * x2 + e * P3.x; out.y = a * P0.y + b * y1 + c * y2 + e * P3.y; out.z = a * P0.z + b * z1 + c * z2 + e * P3.z;
+  // the derivative with respect to s: its direction is the heading; its length with the ease is the speed
+  const p = 3 * q * q, r2 = 6 * q * s, w = 3 * s * s;
+  const tx = p * (x1 - P0.x) + r2 * (x2 - x1) + w * (P3.x - x2), ty = p * (y1 - P0.y) + r2 * (y2 - y1) + w * (P3.y - y2), tz = p * (z1 - P0.z) + r2 * (z2 - z1) + w * (P3.z - z2);
+  const l = Math.hypot(tx, ty, tz) || 1;
+  out.fx = tx / l; out.fy = ty / l; out.fz = tz / l; out.speed = l * dsmooth(v) / d.legT;
+  return true;
+}
+
+/** At a port: hidden inside a station, else turning round on the spot (from the arrival heading, -dir, to the departure,
+ *  dir) over the wait. */
+function hold(_d: ShipDef, P: Readonly<Vec3>, dir: Readonly<Vec3>, docked: boolean, w: number, out: Pose): boolean {
+  out.x = P.x; out.y = P.y; out.z = P.z; out.speed = 0;
+  if (docked) { out.fx = dir.x; out.fy = dir.y; out.fz = dir.z; out.state = 0; return false; }
+  out.state = 2;
+  // a side vector square to dir
+  const sx = dir.z, sy = 0, sz = -dir.x, sl = Math.hypot(sx, sz) || 1, th = smooth(Math.max(0, Math.min(1, w))) * Math.PI, c = Math.cos(th), s = Math.sin(th);
+  T.x = sx / sl; T.y = sy; T.z = sz / sl;
+  out.fx = -dir.x * c + T.x * s; out.fy = -dir.y * c + T.y * s; out.fz = -dir.z * c + T.z * s;
+  return true;
+}
+
+/** Where a ship is bound at clock `t`, in words (a cold path: the scan card). */
+export function destAt(d: ShipDef, t: number): string {
+  if (d.mode === Mode.Orbit) return d.role === Role.Patrol ? `ON PATROL: ${d.centreName}` : `HOLDING NEAR ${d.centreName}`;
+  if (d.mode === Mode.Line) return 'OUTBOUND - NO PORT OF CALL';
+  const period = 2 * d.legT + d.dwellA + d.dwellB, u = (((t + d.phase) % period) + period) % period;
+  if (u < d.dwellA) return d.dockA ? `DOCKED AT ${d.nameA}` : `LOADING AT ${d.nameA}`;
+  if (u < d.dwellA + d.legT) return d.nameB;
+  if (u < d.dwellA + d.legT + d.dwellB) return d.dockB ? `DOCKED AT ${d.nameB}` : `LOADING AT ${d.nameB}`;
+  return d.nameA;
+}
+
+// ------------------------------------------------------------------ a visit's ships
+
+/** The words a scan card shows for a ship at clock `t` and a speed. */
+export interface ShipCard { name: string; body: string; lines: string[] }
+export function cardOf(d: ShipDef, t: number, speed: number): ShipCard {
+  return { name: d.name, body: `${ROLES[d.role].name} - ${factionWord(d.factionName)}`, lines: [`CARGO ${d.cargo}`, `BOUND FOR ${destAt(d, t)}`, `SPEED ${Math.round(speed)}`, `STANDING ${standingWord(d)}`] };
+}
+
+/** The ships of the system flown: those in range have a slot (system and active-body coordinates, heading, name), a
+ *  radar blip and can be targeted and scanned. Everything is made in the constructor and `configure`. */
+export class Traffic {
+  /** The page sets it with the sites: a Voyage in the system of its record. Off, nothing is stepped or shown. */
+  enabled = false;
+  private defs: readonly ShipDef[] = [];
+  private configured = false;
+  private readonly defSlot = new Int16Array(MAX_DEFS).fill(-1);
+  /** Per slot: its ship (-1: free), visible (not docked, not behind a world), role, state, speed, name. */
+  readonly ship = new Int16Array(TRAFFIC_CAP).fill(-1);
+  readonly visible = new Uint8Array(TRAFFIC_CAP);
+  readonly role = new Uint8Array(TRAFFIC_CAP);
+  readonly state = new Uint8Array(TRAFFIC_CAP);
+  readonly speed = new Float32Array(TRAFFIC_CAP);
+  readonly name: string[] = Array.from({ length: TRAFFIC_CAP }, () => '');
+  /** Per slot: centre in the system's coordinates and in the active body's (`look`), heading, and the steering offset. */
+  readonly sys: Vec3[] = Array.from({ length: TRAFFIC_CAP }, () => v3());
+  readonly rel: Vec3[] = Array.from({ length: TRAFFIC_CAP }, () => v3());
+  readonly fwd: Vec3[] = Array.from({ length: TRAFFIC_CAP }, () => v3());
+  private readonly off: Vec3[] = Array.from({ length: TRAFFIC_CAP }, () => v3());
+  /** The radar's blips of the visible ships (radarKinds.ts `Neutrals`), filled by `look`. */
+  readonly neutrals = new Neutrals();
+  /** Slots in use and slots visible, after the last step. */
+  used = 0; shown = 0;
+  /** Milliseconds the last step took (the harness reads it). */
+  lastMs = 0;
+  private hide: { pos: Readonly<Vec3>; r: number }[] = [];
+  private readonly pose = newPose();
+  private clock = 0;
+
+  get isConfigured(): boolean { return this.configured; }
+  get count(): number { return this.defs.length; }
+  def(slot: number): ShipDef | null { const i = this.ship[slot]; return i >= 0 ? this.defs[i] : null; }
+  plan(): readonly ShipDef[] { return this.defs; }
+
+  /** Gives the system's plan, once (the visit's ships keep their number as the pilot's trade moves the wealth). `bodies`:
+   *  the system's real bodies, which hide a ship that flies inside one. */
+  configure(plan: readonly ShipDef[], bodies: readonly Body[] = []): void {
+    this.dispose();
+    this.defs = plan.slice(0, MAX_DEFS); this.configured = true;
+    this.hide = bodies.filter(b => b.rogue === undefined).map(b => ({ pos: b.pos, r: b.radius * 1.2 }));
+  }
+
+  /** Lets go of every ship (a jump, a new voyage). */
+  dispose(): void {
+    this.ship.fill(-1); this.defSlot.fill(-1); this.visible.fill(0); this.used = this.shown = 0; this.neutrals.clear();
+    for (let k = 0; k < TRAFFIC_CAP; k++) { this.name[k] = ''; this.off[k].x = this.off[k].y = this.off[k].z = 0; }
+  }
+
+  /** A new voyage in the same Game. */
+  reset(): void { this.configured = false; this.defs = []; this.dispose(); }
+
+  /** One step at the Voyage clock `t`, `dt` seconds on, the player at `p` (system coordinates). Ships come into range and
+   *  go out of it; those within keep their place from the clock and steer aside from the player. Allocates nothing. */
+  step(t: number, dt: number, p: Readonly<Vec3>): void {
+    this.clock = t;
+    if (!this.enabled || !this.configured) { if (this.used > 0) this.dispose(); return; }
+    const t0 = performance.now(), pose = this.pose, near = TRAFFIC_RANGE * TRAFFIC_RANGE, far = TRAFFIC_LET_GO * TRAFFIC_LET_GO;
+    this.used = 0; this.shown = 0;
+    for (let i = 0; i < this.defs.length; i++) {
+      const d = this.defs[i];
+      const live = poseAt(d, t, pose), dx = pose.x - p.x, dy = pose.y - p.y, dz = pose.z - p.z, d2 = dx * dx + dy * dy + dz * dz;
+      let k = this.defSlot[i];
+      if (k < 0) {
+        if (d2 >= near) continue;
+        for (let s = 0; s < TRAFFIC_CAP; s++) if (this.ship[s] < 0) { k = s; break; }
+        if (k < 0) continue;   // the cap: no free slot
+        this.defSlot[i] = k; this.ship[k] = i; this.name[k] = d.name; this.role[k] = d.role;
+        this.off[k].x = this.off[k].y = this.off[k].z = 0;
+      } else if (d2 > far) { this.defSlot[i] = -1; this.ship[k] = -1; this.visible[k] = 0; this.name[k] = ''; continue; }
+      this.used++;
+      const o = this.off[k], sys = this.sys[k];
+      // the keep-clear bubble: steer aside, softly
+      let tx = 0, ty = 0, tz = 0;
+      const dist = Math.sqrt(d2);
+      if (dist < KEEP_CLEAR && dist > 1) { const push = (1 - dist / KEEP_CLEAR) * KEEP_PUSH / dist; tx = dx * push; ty = dy * push; tz = dz * push; }
+      const f = 1 - Math.exp(-2.5 * Math.min(dt, 0.25));
+      o.x += (tx - o.x) * f; o.y += (ty - o.y) * f; o.z += (tz - o.z) * f;
+      sys.x = pose.x + o.x; sys.y = pose.y + o.y; sys.z = pose.z + o.z;
+      const fw = this.fwd[k]; fw.x = pose.fx; fw.y = pose.fy; fw.z = pose.fz;
+      this.speed[k] = pose.speed; this.state[k] = pose.state;
+      let vis = live ? 1 : 0;
+      if (vis) for (let h = 0; h < this.hide.length; h++) { const b = this.hide[h]; if (Math.hypot(sys.x - b.pos.x, sys.y - b.pos.y, sys.z - b.pos.z) < b.r) { vis = 0; break; } }
+      this.visible[k] = vis; this.shown += vis;
+    }
+    // slots whose ship was let go are free; the rest stay as they were
+    this.lastMs = performance.now() - t0;
+  }
+
+  /** The ships seen from the active body at `origin`; the radar's blips. Allocates nothing. */
+  look(origin: Readonly<Vec3>): void {
+    const nu = this.neutrals; nu.clear();
+    let n = 0;
+    for (let k = 0; k < TRAFFIC_CAP; k++) {
+      const r = this.rel[k], s = this.sys[k];
+      r.x = s.x - origin.x; r.y = s.y - origin.y; r.z = s.z - origin.z;
+      if (this.ship[k] >= 0 && this.visible[k] && this.enabled) nu.set(n++, r.x, r.y, r.z);
+    }
+  }
+
+  /** Whether a slot holds a ship to be seen, targeted and scanned. */
+  isShown(k: number): boolean { return this.enabled && k >= 0 && k < TRAFFIC_CAP && this.ship[k] >= 0 && this.visible[k] === 1; }
+
+  /** The ship a scan would take for a player at `pos` (active body's coordinates): the one targeted (slot `target`, -1:
+   *  none) within SHIP_SCAN_RANGE, else the nearest within SHIP_NEAR_SCAN; -1 for none. `targeted` is set. */
+  candidate(pos: Readonly<Vec3>, target: number): number {
+    if (!this.enabled) return -1;
+    if (target >= 0 && this.isShown(target)) {
+      const r = this.rel[target];
+      if (Math.hypot(r.x - pos.x, r.y - pos.y, r.z - pos.z) < SHIP_SCAN_RANGE) return target;
+    }
+    let best = -1, bd = SHIP_NEAR_SCAN;
+    for (let k = 0; k < TRAFFIC_CAP; k++) {
+      if (!this.isShown(k)) continue;
+      const r = this.rel[k], d = Math.hypot(r.x - pos.x, r.y - pos.y, r.z - pos.z);
+      if (d < bd) { bd = d; best = k; }
+    }
+    return best;
+  }
+
+  /** The prompt of a slot's ship while idle and while held. */
+  prompt(k: number, held: boolean): string { const d = this.def(k); return d ? (held ? d.promptHeld : d.prompt) : ''; }
+
+  /** The card of a slot's ship now (a cold path). */
+  card(k: number): ShipCard | null { const d = this.def(k); return d ? cardOf(d, this.clock, this.speed[k]) : null; }
+}
+
+/** A scan of a ship: held on one ship it fills in SHIP_SCAN_TIME / rate seconds, and falls back at 2 a second when let go
+ *  (the body scan's rules, scan.ts). */
+export class ShipScan {
+  progress = 0;
+  slot = -1;
+  /** One step: `held` the scan key, `cand` the slot offered (-1: none), `rate` the scan rate. Returns the slot a scan has
+   *  just finished on, else -1. */
+  step(dt: number, held: boolean, cand: number, rate: number): number {
+    if (cand >= 0 && held) {
+      if (cand !== this.slot) { this.slot = cand; this.progress = 0; }
+      this.progress += dt * rate / SHIP_SCAN_TIME;
+      if (this.progress >= 1) { const s = this.slot; this.progress = 0; this.slot = -1; return s; }
+      return -1;
+    }
+    this.progress = Math.max(0, this.progress - dt * 2);
+    if (this.progress === 0) this.slot = -1;
+    return -1;
+  }
+  reset(): void { this.progress = 0; this.slot = -1; }
+}
