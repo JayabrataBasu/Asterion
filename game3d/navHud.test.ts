@@ -152,7 +152,7 @@ describe('painting', () => {
     expect(blockText(c, h)).toContain('DIST    205k');
     const near = scene({ target: 1 }); near.rel[1].z = -20000; near.pos.z = 0;
     const p = paint(near);
-    const row = Array.from({ length: 25 }, (_, i) => p.c.at(p.h.x + 6 + i, cy - FULL.ry + 6 + 3)?.glyph ?? ' ').join('');
+    const row = rowText(p.c, cy + Math.round(0.5 * FULL.ry), cx - 3, cx + 4);   // half the 40k range ahead
     expect(row).toMatch(/\[◉\]/);
   });
   it('points the arrow to a target on the left and says the bearing', () => {

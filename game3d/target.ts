@@ -119,7 +119,7 @@ export function paintTarget(canvas: CellCanvas, proj: Projector, centre: Vec3, r
     if (side) { col = dir.x > 0 ? x - w - 1 : x + 2; row = y; }
     else { col = x - (w >> 1); row = dir.y > 0 ? y - 1 : y + 2; }
   }
-  col = clamp(col, 0, Math.max(0, cols - w));
+  col = clamp(col, 1, Math.max(1, cols - w - 1));
   row = clamp(row, 1, rows - 1);
   if (col < clear.cols && row - 1 < clear.rows) row = Math.min(rows - 1, clear.rows + 1);
   if (col + w > cols - rc && row - 1 < rr) row = Math.min(rows - 1, rr + 1);

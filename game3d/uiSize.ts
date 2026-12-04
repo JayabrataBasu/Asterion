@@ -48,7 +48,7 @@ export function levelFor(chosen: UiLevel, W: number, H: number, cw: number, need
 /** The grid the interface needs at least, by screen kind: the chart and the system map want a map to read, a panel its
  *  natural size (up to 24 rows: longer ones scroll). */
 /** The flight HUD's: the status block and the cluster side by side, the cluster's height and the lines over it. */
-export const NEED_HUD = Object.freeze({ cols: 72, rows: 24 });
+export const NEED_HUD = Object.freeze({ cols: 72, rows: 28 });
 export const NEED = Object.freeze({ chart: { cols: 76, rows: 26 }, map: { cols: 64, rows: 26 }, panelRows: 24, panelCols: 72 });
 
 /** What the screen says when the size chosen did not fit. */

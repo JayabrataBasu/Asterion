@@ -152,8 +152,8 @@ const sized = (w: number, rx: number, ry: number, text: number, big: boolean): S
   const rim = rimCells(rx, ry);
   return { w, rx, ry, text, big, rim, half: rimCells(rx >> 1, ry >> 1), cone: coneCells(rx, ry, 28), turn: rimTurns(rim, rx, ry) };
 };
-/** The full cluster (radar 25 x 13, five lines, an optional legend line) and the small one (13 x 7, two lines). */
-export const FULL = sized(46, 12, 6, 5, true);
+/** The full cluster (radar 29 x 15, five lines, an optional legend line) and the small one (13 x 7, two lines). */
+export const FULL = sized(46, 14, 7, 5, true);
 export const SMALL = sized(24, 6, 3, 2, false);
 /** The cluster's rows, box included; the legend line adds one to the full cluster. */
 export const heightOf = (s: Size, legend = false): number => s.text + (legend && s.big ? 1 : 0) + 2 * s.ry + 3;
