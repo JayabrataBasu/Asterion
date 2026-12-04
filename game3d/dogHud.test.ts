@@ -167,7 +167,7 @@ describe('brackets and the target box', () => {
   }
 
   it('with an interface grid (UI SIZE) the readout and the KILLS line are written in it, near the box, and not in the scene grid', () => {
-    const r = runTarget(80, -900), v = newView(), proj = new Projector(), st = newHudState();
+    const r = runTarget(80, -900), v = newView(), proj = new Projector();
     const thrust = { mx: 0, my: 0, thrust: false, brake: false, roll: 0, strafeX: 0, strafeY: 0, boost: false, cruise: false };
     let seen = 0;
     for (let n = 0; n < 120; n++) {
