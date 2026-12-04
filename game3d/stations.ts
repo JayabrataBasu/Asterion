@@ -34,8 +34,11 @@ export const KEEP_OUT = 1_800;
 export const DOCK_RANGE = 4_000, DOCK_SPEED = 160;
 /** The prompt says to slow down from this near. */
 export const PROMPT_RANGE = 12_000;
-/** Cruise toward the station slows from this near (as a planet's does: the gap sets the pace) and ends this near. */
-export const SLOW_ZONE = 80_000, CRUISE_DROP = 6_000, SLOW_GAIN = 0.35;
+/** Cruise toward the station slows from this near (as a planet's does: the gap sets the pace) and ends this near: a few
+ *  hundred units outside the keep-out sphere, at the arrival speed, so the dock prompt is open when it ends (M5b F1; was
+ *  6 000 out at the Wren's top speed). The pace past CRUISE_BASE is (gap) x SLOW_GAIN, no less than ARRIVE_SPEED: a
+ *  smooth brake, no overshoot. */
+export const SLOW_ZONE = 80_000, CRUISE_DROP = 2_500, CRUISE_BASE = 2_200, SLOW_GAIN = 0.4, ARRIVE_SPEED = 120;
 /** Docked: the ship this far out along the bay's axis, facing the bay. Launched: this far out, facing away, this fast. */
 export const DOCK_SIT = SPINDLE_HALF + 900, LAUNCH_OUT = SPINDLE_HALF + 1_100, LAUNCH_SPEED = 60;
 /** The docking glide, seconds. */
@@ -177,7 +180,7 @@ export function canDockAt(distance: number, speed: number, cruising: boolean): b
 
 /** The most a cruise heading for the station may go at `distance` from its centre (as a planet's pace: the gap). */
 export function cruiseCap(distance: number): number {
-  return Math.max(WREN.maxSpeed, (distance - DOCK_RANGE * 0.5) * SLOW_GAIN);
+  return Math.max(ARRIVE_SPEED, (distance - CRUISE_BASE) * SLOW_GAIN);
 }
 
 /** What a ship needs of itself for the approach (flight.ts ShipState). */
@@ -245,7 +248,7 @@ export class Station {
         if (d < CRUISE_DROP) {
           s.cruising = false;
           const v = Math.hypot(s.vel.x, s.vel.y, s.vel.z);
-          if (v > WREN.maxSpeed) { const k = WREN.maxSpeed / v; s.vel.x *= k; s.vel.y *= k; s.vel.z *= k; }
+          if (v > ARRIVE_SPEED) { const k = ARRIVE_SPEED / v; s.vel.x *= k; s.vel.y *= k; s.vel.z *= k; }
         }
       }
     }

@@ -6,7 +6,7 @@ import { stationName } from '../src/game/contracts';
 import { qRotate, v3 } from './math';
 import { keepOut, placeSites } from './sites';
 import {
-  CRUISE_DROP, DOCK_RANGE, DOCK_SIT, DOCK_SPEED, KEEP_OUT, LAUNCH_OUT, LAUNCH_SPEED, PROMPT_RANGE, STATION_BODY_CLEAR, STATION_HAZARD_CLEAR,
+  ARRIVE_SPEED, CRUISE_BASE, CRUISE_DROP, DOCK_RANGE, DOCK_SIT, DOCK_SPEED, KEEP_OUT, LAUNCH_OUT, LAUNCH_SPEED, PROMPT_RANGE, STATION_BODY_CLEAR, STATION_HAZARD_CLEAR,
   STATION_SITE_CLEAR, Station, StationType, canDockAt, cruiseCap, dockedPose, firstWealth, hasStation, launchPose, poseQ, stationOf,
   stationTable, stationTypeOf,
 } from './stations';
@@ -155,14 +155,26 @@ describe('the approach', () => {
     expect(sh.cruising).toBe(false);
     const d1 = sh.pos.x - r.x;
     expect(d1).toBeGreaterThan(KEEP_OUT); expect(d1).toBeLessThanOrEqual(CRUISE_DROP);
-    expect(Math.hypot(sh.vel.x, sh.vel.y, sh.vel.z)).toBeLessThanOrEqual(WREN.maxSpeed + 1e-6);
+    expect(Math.hypot(sh.vel.x, sh.vel.y, sh.vel.z)).toBeLessThanOrEqual(ARRIVE_SPEED + 1e-6);
     expect(t).toBeLessThan(20);   // a short approach, not a crawl
-    expect(cruiseCap(DOCK_RANGE * 0.5)).toBe(WREN.maxSpeed);
+    expect(cruiseCap(CRUISE_BASE)).toBe(ARRIVE_SPEED);
+    expect(d1).toBeLessThan(KEEP_OUT + 800);   // a few hundred units off the keep-out, not thousands
+    expect(ARRIVE_SPEED).toBeLessThan(DOCK_SPEED);   // the prompt is open where cruise ends
+    expect(CRUISE_DROP).toBeLessThan(DOCK_RANGE);
     // passing across it: untouched
     const p = ship(); p.pos.x = r.x + 30_000; p.pos.y = r.y; p.pos.z = r.z + 10_000; p.cruising = true;
     Object.assign(p.prevPos, p.pos); p.vel.z = -20_000; p.pos.z += p.vel.z / 60;
     s.afterStep(p);
     expect(p.cruising).toBe(true); expect(p.vel.z).toBe(-20_000);
+  });
+  it('the cruise brake ramp never overshoots: the pace falls with the gap and never carries a step past the base', () => {
+    let prev = Infinity;
+    for (let d = 80_000; d >= CRUISE_DROP; d -= 500) {
+      const c = cruiseCap(d);
+      expect(c).toBeLessThanOrEqual(prev + 1e-9); prev = c;
+      expect(d - c / 60).toBeGreaterThan(CRUISE_BASE);   // one 60 Hz step at the cap leaves the ramp's base behind
+    }
+    expect(cruiseCap(CRUISE_DROP)).toBeLessThanOrEqual(ARRIVE_SPEED * 1.0001);
   });
   it('the keep-out pushes the ship to its surface and takes the speed going in, no more', () => {
     const s = station(), r = s.rel, sh = ship();
