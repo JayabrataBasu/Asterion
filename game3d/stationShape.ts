@@ -1,183 +1,243 @@
-/** The three station hulls (M5b F4) as small meshes in the station's own frame, made once at load: x along the bay's
- *  axis (+x is the bay's side), y the station's `up`, z the third (axis x up). The painter (stationDraw.ts) turns them
- *  about x, shades the faces that face the camera, draws their edges, the lit slot, the spikes, masts and lights.
+/** The three station hulls (M5c G2, replacing M5b F4's solids) as triangle meshes built from many small parts
+ *  (hullKit.ts), in the station's own frame: x along the bay's axis (+x is the bay's side), y the station's `up`, z the
+ *  third (axis x up). They are drawn like the player's ship and the raiders (propLayer.ts, the ships' pass and its
+ *  glyph matching), so they are shaded by the sun with a lit and a dark side; the painter (stationDraw.ts) adds the
+ *  approach lane and the blinking running lights in cells.
  *
- *  - Depot: a Coriolis-style cuboctahedron (6 squares, 8 triangles) with a lit rectangular slot in its +x square.
- *  - Armory: an angular octagonal keep with four big pyramid spikes round it, four short turret barrels near its face,
- *    and a spike behind; its slot is a wide low gun-port in the front octagon.
- *  - Black market: a patchwork of four boxes of different sizes bolted together off-centre, panels in mismatched colours,
- *    a fuel tank, a mast with a light; its slot is off the centre of the main box's face.
+ *  - Depot: a classic wheel. A hub spine with a docking module at +x (the lit slot in its face, four pylons round it),
+ *    a ring of 40 blocks on four spokes with lit windows and junction modules (it alone turns, about x), solar wings and
+ *    an antenna mast with a dish behind. Steel blue and white, warm windows.
+ *  - Armory: a military bastion. A long armoured spine of three octagonal sections with angled plates, six turrets
+ *    with twin barrels, a flared gate at +x with hazard stripes round a wide low slot, fins and an engine block behind.
+ *    Gunmetal and red-brown armour, orange and red lights.
+ *  - Black market: a scrapyard cluster. An old freighter's body for a core (the slot off its centre), a tank module, a
+ *    habitat box on a girder truss, a pod, bolted-on tanks, a dish, odd patches and dark panels. Violet, rust and dull
+ *    green, violet and green lights.
  *
- *  Everything stays inside the keep-out sphere (stations.ts KEEP_OUT), so the ship never flies through a hull. Pure. */
+ *  The slot contract is as before: the bay face stands `slot.x` out along +x (Depot SPINDLE_HALF, Armory 820, Black
+ *  market 760) and nothing of a hull leaves the keep-out sphere (stations.ts KEEP_OUT). Pure; made once at load. */
+import { type Built, type C, Kit, type P, livery, pulse, tone } from './hullKit';
 import { KEEP_OUT, SPINDLE_HALF, StationType } from './stations';
-
-/** Face tones: the hull, the accent, the second accent, rust. */
-export const enum Tone { Hull = 0, Accent = 1, Accent2 = 2, Rust = 3 }
-
-export interface Face {
-  /** Vertex indices in order round the face. */
-  readonly v: readonly number[];
-  readonly tone: Tone;
-  /** Outward unit normal and the centre, local. */
-  readonly nx: number; readonly ny: number; readonly nz: number;
-  readonly cx: number; readonly cy: number; readonly cz: number;
-  /** Panel detail: an inset outline at this share of the face (0 none). */
-  readonly inset: number;
-}
 
 export interface Shape {
   readonly type: StationType;
-  /** x, y, z per vertex. */
-  readonly verts: Float64Array;
-  readonly faces: readonly Face[];
-  /** a, b, face, other face (-1 none) per edge. */
-  readonly edges: Int32Array;
   /** The slot: a rectangle square to x at `x`, centred at (y, z), half sizes hy (along y) and hz (along z). */
-  readonly slot: { readonly x: number; readonly y: number; readonly z: number; readonly hy: number; readonly hz: number; readonly face: number };
-  /** Spikes, barrels and masts: ax ay az bx by bz per segment, and its tone. */
-  readonly segs: Float64Array; readonly segTone: Uint8Array;
-  /** Running lights: x y z each, and which of the two colours. */
+  readonly slot: { readonly x: number; readonly y: number; readonly z: number; readonly hy: number; readonly hz: number };
+  /** The still hull. */
+  readonly hull: Built;
+  /** The part that turns about x (the Depot's ring and spokes), or null. */
+  readonly spin: Built | null;
+  /** Running lights, set a little off the hull: x y z each, and which of the type's two colours. */
   readonly lights: Float64Array; readonly lightSide: Uint8Array;
-  /** Lit windows: x y z and the face they sit on. */
-  readonly windows: Float64Array;
-  /** Tanks: x y z radius. */
-  readonly tanks: Float64Array;
   /** The farthest point from the centre. */
   readonly reach: number;
 }
 
-interface Build { verts: number[]; faces: Face[]; edges: number[]; segs: number[]; segTone: number[]; lights: number[]; lightSide: number[]; windows: number[]; tanks: number[] }
-const newBuild = (): Build => ({ verts: [], faces: [], edges: [], segs: [], segTone: [], lights: [], lightSide: [], windows: [], tanks: [] });
+const WINDOW: C = [2.2, 1.8, 0.9];
 
-/** Adds a convex solid: its points and faces (indices into `pts`), normals out from `centre`. */
-function solid(b: Build, pts: readonly (readonly number[])[], faces: readonly (readonly number[])[], tones: readonly Tone[], insets: readonly number[], centre: readonly number[]): void {
-  const base = b.verts.length / 3, f0 = b.faces.length;
-  for (const p of pts) b.verts.push(p[0], p[1], p[2]);
-  faces.forEach((f, i) => {
-    let cx = 0, cy = 0, cz = 0;
-    for (const k of f) { cx += pts[k][0]; cy += pts[k][1]; cz += pts[k][2]; }
-    cx /= f.length; cy /= f.length; cz /= f.length;
-    let nx = cx - centre[0], ny = cy - centre[1], nz = cz - centre[2];
-    // the plane's own normal (Newell), turned outward
-    let px = 0, py = 0, pz = 0;
-    for (let j = 0; j < f.length; j++) {
-      const a = pts[f[j]], c = pts[f[(j + 1) % f.length]];
-      px += (a[1] - c[1]) * (a[2] + c[2]); py += (a[2] - c[2]) * (a[0] + c[0]); pz += (a[0] - c[0]) * (a[1] + c[1]);
-    }
-    if (px * nx + py * ny + pz * nz < 0) { px = -px; py = -py; pz = -pz; }
-    const l = Math.hypot(px, py, pz) || 1;
-    nx = px / l; ny = py / l; nz = pz / l;
-    b.faces.push({ v: f.map(k => k + base), tone: tones[i % tones.length], nx, ny, nz, cx, cy, cz, inset: insets[i % insets.length] });
-  });
-  const seen = new Map<string, number>();
-  faces.forEach((f, i) => {
-    for (let j = 0; j < f.length; j++) {
-      const a = f[j] + base, c = f[(j + 1) % f.length] + base, key = a < c ? `${a}-${c}` : `${c}-${a}`;
-      const at = seen.get(key);
-      if (at === undefined) { seen.set(key, b.edges.length); b.edges.push(Math.min(a, c), Math.max(a, c), f0 + i, -1); } else b.edges[at + 3] = f0 + i;
-    }
-  });
-}
+interface Lights { p: number[]; s: number[] }
+const lit = (L: Lights, p: P, side: 0 | 1): void => { L.p.push(p[0], p[1], p[2]); L.s.push(side); };
 
-function seg(b: Build, a: readonly number[], c: readonly number[], tone: Tone): void { b.segs.push(a[0], a[1], a[2], c[0], c[1], c[2]); b.segTone.push(tone); }
-function light(b: Build, p: readonly number[], side: 0 | 1): void { b.lights.push(p[0], p[1], p[2]); b.lightSide.push(side); }
-/** Windows on face `f`: `n` points round its centre at `r` of the way to its corners. */
-function windows(b: Build, f: number, n: number, r: number): void {
-  const face = b.faces[f];
-  for (let i = 0; i < n; i++) {
-    const k = face.v[i % face.v.length], k2 = face.v[(i + 1) % face.v.length], s = (i + 0.5) / n;
-    const vx = b.verts[k * 3] * (1 - s) + b.verts[k2 * 3] * s, vy = b.verts[k * 3 + 1] * (1 - s) + b.verts[k2 * 3 + 1] * s, vz = b.verts[k * 3 + 2] * (1 - s) + b.verts[k2 * 3 + 2] * s;
-    b.windows.push(face.cx + (vx - face.cx) * r, face.cy + (vy - face.cy) * r, face.cz + (vz - face.cz) * r, f);
-  }
-}
-
-function finish(b: Build, type: StationType, slot: Shape['slot']): Shape {
+function finish(type: StationType, slot: Shape['slot'], hull: Built, spin: Built | null, L: Lights): Shape {
   let reach = 0;
-  const pts = [...b.verts, ...b.segs, ...b.lights];
-  for (let i = 0; i < pts.length; i += 3) reach = Math.max(reach, Math.hypot(pts[i], pts[i + 1], pts[i + 2]));
-  for (let i = 0; i < b.tanks.length; i += 4) reach = Math.max(reach, Math.hypot(b.tanks[i], b.tanks[i + 1], b.tanks[i + 2]) + b.tanks[i + 3]);
-  return { type, verts: Float64Array.from(b.verts), faces: b.faces, edges: Int32Array.from(b.edges), slot, segs: Float64Array.from(b.segs), segTone: Uint8Array.from(b.segTone),
-    lights: Float64Array.from(b.lights), lightSide: Uint8Array.from(b.lightSide), windows: Float64Array.from(b.windows), tanks: Float64Array.from(b.tanks), reach };
+  for (const m of spin ? [hull, spin] : [hull]) for (let i = 0; i < m.pos.length; i += 3) reach = Math.max(reach, Math.hypot(m.pos[i], m.pos[i + 1], m.pos[i + 2]));
+  for (let i = 0; i < L.p.length; i += 3) reach = Math.max(reach, Math.hypot(L.p[i], L.p[i + 1], L.p[i + 2]));
+  return { type, slot, hull, spin, lights: Float64Array.from(L.p), lightSide: Uint8Array.from(L.s), reach };
 }
 
-/** The Depot: a cuboctahedron, its +x square face at the bay (SPINDLE_HALF out, where the old bay was). */
+/** The lit slot on a +x face at `x`: a hangar mouth. A glowing rim (the bay's glow level), a dark interior with three
+ *  bright guide strips across it, a frame of four bars. */
+function slotAt(k: Kit, x: number, y: number, z: number, hy: number, hz: number, glow: C, frame: C): void {
+  const q = x + 3, back: P = [x - 50, y, z];
+  k.quad([q, y - hy, z - hz], [q, y + hy, z - hz], [q, y + hy, z + hz], [q, y - hy, z + hz], glow, back);
+  const iy = hy * 0.72, iz = hz * 0.86, d = x + 5, IN: C = [0.05, 0.05, 0.06];
+  k.quad([d, y - iy, z - iz], [d, y + iy, z - iz], [d, y + iy, z + iz], [d, y - iy, z + iz], IN, back);
+  for (const f of [-0.5, 0, 0.5]) {
+    const sy = y + f * iy, h = Math.max(6, hy * 0.06), e = x + 7;
+    k.quad([e, sy - h, z - iz * 0.9], [e, sy + h, z - iz * 0.9], [e, sy + h, z + iz * 0.9], [e, sy - h, z + iz * 0.9], glow, back);
+  }
+  const t = 22;
+  k.box([x + 8, y + hy + t, z], [10, t, hz + 2 * t], frame); k.box([x + 8, y - hy - t, z], [10, t, hz + 2 * t], frame);
+  k.box([x + 8, y, z + hz + t], [10, hy, t], frame); k.box([x + 8, y, z - hz - t], [10, hy, t], frame);
+}
+
+// ------------------------------------------------------------------ Depot: the wheel
 function depot(): Shape {
-  const a = SPINDLE_HALF, b = newBuild();
-  const P = [[a, a, 0], [a, -a, 0], [-a, a, 0], [-a, -a, 0], [a, 0, a], [a, 0, -a], [-a, 0, a], [-a, 0, -a], [0, a, a], [0, a, -a], [0, -a, a], [0, -a, -a]];
-  const sq = [[0, 4, 1, 5], [2, 6, 3, 7], [0, 8, 2, 9], [1, 10, 3, 11], [4, 8, 6, 10], [5, 9, 7, 11]];
-  const xy = (sx: number, sy: number): number => (sx > 0 ? (sy > 0 ? 0 : 1) : (sy > 0 ? 2 : 3));
-  const xz = (sx: number, sz: number): number => (sx > 0 ? (sz > 0 ? 4 : 5) : (sz > 0 ? 6 : 7));
-  const yz = (sy: number, sz: number): number => (sy > 0 ? (sz > 0 ? 8 : 9) : (sz > 0 ? 10 : 11));
-  const tri: number[][] = [];
-  for (const sx of [1, -1]) for (const sy of [1, -1]) for (const sz of [1, -1]) tri.push([xy(sx, sy), xz(sx, sz), yz(sy, sz)]);
-  solid(b, P, [...sq, ...tri], [Tone.Accent2, Tone.Hull, Tone.Hull, Tone.Hull, Tone.Hull, Tone.Hull, Tone.Hull, Tone.Hull, Tone.Hull, Tone.Hull, Tone.Hull, Tone.Hull, Tone.Hull, Tone.Hull],
-    [0, 0.62, 0.62, 0.62, 0.62, 0.62, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5], [0, 0, 0]);
-  for (let f = 6; f < 14; f++) windows(b, f, 3, 0.55);
-  for (let f = 2; f < 6; f++) windows(b, f, 4, 0.82);
-  // running lights at the four corners of the bay face, red and green, and two at the back
-  light(b, [a, a, 0], 0); light(b, [a, -a, 0], 0); light(b, [a, 0, a], 1); light(b, [a, 0, -a], 1);
-  light(b, [-a, a, 0], 0); light(b, [-a, -a, 0], 1);
-  return finish(b, StationType.Depot, { x: a, y: 0, z: 0, hy: a * 0.16, hz: a * 0.46, face: 0 });
+  const HULL: C = [0.66, 0.71, 0.8], PANEL: C = [0.5, 0.55, 0.64], DARK: C = [0.2, 0.22, 0.27], WHITE: C = [0.82, 0.84, 0.88];
+  const BLUE: C = [0.22, 0.42, 0.78], SOLAR: C = [0.1, 0.16, 0.4], SOLAR2: C = [0.15, 0.24, 0.52];
+  const k = new Kit(), L: Lights = { p: [], s: [] }, X = SPINDLE_HALF;
+  const stripes = (a: C, b: C) => (i: number): C => (i % 2 ? a : b);
+  // the hub spine and its collars
+  k.prism([-820, 0, 0], [820, 0, 0], 230, 230, 12, stripes(HULL, PANEL), DARK, null, Math.PI / 12);
+  k.prism([-170, 0, 0], [170, 0, 0], 340, 340, 16, stripes(WHITE, HULL), PANEL, PANEL, Math.PI / 16);
+  k.prism([-820, 0, 0], [-640, 0, 0], 300, 300, 12, stripes(PANEL, DARK), DARK, DARK);
+  k.prism([420, 0, 0], [520, 0, 0], 280, 280, 12, BLUE, PANEL, PANEL);
+  // the docking module: an octagonal drum, its +x face dark with the lit slot
+  k.prism([800, 0, 0], [X, 0, 0], 520, 500, 8, stripes(WHITE, HULL), HULL, DARK, Math.PI / 8);
+  k.prism([740, 0, 0], [800, 0, 0], 400, 520, 8, PANEL, PANEL, null, Math.PI / 8);
+  const slot = { x: X, y: 0, z: 0, hy: 110, hz: 300 };
+  slotAt(k, X, 0, 0, slot.hy, slot.hz, pulse(1.9, 1.5, 0.7), BLUE);
+  // windows round the module's sides
+  for (let i = 0; i < 8; i++) {
+    const t = (i + 0.5) / 8 * 2 * Math.PI, cy = Math.cos(t), cz = Math.sin(t), r = 500 * Math.cos(Math.PI / 8) + 4;
+    for (const dx of [-60, 60]) {
+      const x = 950 + dx, ty = -cz * 40, tz = cy * 40;
+      k.quad([x - 25, cy * r - ty, cz * r - tz], [x + 25, cy * r - ty, cz * r - tz], [x + 25, cy * r + ty, cz * r + tz], [x - 25, cy * r + ty, cz * r + tz], WINDOW, [x, 0, 0]);
+    }
+  }
+  // four docking pylons on the module, lights at their tips
+  for (let i = 0; i < 4; i++) {
+    const t = (i + 0.5) / 4 * 2 * Math.PI, cy = Math.cos(t), cz = Math.sin(t);
+    k.prism([960, cy * 480, cz * 480], [1_020, cy * 820, cz * 820], 45, 30, 6, PANEL, null, DARK);
+    lit(L, [1_030, cy * 850, cz * 850], cz < 0 ? 0 : 1);
+  }
+  // the rear truss, the solar wings (three panels a side, a grid of cells), the mast and dish
+  k.prism([-1_350, 0, 0], [-820, 0, 0], 90, 90, 6, DARK, DARK, null);
+  for (const sy of [-1, 1]) {
+    k.prism([-1_150, sy * 90, 0], [-1_150, sy * 1_060, 0], 22, 22, 6, PANEL, null, DARK);
+    for (let j = 0; j < 3; j++) {
+      const y0 = sy * (180 + j * 300), y1 = sy * (440 + j * 300), tc = Math.cos(0.35), ts = Math.sin(0.35);
+      for (let cx = 0; cx < 2; cx++) for (let cyi = 0; cyi < 2; cyi++) {
+        const xa = -1_290 + cx * 140, ya = y0 + (y1 - y0) * cyi / 2, yb = y0 + (y1 - y0) * (cyi + 1) / 2, ym = (ya + yb) / 2;
+        k.obox([xa + 66, ym, (cx - 0.5) * 140 * ts], [64 * tc, 0, 64 * ts], [0, Math.abs(yb - ya) / 2 - 6, 0], [-6 * ts, 0, 6 * tc], (cx + cyi + j) % 2 ? SOLAR : SOLAR2);
+      }
+    }
+    lit(L, [-1_150, sy * 1_090, 0], sy < 0 ? 0 : 1);
+  }
+  k.prism([-1_350, 0, 0], [-1_660, 0, 0], 20, 12, 6, WHITE, null, null);
+  k.prism([-1_420, 0, 0], [-1_350, 0, 0], 260, 40, 12, stripes(WHITE, PANEL), null, DARK);
+  lit(L, [-1_690, 0, 0], 0);
+  const hull = k.done();
+
+  // the turning part: the ring of blocks, its windows, junctions and spokes
+  const s = new Kit(), R = 1_480, HW = 150, HT = 110, SEGS = 40;
+  s.ring(0, R, HW, HT, SEGS, i => [HULL, HULL, i % 5 === 0 ? BLUE : PANEL, i % 2 ? HULL : WHITE, i % 5 === 0 ? BLUE : PANEL, DARK]);
+  for (let i = 0; i < SEGS; i++) {
+    if (i % 10 === 0 || i % 7 === 3) continue;   // junctions, and a few dark segments
+    const t = (i + 0.5) / SEGS * 2 * Math.PI, cy = Math.cos(t), cz = Math.sin(t), ty = -cz, tz = cy;
+    for (const x of [HW + 4, -HW - 4]) for (const rr of [R - 45, R + 45]) {
+      const w = 34, h = 22;
+      s.quad([x, cy * (rr - h) - ty * w, cz * (rr - h) - tz * w], [x, cy * (rr - h) + ty * w, cz * (rr - h) + tz * w],
+        [x, cy * (rr + h) + ty * w, cz * (rr + h) + tz * w], [x, cy * (rr + h) - ty * w, cz * (rr + h) - tz * w], WINDOW, [0, cy * rr, cz * rr]);
+    }
+    const ro = R + HT + 4;
+    for (const x of [-70, 70]) s.quad([x - 30, cy * ro - ty * 30, cz * ro - tz * 30], [x + 30, cy * ro - ty * 30, cz * ro - tz * 30], [x + 30, cy * ro + ty * 30, cz * ro + tz * 30], [x - 30, cy * ro + ty * 30, cz * ro + tz * 30], WINDOW, [0, cy * R, cz * R]);
+  }
+  for (let i = 0; i < 4; i++) {
+    const t = i / 4 * 2 * Math.PI, cy = Math.cos(t), cz = Math.sin(t);
+    s.prism([0, cy * 330, cz * 330], [0, cy * (R - HT), cz * (R - HT)], 60, 60, 6, (j: number) => (j % 2 ? HULL : PANEL), null, null);
+    s.prism([90, cy * 330, cz * 330], [90, cy * (R - HT), cz * (R - HT)], 18, 18, 4, DARK, null, null);
+    s.obox([0, cy * R, cz * R], [HW + 30, 0, 0], [0, cy * (HT + 40), cz * (HT + 40)], [0, -cz * 130, cy * 130], [WHITE, WHITE, BLUE, BLUE, WHITE, HULL]);
+  }
+  return finish(StationType.Depot, slot, hull, s.done(), L);
 }
 
-/** The Armory: an octagonal keep (front and back octagons and eight sides), spikes and barrels. */
+// ------------------------------------------------------------------ Armory: the bastion
 function armory(): Shape {
-  const L = 820, R = 1_000, b = newBuild(), P: number[][] = [];
-  for (const x of [L, -L]) for (let k = 0; k < 8; k++) { const t = (k + 0.5) * Math.PI / 4; P.push([x, Math.cos(t) * R, Math.sin(t) * R]); }
-  const front = [0, 1, 2, 3, 4, 5, 6, 7], back = [15, 14, 13, 12, 11, 10, 9, 8], sides: number[][] = [];
-  for (let k = 0; k < 8; k++) sides.push([k, (k + 1) % 8, 8 + (k + 1) % 8, 8 + k]);
-  solid(b, P, [front, back, ...sides], [Tone.Accent2, Tone.Hull, Tone.Hull, Tone.Accent2], [0, 0.55, 0.6], [0, 0, 0]);
-  for (let f = 2; f < 10; f++) windows(b, f, 2, 0.5);
-  // four big spikes on alternate sides: pyramids from the face out past the hull, a red light at each tip
-  const apo = R * Math.cos(Math.PI / 8), TIP = 1_720;
-  for (let k = 0; k < 8; k += 2) {
-    const t = (k + 1) * Math.PI / 4, ny = Math.cos(t), nz = Math.sin(t), ty = -nz, tz = ny;
-    const tip = [0, ny * TIP, nz * TIP];
-    for (const [ax, at] of [[340, 260], [340, -260], [-340, 260], [-340, -260]]) seg(b, [ax, ny * apo + ty * at, nz * apo + tz * at], tip, Tone.Accent);
-    light(b, tip, 0);
+  const STEEL: C = [0.42, 0.4, 0.4], ARMOUR: C = [0.58, 0.22, 0.14], PLATE: C = [0.26, 0.24, 0.25], DARK: C = [0.15, 0.13, 0.13];
+  const HAZ: C = [0.95, 0.48, 0.1], BARREL: C = [0.2, 0.19, 0.19];
+  const k = new Kit(), L: Lights = { p: [], s: [] }, X = 820;
+  const oct = Math.PI / 8;
+  k.prism([-1_480, 0, 0], [X - 200, 0, 0], 260, 260, 8, (i: number) => (i % 2 ? STEEL : PLATE), DARK, null, oct);
+  // three armoured sections, chamfered at both ends, panels in two tones
+  for (const cx of [-1_080, -520, 40]) {
+    k.prism([cx - 210, 0, 0], [cx + 210, 0, 0], 520, 520, 8, (i: number) => (i % 2 ? ARMOUR : STEEL), null, null, oct);
+    k.prism([cx - 300, 0, 0], [cx - 210, 0, 0], 340, 520, 8, PLATE, null, null, oct);
+    k.prism([cx + 210, 0, 0], [cx + 300, 0, 0], 520, 340, 8, PLATE, null, null, oct);
+    // angled plates on the four diagonals
+    for (let i = 0; i < 4; i++) {
+      const t = (i + 0.5) / 4 * 2 * Math.PI, cy = Math.cos(t), cz = Math.sin(t), r = 520 * Math.cos(oct) + 28;
+      k.obox([cx, cy * r, cz * r], [180, 0, 0], [0, cy * 22, cz * 22], [0, -cz * 150, cy * 150], [PLATE, PLATE, STEEL, DARK, STEEL, DARK]);
+    }
+    // a warning light each side
+    lit(L, [cx + 300, 0, -560], 0); lit(L, [cx + 300, 0, 560], 1);
   }
-  // four short turret barrels on the other sides, near the front
-  for (let k = 1; k < 8; k += 2) {
-    const t = (k + 1) * Math.PI / 4, ny = Math.cos(t), nz = Math.sin(t);
-    seg(b, [L * 0.45, ny * apo, nz * apo], [L * 0.45 + 260, ny * (apo + 520), nz * (apo + 520)], Tone.Accent);
-    light(b, [L * 0.45 + 260, ny * (apo + 520), nz * (apo + 520)], 1);
+  // six turrets: a ring base, a housing, twin barrels forward
+  const turret = (cx: number, dir: P): void => {
+    const r = 520 * Math.cos(oct), b: P = [cx, dir[1] * r, dir[2] * r], o: P = [cx, dir[1] * (r + 80), dir[2] * (r + 80)];
+    const side: P = [0, -dir[2], dir[1]];
+    k.prism(b, o, 130, 110, 8, PLATE, null, STEEL);
+    k.obox([cx + 20, dir[1] * (r + 135), dir[2] * (r + 135)], [110, 0, 0], [0, dir[1] * 55, dir[2] * 55], [0, side[1] * 95, side[2] * 95], [STEEL, DARK, PLATE, STEEL, PLATE, ARMOUR]);
+    for (const s of [-45, 45]) {
+      const y = dir[1] * (r + 135) + side[1] * s, z = dir[2] * (r + 135) + side[2] * s;
+      k.prism([cx + 120, y, z], [cx + 520, y, z], 20, 16, 6, BARREL, null, [0.08, 0.07, 0.07]);
+    }
+  };
+  turret(-520, [0, 1, 0]); turret(-520, [0, -1, 0]); turret(40, [0, 1, 0]); turret(40, [0, -1, 0]);
+  turret(-1_080, [0, 0, 1]); turret(-1_080, [0, 0, -1]);
+  // the gate: a flared block, the slot in its face with hazard stripes round it
+  k.taper(500, X, 0, 0, 300, 480, [DARK, tone(STEEL, 0.6), ARMOUR, STEEL, ARMOUR, STEEL], 1.12);
+  const slot = { x: X, y: 0, z: 0, hy: 130, hz: 420 };
+  slotAt(k, X, 0, 0, slot.hy, slot.hz, pulse(2.0, 0.95, 0.3), DARK);
+  for (let i = 0; i < 10; i++) for (const sy of [-1, 1]) {
+    const z = -470 + i * 104;
+    k.box([X + 14, sy * (slot.hy + 110), z], [8, 40, 46], i % 2 ? HAZ : DARK);
   }
-  // the spike behind
-  for (let k = 0; k < 8; k += 2) seg(b, P[8 + k], [-1_720, 0, 0], Tone.Accent);
-  light(b, [-1_720, 0, 0], 0);
-  return finish(b, StationType.Armory, { x: L, y: 0, z: 0, hy: 150, hz: 560, face: 0 });
+  lit(L, [X + 30, 300, -520], 0); lit(L, [X + 30, -300, 520], 1); lit(L, [X + 30, 300, 520], 1); lit(L, [X + 30, -300, -520], 0);
+  // the rear: an engine block with a dim glow, two fins with lights
+  k.prism([-1_480, 0, 0], [-1_600, 0, 0], 330, 260, 8, STEEL, null, pulse(1.4, 0.45, 0.2), oct);
+  for (const sy of [-1, 1]) {
+    k.hexa([[-1_450, sy * 300, -30], [-1_100, sy * 300, -30], [-1_250, sy * 880, -18], [-1_420, sy * 880, -18],
+      [-1_450, sy * 300, 30], [-1_100, sy * 300, 30], [-1_250, sy * 880, 18], [-1_420, sy * 880, 18]], [ARMOUR, ARMOUR, PLATE, STEEL, PLATE, STEEL]);
+    lit(L, [-1_340, sy * 905, 0], 0);
+  }
+  // orange accent bands at the section joins (glowing strips, always lit)
+  for (const cx of [-800, -240]) k.prism([cx - 20, 0, 0], [cx + 20, 0, 0], 300, 300, 8, [1.4, 0.55, 0.12], null, null, oct);
+  return finish(StationType.Armory, slot, k.done(), null, L);
 }
 
-/** A box's eight corners and six faces (the +x face first). */
-function box(c: readonly number[], h: readonly number[]): { pts: number[][]; faces: number[][] } {
-  const pts: number[][] = [];
-  for (const sx of [1, -1]) for (const sy of [1, -1]) for (const sz of [1, -1]) pts.push([c[0] + sx * h[0], c[1] + sy * h[1], c[2] + sz * h[2]]);
-  // index: (sx<0)*4 + (sy<0)*2 + (sz<0)
-  return { pts, faces: [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]] };
-}
-
-/** The Black market: four boxes off the centre, panels in mismatched tones, a tank and a mast. */
+// ------------------------------------------------------------------ Black market: the scrapyard cluster
 function blackMarket(): Shape {
-  const b = newBuild();
-  const parts: [number[], number[], Tone[]][] = [
-    [[0, 0, 0], [760, 620, 560], [Tone.Hull, Tone.Rust, Tone.Accent, Tone.Hull, Tone.Accent2, Tone.Rust]],
-    [[-250, 790, 300], [420, 300, 470], [Tone.Accent2, Tone.Hull, Tone.Rust, Tone.Accent, Tone.Hull, Tone.Accent]],
-    [[-480, -520, -700], [380, 330, 300], [Tone.Accent, Tone.Accent2, Tone.Hull, Tone.Rust, Tone.Accent, Tone.Hull]],
-    [[560, -520, 560], [200, 170, 220], [Tone.Rust, Tone.Accent, Tone.Accent2, Tone.Hull, Tone.Rust, Tone.Accent2]],
+  const VIOLET: C = [0.46, 0.33, 0.6], RUST: C = [0.55, 0.3, 0.17], GREEN: C = [0.28, 0.45, 0.3], DARK: C = [0.1, 0.09, 0.12];
+  const SCRAP: C = [0.45, 0.45, 0.42], GIRDER: C = [0.35, 0.33, 0.3];
+  const k = new Kit(), L: Lights = { p: [], s: [] }, X = 760;
+  // the core: an old freighter's body in three mismatched sections joined by collars
+  k.box([530, 0, 0], [230, 300, 450], [DARK, VIOLET, VIOLET, RUST, tone(VIOLET, 0.8), VIOLET]);
+  k.box([60, 30, -20], [210, 370, 330], [RUST, DARK, RUST, tone(RUST, 0.8), SCRAP, RUST]);
+  k.box([-400, -40, 30], [200, 260, 300], [tone(VIOLET, 0.7), DARK, GREEN, tone(VIOLET, 0.7), SCRAP, VIOLET]);
+  k.prism([270, 0, 0], [310, 0, 0], 260, 260, 8, GIRDER, null, null); k.prism([-210, 0, 0], [-140, 0, 0], 220, 220, 8, GIRDER, null, null);
+  const slot = { x: X, y: 130, z: -90, hy: 110, hz: 300 };
+  slotAt(k, X, slot.y, slot.z, slot.hy, slot.hz, pulse(0.6, 1.9, 0.75), RUST);
+  // patches: odd plates proud of the sections, some dark
+  const patches: [P, P, C][] = [
+    [[530, 312, 150], [140, 12, 160], RUST], [[40, 412, -150], [120, 12, 140], DARK], [[-420, 0, 340], [120, 150, 12], DARK],
+    [[560, -120, 462], [120, 110, 12], DARK], [[60, -352, 100], [150, 12, 160], GREEN], [[500, -312, -250], [120, 12, 120], RUST],
+    [[60, 160, -362], [120, 120, 12], SCRAP], [[-380, 232, -100], [120, 12, 120], RUST], [[-420, -200, -282], [100, 120, 12], VIOLET],
   ];
-  for (const [c, h, tones] of parts) {
-    const bx = box(c, h);
-    solid(b, bx.pts, bx.faces, tones, [0.6, 0, 0.7, 0.45, 0, 0.55], c);
+  for (const [c, h, col] of patches) k.box(c, h, col);
+  // a habitat drum along the +z side on two girders, its windows lit
+  k.prism([-480, -160, 900], [380, -160, 900], 190, 190, 10, (i: number) => (i % 2 ? VIOLET : DARK), RUST, RUST);
+  k.box([-200, -160, 560], [30, 30, 170], GIRDER); k.box([200, -160, 560], [30, 30, 170], GIRDER); k.prism([-200, -160, 420], [200, -160, 720], 14, 14, 4, GIRDER, null, null);
+  // a tank module across the top on a girder
+  k.prism([-150, 760, -560], [-150, 760, 480], 200, 200, 10, (i: number) => (i % 3 === 0 ? RUST : SCRAP), GREEN, GREEN);
+  k.box([-150, 520, 0], [40, 130, 40], GIRDER); k.box([-150, 520, 300], [30, 130, 30], GIRDER);
+  // a habitat box behind, on a truss of girders, turned a little
+  const hb: P = [-1_080, -430, 380], ang = 0.22, ca = Math.cos(ang), sa = Math.sin(ang);
+  k.obox(hb, [260 * ca, 0, 260 * sa], [0, 220, 0], [-240 * sa, 0, 240 * ca], [VIOLET, GREEN, DARK, VIOLET, RUST, VIOLET]);
+  for (const [ya, za] of [[-250, 250], [-250, 420], [-420, 250], [-420, 420]]) k.prism([-640, ya * 0.7, za * 0.6], [hb[0] + 200, hb[1] + (ya + 335) * 0.6, hb[2] + (za - 335) * 0.6], 22, 22, 4, GIRDER, GIRDER, GIRDER);
+  for (let i = 0; i < 3; i++) { const x = -720 - i * 110; k.prism([x, -170 - i * 70, 150 + i * 60], [x, -320 - i * 40, 330 + i * 30], 14, 14, 4, GIRDER, null, null); }
+  // a pod below, green, a dark band
+  k.prism([280, -800, -320], [280, -620, -320], 230, 260, 8, GREEN, null, null);
+  k.prism([280, -1_000, -320], [280, -800, -320], 40, 230, 8, tone(GREEN, 0.8), null, null);
+  k.prism([280, -820, -320], [280, -780, -320], 262, 262, 8, DARK, null, null);
+  k.box([280, -500, -320], [50, 130, 50], GIRDER);
+  // bolted-on tanks on the sides
+  for (const [x, y, z, r] of [[-380, -150, -420, 90], [80, 200, -470, 70], [-420, 150, -420, 80]] as const) {
+    k.prism([x - 220, y, z], [x + 220, y, z], r, r, 8, (i: number) => (i % 2 ? SCRAP : RUST), DARK, DARK);
+    k.box([x, y, z - Math.sign(z) * (r + 10)], [30, 20, 30], GIRDER);
   }
-  windows(b, 2, 4, 0.6); windows(b, 4, 3, 0.7); windows(b, 6, 4, 0.5); windows(b, 12, 3, 0.6);
-  b.tanks.push(250, 120, -880, 300);
-  // the mast on the top box with a dish of two cross bars and a light
-  const top = [-250, 1_090, 300], tip = [-250, 1_620, 300];
-  seg(b, top, tip, Tone.Accent2);
-  seg(b, [-250, 1_480, 120], [-250, 1_480, 480], Tone.Accent); seg(b, [-430, 1_480, 300], [-70, 1_480, 300], Tone.Accent);
-  light(b, tip, 0);
-  light(b, [760, 620, -560], 1); light(b, [760, -620, 560], 0); light(b, [-860, -850, -1_000], 1); light(b, [-670, 1_090, 770], 0);
-  return finish(b, StationType.BlackMarket, { x: 760, y: 130, z: -90, hy: 130, hz: 380, face: 0 });
+  // the dish on a mast, tilted toward the bay's side
+  k.prism([420, 380, 250], [420, 900, 250], 22, 18, 6, GIRDER, null, null);
+  k.prism([360, 1_050, 250], [470, 930, 250], 250, 30, 12, (i: number) => (i % 2 ? SCRAP : tone(SCRAP, 0.8)), null, DARK);
+  // scrap spikes at odd angles
+  k.prism([-640, 300, -300], [-1_150, 620, -520], 18, 10, 4, GIRDER, null, null);
+  k.prism([600, -380, 380], [880, -820, 640], 16, 10, 4, GIRDER, null, null);
+  // a few livery-coded trims (the type's accent) and a lit row of windows
+  k.box([530, 305, -300], [200, 8, 20], livery(0.9)); k.box([-602, -40, 0], [8, 200, 20], livery(0.9));
+  for (let i = 0; i < 6; i++) k.quad([-420 + i * 130, -100, 1_092], [-370 + i * 130, -100, 1_092], [-370 + i * 130, -40, 1_092], [-420 + i * 130, -40, 1_092], i === 2 ? DARK : [0.6, 2.2, 0.9], [-395 + i * 130, -160, 900]);
+  lit(L, [420, 935, 250], 1); lit(L, [X + 30, 420, -460], 0); lit(L, [X + 30, -400, 460], 1); lit(L, [hb[0] - 280, hb[1] + 240, hb[2]], 0);
+  lit(L, [280, -1_030, -320], 1); lit(L, [-150, 985, 0], 0);
+  return finish(StationType.BlackMarket, slot, k.done(), null, L);
 }
 
 export const SHAPES: readonly Shape[] = [depot(), armory(), blackMarket()];
