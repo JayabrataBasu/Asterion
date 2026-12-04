@@ -207,7 +207,10 @@ Q       hold to scan (a Voyage only): the nearest unscanned body or
 N       codex (a Voyage only): what you scanned, by system, and a
         name for each world you choose to give one
 E       dock at a station (a Voyage only): near its bay and slow;
-        cruise toward one slows by itself
+        cruise toward one slows by itself and ends close to it
+X       hold within 6 km of a station: auto-approach, the nose turns
+        to the bay and the ship flies in slowly; any control, or
+        letting go, takes it back
 F       start a dogfight here
 B       back to the start place
 Y       cruise on / off: fast travel high above a planet or the

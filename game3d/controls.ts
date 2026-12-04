@@ -35,7 +35,7 @@ const FIRE_KEY = 'Space', FIRE_BUTTON = 0, TARGET_BUTTON = 1;
 /** The left mouse button's name in the held set (no KeyboardEvent.code is like it). */
 const MOUSE_FIRE = 'Mouse0';
 /** Keys the ship reads (by position on the keyboard, KeyboardEvent.code). Nothing is bound to Ctrl. */
-const FLIGHT_KEYS = new Set(['KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyZ', 'KeyC', 'KeyR', 'KeyG', 'ShiftLeft', 'ShiftRight', 'KeyY', 'KeyQ']);
+const FLIGHT_KEYS = new Set(['KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyZ', 'KeyC', 'KeyR', 'KeyG', 'ShiftLeft', 'ShiftRight', 'KeyY', 'KeyQ', 'KeyX']);
 
 /** Whether the page keeps this key from the browser. `dogKeys`, `gameKeys`: as on `Controls`. */
 export function isGameKey(code: string, dogKeys = false, gameKeys = false): boolean {
@@ -108,6 +108,9 @@ export class Controls {
 
   /** The scan key (Q), held. The page acts on it only in a Voyage; pause() releases it. */
   get scanning(): boolean { return !this.paused && this.held.has('KeyQ'); }
+
+  /** The docking approach assist's key (X), held. The page acts on it only in a Voyage near a station; pause() releases it. */
+  get approaching(): boolean { return !this.paused && this.held.has('KeyX'); }
 
   /** Mouse movement, screen axes (down is positive y). */
   mouseMove(dx: number, dy: number): void {

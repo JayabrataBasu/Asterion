@@ -255,7 +255,8 @@ function play(): void {
     game.showHull = !!active;
     if (!active) { i.fuelMax = 0; i.data = 0; i.scrap = 0; i.parts = 0; i.cargo = 0; i.cargoCap = 0; i.alert = ''; return; }
     const hz = game.hazards, sv = game.salvage;
-    if (game.station.prompt && game.station.canDock && !game.dog && !active.docked) { i.alert = game.station.prompt; i.alertLevel = 'low'; }
+    if (game.approach.line && !game.dog && !active.docked) { i.alert = game.approach.line; i.alertLevel = 'low'; }
+    else if (game.station.prompt && game.station.canDock && !game.dog && !active.docked) { i.alert = game.station.prompt; i.alertLevel = 'low'; }
     else if (hz.alert) { i.alert = hz.alert; i.alertLevel = hz.alertLevel; }
     else if (game.station.prompt && !game.dog && !active.docked) { i.alert = game.station.prompt; i.alertLevel = 'low'; }
     else if (ambush >= 0 && game.dog) { i.alert = ambushDone ? AMBUSH_CLEARED : AMBUSH_ON; i.alertLevel = ambushDone ? 'low' : 'critical'; }
@@ -688,6 +689,7 @@ function play(): void {
     const st = game.station;
     if (!active || dead || game.dog || docking || active.docked || !st.def || !st.canDock || controls.paused || cover.up || hyperBusy(hyper)) return;
     abandon();
+    game.approach.reset();
     const ship = game.session.ship;
     Object.assign(dockFrom, ship.pos); Object.assign(dockFromQ, ship.q);
     dockedPose(st.def, game.flight.origin, dockTo); poseQ(dockTo, dockToQ);

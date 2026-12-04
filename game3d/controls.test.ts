@@ -64,6 +64,14 @@ describe('key map', () => {
     c.keyDown('KeyW', false, true); c.keyDown('KeyY', false, true);
     expect(read(c)).toEqual(IDLE);
   });
+  it('X is held for the approach assist: it is a game key, reads as held, and a pause lets it go; it steers nothing', () => {
+    expect(isGameKey('KeyX')).toBe(true);
+    const c = flying();
+    expect(c.approaching).toBe(false);
+    c.keyDown('KeyX'); expect(c.approaching).toBe(true); expect(read(c)).toEqual(IDLE);
+    c.keyUp('KeyX'); expect(c.approaching).toBe(false);
+    c.keyDown('KeyX'); c.pause(); expect(c.approaching).toBe(false);
+  });
   it('knows its own keys', () => {
     for (const k of ['KeyW', 'KeyY', 'KeyH', 'Digit3', 'ShiftRight', 'KeyB', 'KeyP']) expect(isGameKey(k)).toBe(true);
     for (const k of ['F5', 'F11', 'Tab', 'Escape', 'toString']) expect(isGameKey(k)).toBe(false);

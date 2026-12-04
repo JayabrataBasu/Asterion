@@ -2,6 +2,9 @@
  *  when one is on. Jumps, starts, restarts and options all go through here; gamePage.ts binds it to the page. */
 import { ChaseCamera, swayCamera } from './camera';
 import type { Action, Controls } from './controls';
+import { Approach, manualInput } from './approach';
+import type { Input, ShipState } from './flight';
+import { PACE, TRAVEL_PACE } from './shipMods';
 import { parseSwish, type DogParams } from './dogConfig';
 import { CRISP, CellCanvas, Pri, Projector, Role } from './dogCells';
 import { DogFlight } from './dogFlying';
@@ -143,7 +146,10 @@ export class Game {
     this.station = new Station(stationOf(system));
     this.names.push(this.station.name || 'STATION');
     this.flight = new SystemFlight(system, dest, startOf(system, dest, start), {
-      beforeStep: (ship, input) => this.dog?.beforeStep(ship, input),
+      beforeStep: (ship, input) => {
+        PACE.k = this.dog ? 1 : TRAVEL_PACE;   // the dogfight keeps its own tuning (shipMods.ts PACE)
+        if (this.dog) this.dog.beforeStep(ship, input); else this.assist(ship, input);
+      },
       afterStep: (ship, input, dt) => { if (this.dog) this.dog.afterStep(ship, input, dt); else this.station.afterStep(ship); },
       // no snap: the picture goes on through a change of body
       onSwitch: () => this.leaveFight(),
@@ -298,6 +304,18 @@ export class Game {
     this.large.reset();
     this.session.moved();
     this.snap();
+  }
+
+  /** The docking approach assist (approach.ts): X held near the station. Its state line is in the warnings. */
+  readonly approach = new Approach();
+  private assisting = false;
+  /** Each flight step outside a fight, before the ship moves: the assist reads the controls and may fly the ship. */
+  private assist(ship: ShipState, input: Input): void {
+    const motion = this.controls.takeMotion(), st = this.station;
+    const flew = st.shown && !!st.def && this.approach.step(this.controls.approaching, manualInput(input, motion.x, motion.y), ship, st.rel, st.def.axis, input);
+    if (!st.shown) this.approach.reset();
+    if (this.assisting && !flew) this.controls.neutral();   // the reticle it flew by is centred again
+    this.assisting = flew;
   }
 
   /** The ship put at a pose by the station (stations.ts: docked, launched, the docking glide), nose along its `fwd` at
