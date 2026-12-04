@@ -21,6 +21,8 @@ import { beyondHorizon, inView } from './cull';
 import type { CellCanvas } from './dogCells';
 import { type UiLevel, uiGrid } from './uiSize';
 import { type DogFrame, DogLayer } from './dogLayer';
+import { PropLayer } from './propLayer';
+import type { Props } from './props';
 import { FS_COMPOSITE_DOG, FS_DOG_SHIP, HIT_HULL, HIT_SHIELD, VS_DOG_SHIP } from './dogShaders';
 import { FLARE_REACH, type Flare, type Swish, bendFlame } from './flare';
 import { type Quat, type Vec3, add, len, qRotate, scale, sub, v3, viewProj } from './math';
@@ -57,6 +59,8 @@ export interface Frame3 {
   dog?: DogFrame;
   /** Character cells drawn over the picture (finished here); for a renderer made with `dog` or `overlay`. */
   overlay?: CellCanvas;
+  /** The station and the ambient ships as meshes (props.ts), drawn with the ships; only for the game's renderer. */
+  props?: Props;
   /** The interface's cells (the UI SIZE grid: `uiCols` x `uiRows` of `uiCwPx` x `uiChPx`), drawn over everything else of
    *  the cells; never hidden by the world. */
   ui?: CellCanvas;
@@ -215,6 +219,8 @@ export class Renderer3 {
   private readonly swarmLayer: SwarmLayer | null;
   /** The dogfight's layer (`dog` or `overlay`), and the programs only `dog` compiles. */
   private readonly dogLayer: DogLayer | null;
+  /** The station's and the ambient ships' meshes (`game` only). */
+  private readonly propLayer: PropLayer | null;
   private readonly pCompDog: WebGLProgram | null = null;
   private readonly pShipDog: WebGLProgram | null = null;
   private readonly uCompDog: Loc = {}; private readonly uShipDog: Loc = {};
@@ -392,6 +398,7 @@ export class Renderer3 {
     }
     this.swarmLayer = opts.swarm ? new SwarmLayer(gl, opts.swarm, (vs, fs) => this.checked(this.prog(vs, fs))) : null;
     this.dogLayer = opts.dog || opts.overlay ? new DogLayer(gl, !!opts.dog, (vs, fs) => this.checked(this.prog(vs, fs))) : null;
+    this.propLayer = opts.game ? new PropLayer(gl, (vs, fs) => this.checked(this.prog(vs, fs))) : null;
     if (opts.dog) {
       this.pCompDog = this.prog(VS_FULLSCREEN, FS_COMPOSITE_DOG);
       this.uCompDog = this.locs(this.pCompDog, [...COMP_UNIFORMS, 'uHitDir', 'uHitCol']);
@@ -1286,10 +1293,15 @@ export class Renderer3 {
     }
     this.mark(2);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.matchFbo); gl.viewport(0, 0, cols, rows);
-    if (f.ship || sw || raiders > 0) {
+    const props = this.propLayer && f.props && f.props.n > 0 ? f.props : null;
+    if (f.ship || sw || raiders > 0 || props) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.sprT!.fbo); gl.viewport(0, 0, cols * 4, rows * 8);
       if (!sw && raiders === 0) { gl.clearBufferfv(gl.COLOR, 0, ZERO4); gl.clearBufferfv(gl.DEPTH, 0, ONE1); }
       gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
+      if (props) { // the station and the ambient ships, as the raiders
+        const dens = atmoDensity(p, f.camPos);
+        tris += this.propLayer!.draw(props, f.camPos, this.vp, fc, this.worldDep!, 0.05 + 0.25 * dens, 0.06 + 0.4 * dens, 0.09 + 0.7 * dens);
+      }
       if (f.ship) {
         if (dog) { gl.useProgram(this.pShipDog); u = this.uShipDog; } else { gl.useProgram(this.pShip); u = this.uShip; }
         const q = f.ship.q;

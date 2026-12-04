@@ -29,6 +29,7 @@ import { type Pose, Station, poseQ, stationOf } from './stations';
 import { StationPainter } from './stationDraw';
 import { TRAFFIC_CAP, Traffic } from './traffic';
 import { TrafficPainter } from './trafficDraw';
+import { Props } from './props';
 import { ApproachHud, forTarget, putDist, readApproach } from './approachHud';
 import { lookOf } from './stationLook';
 import { ScanDisplay } from './scanCard';
@@ -98,6 +99,8 @@ export class Game {
    *  of them exists (Free flight, a fight, another system's tunnel). T picks them after the station. */
   readonly traffic = new Traffic();
   private readonly trafficPaint = new TrafficPainter();
+  /** The station's and the ships' meshes this frame (props.ts). */
+  private readonly props = new Props();
   /** Cells the ships took in the last frame (the harness reads it). */
   get trafficCells(): number { return this.traffic.enabled ? this.trafficPaint.taken : 0; }
   /** The bay's lights, 0..1 (the page: the docking glide raises it, docked full, the launch lets it go), and whether the
@@ -442,6 +445,14 @@ export class Game {
     if (!dog && !this.title && this.station.shown && frame.overlay) this.stationMarks();
     // the ambient ships, also behind a panel (docked)
     if (!dog && !this.title && this.traffic.enabled && frame.overlay) this.trafficMarks();
+    // the station and the ships as meshes (props.ts), drawn with the ships
+    const props = this.props;
+    props.clear();
+    if (!dog && !this.title) {
+      if (this.station.shown) props.addStation(this.station, frame.camPos, renderer.rows, TAN_Y, this.stationClock, this.stationGlow);
+      props.addTraffic(this.traffic, frame.camPos, renderer.rows, TAN_Y, this.stationClock);
+    }
+    frame.props = props.n > 0 ? props : undefined;
     { const b = this.approachHud.box, c = this.clear; c.bx = b.x; c.by = b.y; c.bw = b.w; c.bh = b.h; }   // the last frame's panel: the marker keeps off it
     if (marked) this.mark();
     if (!dog && shown && hudOn) {

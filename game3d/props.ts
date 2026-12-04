@@ -1,0 +1,118 @@
+/** The station and the ambient ships as meshes (M5c G2): which mesh, where and turned how, each frame, for the
+ *  renderer's props pass (propLayer.ts), which draws them like the player's ship and the raiders (the ships' target at
+ *  4x8 samples per cell, then the glyph matching). Pure and allocation-free per frame: `Props` holds fixed arrays,
+ *  `addStation` and `addTraffic` fill them.
+ *
+ *  - The station: its still hull along its pose (x the bay's axis, y its up), and the Depot's ring turning about the
+ *    axis at SPIN (the hull no longer turns: the slot stays put). Drawn within STATION_LIVE once it is over 1.2 cells on
+ *    screen; smaller, the cell painter's knot and marker stand for it. Its bay's glow follows the docking (`glow`).
+ *  - The ships: each role's variant by its seed, scaled to the role's length, nose along its heading (`fwd`), level
+ *    with the system's up; a drifter tumbles slowly about a seeded axis. Over 0.9 cells; smaller, the painter's speck.
+ *    The livery is the faction's colour; the engines glow with the thrust. */
+import type { Built } from './hullKit';
+import type { Vec3 } from './math';
+import { FACTION_RGB, SHIP_SHAPES, lengthOf, shipShape, variantOf } from './shipShapes';
+import { SPIN, STATION_LIVE } from './stationDraw';
+import { lookOf } from './stationLook';
+import { SHAPES, shapeOf } from './stationShape';
+import type { Station } from './stations';
+import { ROLES, Role, TRAFFIC_CAP, type Traffic } from './traffic';
+
+/** Every mesh the props pass can draw, in this order: the three station hulls, the Depot's ring, then the ships by role
+ *  and variant. */
+export const PROP_MESHES: readonly Built[] = [SHAPES[0].hull, SHAPES[1].hull, SHAPES[2].hull, SHAPES[0].spin!, ...SHIP_SHAPES.flat().map(s => s.mesh)];
+export const RING_MESH = 3;
+export const shipMesh = (role: number, variant: number): number => 4 + role * 2 + variant;
+/** A frame's most props: the station's two parts and every traffic slot. */
+export const PROP_CAP = 2 + TRAFFIC_CAP;
+/** On-screen size (cells) under which the painters' knot (station) or speck (ship) stands in for the mesh. */
+export const STATION_MIN_PX = 1.2, SHIP_MIN_PX = 0.9;
+/** The drifter's tumble, radians a second (slowest .. fastest by seed). */
+export const TUMBLE = [0.18, 0.45] as const;
+
+export class Props {
+  n = 0;
+  readonly mesh = new Uint8Array(PROP_CAP);
+  /** Where, in the frame's coordinates (as the camera's). */
+  readonly pos = new Float64Array(PROP_CAP * 3);
+  /** The mesh's x, y and z axes in the world, scaled: 9 per prop, column by column. */
+  readonly rot = new Float32Array(PROP_CAP * 9);
+  /** Livery colour (0..1), and the glow level of the `pulse` parts. */
+  readonly livery = new Float32Array(PROP_CAP * 3);
+  readonly glow = new Float32Array(PROP_CAP);
+
+  clear(): void { this.n = 0; }
+
+  private put(mesh: number, c: Readonly<Vec3>, x: Readonly<Vec3>, y: Readonly<Vec3>, z: Readonly<Vec3>, s: number, rgb: readonly number[], glow: number): void {
+    if (this.n >= PROP_CAP) return;
+    const i = this.n++, r = this.rot, o = i * 9;
+    this.mesh[i] = mesh;
+    this.pos[i * 3] = c.x; this.pos[i * 3 + 1] = c.y; this.pos[i * 3 + 2] = c.z;
+    r[o] = x.x * s; r[o + 1] = x.y * s; r[o + 2] = x.z * s; r[o + 3] = y.x * s; r[o + 4] = y.y * s; r[o + 5] = y.z * s;
+    r[o + 6] = z.x * s; r[o + 7] = z.y * s; r[o + 8] = z.z * s;
+    const m = Math.max(rgb[0], rgb[1], rgb[2], 1e-3), k = 0.85 / Math.max(m, 0.85);
+    this.livery[i * 3] = rgb[0] * k; this.livery[i * 3 + 1] = rgb[1] * k; this.livery[i * 3 + 2] = rgb[2] * k;
+    this.glow[i] = glow;
+  }
+
+  private readonly a = { x: 0, y: 0, z: 0 }; private readonly b = { x: 0, y: 0, z: 0 }; private readonly c = { x: 0, y: 0, z: 0 };
+  private readonly d = { x: 0, y: 0, z: 0 }; private readonly e = { x: 0, y: 0, z: 0 };
+
+  /** The station `st` at clock `t` (seconds) for a camera at `cam` (`rows` and `tanY` of the scene grid); `glow` 0..1
+   *  the bay's (the docking glide, docked). */
+  addStation(st: Station, cam: Readonly<Vec3>, rows: number, tanY: number, t: number, glow = 0): void {
+    const d = st.def;
+    if (!d || !st.shown) return;
+    const c = st.rel, dist = Math.hypot(c.x - cam.x, c.y - cam.y, c.z - cam.z), S = shapeOf(d.type);
+    if (dist > STATION_LIVE || S.reach * rows / (Math.max(dist, 1) * 2 * tanY) < STATION_MIN_PX) return;
+    const A = d.axis, U = d.up, V = this.a;
+    V.x = A.y * U.z - A.z * U.y; V.y = A.z * U.x - A.x * U.z; V.z = A.x * U.y - A.y * U.x;
+    const accent = lookOf(d.type).accent, g = 1 + 1.4 * glow;
+    this.put(d.type, c, A, U, V, 1, accent, g);
+    if (S.spin) {
+      const th = t * SPIN, cs = Math.cos(th), sn = Math.sin(th), Y = this.b, Z = this.c;
+      Y.x = U.x * cs + V.x * sn; Y.y = U.y * cs + V.y * sn; Y.z = U.z * cs + V.z * sn;
+      Z.x = -U.x * sn + V.x * cs; Z.y = -U.y * sn + V.y * cs; Z.z = -U.z * sn + V.z * cs;
+      this.put(RING_MESH, c, A, Y, Z, 1, accent, g);
+    }
+  }
+
+  /** Every shown ship of `tr` at the page's clock `t`. */
+  addTraffic(tr: Traffic, cam: Readonly<Vec3>, rows: number, tanY: number, t: number): void {
+    if (!tr.enabled) return;
+    for (let k = 0; k < TRAFFIC_CAP; k++) {
+      if (!tr.isShown(k)) continue;
+      const c = tr.rel[k], role = tr.role[k], length = ROLES[role].length, def = tr.def(k), seed = def?.seed ?? k;
+      const dist = Math.hypot(c.x - cam.x, c.y - cam.y, c.z - cam.z);
+      if (length * rows / (Math.max(dist, 1) * 2 * tanY) < SHIP_MIN_PX) continue;
+      const F = this.a, U = this.b, R = this.c;
+      shipBasis(tr.fwd[k], role, seed, t, F, U, R, this.d, this.e);
+      const state = tr.state[k], thrust = state === 2 ? 0.25 : Math.min(1, 0.35 + tr.speed[k] / 160);
+      const faction = def?.faction ?? 0;
+      this.put(shipMesh(role, variantOf(seed, role)), c, F, U, R, length / lengthOf(shipShape(role, seed)), FACTION_RGB[faction % FACTION_RGB.length], 0.55 + 0.6 * thrust);
+    }
+  }
+}
+
+/** A ship's frame: ahead `F` along `fwd`, `U` up (level with the system's +y; +x when heading near vertical), `R` to
+ *  starboard (F x U); a drifter's turned about a seeded axis by its tumble at clock `t`. `t1`, `t2`: scratch. */
+export function shipBasis(fwd: Readonly<Vec3>, role: number, seed: number, t: number, F: Vec3, U: Vec3, R: Vec3, t1: Vec3, t2: Vec3): void {
+  const fl = Math.hypot(fwd.x, fwd.y, fwd.z) || 1;
+  F.x = fwd.x / fl; F.y = fwd.y / fl; F.z = fwd.z / fl;
+  if (Math.abs(F.y) < 0.96) { R.x = -F.z; R.y = 0; R.z = F.x; } else { R.x = 1; R.y = 0; R.z = 0; }
+  const rl = Math.hypot(R.x, R.y, R.z) || 1; R.x /= rl; R.y /= rl; R.z /= rl;
+  U.x = R.y * F.z - R.z * F.y; U.y = R.z * F.x - R.x * F.z; U.z = R.x * F.y - R.y * F.x;
+  if (role !== Role.Drifter) return;
+  // the tumble: about an axis fixed by the seed, at a rate fixed by it (Rodrigues on each column)
+  const ax = t1; ax.x = hs(seed, 1) - 0.5; ax.y = hs(seed, 2) - 0.2; ax.z = hs(seed, 3) - 0.5;
+  const al = Math.hypot(ax.x, ax.y, ax.z) || 1; ax.x /= al; ax.y /= al; ax.z /= al;
+  const th = t * (TUMBLE[0] + (TUMBLE[1] - TUMBLE[0]) * hs(seed, 4)) + hs(seed, 5) * 6.28, cs = Math.cos(th), sn = Math.sin(th);
+  turn(F, ax, cs, sn, t2); turn(U, ax, cs, sn, t2); turn(R, ax, cs, sn, t2);
+}
+
+const hs = (seed: number, n: number): number => { let x = Math.imul((seed | 0) ^ n, 0x27d4eb2d); x ^= x >>> 15; x = Math.imul(x, 0x85ebca6b); x ^= x >>> 13; return (x >>> 0) / 4294967296; };
+function turn(v: Vec3, ax: Readonly<Vec3>, cs: number, sn: number, t2: Vec3): void {
+  const d = ax.x * v.x + ax.y * v.y + ax.z * v.z;
+  t2.x = ax.y * v.z - ax.z * v.y; t2.y = ax.z * v.x - ax.x * v.z; t2.z = ax.x * v.y - ax.y * v.x;
+  v.x = v.x * cs + t2.x * sn + ax.x * d * (1 - cs); v.y = v.y * cs + t2.y * sn + ax.y * d * (1 - cs); v.z = v.z * cs + t2.z * sn + ax.z * d * (1 - cs);
+}
