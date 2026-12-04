@@ -94,7 +94,7 @@ export function linesOf(i: Readonly<FlightHudInput>): HudLine[] {
   }
   if (i.fuelMax > 0 || i.data > 0) out.push({ label: 'DATA', bar: -1, level: 'ok', value: String(Math.round(i.data)), note: '' });
   if (i.fuelMax > 0 || i.scrap > 0) out.push({ label: 'SCRAP', bar: -1, level: 'ok', value: String(Math.round(i.scrap)), note: '' });
-  if (i.fuelMax > 0 || i.parts > 0) out.push({ label: 'PARTS', bar: -1, level: 'ok', value: String(Math.round(i.parts)), note: '' });
+  if (i.fuelMax > 0 || i.parts > 0) out.push({ label: 'RELICS', bar: -1, level: 'ok', value: String(Math.round(i.parts)), note: '' });
   if (i.cargoCap > 0) out.push({ label: 'CARGO', bar: -1, level: 'ok', value: `${Math.round(i.cargo)}/${Math.round(i.cargoCap)}`, note: '' });
   out.push({ label: 'SPEED', bar: -1, level: 'ok', value: String(Math.round(i.speed)), note: '' });
   out.push({ label: 'ALTITUDE', bar: -1, level: 'ok', value: String(Math.round(i.alt)), note: '' });

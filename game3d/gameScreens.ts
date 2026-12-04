@@ -455,7 +455,7 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
     case 'docked': {
       const d = view.docked;
       return {
-        title: `${d?.name ?? 'STATION'}   SCRAP ${d?.scrap ?? 0}${d?.parts !== undefined ? `   PARTS ${d.parts}` : ''}`,
+        title: `${d?.name ?? 'STATION'}   SCRAP ${d?.scrap ?? 0}${d?.parts !== undefined ? `   RELICS ${d.parts}` : ''}`,
         rows: [
           text(d?.note || (d?.repaired ? 'Hull and shield repaired, boost refilled. No charge.' : 'Hull, shield and boost are whole. Voyage saved.')),
           ...(d?.standing ? [text(d.standing)] : []),
@@ -486,7 +486,7 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
     case 'modules': {
       const d = view.docked, mods = d?.modules ?? [];
       return {
-        title: `MODULES   SCRAP ${d?.scrap ?? 0}   PARTS ${d?.parts ?? 0}`,
+        title: `MODULES   SCRAP ${d?.scrap ?? 0}   RELICS ${d?.parts ?? 0}`,
         rows: [
           text(d?.note || 'Select a module to install its next level.'),
           BLANK,
@@ -537,11 +537,11 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
     case 'modbuy': {
       const d = view.docked, m = d?.modules?.find(x => `${x.i}` === arg);
       if (!m || m.max) return { title: 'MODULES', rows: [text('Nothing more to install.'), BLANK, BACK], footer: `${MOVE}   Esc back` };
-      const cost = `${m.scrap} scrap${m.parts ? ` and ${m.parts} salvage part${m.parts > 1 ? 's' : ''}` : ''}`;
+      const cost = `${m.scrap} scrap${m.parts ? ` and ${m.parts} relic${m.parts > 1 ? 's' : ''}` : ''}`;
       return {
         title: `${m.name} LEVEL ${m.level + 1}`,
         rows: [
-          text(m.why === '' ? `Install level ${m.level + 1} for ${cost}?` : m.why === 'scrap' ? `Not enough scrap: it needs ${m.scrap}, you have ${d?.scrap ?? 0}.` : `Not enough salvage parts: it needs ${m.parts}, you have ${d?.parts ?? 0}.`),
+          text(m.why === '' ? `Install level ${m.level + 1} for ${cost}?` : m.why === 'scrap' ? `Not enough scrap: it needs ${m.scrap}, you have ${d?.scrap ?? 0}.` : `Not enough relics: it needs ${m.parts}, you have ${d?.parts ?? 0}.`),
           text(m.next),
           BLANK,
           ...(m.why === '' ? [action('modyes', 'Install')] : []),

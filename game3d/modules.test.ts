@@ -86,7 +86,7 @@ describe('what the levels do to the ship', () => {
   });
 });
 
-describe('salvage parts', () => {
+describe('relics', () => {
   it('a find gives 1 to 3 parts by its seed, always the same for one seed', () => {
     const seen = new Set<number>();
     for (let i = 0; i < 100; i++) { const p = partsReward(i / 100); seen.add(p); expect(p).toBeGreaterThanOrEqual(1); expect(p).toBeLessThanOrEqual(3); expect(partsReward(i / 100)).toBe(p); }

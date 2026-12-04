@@ -430,7 +430,7 @@ function play(): void {
       const r = resolveSite(v.galaxy, game.system, sv.derelict);
       const np = r ? partsReward(game.sites.list[sv.derelict].seed) : 0;   // once per site: resolveSite is null after the first
       v.findParts(np);
-      game.scanned.announce(`HULL SALVAGED +${DERELICT_SCRAP} SCRAP${np ? ` +${np} PARTS` : ''}${r ? ' - ' + r.text : ''}`);
+      game.scanned.announce(`HULL SALVAGED +${DERELICT_SCRAP} SCRAP${np ? ` +${np} RELICS` : ''}${r ? ' - ' + r.text : ''}`);
       v.noteScan(game.system.id); saveNow();
     }
     if (sv.nomad >= 0) {
@@ -536,7 +536,7 @@ function play(): void {
     v.findParts(np);
     let logged = false;
     if (s.log && !g.st.logs.includes(s.log)) { g.st.logs.push(s.log); if (g.st.logs.length > 24) g.st.logs.shift(); logged = true; }
-    const reward = s.kind === SignalKind.Wreck ? `+${s.scrap} SCRAP +${np} PARTS` : `+${s.data} DATA`, n = sg.collected();
+    const reward = s.kind === SignalKind.Wreck ? `+${s.scrap} SCRAP +${np} RELICS` : `+${s.data} DATA`, n = sg.collected();
     game.scanned.showFind(s.name, `${b.name} ${b.label}`, [s.line, reward, ...(logged ? ['SHIP LOG RECOVERED'] : []), `SURFACE FINDS HERE ${n}`],
       s.kind === SignalKind.Wreck ? '%' : '+', [0.5, 1.5, 1.3], `${s.name} COLLECTED   ${reward}`);
     v.noteScan(game.system.id);
@@ -599,7 +599,7 @@ function play(): void {
     game.scanned.show(r);
     if (r.site === Poi.Nomads) { const n = game.sites.list.find(x => x.kind === Poi.Nomads && Math.floor(x.seed * 0x7fffffff) === r.seed); if (n) game.scanned.announce(tradeStub(n.seed)); }
     if (r.fully) game.scanned.announce(`${game.system.name} FULLY SURVEYED`);
-    if (r.site === Poi.Mega) { const np = partsReward(r.seed / 0x7fffffff); active.findParts(np); game.scanned.announce(`+${np} SALVAGE PARTS`); }
+    if (r.site === Poi.Mega) { const np = partsReward(r.seed / 0x7fffffff); active.findParts(np); game.scanned.announce(`+${np} RELICS`); }
     if (store) counted(onScan);
   }
 
@@ -790,9 +790,9 @@ function play(): void {
       setMods(modsFor(v.levels));
       dockRepair(v.hull, MODS.hullMax, SHIELD_MAX); game.session.ship.boostE = MODS.boostCap;
       const name = moduleRows(v, 0).find(m => m.i === i)?.name ?? 'MODULE';
-      stationNote = `INSTALLED ${name} LEVEL ${r.paid.target} FOR ${r.paid.scrap} SCRAP${r.paid.parts ? ` AND ${r.paid.parts} PARTS` : ''}`;
+      stationNote = `INSTALLED ${name} LEVEL ${r.paid.target} FOR ${r.paid.scrap} SCRAP${r.paid.parts ? ` AND ${r.paid.parts} RELICS` : ''}`;
       game.scanned.announce(stationNote); saveNow();
-    } else stationNote = r.why === 'scrap' ? 'NOT ENOUGH SCRAP' : r.why === 'parts' ? 'NOT ENOUGH SALVAGE PARTS' : r.why === 'max' ? 'ALREADY AT LEVEL 5' : 'NOT AVAILABLE';
+    } else stationNote = r.why === 'scrap' ? 'NOT ENOUGH SCRAP' : r.why === 'parts' ? 'NOT ENOUGH RELICS' : r.why === 'max' ? 'ALREADY AT LEVEL 5' : 'NOT AVAILABLE';
     menu.invalidate();
   }
   /** Buys or sells `qty` units (-1: as many as can be) of good `com` at this station: paid, moved and saved at once. */

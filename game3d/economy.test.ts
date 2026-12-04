@@ -33,7 +33,7 @@ describe('modules', () => {
     expect(moduleQuote(0, 2)!.scrap).toBe(41);
     expect(moduleQuote(5, 0)).toBeNull();
   });
-  it('asks for 1 and 2 salvage parts at levels 4 and 5, none below', () => {
+  it('asks for 1 and 2 relics at levels 4 and 5, none below', () => {
     expect([1, 2, 3, 4, 5].map(partsFor)).toEqual([0, 0, 0, 1, 2]);
     expect(moduleQuote(3, 0)!.parts).toBe(1);
     expect(moduleQuote(4, 0)!.parts).toBe(2);

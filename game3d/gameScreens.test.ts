@@ -1089,7 +1089,7 @@ describe('the modules screen (M5 E4)', () => {
   };
   it('the station row opens a list of only the six working modules, with levels as pips, the next effect and the price', () => {
     const t = withMods();
-    expect(t.at().panel.title).toBe('HALCYON DEPOT   SCRAP 100   PARTS 0');
+    expect(t.at().panel.title).toBe('HALCYON DEPOT   SCRAP 100   RELICS 0');
     expect(t.enter('modules')).toBeNull();
     expect(t.menu.screen).toBe('modules');
     expect(t.ids()).toEqual(['mod:1', 'mod:2', 'mod:3', 'mod:4', 'mod:8', 'mod:9', 'back']);
@@ -1097,7 +1097,7 @@ describe('the modules screen (M5 E4)', () => {
     expect(w).toContain('HULL PLATING'); expect(w).toContain('[-----] 0/5'); expect(w).toContain('30 SCRAP');
     expect(w).toContain('NEXT: MAX HULL +12%'); expect(w).toContain('SCRAP MAGNET'); expect(w).toContain('SENSORS'); expect(w).toContain('FUEL TANKS');
     for (const later of ['CANNONS', 'SPREAD SHOT', 'MISSILES', 'REACTOR']) expect(w).not.toContain(later);
-    expect(t.at().panel.title).toBe('MODULES   SCRAP 100   PARTS 0');
+    expect(t.at().panel.title).toBe('MODULES   SCRAP 100   RELICS 0');
   });
   it('a row asks first; Esc keeps the scrap; Install gives the command; then back on the list', () => {
     const t = withMods();
@@ -1119,7 +1119,7 @@ describe('the modules screen (M5 E4)', () => {
     t.key('Escape');
     t.view.docked!.scrap = 500; t.view.docked!.modules = moduleRows({ levels: [0, 5, 3, 0, 0, 0, 0, 0, 0, 0], scrap: 500, parts: 0 }, 0); t.menu.invalidate();
     t.enter('mod:2');
-    expect(t.words()).toContain('Not enough salvage parts: it needs 1, you have 0.'); expect(t.ids()).toEqual(['back']);
+    expect(t.words()).toContain('Not enough relics: it needs 1, you have 0.'); expect(t.ids()).toEqual(['back']);
     t.key('Escape');
     expect(t.at().panel.rows.some(r => r.kind === 'action' && r.id === 'mod:1')).toBe(true);
     expect(t.enter('mod:1')).toBeNull(); expect(t.words()).toContain('Nothing more to install.');
