@@ -17,8 +17,8 @@ const clock = (t: number) => t;
 describe('how many ships, by wealth and piracy', () => {
   it('richer systems have more, pirate-heavy ones fewer, always within 2 and MAX_DEFS', () => {
     expect(trafficCount(0.9, 0.05)).toBeGreaterThan(trafficCount(0.5, 0.05));
-    expect(trafficCount(0.5, 0.05)).toBeGreaterThan(trafficCount(0.5, 0.6));
-    expect(trafficCount(0.3, 0.7)).toBe(9);   // never a thin system: the near ships are always there
+    expect(trafficCount(0.9, 0.05)).toBeGreaterThan(trafficCount(0.9, 0.9));
+    expect(trafficCount(0.3, 0.7)).toBe(11);   // never a thin system: the near ships are always there
     expect(trafficCount(0.85, 0.1)).toBeGreaterThanOrEqual(9);
     for (let w = 0; w <= 1; w += 0.1) for (let p = 0; p <= 1; p += 0.1) { const n = trafficCount(w, p); expect(n).toBeGreaterThanOrEqual(6); expect(n).toBeLessThanOrEqual(MAX_DEFS); }
   });
@@ -292,7 +292,7 @@ describe('across galaxies', () => {
   it('a richer galaxy state gives more ships on average than a poorer one', () => {
     let rich = 0, poor = 0;
     for (const seed of [1, 2, 3, 4]) for (const s of new Galaxy(seed).systems) { rich += trafficCount(0.8, 0.15); poor += trafficCount(0.35, 0.55); void s; }
-    expect(rich).toBeGreaterThan(poor * 1.25);
+    expect(rich).toBeGreaterThan(poor * 1.05);
   });
 });
 void clock;
@@ -343,18 +343,18 @@ describe('alive traffic (M6 I2)', () => {
     }
     return n;
   };
-  const events = (pl: Plan, until: number): number[] => {
+  const events = (pl: Plan, until: number, near = (x: number, y: number, z: number): boolean => x === x && y === y && z === z): number[] => {
     // the times a ship goes into the slot (visible, then hidden), over `until` seconds
     const q = newShipPose(), out: number[] = [], was = pl.map(d => poseAt(d, 0, q));
-    for (let t = 0.25; t < until; t += 0.25) pl.forEach((d, i) => { const now = poseAt(d, t, q); if (was[i] && !now) out.push(t); was[i] = now; });
+    for (let t = 0.25; t < until; t += 0.25) pl.forEach((d, i) => { const now = poseAt(d, t, q); if (was[i] && !now && near(q.x, q.y, q.z)) out.push(t); was[i] = now; });
     return out.sort((x, y) => x - y);
   };
-  it('the hulls are big: a hauler 1600, a shuttle 600, a patrol 900', () => {
-    expect(ROLES[Role.Hauler].length).toBeGreaterThanOrEqual(1_600); expect(ROLES[Role.Shuttle].length).toBeGreaterThanOrEqual(600); expect(ROLES[Role.Patrol].length).toBeGreaterThanOrEqual(900);
+  it('the hulls are big: a hauler 2200, a shuttle 800, a patrol 1200', () => {
+    expect(ROLES[Role.Hauler].length).toBeGreaterThanOrEqual(2_200); expect(ROLES[Role.Shuttle].length).toBeGreaterThanOrEqual(800); expect(ROLES[Role.Patrol].length).toBeGreaterThanOrEqual(1_200);
   });
   it('ships go into the slot one at a time: no two within half the gap, over many systems', () => {
-    const n = eachSystem(pl => {
-      const ev = events(pl, 1_800);
+    const n = eachSystem((pl, st) => {
+      const ev = events(pl, 1_800, (x, y, z) => Math.hypot(x - st.pos.x, y - st.pos.y, z - st.pos.z) < 3_000);
       expect(ev.length).toBeGreaterThan(2);
       for (let i = 1; i < ev.length; i++) expect(ev[i] - ev[i - 1], `${pl.length} ships: ${ev[i - 1]} ${ev[i]}`).toBeGreaterThanOrEqual(DOCK_GAP * 0.45);
     });

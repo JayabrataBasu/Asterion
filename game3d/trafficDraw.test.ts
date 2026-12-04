@@ -38,7 +38,7 @@ describe('the ambient ships in cells (the hulls are meshes: props.ts)', () => {
     }
   });
   it('shows red and green running lights near', () => {
-    const { glyphs } = one(Role.Hauler, 500);
+    const { glyphs } = one(Role.Hauler, 3_300);
     expect(glyphs.has('•')).toBe(true);
   });
   it('far away a ship is a single blinking light; farther than the screen, nothing', () => {

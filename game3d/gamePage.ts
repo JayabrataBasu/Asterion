@@ -759,6 +759,10 @@ function play(): void {
       p.speed = 0; game.placeShip(p); return true;
     },
     asterionTrafficOff: (b: boolean) => { trafficOff = b; return b; },
+    /** Harness only (M6 I2): how many shown ships are within `r` of the pilot. */
+    asterionTrafficCount: (r: number) => { const t = game.traffic, p = game.session.ship.pos; let n = 0; for (let k = 0; k < 12; k++) if (t.isShown(k)) { const c = t.rel[k]; if (Math.hypot(c.x - p.x, c.y - p.y, c.z - p.z) <= r) n++; } return n; },
+    /** Harness only (M6 I2): per shown slot, its name, state, speed, launch age, bank, trail length, distance, and the radio's last line. */
+    asterionTrails: () => { const t = game.traffic, p = game.session.ship.pos; let o = ''; for (let k = 0; k < 12; k++) if (t.isShown(k)) { const c = t.rel[k]; o += `${k}:${t.name[k]} st${t.state[k]} v${t.speed[k].toFixed(0)} L${t.launch[k].toFixed(1)} b${t.bank[k].toFixed(2)} tr${t.trails.count(k)} d${Math.round(Math.hypot(c.x - p.x, c.y - p.y, c.z - p.z))} | `; } return o + 'radio: ' + game.radio.text; },
     /** Harness only (M5d H1): ships out in the open within `r` of the station now, those in a slot (drawn), and the nearest one's distance from the player. */
     asterionTrafficNear: (r = 8000) => { const st = game.station.def; if (!st || !active) return 'no station'; const t = game.traffic, near = countNear(t.plan(), st.pos, active.clock, r); let best = -1; const p = game.session.ship.pos; for (let k = 0; k < 12; k++) if (t.isShown(k)) { const c = t.rel[k], d = Math.hypot(c.x - p.x, c.y - p.y, c.z - p.z); if (best < 0 || d < best) best = d; } return `near ${near} slots ${t.shown} nearestShip ${Math.round(best)} clock ${active.clock.toFixed(0)}`; },
     /** Harness only (M5c G2): hide (or show) the player's ship. */

@@ -13,7 +13,7 @@ import { TRAIL_N, sizeBoost } from './trafficLife';
 
 export { FACTION_RGB };
 /** The most cells a frame's traffic takes (the scene canvas holds 8192). */
-export const TRAFFIC_BUDGET = 2_400;
+export const TRAFFIC_BUDGET = 1_600;
 const ENGINE: readonly Rgb[] = [[3.0, 1.7, 0.6], [0.8, 2.4, 3.1], [1.8, 2.4, 3.4], [1.0, 1.8, 3.4]];
 const RED: Rgb = [3.0, 0.4, 0.35], GREEN: Rgb = [0.4, 2.8, 0.7], WHITE: Rgb = [3.2, 3.2, 3.0];
 const at = { x: 0, y: 0, depth: 0 };
@@ -60,7 +60,7 @@ export class TrafficPainter extends HazardPainter {
       if (this.p.project(o, at)) this.put(at.x, at.y, thrust > 0.3 ? '●' : '•', eng, (1.6 + 1.4 * thrust) * burning * (0.85 + 0.15 * Math.sin(t * 17 + slot)), at.depth, Pri.Hull, CellRole.Flare, CRISP);
     }
     // the trail: the places the ship has been, joined, fading with age and stretched with the hull's blow-up
-    if (state === 1 && speed > 3 && px >= 1.2) this.trail(c, rx, ry, rz, boost, eng, thrust, slot, tr);
+    if (state === 1 && speed > 3 && px >= 1.2) this.trail(c, rx, ry, rz, boost, eng, thrust, slot, tr, px);
     if (launch >= 0) this.burst(rx, ry, rz, launch, seed, eng);
     if (px < 2.5) return;   // a few cells: the mesh alone reads better than lights over it
     const Lp = shape.lights, Lk = shape.lightKind;
@@ -85,17 +85,17 @@ export class TrafficPainter extends HazardPainter {
   }
 
   /** The engine trail of slot `slot`: from the stern (rx, ry, rz) back through the ring's places, brightest at the ship. */
-  private trail(c: Vec3, rx: number, ry: number, rz: number, boost: number, eng: Rgb, thrust: number, slot: number, tr: Traffic): void {
+  private trail(c: Vec3, rx: number, ry: number, rz: number, boost: number, eng: Rgb, thrust: number, slot: number, tr: Traffic, px: number): void {
     const T = tr.trails, org = tr.org, n = T.count(slot);
     if (n === 0) return;
-    let px = rx, py = ry, pz = rz;
-    const bright = 0.7 + 1.5 * thrust;
-    for (let i = 0; i < n; i++) {
-      const o = T.at(slot, i);
-      const x = c.x + (T.pts[o] - org.x - c.x) * boost, y = c.y + (T.pts[o + 1] - org.y - c.y) * boost, z = c.z + (T.pts[o + 2] - org.z - c.z) * boost;
-      const k0 = bright * (1 - i / TRAIL_N), k1 = bright * (1 - (i + 1) / TRAIL_N);
-      this.line(px, py, pz, x, y, z, i < 3 ? '=' : '-', '·', eng, k0, k1, Pri.Trail, CellRole.Trail, CRISP, false);
-      px = x; py = y; pz = z;
+    // a ship on screen as only a few cells gets one straight streak to its oldest place; a bigger one a joined line of every second place
+    const step = px < 6 ? n : 2, bright = 1.5 + 1.8 * thrust;
+    let qx = rx, qy = ry, qz = rz;
+    for (let i = step - 1; i < n; i += step) {
+      const o = T.at(slot, i), x = c.x + (T.pts[o] - org.x - c.x) * boost, y = c.y + (T.pts[o + 1] - org.y - c.y) * boost, z = c.z + (T.pts[o + 2] - org.z - c.z) * boost;
+      const k0 = bright * (1 - (i + 1 - step) / (TRAIL_N * 1.2)), k1 = bright * (1 - (i + 1) / (TRAIL_N * 1.2));
+      this.line(qx, qy, qz, x, y, z, i < 4 ? '=' : '-', i < 7 ? '-' : '·', eng, k0, k1, Pri.Trail, CellRole.Trail, CRISP, false);
+      qx = x; qy = y; qz = z;
     }
   }
 

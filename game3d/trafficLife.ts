@@ -30,7 +30,7 @@ export function wingForm(out: Form): Form { out.lag = 2.4; out.side = 900; out.l
 export const TRAFFIC_BANK = 0.75;
 
 /** How many positions a ship's trail keeps, and the clock seconds between them. */
-export const TRAIL_N = 14, TRAIL_DT = 0.6;
+export const TRAIL_N = 14, TRAIL_DT = 1.3;
 
 /** The last TRAIL_N places of every slot, a ring in fixed arrays. */
 export class Trails {

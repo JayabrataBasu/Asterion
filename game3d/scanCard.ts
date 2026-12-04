@@ -181,7 +181,7 @@ export class ScanDisplay {
     const rt = this.radioLine;
     if (rt && rows >= 8 && rt.length <= cols - 4) {
       // the radio: dimmer, a row below the others, fading in its last second
-      const y = rows - 4, x0 = (cols - rt.length - 2) >> 1, k = 0.55 * Math.min(1, (RADIO_S - this.radioAge) / 1.0);
+      const y = rows - 4, x0 = (cols - rt.length - 2) >> 1, k = 0.72 * Math.min(1, (RADIO_S - this.radioAge) / 1.0);
       canvas.text(x0, y, '~ ' + rt, P, R, STYLE.row, k, FLAGS);
       for (let j = -1; j <= rt.length + 2; j++) canvas.gap(x0 + j, y, P, R, FLAGS);
     }

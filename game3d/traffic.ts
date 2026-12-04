@@ -28,13 +28,15 @@ export const enum Standing { Neutral = 0, Hostile = 1 }
 
 /** At most this many ships have a slot (are simulated, drawn, on the radar); the plan itself holds at most MAX_DEFS. */
 export const TRAFFIC_CAP = 12, MAX_DEFS = 14;
-/** No system has fewer: the first six hold the station's own lane traffic (a hauler, a shuttle, a patrol pair, an orbiting
+/** No system has fewer: the first eleven hold the station's lane traffic (haulers, shuttles, a patrol pair, a convoy and its escort, the lane patrol pair; an orbiting
  *  shuttle), so there are always ships within 8k of the station. */
-export const MIN_DEFS = 9;
+export const MIN_DEFS = 11;
 /** A ship is taken up within TRAFFIC_RANGE of the player and let go beyond TRAFFIC_LET_GO (so one on the edge does not flicker). */
 export const TRAFFIC_RANGE = 150_000, TRAFFIC_LET_GO = 180_000;
 /** The keep-clear bubble round the player: a ship inside it steers aside, a little more the nearer it is (no collision). */
-export const KEEP_CLEAR = 2_600, KEEP_PUSH = 1_400;
+/** The longest lane a station's ships fly before they go out of sight into it, and the lane patrol's length (units). */
+export const LANE_MAX = 26_000, SWEEP_LEN = 36_000;
+export const KEEP_CLEAR = 3_400, KEEP_PUSH = 1_800;
 /** Scanning a ship: seconds at scan rate 1, the reach for the targeted ship and for the nearest one. */
 export const SHIP_SCAN_TIME = 1.5, SHIP_SCAN_RANGE = 3_500, SHIP_NEAR_SCAN = 1_500;
 
@@ -49,10 +51,10 @@ export interface RoleInfo {
   readonly dwell: readonly [number, number];
 }
 export const ROLES: readonly RoleInfo[] = [
-  { name: 'HAULER', letter: 'H', length: 1_600, speed: 110, dwell: [50, 140] },
-  { name: 'SHUTTLE', letter: 'S', length: 600, speed: 140, dwell: [20, 55] },
-  { name: 'PATROL', letter: 'P', length: 900, speed: 165, dwell: [0, 0] },
-  { name: 'DRIFTER', letter: 'D', length: 520, speed: 240, dwell: [0, 0] },
+  { name: 'HAULER', letter: 'H', length: 2_200, speed: 110, dwell: [50, 140] },
+  { name: 'SHUTTLE', letter: 'S', length: 800, speed: 140, dwell: [20, 55] },
+  { name: 'PATROL', letter: 'P', length: 1_200, speed: 165, dwell: [0, 0] },
+  { name: 'DRIFTER', letter: 'D', length: 700, speed: 240, dwell: [0, 0] },
 ];
 
 /** Who has the first places: the plan takes the first `count` entries (a patrol pair is both or neither). `v` picks the
@@ -63,8 +65,8 @@ export interface Entry { readonly role: Role; readonly v: number; readonly pair?
 export const ROSTER: readonly Entry[] = [
   { role: Role.Hauler, v: 0 }, { role: Role.Shuttle, v: 0 }, { role: Role.Patrol, v: 0, pair: 0 }, { role: Role.Patrol, v: 1, pair: 0 },
   { role: Role.Shuttle, v: 1 }, { role: Role.Hauler, v: 1 }, { role: Role.Hauler, v: 1, follow: 5, n: 1 }, { role: Role.Hauler, v: 1, follow: 5, n: 2 },
-  { role: Role.Patrol, v: 2, follow: 5 }, { role: Role.Drifter, v: 0 }, { role: Role.Hauler, v: 2 },
-  { role: Role.Patrol, v: 0, pair: 1 }, { role: Role.Patrol, v: 1, pair: 1 }, { role: Role.Shuttle, v: 0 },
+  { role: Role.Patrol, v: 2, follow: 5 }, { role: Role.Patrol, v: 0, pair: 1 }, { role: Role.Patrol, v: 1, pair: 1 },
+  { role: Role.Drifter, v: 0 }, { role: Role.Hauler, v: 2 }, { role: Role.Shuttle, v: 0 },
 ];
 
 /** How many ships a system has: richer systems have more, pirate-heavy ones fewer (wealth and piracy 0..1, the galaxy's). */
@@ -182,6 +184,12 @@ export function buildPlan(system: PlanSystem, station: StationDef | null, climat
         queuePoint(d, station, slot, 28, 14);
         d.nameA = station.name;
         portOf(to, station.pos, d.B, d.dB); unit(d.dB, station.pos.x - d.B.x, station.pos.y - d.B.y, station.pos.z - d.B.z);
+        // a lane out of a station is flown only so far (LANE_MAX); there the ship goes out of sight, into the lane, and comes out of it again
+        const ln = Math.hypot(d.B.x - d.A.x, d.B.y - d.A.y, d.B.z - d.A.z);
+        if (ln > LANE_MAX) {
+          const k = LANE_MAX / ln, dx = d.B.x - d.A.x, dy = d.B.y - d.A.y, dz = d.B.z - d.A.z;
+          d.B.x = d.A.x + dx * k; d.B.y = d.A.y + dy * k; d.B.z = d.A.z + dz * k; unit(d.dB, -dx, -dy, -dz); d.dockB = true;
+        }
         d.nameB = bodyName(to);
       } else {
         const f = from ?? anchor;
@@ -220,6 +228,8 @@ export function buildPlan(system: PlanSystem, station: StationDef | null, climat
       d.A.x = station.pos.x + dir.x * 6_000; d.A.y = station.pos.y + dir.y * 6_000; d.A.z = station.pos.z + dir.z * 6_000;
       portOf(patrolBody, d.A, d.B, d.dB);
       unit(d.dA, d.B.x - d.A.x, d.B.y - d.A.y, d.B.z - d.A.z);
+      const full = Math.hypot(d.B.x - d.A.x, d.B.y - d.A.y, d.B.z - d.A.z);
+      if (full > SWEEP_LEN) { d.B.x = d.A.x + d.dA.x * SWEEP_LEN; d.B.y = d.A.y + d.dA.y * SWEEP_LEN; d.B.z = d.A.z + d.dA.z * SWEEP_LEN; unit(d.dB, -d.dA.x, -d.dA.y, -d.dA.z); }
       d.nameA = station.name; d.nameB = bodyName(patrolBody); d.centreName = 'THE ' + bodyName(patrolBody) + ' LANE';
       const len = Math.hypot(d.B.x - d.A.x, d.B.y - d.A.y, d.B.z - d.A.z);
       d.kA = d.kB = Math.min(len * 0.3, 8_000); d.legT = Math.max(60, len * 1.25 / info.speed);
@@ -272,7 +282,7 @@ export function scheduleDocks(defs: ShipDef[]): void {
   for (const d of lead) if (d.role === Role.Hauler) P = Math.max(P, Math.ceil(cyc(d) / 30) * 30);
   const per: number[] = [];
   const items = lead.map((d, n) => {
-    const k = d.role === Role.Hauler ? 1 : Math.max(1, Math.min(3, Math.floor(P / cyc(d)))), period = P / k;
+    const k = Math.max(1, Math.min(6, Math.floor(P / cyc(d)))), period = P / k;
     d.dwellB += Math.max(0, period - cyc(d)); per.push(period);
     const convoy = defs.some(f => f.follow === d.index && f.role === Role.Hauler);
     const first = n === 0, firstShuttle = d.role === Role.Shuttle && !lead.slice(0, n).some(x => x.role === Role.Shuttle);
