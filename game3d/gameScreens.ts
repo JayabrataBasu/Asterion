@@ -83,7 +83,7 @@ export interface MenuView {
    *  the line about the last thing done there. `sell`: the data held and what it would fetch here. */
   docked?: { name: string; repaired: boolean; scrap: number; rows: readonly { id: string; label: string }[]; note: string; sell: { units: number; scrap: number; ore?: number; oreScrap?: number };
     /** Salvage parts held, and the modules the station lists (modules.ts moduleRows) for the MODULES screen. */
-    parts?: number; modules?: readonly ModuleRow[];
+    parts?: number; ore?: number; modules?: readonly ModuleRow[];
     /** The hold and the six goods for the TRADE screen (trade.ts). */
     trade?: { used: number; cap: number; goods: readonly GoodRow[] };
     /** The standing line, and the CONTRACTS screen's offers and active jobs (jobs.ts). */
@@ -131,7 +131,7 @@ export type Command =
   /** The DOCKED screen's: out of the bay, flying. */
   | { type: 'undock' }
   /** The station screen's, confirmed: sell all the survey data here; buy fuel to the top of the tank (or what the scrap pays). */
-  | { type: 'sell' } | { type: 'refuel' }
+  | { type: 'sell' } | { type: 'refuel' } | { type: 'rearm' }
   /** The MODULES screen's, confirmed: install the next level of module `i` (economy.ts index). */
   | { type: 'module'; i: number }
   /** The TRADE screen's: buy or sell `qty` units (-1: as many as possible) of good `com`. */
@@ -572,11 +572,11 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
     case 'modbuy': {
       const d = view.docked, m = d?.modules?.find(x => `${x.i}` === arg);
       if (!m || m.max) return { title: 'MODULES', rows: [text('Nothing more to install.'), BLANK, BACK], footer: `${MOVE}   Esc back` };
-      const cost = `${m.scrap} scrap${m.parts ? ` and ${m.parts} relic${m.parts > 1 ? 's' : ''}` : ''}`;
+      const cost = `${m.scrap} scrap${m.ore ? `${m.parts ? ',' : ' and'} ${m.ore} ore` : ''}${m.parts ? ` and ${m.parts} relic${m.parts > 1 ? 's' : ''}` : ''}`;
       return {
         title: `${m.name} LEVEL ${m.level + 1}`,
         rows: [
-          text(m.why === '' ? `Install level ${m.level + 1} for ${cost}?` : m.why === 'scrap' ? `Not enough scrap: it needs ${m.scrap}, you have ${d?.scrap ?? 0}.` : `Not enough relics: it needs ${m.parts}, you have ${d?.parts ?? 0}.`),
+          text(m.why === '' ? `Install level ${m.level + 1} for ${cost}?` : m.why === 'scrap' ? `Not enough scrap: it needs ${m.scrap}, you have ${d?.scrap ?? 0}.` : m.why === 'ore' ? `Not enough ore: the frame needs ${m.ore}, you have ${d?.ore ?? 0}.` : `Not enough relics: it needs ${m.parts}, you have ${d?.parts ?? 0}.`),
           text(m.next),
           BLANK,
           ...(m.why === '' ? [action('modyes', 'Install')] : []),
@@ -1082,6 +1082,7 @@ export class Menu {
         this.invalidate();
         return { type: 'sell' };
       case 'refuel': return view.docked?.rows.find(r => r.id === 'refuel')?.label.match(/units/) ? { type: 'refuel' } : null;
+      case 'rearm': return view.docked?.rows.find(r => r.id === 'rearm')?.label.match(/missile/) ? { type: 'rearm' } : null;
       case 'map': this.showMap(false); return null;
       case 'chart': this.showChart(false); return null;
       case 'codex': this.showCodex(false); return null;

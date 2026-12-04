@@ -3,6 +3,8 @@
 import { type Wallet, addSurveySold, dataValue, fuelQuote, refuel, sellData } from './economy';
 import { MAX_JOBS, boardFor } from './jobs';
 import { GOODS, holdCap, holdUsed, sellOre } from './trade';
+import { loadoutFor, rearmQuote } from './weaponTable';
+import { stationFactor } from './economy';
 import type { Voyage } from './voyage';
 
 /** The wealth of the system the ship is in (it moves with trade, as in 2D). */
@@ -39,14 +41,15 @@ export function doRefuel(v: Voyage, fuelMax: number): { units: number; cost: num
   return { units: q.units, cost: q.cost };
 }
 
-export interface StationRow { id: 'modules' | 'trade' | 'jobs' | 'sell' | 'refuel' | 'undock'; label: string }
+export interface StationRow { id: 'modules' | 'trade' | 'jobs' | 'sell' | 'refuel' | 'rearm' | 'undock'; label: string }
 const pad = (s: string, n: number): string => s.padEnd(n);
 /** The rows of the station screen that exist in this build (TRADE and CONTRACTS are built; the HANGAR comes later). */
 /** The columns of a row (M5b F4): the service, its quantity, its price or state, each starting at the same cell. */
 export const COL_NAME = 11, COL_QTY = 13;
 const row3 = (name: string, qty: string, right = ''): string => pad(name, COL_NAME) + (right ? pad(qty, COL_QTY) + right : qty);
-export function stationRows(v: Voyage, fuelMax: number): StationRow[] {
-  const q = quoteOf(v, fuelMax);
+export function stationRows(v: Voyage, fuelMax: number, type = 0): StationRow[] {
+  const q = quoteOf(v, fuelMax), ld = loadoutFor(v.levels);
+  const rm = ld.missiles ? rearmQuote(v.missiles, ld.missile.cap, v.scrap, stationFactor(type)) : null;
   return [
     { id: 'modules', label: row3('MODULES', 'install and upgrade') },
     { id: 'trade', label: row3('TRADE', `${GOODS} goods`, `HOLD ${holdUsed(v)}/${holdCap(v)}`) },
@@ -55,6 +58,7 @@ export function stationRows(v: Voyage, fuelMax: number): StationRow[] {
       : q.dataUnits > 0 ? row3('SELL DATA', `${q.dataUnits} units`, `-> ${q.dataScrap} scrap`)
       : q.oreUnits > 0 ? row3('SELL ORE', `${q.oreUnits} units`, `-> ${q.oreScrap} scrap`) : row3('SELL DATA', 'NO DATA TO SELL') },
     { id: 'refuel', label: q.fuelFull ? row3('REFUEL', 'TANK FULL') : q.fuelUnits <= 0 ? row3('REFUEL', 'NO SCRAP') : row3('REFUEL', `${q.fuelUnits} units`, `${q.fuelCost} scrap`) },
+    ...(rm ? [{ id: 'rearm' as const, label: rm.full ? row3('REARM', `MAGAZINE FULL ${v.missiles}/${ld.missile.cap}`) : rm.units <= 0 ? row3('REARM', 'NO SCRAP') : row3('REARM', `${rm.units} missiles`, `${rm.cost} scrap`) }] : []),
     { id: 'undock', label: 'UNDOCK' },
   ];
 }

@@ -6,17 +6,17 @@ import { newVoyage } from './voyage';
 import { WREN } from '../src/sim/ships';
 
 describe('the modules screen', () => {
-  it('lists only the six modules that work in M5, in the 2D order', () => {
+  it('lists all ten modules from M6, in the 2D order (the weapon modules work from M6)', () => {
     const v = newVoyage(1);
-    expect(moduleRows(v, 0).map(r => r.id)).toEqual(['hull', 'boost', 'engines', 'magnet', 'sensors', 'tanks']);
-    expect(listedModules().length).toBe(6);
-    for (const r of moduleRows(v, 0)) expect(['cannons', 'spread', 'missiles', 'reactor']).not.toContain(r.id);
+    expect(moduleRows(v, 0).map(r => r.id)).toEqual(['cannons', 'hull', 'boost', 'engines', 'magnet', 'spread', 'missiles', 'reactor', 'sensors', 'tanks']);
+    expect(listedModules().length).toBe(10);
   });
   it('prices are (30 + 25 x level) x the station factor, and levels 4 and 5 want 1 and 2 parts', () => {
-    expect(moduleQuote(0, 0)).toEqual({ scrap: 30, parts: 0, target: 1 });
+    expect(moduleQuote(0, 0)).toEqual({ scrap: 30, parts: 0, target: 1, ore: 0 });
     expect(moduleQuote(0, 1)!.scrap).toBe(24); expect(moduleQuote(0, 2)!.scrap).toBe(41);
-    expect(moduleQuote(3, 0)).toEqual({ scrap: 105, parts: 1, target: 4 });
-    expect(moduleQuote(4, 0)).toEqual({ scrap: 130, parts: 2, target: 5 });
+    expect(moduleQuote(3, 0)).toEqual({ scrap: 105, parts: 1, target: 4, ore: 0 });
+    expect(moduleQuote(3, 0, 5)).toEqual({ scrap: 105, parts: 1, target: 4, ore: 20 });
+    expect(moduleQuote(4, 0)).toEqual({ scrap: 130, parts: 2, target: 5, ore: 0 });
     expect(moduleQuote(5, 0)).toBeNull();
     const v = newVoyage(1); v.levels[1] = 3;
     const r = moduleRows(v, 0).find(x => x.id === 'hull')!;
@@ -38,24 +38,38 @@ describe('the modules screen', () => {
     v.parts = 1;
     expect(doBuyModule(v, 2, 0).ok).toBe(true); expect(v.levels[2]).toBe(4); expect(v.parts).toBe(0); expect(v.scrap).toBe(500 - 105);
   });
-  it('cannot go over level 5, and the four later modules cannot be bought', () => {
+  it('weapon modules need ore for their frame from level 3 and say so; others never', () => {
+    const v = newVoyage(1); v.scrap = 9999; v.parts = 9; v.levels[5] = 2; v.ore = 5;
+    const r = moduleRows(v, 0).find(x => x.id === 'spread')!;
+    expect(r.ore).toBe(10); expect(r.why).toBe('ore'); expect(rowLabel(r)).toContain('+10 ORE');
+    expect(doBuyModule(v, 5, 0)).toEqual({ ok: false, why: 'ore' }); expect(v.levels[5]).toBe(2); expect(v.ore).toBe(5); expect(v.scrap).toBe(9999);
+    v.ore = 14; expect(doBuyModule(v, 5, 0).ok).toBe(true); expect(v.levels[5]).toBe(3); expect(v.ore).toBe(4);
+    expect(moduleRows(v, 0).find(x => x.id === 'hull')!.ore).toBe(0);
+  });
+  it('level 1 of spread and missiles costs scrap only, (30 + 25 x level) x the station factor', () => {
+    const v = newVoyage(1); v.scrap = 100;
+    expect(moduleRows(v, 1).find(x => x.id === 'spread')!.scrap).toBe(24);
+    expect(doBuyModule(v, 5, 1).ok).toBe(true); expect(v.scrap).toBe(76); expect(v.levels[5]).toBe(1);
+    expect(doBuyModule(v, 6, 0).ok).toBe(true); expect(v.scrap).toBe(46);
+  });
+  it('cannot go over level 5', () => {
     const v = newVoyage(1); v.scrap = 9999; v.parts = 9; v.levels[9] = 5;
     expect(doBuyModule(v, 9, 0)).toEqual({ ok: false, why: 'max' }); expect(v.levels[9]).toBe(5);
     expect(moduleRows(v, 0).find(r => r.id === 'tanks')!.max).toBe(true);
-    for (const i of [0, 5, 6, 7]) { expect(doBuyModule(v, i, 0)).toEqual({ ok: false, why: 'later' }); expect(v.levels[i]).toBe(0); }
     expect(v.scrap).toBe(9999);
   });
   it('the next level is described in plain words', () => {
     expect(nextEffect(1, 0)).toBe('MAX HULL +12% (TOTAL +12%)');
     expect(nextEffect(9, 2)).toBe('FUEL CAPACITY +15% (TOTAL +45%)');
     expect(nextEffect(1, 5)).toBe('');
+    expect(nextEffect(5, 0)).toBe('OPENS THE SPREAD GUN: 3 PELLETS'); expect(nextEffect(6, 0)).toBe('OPENS HOMING MISSILES: MAGAZINE 4');
   });
 });
 
 describe('what the levels do to the ship', () => {
   it('level 0 and no levels are the plain Wren', () => {
     expect(modsFor(null)).toEqual({ ...PLAIN });
-    expect(modsFor(new Array(10).fill(0))).toEqual({ ...PLAIN });
+    expect(modsFor(new Array(10).fill(0))).toEqual({ ...PLAIN, weap: [0, 0, 0, 0] });
     expect(PLAIN.hullMax).toBe(WREN.hullMax); expect(PLAIN.boostCap).toBe(WREN.boostCap); expect(PLAIN.fuelMax).toBe(WREN.fuelMax);
   });
   it('each of the six modules moves its own number by its step', () => {
@@ -65,11 +79,13 @@ describe('what the levels do to the ship', () => {
     expect(m.hullMax).toBe(160); expect(m.boostCap).toBe(130);
     expect(m.accel).toBeCloseTo(1.4); expect(m.top).toBeCloseTo(1.4);
     expect(m.magnet).toBeCloseTo(1.6); expect(m.sensor).toBeCloseTo(1.6); expect(m.fuelMax).toBe(115);
-    expect(modsFor([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 5])).toEqual({ ...PLAIN }); // junk beyond ten is ignored
+    expect(modsFor([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 5])).toEqual({ ...PLAIN, weap: [0, 0, 0, 0] }); // junk beyond ten is ignored
   });
-  it('the four later modules change nothing even when a save holds levels', () => {
-    const l = new Array(10).fill(0); l[0] = 5; l[5] = 5; l[6] = 5; l[7] = 5;
-    expect(modsFor(l)).toEqual({ ...PLAIN });
+  it('the weapon modules change only the weapon levels the flight reads; a Voyage at level 0 has the pulse only', () => {
+    const l = new Array(10).fill(0); l[0] = 5; l[5] = 4; l[6] = 3; l[7] = 2;
+    expect(modsFor(l)).toEqual({ ...PLAIN, weap: [5, 4, 3, 2] });
+    expect(modsFor(new Array(10).fill(0)).weap).toEqual([0, 0, 0, 0]);   // a Voyage's ship starts with the pulse only
+    expect(PLAIN.weap).toEqual([3, 3, 3, 3]);                            // Free flight and the title: the free full loadout
   });
   it('the live record is set from a Voyage and put back for Free flight; the drive follows the tank', () => {
     const v = newVoyage(1); v.levels[9] = 3;

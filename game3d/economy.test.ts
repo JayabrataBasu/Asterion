@@ -38,8 +38,8 @@ describe('modules', () => {
     expect(moduleQuote(3, 0)!.parts).toBe(1);
     expect(moduleQuote(4, 0)!.parts).toBe(2);
   });
-  it('lists only the six modules that work from M5', () => {
-    expect(listedModules()).toEqual([1, 2, 3, 4, 8, 9]);
+  it('lists all ten modules from M6', () => {
+    expect(listedModules()).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
     for (const i of [0, 5, 6, 7]) expect(MODULE_DEFS[i].workFrom).toBe(6);
   });
   it('gives the design effects per level', () => {
@@ -64,15 +64,15 @@ describe('modules', () => {
     expect(buyModule(w, lv, 1, 0)).toEqual({ ok: false, why: 'max' });
     expect(w.scrap).toBe(1000 - 400);
   });
-  it('refuses without scrap, without parts, a later module or a bad index, changing nothing', () => {
+  it('refuses without scrap, without parts, without ore, or a bad index, changing nothing', () => {
     const lv = newLevels(); lv[2] = 3;
     const w = wallet({ scrap: 500, parts: 0 });
     expect(buyModule(w, lv, 2, 0)).toEqual({ ok: false, why: 'parts' });
     expect(buyModule(wallet({ scrap: 10, parts: 3 }), lv, 2, 0)).toEqual({ ok: false, why: 'scrap' });
-    expect(buyModule(w, lv, 0, 0)).toEqual({ ok: false, why: 'later' });
+    lv[5] = 2; expect(buyModule(w, lv, 5, 0)).toEqual({ ok: false, why: 'ore' });
     expect(buyModule(w, lv, 11, 0)).toEqual({ ok: false, why: 'bad' });
     expect(buyModule(w, lv, 1.5, 0)).toEqual({ ok: false, why: 'bad' });
-    expect(w).toEqual({ scrap: 500, parts: 0, data: 0 }); expect(lv[2]).toBe(3);
+    expect(w).toEqual({ scrap: 500, parts: 0, data: 0 }); expect(lv[2]).toBe(3); expect(lv[5]).toBe(2);
   });
 });
 

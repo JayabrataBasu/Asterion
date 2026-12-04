@@ -47,11 +47,12 @@ export const CAT_RGB: Readonly<Record<RowCat, Rgb>> = {
 interface RowInfo { readonly cat: RowCat; readonly glyph: string; readonly desc: string }
 /** The station screen's rows by id: category, glyph and the line said under the list while the row is selected. */
 export const ROW_INFO: Readonly<Record<string, RowInfo>> = {
-  modules: { cat: 'ship', glyph: '▲', desc: 'Install and upgrade ship modules with scrap and relics.' },
+  modules: { cat: 'ship', glyph: '▲', desc: 'Install and upgrade ship modules with scrap, ore and relics.' },
   trade: { cat: 'market', glyph: '±', desc: 'Buy goods cheap here, sell them dear at another station.' },
   jobs: { cat: 'jobs', glyph: '≡', desc: 'Deliveries, hunts and surveys for the local faction.' },
   sell: { cat: 'money', glyph: '$', desc: 'Sell your survey data for scrap at this system\'s price.' },
   refuel: { cat: 'ship', glyph: '■', desc: 'Fill the jump tank with fuel bought for scrap.' },
+  rearm: { cat: 'ship', glyph: '▲', desc: 'Refill the missile magazine, a missile for scrap.' },
   undock: { cat: 'leave', glyph: '»', desc: 'Launch from the bay and fly on.' },
   options: { cat: 'menu', glyph: '·', desc: 'Sound, view, UI size and other settings.' },
   help: { cat: 'menu', glyph: '·', desc: 'The keys and how to fly.' },

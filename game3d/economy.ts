@@ -9,8 +9,9 @@ import { repPriceMod } from '../src/game/contracts';
 import { upCost, UP_MAX, UP_N } from '../src/sim/sim';
 import { UNLOCKS, unlockOf } from '../src/sim/unlocks';
 import type { Stats } from '../src/core/save';
+import { oreFor } from './weaponTable';
 
-export interface Wallet { scrap: number; data: number; parts: number }
+export interface Wallet { scrap: number; data: number; parts: number; /** Ore held (frames for weapon modules, M6 I3). */ ore?: number }
 
 // ------------------------------------------------------------------ stations and modules
 /** Station types, in the order of the 2D STATION_MULT: Depot 1.0, Armory 0.8. (The 2D game's Black market, 1.35, is not in the
@@ -20,7 +21,7 @@ export const STATION_NAMES = ['DEPOT', 'ARMORY'] as const;
 export const stationFactor = (t: number): number => STATION_MULT[t] ?? 1;
 
 /** The milestone the build has reached; modules whose `workFrom` is later are not listed or sold. */
-export const MILESTONE = 5;
+export const MILESTONE = 6;
 export interface ModuleDef {
   id: string; name: string;
   /** Index in the 2D module list (sim.ts Up) and in a save's level array. */
@@ -58,23 +59,24 @@ export function moduleMult(i: number, level: number): number {
 
 /** Salvage parts a purchase of `target` level needs besides scrap: levels 4 and 5 cost 1 and 2. */
 export const partsFor = (target: number): number => (target >= 5 ? 2 : target >= 4 ? 1 : 0);
-export interface Quote { scrap: number; parts: number; target: number }
+export interface Quote { scrap: number; parts: number; target: number; /** Ore for a weapon module's frame (levels 3 and up; weaponTable.ts oreFor). */ ore: number }
 /** The price of the next level, from the current level: the 2D `price(u)`, round(upCost(level) x station factor). */
-export function moduleQuote(level: number, type: number): Quote | null {
+export function moduleQuote(level: number, type: number, i = -1): Quote | null {
   if (!(level >= 0) || level >= MODULE_MAX) return null;
   const l = Math.floor(level);
-  return { scrap: Math.round(upCost(l) * stationFactor(type)), parts: partsFor(l + 1), target: l + 1 };
+  return { scrap: Math.round(upCost(l) * stationFactor(type)), parts: partsFor(l + 1), target: l + 1, ore: oreFor(i, l + 1) };
 }
-export type Buy = { ok: true; paid: Quote } | { ok: false; why: 'max' | 'scrap' | 'parts' | 'later' | 'bad' };
+export type Buy = { ok: true; paid: Quote } | { ok: false; why: 'max' | 'scrap' | 'parts' | 'ore' | 'later' | 'bad' };
 /** Buys the next level: spends scrap and parts, raises the level by one. Nothing changes on a refusal. */
 export function buyModule(w: Wallet, levels: number[], i: number, type: number): Buy {
   if (!Number.isInteger(i) || i < 0 || i >= MODULE_N || levels.length < MODULE_N) return { ok: false, why: 'bad' };
   if (!moduleWorks(i)) return { ok: false, why: 'later' };
-  const q = moduleQuote(levels[i], type);
+  const q = moduleQuote(levels[i], type, i);
   if (!q) return { ok: false, why: 'max' };
   if (w.scrap < q.scrap) return { ok: false, why: 'scrap' };
   if (w.parts < q.parts) return { ok: false, why: 'parts' };
-  w.scrap -= q.scrap; w.parts -= q.parts; levels[i] = q.target;
+  if ((w.ore ?? 0) < q.ore) return { ok: false, why: 'ore' };
+  w.scrap -= q.scrap; w.parts -= q.parts; if (q.ore > 0) w.ore = (w.ore ?? 0) - q.ore; levels[i] = q.target;
   return { ok: true, paid: q };
 }
 

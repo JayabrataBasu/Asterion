@@ -8,9 +8,12 @@ export interface Mods {
   hullMax: number; boostCap: number; fuelMax: number;
   /** Multipliers on thrust, top speed, scan range and rate, pickup range. */
   accel: number; top: number; sensor: number; magnet: number;
+  /** The weapon modules' levels: cannons, spread, missiles, reactor (weaponTable.ts). The plain Wren (Free flight, the title): all 3, a free
+   *  full loadout; a Voyage sets its own levels, so level 0 is the pulse only. */
+  weap: readonly [number, number, number, number];
 }
 export const PLAIN: Readonly<Mods> = Object.freeze({
-  hullMax: WREN.hullMax, boostCap: WREN.boostCap, fuelMax: WREN.fuelMax, accel: 1, top: 1, sensor: 1, magnet: 1,
+  hullMax: WREN.hullMax, boostCap: WREN.boostCap, fuelMax: WREN.fuelMax, accel: 1, top: 1, sensor: 1, magnet: 1, weap: [3, 3, 3, 3] as [number, number, number, number],
 });
 /** The live record (mutated in place; never replaced, so a reference stays good). */
 export const MODS: Mods = { ...PLAIN };

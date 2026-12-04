@@ -1176,16 +1176,16 @@ describe('the modules screen (M5 E4)', () => {
     t.menu.invalidate();
     return t;
   };
-  it('the station row opens a list of only the six working modules, with levels as pips, the next effect and the price', () => {
+  it('the station row opens a list of the ten modules, with levels as pips, the next effect and the price', () => {
     const t = withMods();
     expect(t.at().panel.title).toBe('HALCYON DEPOT   SCRAP 100   RELICS 0');
     expect(t.enter('modules')).toBeNull();
     expect(t.menu.screen).toBe('modules');
-    expect(t.ids()).toEqual(['mod:1', 'mod:2', 'mod:3', 'mod:4', 'mod:8', 'mod:9', 'back']);
+    expect(t.ids()).toEqual(['mod:0', 'mod:1', 'mod:2', 'mod:3', 'mod:4', 'mod:5', 'mod:6', 'mod:7', 'mod:8', 'mod:9', 'back']);
     const w = t.words();
     expect(w).toContain('HULL PLATING'); expect(w).toContain('[-----] 0/5'); expect(w).toContain('30 SCRAP');
     expect(w).toContain('NEXT: MAX HULL +12%'); expect(w).toContain('SCRAP MAGNET'); expect(w).toContain('SENSORS'); expect(w).toContain('FUEL TANKS');
-    for (const later of ['CANNONS', 'SPREAD SHOT', 'MISSILES', 'REACTOR']) expect(w).not.toContain(later);
+    for (const wm of ['CANNONS', 'SPREAD SHOT', 'MISSILES', 'REACTOR']) expect(w).toContain(wm);
     expect(t.at().panel.title).toBe('MODULES   SCRAP 100   RELICS 0');
   });
   it('a row asks first; Esc keeps the scrap; Install gives the command; then back on the list', () => {

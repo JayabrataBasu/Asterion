@@ -321,7 +321,7 @@ describe('standing', () => {
 
 describe('save version 9', () => {
   it('is version 9 with rep, jobs and done', () => {
-    expect(SAVE_VERSION).toBe(11);
+    expect(SAVE_VERSION).toBe(12);
     const v = at(1, 0); v.rep[2] = 0.4; v.jobs.push(job({ key: '0:3:1' })); v.done.push('0:2:0');
     const o = JSON.parse(serialiseVoyage(v));
     expect(o.rep[2]).toBeCloseTo(0.4); expect(o.jobs.length).toBe(1); expect(o.done).toEqual(['0:2:0']);
