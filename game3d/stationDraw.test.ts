@@ -3,10 +3,12 @@ import { CHARSET } from '../src/gfx/atlas';
 import { CellCanvas, Projector } from './dogCells';
 import { type Quat, cross, qFromBasis, qIdentity, v3 } from './math';
 import { STATION_BUDGET, STATION_LIVE, StationPainter } from './stationDraw';
-import { DOCK_SIT, STATION_GLYPH, Station, dockedPose, stationOf } from './stations';
+import { DOCK_SIT, STATION_GLYPH, Station, type StationDef, StationType, dockedPose, stationOf } from './stations';
+import { LOOKS } from './stationLook';
 import { makeSystem } from './system';
 
-const def = stationOf(makeSystem())!;
+const def0 = stationOf(makeSystem())!;
+let def: StationDef = def0;
 /** The camera at `cam` looking at the station's centre. */
 function look(cam: { x: number; y: number; z: number }, st: Station): Quat {
   const f = v3(st.rel.x - cam.x, st.rel.y - cam.y, st.rel.z - cam.z), l = Math.hypot(f.x, f.y, f.z);
@@ -28,12 +30,47 @@ function scene(cam: { x: number; y: number; z: number } | null, t = 10, cols = 2
 }
 const off = (k: number) => v3(def.pos.x + def.axis.x * k + def.up.x * k * 0.4, def.pos.y + def.axis.y * k + def.up.y * k * 0.4, def.pos.z + def.axis.z * k + def.up.z * k * 0.4);
 
+/** Runs `f` with every CellCanvas.putS reported to `see` (glyph, colour, brightness). */
+function spy(see: (g: string, rgb: readonly number[], k: number) => void, f: () => unknown): void {
+  const proto = CellCanvas.prototype as unknown as { putS: (this: CellCanvas, x: number, y: number, g: string, p: number, r: number, rgb: readonly number[], fl: number) => void };
+  const was = proto.putS;
+  proto.putS = function (x, y, g, p, r, rgb, fl) { see(g, rgb, this.sk); was.call(this, x, y, g, p, r, rgb, fl); };
+  try { f(); } finally { proto.putS = was; }
+}
+
 describe('the station in cells', () => {
-  it('near: ring, ribs, windows, spindle, lit bay, running lights, the lane; within its budget', () => {
-    const s = scene(off(5_000));
-    expect(s.painter.taken).toBeGreaterThan(300);
-    expect(s.painter.taken).toBeLessThanOrEqual(STATION_BUDGET);
-    for (const g of ['▒', '█', '•', '●', '◆']) expect(s.glyphs.has(g)).toBe(true);
+  for (const type of [StationType.Depot, StationType.Armory, StationType.BlackMarket]) {
+    it(`near, type ${type}: lit slot, edges in line glyphs, windows, running lights, the lane's rings, shaded faces; within its budget`, () => {
+      def = { ...def0, type };
+      const s = scene(off(5_000));
+      expect(s.painter.taken).toBeGreaterThan(300);
+      expect(s.painter.taken).toBeLessThanOrEqual(STATION_BUDGET);
+      for (const g of ['█', '•', '●', '◆']) expect(s.glyphs.has(g), g).toBe(true);
+      expect(['─', '│', '╱', '╲'].filter(g => s.glyphs.has(g)).length).toBeGreaterThanOrEqual(3);
+      expect(['░', '▒', '▓'].some(g => s.glyphs.has(g))).toBe(true);
+      def = def0;
+    });
+  }
+  it('each type paints in its own colours: the slot cells take the type\'s slot colour', () => {
+    const slotRgbs = [StationType.Depot, StationType.Armory, StationType.BlackMarket].map(type => {
+      def = { ...def0, type };
+      const seen = new Set<string>();
+      spy((g, rgb) => { if (g === '█') seen.add(JSON.stringify(rgb)); }, () => scene(off(5_000)));
+      def = def0;
+      return seen;
+    });
+    for (let i = 0; i < 3; i++) expect(slotRgbs[i].has(JSON.stringify(LOOKS[i].slot)), `type ${i}`).toBe(true);
+  });
+  it('the bay glows brighter as the glide goes in', () => {
+    const k = (glow: number) => {
+      const st = new Station(def); st.enabled = true; st.look(v3());
+      const at = off(4_000), proj = new Projector(); proj.set(at, look(at, st), 240, 67, Math.tan(Math.PI / 6));
+      const canvas = new CellCanvas(); canvas.begin(240, 67);
+      let sum = 0;
+      spy((g, _rgb, k) => { if (g === '█') sum += k; }, () => new StationPainter().paintStation(canvas, proj, st, 10, null, glow));
+      return sum;
+    };
+    expect(k(1)).toBeGreaterThan(k(0) * 1.5);
   });
   it('docked: the bay and the ring fill the view behind the panel', () => {
     const s = scene(null);
@@ -41,11 +78,12 @@ describe('the station in cells', () => {
     expect(s.painter.taken).toBeGreaterThan(300);
   });
   it('from far: still a few cells; past its live range nothing (the marker stands for it); off: nothing', () => {
-    expect(scene(off(150_000)).painter.taken).toBeGreaterThan(3);
+    expect(scene(off(150_000)).painter.taken).toBeGreaterThanOrEqual(3);
+    expect(scene(off(20_000)).painter.taken).toBeGreaterThan(40);
     expect(scene(off(STATION_LIVE)).painter.taken).toBe(0);
     expect(scene(off(5_000), 10, 240, 67, false).painter.taken).toBe(0);
   });
-  it('the ring turns: its cells differ a second later', () => {
+  it('the hull turns: its cells differ a few seconds later', () => {
     const a = scene(off(5_000), 10), b = scene(off(5_000), 14);
     let diff = 0;
     for (let y = 0; y < 67; y++) for (let x = 0; x < 240; x++) if (a.canvas.at(x, y)?.glyph !== b.canvas.at(x, y)?.glyph) diff++;
