@@ -620,6 +620,14 @@ describe('the other bodies in the menu', () => {
       expect(JSON.stringify(rows)).toContain('T       choose a body to fly to');
     }
   });
+  it('lists the M5b keys in the controls: radar scale and legend, chart and map keys, X, ship scan', () => {
+    for (const root of ['title', 'pause'] as const) {
+      const t = setup(root);
+      t.enter('help');
+      const all = JSON.stringify(panelOf('help', t.view, root).rows);
+      for (const s of ['[ ]', 'V       radar legend', 'Chart keys', '1-4', 'R plot', 'G go', 'Map keys', 'I J K L', 'X       hold within 6 km', 'a ship you have picked']) expect(all, s).toContain(s);
+    }
+  });
 });
 
 

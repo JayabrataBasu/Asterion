@@ -223,7 +223,14 @@ X       hold within 6 km of a station: auto-approach, the nose turns
 F       start a dogfight here
 B       back to the start place
 Y       cruise on / off: fast travel high above a planet or the
-        moon, ends by itself near it`;
+        moon, ends by itself near it
+[ ]     radar range closer / farther (the range is then set)
+V       radar legend on / off (it shows the first few runs)
+Q       also scans a ship you have picked with T (name, cargo)
+Chart keys (M): 1-4 filters, N / P next / previous system,
+        R plot a route, G go along it, Home back to here
+Map keys (Tab): + - zoom, I J K L pan, C centre, 0 whole system,
+        up / down walk the bodies, Enter sets the course`;
 
 const FIGHT_KEYS = `F       end the dogfight
 B       restart the fight, while flying: press twice within a
