@@ -31,6 +31,7 @@ const TINT = [1, 1, 1] as const;
 // texture units no pass of the renderer uses
 const UNIT_DEPTH = 9, UNIT_SHIP_DEPTH = 10, UNIT_SCENE = 11;
 const UNIT_ATLAS = 1; // where the renderer keeps it
+const UNIT_UI_ATLAS = 13; // the interface's atlas (render.ts placeUi)
 
 type Loc = Record<string, WebGLUniformLocation | null>;
 
@@ -42,6 +43,9 @@ export class DogLayer {
 
   private readonly pGlyph: WebGLProgram; private readonly uGlyph: Loc;
   private readonly cellBuf: WebGLBuffer; private readonly cellVao: WebGLVertexArrayObject;
+  private readonly uiBuf: WebGLBuffer; private readonly uiVao: WebGLVertexArrayObject;
+  /** Instances of the last uploaded interface canvas. */
+  private uiN = 0;
   private readonly pShip: WebGLProgram | null = null; private readonly uShip: Loc = {};
   private readonly shipBuf: WebGLBuffer | null = null; private readonly shipVao: WebGLVertexArrayObject | null = null;
   private readonly shipVerts: number = 0;
@@ -68,11 +72,15 @@ export class DogLayer {
     };
     this.pGlyph = prog(VS_DOG_GLYPH, FS_DOG_GLYPH);
     this.uGlyph = locs(this.pGlyph, ['uDep', 'uShipDep', 'uFC', 'uMode', 'uOcclude', 'uHide', 'uOver', 'uViewport', 'uOrigin',
-      'uCellPx', 'uAtlas', 'uScene', 'uBgK']);
+      'uCellPx', 'uAtlas', 'uScene', 'uBgK', 'uSceneOrigin', 'uSceneCellPx', 'uSceneCells']);
     this.cellBuf = buffer(CELL_INSTANCES * GLYPH_FLOATS * 4);
     this.cellVao = gl.createVertexArray()!;
     gl.bindVertexArray(this.cellVao);
     attr(0, this.cellBuf, 4, GLYPH_FLOATS * 4, 0, 1); attr(1, this.cellBuf, 4, GLYPH_FLOATS * 4, 16, 1);
+    this.uiBuf = buffer(CELL_INSTANCES * GLYPH_FLOATS * 4);
+    this.uiVao = gl.createVertexArray()!;
+    gl.bindVertexArray(this.uiVao);
+    attr(0, this.uiBuf, 4, GLYPH_FLOATS * 4, 0, 1); attr(1, this.uiBuf, 4, GLYPH_FLOATS * 4, 16, 1);
     if (ships) {
       this.pShip = prog(VS_DOG_ENEMY, FS_DOG_SHIP);
       this.uShip = locs(this.pShip, ['uVP', 'uTint', 'uFC', 'uDep', 'uSky', 'uGun', 'uFlash']);
@@ -149,20 +157,48 @@ export class DogLayer {
     cw: number, ch: number, scene: WebGLTexture | null, bgK: number): void {
     const n = this.hide + this.over + this.free;
     if (n === 0) return;
+    this.run(this.cellVao, n, mode, this.occlude, this.hide, this.over, worldDepth, fc, w, h, ox, oy, cw, ch, ox, oy, cw, ch,
+      0, 0, UNIT_ATLAS, scene, bgK);
+  }
+
+  /** One draw of a cell list: `ox, oy, cw, ch` its grid; `sox...` the scene's grid under it (`scols` 0: it is the scene's). */
+  private run(vao: WebGLVertexArrayObject, n: number, mode: number, occlude: boolean, hide: number, over: number, worldDepth: WebGLTexture,
+    fc: number, w: number, h: number, ox: number, oy: number, cw: number, ch: number, sox: number, soy: number, scw: number, sch: number,
+    scols: number, srows: number, atlasUnit: number, scene: WebGLTexture | null, bgK: number): void {
     const gl = this.gl, u = this.uGlyph;
-    gl.useProgram(this.pGlyph); gl.bindVertexArray(this.cellVao);
+    gl.useProgram(this.pGlyph); gl.bindVertexArray(vao);
     gl.activeTexture(gl.TEXTURE0 + UNIT_DEPTH); gl.bindTexture(gl.TEXTURE_2D, worldDepth);
     gl.activeTexture(gl.TEXTURE0 + UNIT_SHIP_DEPTH); gl.bindTexture(gl.TEXTURE_2D, this.shipDepth);
     gl.activeTexture(gl.TEXTURE0 + UNIT_SCENE); gl.bindTexture(gl.TEXTURE_2D, scene);
     gl.uniform1i(u.uDep, UNIT_DEPTH); gl.uniform1i(u.uShipDep, UNIT_SHIP_DEPTH); gl.uniform1i(u.uScene, UNIT_SCENE);
-    gl.uniform1i(u.uAtlas, UNIT_ATLAS);
-    gl.uniform1f(u.uFC, fc); gl.uniform1i(u.uMode, mode); gl.uniform1i(u.uOcclude, this.occlude ? 1 : 0);
-    gl.uniform1i(u.uHide, this.hide); gl.uniform1i(u.uOver, this.over);
+    gl.uniform1i(u.uAtlas, atlasUnit);
+    gl.uniform1f(u.uFC, fc); gl.uniform1i(u.uMode, mode); gl.uniform1i(u.uOcclude, occlude ? 1 : 0);
+    gl.uniform1i(u.uHide, hide); gl.uniform1i(u.uOver, over);
     gl.uniform2f(u.uViewport, w, h); gl.uniform2i(u.uOrigin, ox, oy); gl.uniform2i(u.uCellPx, cw, ch); gl.uniform1f(u.uBgK, bgK);
+    gl.uniform2i(u.uSceneOrigin, sox, soy); gl.uniform2i(u.uSceneCellPx, scw, sch); gl.uniform2i(u.uSceneCells, scols, srows);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
     // let go of the depth textures: they are drawn into again next frame
     gl.activeTexture(gl.TEXTURE0 + UNIT_DEPTH); gl.bindTexture(gl.TEXTURE_2D, null);
     gl.activeTexture(gl.TEXTURE0 + UNIT_SHIP_DEPTH); gl.bindTexture(gl.TEXTURE_2D, null);
+  }
+
+  /** Finishes the interface canvas and uploads its instances (all are drawn: none is hidden by the world). */
+  uploadUi(canvas: CellCanvas): void {
+    const f = canvas.finish(), n = f.hideable + f.overShip + f.free;
+    this.uiN = n;
+    if (n === 0) return;
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.uiBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, f.data, 0, n * GLYPH_FLOATS);
+  }
+
+  /** The interface's cells onto the bound full-size picture: its grid (`ox, oy, cw, ch`), over the scene's cells (`sox...`),
+   *  whose colour is the backdrop. */
+  drawUi(W: number, H: number, ox: number, oy: number, cw: number, ch: number, sox: number, soy: number, scw: number, sch: number,
+    scols: number, srows: number, worldDepth: WebGLTexture, fc: number, scene: WebGLTexture, bgK: number, atlas: WebGLTexture): void {
+    if (this.uiN === 0) return;
+    // bound here: lazily made textures elsewhere bind to whichever unit was last active
+    this.gl.activeTexture(this.gl.TEXTURE0 + UNIT_UI_ATLAS); this.gl.bindTexture(this.gl.TEXTURE_2D, atlas);
+    this.run(this.uiVao, this.uiN, 0, false, 0, 0, worldDepth, fc, W, H, ox, oy, cw, ch, sox, soy, scw, sch, scols, srows, UNIT_UI_ATLAS, scene, bgK);
   }
 
   /** The cells, onto the bound full-size picture. `scene` is the resolve's colour, for their backdrop. */

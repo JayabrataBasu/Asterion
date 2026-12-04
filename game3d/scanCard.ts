@@ -175,17 +175,19 @@ export class ScanDisplay {
     }
     const r = this.report, d = this.disc;
     if (!r || !d) return;
-    const w = CARD_W, h = this.rows;
+    // the picture too where there is room for it; else the text alone (a larger UI SIZE leaves fewer rows)
+    const w = CARD_W, pic = rows >= this.rows + 2 + navRows, h = pic ? this.rows : this.lines.length + 2;
     if (cols < w + 2 || rows < h + 2 + navRows) return;
     const k = Math.min(1, (CARD_S - this.age) / FADE_S), x0 = cols - w, y0 = rows - h;   // the corner
     box(canvas, x0, y0, w, h);
-    // the picture, centred over the text
-    const cx = x0 + (w >> 1), cy = y0 + h - 2 - DISC_RY;
-    for (let i = 0; i < d.n; i++) {
-      canvas.put(cx + d.dx[i], cy + d.dy[i], d.glyph[i], P, R, d.rgb[i], k, 0, FLAGS);
+    if (pic) { // the picture, centred over the text
+      const cx = x0 + (w >> 1), cy = y0 + h - 2 - DISC_RY;
+      for (let i = 0; i < d.n; i++) {
+        canvas.put(cx + d.dx[i], cy + d.dy[i], d.glyph[i], P, R, d.rgb[i], k, 0, FLAGS);
+      }
     }
     // the lines, from the top
-    let y = y0 + h - 3 - PIC_H;
+    let y = y0 + h - 2 - (pic ? 1 + PIC_H : 0);
     for (let i = 0; i < this.lines.length; i++, y--) {
       const rgb = i === 0 ? STYLE.title : i === 1 ? STYLE.sel : STYLE.row;
       canvas.text(x0 + 2, y, this.lines[i], P, R, rgb, k, FLAGS);

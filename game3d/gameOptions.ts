@@ -3,6 +3,7 @@
  *  override what is stored. */
 import { type DogParams, parseDog } from './dogConfig';
 import { type DestId, type StartId, parseDest, parseStartId } from './gameDest';
+import { type UiLevel, parseUi } from './uiSize';
 
 export const STORE_KEY = 'asterion3d.game';
 /** The earlier menu's store, read once if there is nothing newer. */
@@ -15,6 +16,8 @@ export interface Saved {
   options: DogParams; dest: DestId; start: StartId; debug: boolean;
   /** `hints`: the key hints show (on for a new player); `hintsUsed`: the keys (KeyboardEvent.code) used since, whose hints are gone. */
   hints: boolean; hintsUsed: string[];
+  /** `ui`: the UI SIZE (uiSize.ts); Large for a new player and for options saved before it existed. */
+  ui: UiLevel;
 }
 
 const KEYS = ['steer', 'cam', 'lag', 'hud', 'foes', 'assist', 'blast', 'sound', 'seed'] as const;
@@ -63,7 +66,7 @@ export function parseSaved(raw: string | null, old: string | null = null, url = 
   }
   const dest = parseDest(url.get('game') ?? stored.dest);
   return { options: parseDog(q)!, dest, start: parseStartId(dest, url.get('start') ?? stored.start), debug: (url.get('debug') ?? stored.debug) === '1',
-    hints: (url.get('hints') ?? stored.hints) !== '0', hintsUsed: usedOf(stored.hintsUsed) };
+    hints: (url.get('hints') ?? stored.hints) !== '0', hintsUsed: usedOf(stored.hintsUsed), ui: parseUi(url.get('ui') ?? stored.ui) };
 }
 
 /** The keys of a stored list ("Tab,KeyT"): plain key names only. */
@@ -71,7 +74,7 @@ function usedOf(v: string | undefined): string[] { return (v ?? '').split(',').f
 
 export function serialise(s: Saved): string {
   const { seed: _seed, ...options } = s.options; // the seed is only ever the address's
-  return JSON.stringify({ ...options, dest: s.dest, start: s.start, debug: s.debug, hints: s.hints, hintsUsed: s.hintsUsed.join(',') });
+  return JSON.stringify({ ...options, dest: s.dest, start: s.start, debug: s.debug, hints: s.hints, hintsUsed: s.hintsUsed.join(','), ui: s.ui });
 }
 
 export function load(url = new URLSearchParams()): Saved {

@@ -6,7 +6,7 @@ import { Approach, manualInput } from './approach';
 import type { Input, ShipState } from './flight';
 import { PACE, TRAVEL_PACE } from './shipMods';
 import { parseSwish, type DogParams } from './dogConfig';
-import { CRISP, CellCanvas, Pri, Projector, Role } from './dogCells';
+import { CRISP, CellCanvas, DARK, NEVER_HIDDEN, Pri, Projector, Role, SOLID } from './dogCells';
 import { DogFlight } from './dogFlying';
 import { FlightHud, fromShip } from './flightHud';
 import { type HintMode, HudExtras } from './hudExtras';
@@ -37,7 +37,7 @@ import { type LocalSystem, makeSystem, parseBodyStart } from './system';
 import { SystemFlight } from './systemFlight';
 import { type Chart, chartOf } from './systemMap';
 import { type Clear, newTarget, nextTarget, paintTarget, reached, setTarget, settleTarget } from './target';
-import { type Painted, paintPanel } from './uiPanel';
+import { type Painted, STYLE, paintPanel } from './uiPanel';
 import { MODS } from './shipMods';
 
 const TAN_Y = Math.tan(FOV_Y / 2);
@@ -113,6 +113,10 @@ export class Game {
   /** The panel's and the marker's cells in free flight; in a fight the panel goes over the instruments'
    *  (dogFlying.ts). */
   private readonly cells = new CellCanvas();
+  /** The interface's cells (panels, status block, radar, hints, scan card): the renderer's UI SIZE grid. */
+  private readonly uiCells = new CellCanvas();
+  /** Said under a menu panel when the size chosen did not fit and a smaller one is shown (gamePage.ts). */
+  uiNote = '';
   private readonly proj = new Projector();
   /** Each body's name as the marker writes it. */
   private readonly names: string[];
@@ -383,10 +387,12 @@ export class Game {
     if (dog) {
       dog.hudOn = hudOn; dog.covered = covered;
       // after the camera: the cells are painted for this frame's grid and view
-      dog.frame(frame, session.ship, session.alpha, camera.pos, camera.q, renderer.cols, renderer.rows);
+      this.uiCells.begin(renderer.uiCols, renderer.uiRows);
+      dog.frame(frame, session.ship, session.alpha, camera.pos, camera.q, renderer.cols, renderer.rows, this.uiCells);
+      frame.ui = this.uiCells;
       frame.ship = dog.alive ? this.ship : null;
       dog.sound(this.holding ? 0 : seconds);
-    } else frame.overlay = undefined;
+    } else { frame.overlay = undefined; frame.ui = undefined; }
     // the marker: in free flight, with nothing over the picture
     const marked = !dog && !this.title && !this.holding && !this.panel && this.target.index >= 0;
     const shown = !this.title && !this.holding;   // the status block: under the menu, over the world
@@ -395,21 +401,26 @@ export class Game {
       if (!this.showHull) { i.hullMax = 0; i.shieldMax = 0; }   // free flight has neither; a Voyage's page has set them
       fromShip(i, session.ship);
     }
-    if (!dog && (marked || this.panel || shown || (this.station.shown && !this.title))) {
+    if (!dog && (marked || shown || (this.station.shown && !this.title))) {
       this.cells.begin(renderer.cols, renderer.rows);
       frame.overlay = this.cells;
     }
+    const ui = this.uiCells;
+    if (!dog && (this.panel || shown)) { ui.begin(renderer.uiCols, renderer.uiRows); frame.ui = ui; }
     if (!dog && !this.title && !this.holding && !this.panel && this.sites.enabled) { this.hazardMarks(); this.siteMarks(); }
     // the station: also behind a panel (docked) and through the docking glide
     if (!dog && !this.title && this.station.shown && frame.overlay) this.stationMarks();
     if (marked) this.mark();
     if (!dog && shown && hudOn) {
-      this.hud.paint(this.cells); this.clear.cols = this.hud.cols + 1; this.clear.rows = this.hud.rows + 1;
-      this.nav.paint(this.cells, false, this.hud.cols); this.clear.rcols = this.nav.cols + 1; this.clear.rrows = this.nav.rows + 1;
+      // the target marker keeps out of them: their sizes in the scene's cells
+      const k = renderer.uiCwPx / renderer.cwPx;
+      this.hud.paint(ui); this.clear.cols = Math.ceil((this.hud.cols + 1) * k); this.clear.rows = Math.ceil((this.hud.rows + 1) * k);
+      this.nav.paint(ui, false, this.hud.cols); this.clear.rcols = Math.ceil((this.nav.cols + 1) * k); this.clear.rrows = Math.ceil((this.nav.rows + 1) * k);
     } else if (!dog) { this.clear.cols = 0; this.clear.rows = 0; this.clear.rcols = 0; this.clear.rrows = 0; }
-    if (!dog && shown) extras.paint(this.cells, this.mode(), this.hud.rows, covered);
-    if (!dog && shown && hudOn) this.scanned.paint(this.cells, this.nav.rows);
-    if (this.panel) paintPanel(frame.overlay!, this.panel);
+    if (!dog && shown) extras.paint(ui, this.mode(), this.hud.rows, covered);
+    if (!dog && shown && hudOn) this.scanned.paint(ui, this.nav.rows);
+    if (this.panel) paintPanel(frame.ui!, this.panel);
+    if (this.uiNote && frame.ui) paintNote(frame.ui, this.uiNote, !!this.panel);
     renderer.render(frame);
   }
 
@@ -571,4 +582,12 @@ export class Cover<T> {
     this.up = false;
     return true;
   }
+}
+
+/** One line: the size asked for did not fit. At the bottom edge under a menu panel; in flight, under the hints and toasts. */
+export function paintNote(c: CellCanvas, text: string, menu: boolean): void {
+  const t = text.slice(0, Math.max(0, c.cols - 2)), x0 = (c.cols - t.length) >> 1, flags = NEVER_HIDDEN | CRISP | DARK | SOLID;
+  const y = menu ? 0 : Math.max(0, c.rows - 4);
+  c.text(x0, y, t, Pri.Panel, Role.Panel, STYLE.sel, 1, flags);
+  for (let j = -1; j <= t.length; j++) c.gap(x0 + j, y, Pri.Panel, Role.Panel, flags);
 }

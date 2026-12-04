@@ -17,6 +17,7 @@ import { DOG_LEGEND } from './dogFlying';
 import { HOME_SYSTEM, type LocalSystem, bodyName, bodyStartLabel } from './system';
 import { DESTS, DEST_IDS, type DestId, type StartId, parseDest, parseStartId, startLabel } from './gameDest';
 import { CHOICES, type Choice, choiceOf, withChoice } from './gameOptions';
+import { DEFAULT_UI, NEED, UI_LABEL, UI_LEVELS, type UiLevel, parseUi } from './uiSize';
 import { type Chart, type MapLayout, type MapResult, clickMap, layoutMap, pressMap } from './systemMap';
 import {
   type Layout, type Painted, type Panel, type PanelEvent, type PanelState, type Row, click, hitAt, hover, keyOf,
@@ -51,6 +52,8 @@ export interface MenuView {
   debug?: boolean;
   /** The key hints are shown (an option; on for a new player). */
   hints?: boolean;
+  /** The UI SIZE chosen (uiSize.ts; Large when absent). */
+  ui?: UiLevel;
   fighting: boolean;
   /** The browser refused the last request for the mouse. */
   refused: boolean;
@@ -136,7 +139,8 @@ export type Command =
   | { type: 'course'; body: number }
   | { type: 'options'; options: DogParams }
   | { type: 'debug'; on: boolean }
-  | { type: 'hints'; on: boolean };
+  | { type: 'hints'; on: boolean }
+  | { type: 'ui'; level: UiLevel };
 
 /** The places of a system flown other than HELIX (HELIX: undefined, its destinations are the places). */
 export function placesOf(system: LocalSystem, body: number, start: StartId): SystemPlaces | undefined {
@@ -435,6 +439,7 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
       rows: [
         ...CHOICES.map((c): Row => ({ kind: 'choice', id: c.field, label: c.note ? `${c.label} (${c.note})` : c.label,
           value: choiceOf(options, c.field), values: c.choices })),
+        { kind: 'choice', id: 'ui', label: 'UI size', value: view.ui ?? DEFAULT_UI, values: UI_LEVELS.map(l => [l, UI_LABEL[l]] as const) },
         { kind: 'choice', id: 'hints', label: 'Show key hints', value: view.hints === false ? '0' : '1', values: [['0', 'off'], ['1', 'on']] },
         { kind: 'choice', id: 'debug', label: 'Show debug readout', value: view.debug ? '1' : '0', values: [['0', 'off'], ['1', 'on']] },
         BLANK,
@@ -660,7 +665,19 @@ export class Menu {
   get typing(): string | null { return this.top.screen === 'naming' ? this.top.buf ?? '' : null; }
 
   /** What the screens read from has changed. */
-  invalidate(): void { this.shown = null; this.chart = null; this.galaxyShown = null; }
+  invalidate(): void { this.shown = null; this.chart = null; this.galaxyShown = null; this.needed = null; }
+
+  private needed: { cols: number; rows: number } | null = null;
+  /** The grid, columns x rows, the top screen wants to be read without scrolling (a long list scrolls past 24 rows): the
+   *  interface shrinks a step when a larger size would not give it. */
+  need(): { cols: number; rows: number } {
+    if (this.needed) return this.needed;
+    const s = this.screen;
+    if (s === 'map') return this.needed = NEED.map;
+    if (s === 'chart') return this.needed = NEED.chart;
+    const top = this.top, big = layoutPanel(panelOf(top.screen as PanelScreen, this.view(), this.root, top.arg, top.buf), top.state, 999, 999);
+    return this.needed = { cols: Math.min(NEED.panelCols, big.box.w), rows: Math.min(NEED.panelRows, big.box.h) };
+  }
 
   /** What to paint: the top screen for a grid of this size, made anew only after a change. */
   picture(cols = this.cols, rows = this.rows): Painted {
@@ -857,6 +874,7 @@ export class Menu {
         return { type: 'pickFar', system: far.system, dest: far.dest, start: b?.starts.find(st => st.id === event.value)?.id ?? far.start };
       }
       if (event.id === 'start') return { type: 'pick', dest: view.pick.dest, start: parseStartId(view.pick.dest, event.value) };
+      if (event.id === 'ui') return { type: 'ui', level: parseUi(event.value) };
       if (event.id === 'hints') return { type: 'hints', on: event.value === '1' };
       if (event.id === 'debug') return { type: 'debug', on: event.value === '1' };
       return { type: 'options', options: withChoice(view.options, event.id as Choice['field'], event.value) };

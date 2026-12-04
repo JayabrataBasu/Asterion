@@ -6,7 +6,9 @@ export type GameRenderer = Pick<Renderer3,
   'render' | 'resize' | 'resetHistory' | 'settled' | 'cols' | 'rows' | 'stats' | 'hasTimer' | 'profile' | 'passNames' |
   'passMs' | 'gl' | 'debug' | 'rockDir' |
   // the grid in device pixels: where the mouse is among the cells (uiPanel.ts cellAt)
-  'H' | 'cwPx' | 'chPx' | 'ox' | 'oy' |
+  'W' | 'H' | 'cwPx' | 'chPx' | 'ox' | 'oy' |
+  // the interface's own grid (uiSize.ts): its cells, in device pixels, and the level
+  'uiCols' | 'uiRows' | 'uiCwPx' | 'uiChPx' | 'uiOx' | 'uiOy' | 'setUi' | 'ui' |
   // switches destination: releases the old world's tiles and layers; `settled` is false until the new is drawn.
   // `rockDir` is set before.
   'setWorld' |

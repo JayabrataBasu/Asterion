@@ -34,6 +34,7 @@ import { Poi } from '../src/sim/galaxy';
 import { element, intParam, params, watchScreen } from './page';
 import { HOME_SYSTEM, type LocalSystem, bodyName, bodyStartLabel, makeSystem } from './system';
 import { cellAt } from './uiPanel';
+import { NEED_HUD, UI_K, type UiLevel, levelFor, shrunkNote } from './uiSize';
 import {
   type Voyage, type VoyageStorage, eraseVoyage, loadVoyage, newVoyage, onArrive, onDestroyed, onJump, onLeave, onPause, onScan,
 } from './voyage';
@@ -75,6 +76,13 @@ function play(): void {
   });
   renderer.debug = intParam('dbg', 0, 1, 0);
   renderer.profile = params.get('profile') === '1'; // graphics time per pass
+  /** The UI SIZE chosen (the one shown can be a step smaller where the screen is too small: `uiShown`). */
+  let uiChosen: UiLevel = saved.ui, uiShown: UiLevel = saved.ui, uiNoteUntil = 0;
+  const showUi = (level: UiLevel): void => {
+    uiShown = level; renderer.setUi(level);
+    document.documentElement.style.setProperty('--ui', String(UI_K[level]));   // the page's own text (game.html)
+  };
+  showUi(uiChosen);
   const { fit, lost } = watchScreen(canvas, renderer);
   fit();
   const controls = new Controls();
@@ -880,7 +888,7 @@ function play(): void {
   /** The title's choice when it is a body of a visited system (not remembered; the save is only read). */
   let far: FarPick | null = null;
   const menu = new Menu(() => ({
-    debug: debugOn, hints: extras.showHints, here: game.flight.body.dest ? { dest: game.flight.body.dest, start: game.start } : pick, pick, options, fighting: !!game.dog, refused,
+    debug: debugOn, hints: extras.showHints, ui: uiChosen, here: game.flight.body.dest ? { dest: game.flight.body.dest, start: game.start } : pick, pick, options, fighting: !!game.dog, refused,
     system: placesOf(game.system, game.flight.active, game.start), voyaging: !!active, charging: charge.kind === 'charging', visited: visitedNow(), far,
     lost: dead ? { data: lostData } : undefined, jobLines: active ? activeLines(active) : undefined, docked: active?.docked ? dockedView() : undefined,
     chart: () => game.chart(), galaxy: () => (active ? galaxyChartOf(active) : null), codex: () => (active ? codexOf(active, systemsOf()) : null), voyage: { saved: !!kept, note: voyageNote, aside: asideSave, uncopied },
@@ -1065,6 +1073,10 @@ function play(): void {
         remember({ debug: debugOn });
         paused = null;
         break;
+      case 'ui':
+        uiChosen = command.level;
+        remember({ ui: uiChosen });
+        break;
       case 'hints':
         extras.showHints = command.on;
         if (command.on) extras.hints.reset();   // shown again: all of them, as for a new player
@@ -1082,7 +1094,10 @@ function play(): void {
     menu.invalidate();
   }
 
-  const cellUnder = (e: MouseEvent) => cellAt(e.clientX, e.clientY, devicePixelRatio, renderer);
+    // the menu is in the interface's grid (uiSize.ts), not the scene's
+  const uiGridPx = { get rows() { return renderer.uiRows; }, get H() { return renderer.H; }, get cwPx() { return renderer.uiCwPx; },
+    get chPx() { return renderer.uiChPx; }, get ox() { return renderer.uiOx; }, get oy() { return renderer.uiOy; } };
+  const cellUnder = (e: MouseEvent) => cellAt(e.clientX, e.clientY, devicePixelRatio, uiGridPx);
   const capture = bindInput({
     canvas, controls, buttons: true, act,
     note: {
@@ -1191,7 +1206,11 @@ function play(): void {
     dockTick(seconds);
     game.holding = cover.up || hyperBusy(hyper) || !!docking;
     game.stationClock = now / 1000;
-    game.panel = menuUp() ? menu.picture(renderer.cols, renderer.rows) : null;
+    // the size: the one chosen, a step smaller (said on screen) where the screen cannot hold what is shown
+    const wanted = levelFor(uiChosen, renderer.W, renderer.H, renderer.cwPx, menuUp() ? menu.need() : NEED_HUD);
+    if (wanted !== uiShown) { showUi(wanted); if (wanted !== uiChosen) uiNoteUntil = now + 8000; }
+    game.uiNote = wanted !== uiChosen && (menuUp() || now < uiNoteUntil) ? shrunkNote(uiChosen, wanted) : '';
+    game.panel = menuUp() ? menu.picture(renderer.uiCols, renderer.uiRows) : null;
     driveTick(seconds);
     ambushTick();
     killTick();

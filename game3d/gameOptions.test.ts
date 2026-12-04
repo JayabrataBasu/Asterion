@@ -69,4 +69,13 @@ describe('a page brought back by the browser (Back, Forward)', () => {
     expect(parseSaved(serialise({ ...parseSaved(null), debug: true })).debug).toBe(true);
     expect(parseSaved(null, null, new URLSearchParams('debug=1')).debug).toBe(true);
   });
+
+  it('UI SIZE is Large for a new player and for options saved before it existed; the address and the store set it', () => {
+    expect(parseSaved(null).ui).toBe('large');
+    expect(parseSaved('{"steer":"aim","hints":"0"}').ui).toBe('large');
+    expect(parseSaved('{"ui":"junk"}').ui).toBe('large');
+    for (const l of ['normal', 'large', 'xl'] as const) expect(parseSaved(serialise({ ...parseSaved(null), ui: l })).ui).toBe(l);
+    expect(parseSaved('{"ui":"normal"}', null, new URLSearchParams('ui=xl')).ui).toBe('xl');
+    expect(parseSaved(null, '{"steer=aim":true}').ui).toBe('large');   // the oldest menu's record
+  });
 });

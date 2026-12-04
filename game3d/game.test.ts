@@ -26,7 +26,7 @@ function fake() {
     active: -1,
   };
   const renderer = {
-    cols: 160, rows: 45, rockDir: v3(),
+    cols: 160, rows: 45, rockDir: v3(), uiCols: 160, uiRows: 45, uiCwPx: 8, uiChPx: 16, uiOx: 0, uiOy: 0, cwPx: 8, chPx: 16, W: 1280, H: 720, ui: "normal", setUi() {},
     setWorld(w: World, active = log.active) { log.worlds.push(w); log.rockDirs.push({ ...this.rockDir }); log.active = active; },
     setSystem(s: unknown, rel: readonly Vec3[], active: number) { log.systems.push({ s, rel, active }); log.active = active; },
     changeWorld(w: World, active: number, shift: Vec3) {
@@ -241,10 +241,10 @@ describe('the status block', () => {
     controls.resume(); run(0.2);
     const labels = () => g.hud.text.map(l => l.label).filter(Boolean);
     expect(labels()).toEqual(['BOOST', 'SPEED', 'ALTITUDE']);
-    expect(log.last!.overlay?.at(0, 0)?.glyph).toBe('╚');
+    expect(log.last!.ui?.at(0, 0)?.glyph).toBe('╚');
     g.act('fight', 0); run(0.2);
     expect(labels()).toEqual(['HULL', 'SHIELD', 'BOOST', 'SPEED', 'ALTITUDE']);
-    const o = log.last!.overlay!;
+    const o = log.last!.ui!;
     // no second pair of bars: the old SH and HL labels at column 1 are gone
     expect(o.at(1, 2)?.glyph).not.toBe('S'); expect(o.at(1, 1)?.glyph).not.toBe('H');
     expect(g.hud.input.hull).toBeGreaterThan(0);
@@ -265,8 +265,8 @@ describe('the status block', () => {
   it('is gone behind the title and a cover', () => {
     const { g, log, controls, run } = game('home', 'space');
     controls.resume(); run(0.2);
-    g.title = true; g.tick(DT); expect(log.last!.overlay).toBeUndefined();
-    g.title = false; g.holding = true; g.tick(DT); expect(log.last!.overlay).toBeUndefined();
+    g.title = true; g.tick(DT); expect(log.last!.ui).toBeUndefined();
+    g.title = false; g.holding = true; g.tick(DT); expect(log.last!.ui).toBeUndefined();
   });
 });
 
@@ -344,7 +344,7 @@ describe('the joined game', () => {
     expect(controls.fire).toBe(false);
     run(1 / 60);
     expect(log.last!.dog).toBeUndefined();
-    expect(log.last!.overlay?.at(0, 0)?.glyph).toBe('╚'); // only the status block, no instruments
+    expect(log.last!.ui?.at(0, 0)?.glyph).toBe('╚'); // only the status block, no instruments
     expect(log.last!.ship).not.toBeNull();
     expect(len(sub(v3(), g.session.ship.pos, at))).toBeLessThan(10);
     run(1);
@@ -510,7 +510,7 @@ describe('the cover over a jump', () => {
 
 describe('a menu panel over the flight', () => {
   const panel = layoutPanel({ title: 'PAUSED', rows: [{ kind: 'action', id: 'resume', label: 'Resume' }] }, newState(), 160, 45);
-  const corner = (f: Frame3) => f.overlay?.at(panel.box.x, 45 - 1 - panel.box.y);
+  const corner = (f: Frame3) => f.ui?.at(panel.box.x, 45 - 1 - panel.box.y);
 
   it('is painted into the picture in free flight, and is gone with it', () => {
     const { g, log } = game();
@@ -583,7 +583,7 @@ describe('arrival in another system by hyperspace', () => {
     controls.resume(); run(0.1);
     const at = (): { cols: number; rows: number; hud: string } => {
       g.tick(DT);
-      const o = log.last!.overlay;
+      const o = log.last!.ui;
       let hud = '';
       if (o) for (let r = 0; r < g.nav.rows; r++) for (let c = o.cols - g.nav.cols; c < o.cols; c++) hud += o.at(c, r)?.glyph ?? ' ';
       return { cols: g.nav.cols, rows: g.nav.rows, hud };
@@ -609,18 +609,18 @@ describe('arrival in another system by hyperspace', () => {
 });
 
 describe('the HUD helpers in the game', () => {
-  const cellsOf = (_g: unknown, log: { last: Frame3 | null }, role = 4) => log.last!.overlay!.count(role);
+  const cellsOf = (_g: unknown, log: { last: Frame3 | null }, role = 4) => log.last!.ui!.count(role);
   const topRow = (o: NonNullable<Frame3['overlay']>): string => { let s = ''; for (let c = 0; c < o.cols; c++) s += o.at(c, o.rows - 1)?.glyph ?? ' '; return s.trim().replace(/\s+/g, ' '); };
 
   it('shows the key hints of the mode at the top centre, and they fade once their key is used', () => {
     const { g, log, controls, run } = game('home', 'space');
     controls.resume(); run(0.1);
-    expect(topRow(log.last!.overlay!)).toBe('Tab map T target Y cruise F fight H hide HUD Esc menu');
+    expect(topRow(log.last!.ui!)).toBe('Tab map T target Y cruise F fight H hide HUD Esc menu');
     g.extras.hints.use('KeyT'); run(2);
-    expect(topRow(log.last!.overlay!)).toBe('Tab map Y cruise F fight H hide HUD Esc menu');
+    expect(topRow(log.last!.ui!)).toBe('Tab map Y cruise F fight H hide HUD Esc menu');
     g.startFight(); run(0.1);
-    expect(topRow(log.last!.overlay!)).toContain('Space fire');
-    expect(topRow(log.last!.overlay!)).toContain('F end fight');
+    expect(topRow(log.last!.ui!)).toContain('Space fire');
+    expect(topRow(log.last!.ui!)).toContain('F end fight');
   });
   it('H hides and shows the status block, the cluster and the hints, in free flight and in a fight; the warnings stay', () => {
     const { g, log, controls, run } = game('home', 'space');
@@ -641,10 +641,10 @@ describe('the HUD helpers in the game', () => {
     controls.resume(); run(0.1);
     g.panel = layoutPanel({ title: 'PAUSED', rows: [] }, newState(), 160, 45);
     g.tick(DT);
-    const o = log.last!.overlay!;
+    const o = log.last!.ui!;
     expect(o.count(4)).toBe(0);
     g.startFight(); g.panel = layoutPanel({ title: 'PAUSED', rows: [] }, newState(), 160, 45); g.tick(DT);
-    expect(topRow(log.last!.overlay!)).not.toContain('Esc menu');
+    expect(topRow(log.last!.ui!)).not.toContain('Esc menu');
   });
   it('H toggles through the key', () => {
     const { g, controls } = game('home', 'space');

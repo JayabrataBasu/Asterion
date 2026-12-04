@@ -222,8 +222,9 @@ export class DogFlight {
   }
 
   /** Paints the drawn moment (alpha of the way through the last step) for the camera as it is now, and puts it in
-   *  `frame.dog` and `frame.overlay`. */
-  frame(frame: Frame3, ship: Readonly<ShipState>, alpha: number, camPos: Vec3, camQ: Quat, cols: number, rows: number): void {
+   *  `frame.dog` and `frame.overlay`. `ui`: the interface's canvas (begun by the caller), which takes the status block,
+   *  the cluster and the hints and warnings; without, they are painted in the scene's cells. */
+  frame(frame: Frame3, ship: Readonly<ShipState>, alpha: number, camPos: Vec3, camQ: Quat, cols: number, rows: number, ui?: CellCanvas): void {
     const v = this.view, sim = this.sim, proj = this.proj, canvas = this.canvas, dog = this.dog;
     const time = sim.drawTime(alpha);
     sim.view(v, ship, alpha, time);
@@ -239,8 +240,9 @@ export class DogFlight {
       const i = block.input;
       i.hull = v.player.hull; i.hullMax = MODS.hullMax; i.shield = v.player.shield; i.shieldMax = DOG.shield;
       fromShip(i, ship);
-      if (this.hudOn) { block.paint(canvas); this.navBlock?.paint(canvas, true, block.cols); }
-      this.extras?.paint(canvas, 'fight', block.rows, this.covered);
+      const at = ui ?? canvas;   // the interface's own grid when the page has one (UI SIZE)
+      if (this.hudOn) { block.paint(at); this.navBlock?.paint(at, true, block.cols); }
+      this.extras?.paint(at, 'fight', block.rows, this.covered);
     }
     if (this.steer && v.player.alive) this.aimMark(ship);
     this.edge(time);

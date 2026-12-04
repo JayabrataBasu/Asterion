@@ -69,9 +69,11 @@ describe('the card', () => {
   });
   it('keeps clear of the cluster: left out where the screen has no room', () => {
     const d = new ScanDisplay(); d.show(report());
-    const c = new CellCanvas(); c.begin(160, 30); d.paint(c, 18);
+    const c = new CellCanvas(); c.begin(160, 27); d.paint(c, 18);
     expect(screen(c)).not.toContain('TEMPERATURE');
     expect(screen(c)).toContain('SCANNED HELIX-417');   // the toast has no such need
+    c.begin(160, 30); d.paint(c, 18);
+    expect(screen(c)).toContain('TEMPERATURE');          // a larger UI SIZE: the text alone, without the picture
     c.begin(31, 60); d.paint(c, 18);
     expect(screen(c)).not.toContain('TEMPERATURE');
   });

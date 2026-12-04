@@ -19,6 +19,7 @@ import type { SwarmCounts, SwarmView } from './combatDraw';
 import { type LayerFrame, SwarmLayer } from './combatLayer';
 import { beyondHorizon, inView } from './cull';
 import type { CellCanvas } from './dogCells';
+import { type UiLevel, uiGrid } from './uiSize';
 import { type DogFrame, DogLayer } from './dogLayer';
 import { FS_COMPOSITE_DOG, FS_DOG_SHIP, HIT_HULL, HIT_SHIELD, VS_DOG_SHIP } from './dogShaders';
 import { FLARE_REACH, type Flare, type Swish, bendFlame } from './flare';
@@ -56,6 +57,9 @@ export interface Frame3 {
   dog?: DogFrame;
   /** Character cells drawn over the picture (finished here); for a renderer made with `dog` or `overlay`. */
   overlay?: CellCanvas;
+  /** The interface's cells (the UI SIZE grid: `uiCols` x `uiRows` of `uiCwPx` x `uiChPx`), drawn over everything else of
+   *  the cells; never hidden by the world. */
+  ui?: CellCanvas;
   /** Stability mode (see MODE_NAMES): 0 dithered, a screen-pattern dither on the bands; 1 plain, characters from
    *  material and band only; 2 held, as plain, a cell changing band only once its luminance passes the edge by HOLD
    *  (see keepsHistory). */
@@ -199,6 +203,9 @@ function rand(seed: number): () => number {
 export class Renderer3 {
   readonly gl: WebGL2RenderingContext;
   cols = 0; rows = 0; cwPx = 8; chPx = 16; W = 0; H = 0; ox = 0; oy = 0;
+  /** The interface's grid (uiSize.ts): the scene's until `setUi` asks for more. Device pixels. */
+  uiCols = 0; uiRows = 0; uiCwPx = 8; uiChPx = 16; uiOx = 0; uiOy = 0;
+  private uiLevel: UiLevel = 'normal'; private uiAtlasTex: WebGLTexture | null = null; private uiAtlasKey = '';
   readonly stats = { tiles: 0, tris: 0, pending: 0, gpuMs: 0, buildMsMean: 0, buildMsMax: 0, workerBuilt: 0, syncBuilt: 0 };
   /** Direction from the planet's centre around which the rock field sits; set before the first frame. */
   rockDir: Vec3 = v3(0.6, 0.35, 0.72);
@@ -819,6 +826,25 @@ export class Renderer3 {
     this.readBuf = new Uint8Array(cols * rows * 4);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     this.refreshAtlas(true);
+    this.placeUi();
+  }
+
+  /** The interface's size level: its grid and atlas, now (and again at each resize). */
+  setUi(level: UiLevel): void { this.uiLevel = level; if (this.W > 0) this.placeUi(); }
+  get ui(): UiLevel { return this.uiLevel; }
+  private placeUi(): void {
+    const g = uiGrid(this.W, this.H, this.cwPx, this.uiLevel);
+    this.uiCols = g.cols; this.uiRows = g.rows; this.uiCwPx = g.cw; this.uiChPx = g.ch; this.uiOx = g.ox; this.uiOy = g.oy;
+    const key = g.cw + ':' + settings.weight;
+    if (key === this.uiAtlasKey) return;
+    const gl = this.gl;
+    const atlas = this.atlasCache.get(key) ?? buildAtlas(g.cw, g.ch, settings.weight);
+    this.atlasCache.set(key, atlas);
+    gl.activeTexture(gl.TEXTURE13);
+    this.uiAtlasTex ??= this.tex2d(); gl.bindTexture(gl.TEXTURE_2D, this.uiAtlasTex);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, atlas.canvas);
+    this.uiAtlasKey = key;
   }
   private checkFbo(name: string): void {
     const gl = this.gl, s = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
@@ -1346,6 +1372,13 @@ export class Renderer3 {
       // the cells' backdrop as the world's explicit cells have it (FS_DOG_GLYPH's 0.65 is BG_EXPLICIT): no darker box
       // round a dust mote over the terrain's day sky
       dl!.drawPicture(this.worldDep!, fc, this.W, this.H, this.ox, this.oy, this.cwPx, this.chPx, this.resolveT!.tex, st.bgK * bgX / S.BG_EXPLICIT);
+      gl.bindVertexArray(this.vaoEmpty);
+    }
+    if (f.ui) { // the interface, over all of it: its own grid and atlas, never hidden by the world
+      this.mark(PASS_SWARM_CHARS);
+      dl!.uploadUi(f.ui);
+      dl!.drawUi(this.W, this.H, this.uiOx, this.uiOy, this.uiCwPx, this.uiChPx, this.ox, this.oy, this.cwPx, this.chPx, cols, rows,
+        this.worldDep!, fc, this.resolveT!.tex, st.bgK * bgX / S.BG_EXPLICIT, this.uiAtlasTex!);
       gl.bindVertexArray(this.vaoEmpty);
     }
 

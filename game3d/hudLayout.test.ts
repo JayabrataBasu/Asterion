@@ -6,9 +6,12 @@ import { HudExtras } from './hudExtras';
 import { v3 } from './math';
 import { NavHud, newNavView } from './navHud';
 import { SYSTEM_SEED, makeSystem } from './system';
+import { NEED_HUD, UI_LEVELS, levelFor, uiGrid } from './uiSize';
 
 // the grids the page makes at 1280x720 and 1920x1080 (cells 8x16 css px), and the longest generated names
-const GRIDS: readonly [number, number][] = [[160, 45], [240, 67]];
+const SCREENS: readonly [number, number][] = [[1280, 720], [1920, 1080]];
+// the grids of every UI SIZE at both screens, as the page shows them (a step smaller where the flight HUD does not fit)
+const GRIDS: readonly [number, number][] = SCREENS.flatMap(([W, H]) => UI_LEVELS.map(l => { const g = uiGrid(W, H, 8, levelFor(l, W, H, 8, NEED_HUD)); return [g.cols, g.rows] as [number, number]; }));
 const systems = new Galaxy(SYSTEM_SEED).systems.map((g, i) => (i === 0 ? makeSystem() : makeSystem(g)));
 
 function longest() {

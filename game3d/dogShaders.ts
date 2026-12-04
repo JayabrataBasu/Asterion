@@ -52,9 +52,13 @@ export const INK_AT = 0.65;
 export const SOLID_MAX = 0.003;
 
 export const FS_DOG_GLYPH = (() => {
-  let t = patch('FS_SWARM_GLYPH', FS_SWARM_GLYPH, '  vec3 bg = texelFetch(uScene, fCell, 0).rgb * uBgK * 0.65;',
+  let t = patch('FS_SWARM_GLYPH', FS_SWARM_GLYPH, 'uniform ivec2 uOrigin, uCellPx;',
+    'uniform ivec2 uOrigin, uCellPx;\nuniform ivec2 uSceneOrigin, uSceneCellPx, uSceneCells;   // the scene grid under this one (0 cells: this is the scene)');
+  t = patch('FS_SWARM_GLYPH', t, '  vec3 bg = texelFetch(uScene, fCell, 0).rgb * uBgK * 0.65;',
     `  int fl = int(fCol.a + 0.5);
-  vec3 under = texelFetch(uScene, fCell, 0).rgb;
+  // the interface's cells are bigger than the scene's: the backdrop is the scene cell under the pixel
+  ivec2 sc = uSceneCells.x == 0 ? fCell : clamp((ivec2(gl_FragCoord.xy) - uSceneOrigin) / uSceneCellPx, ivec2(0), uSceneCells - 1);
+  vec3 under = texelFetch(uScene, sc, 0).rgb;
   float lu = dot(under, vec3(0.2126, 0.7152, 0.0722)), hi = smoothstep(${BRIGHT_LO.toFixed(2)}, ${BRIGHT_HI.toFixed(2)}, lu);   // a bright sky or ground
   bool ink = (fl & 16) != 0 && lu > ${INK_AT.toFixed(2)};
   // DARK: near black in space, a shadow over the bright; other crisp lights get a faint one there
