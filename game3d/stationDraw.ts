@@ -193,7 +193,7 @@ export class StationPainter extends HazardPainter {
       const f0 = this.front[E[e + 2]], f1 = E[e + 3] >= 0 ? this.front[E[e + 3]] : 0;
       if (!f0 && !f1) continue;
       const a = E[e] * 3, b = E[e + 1] * 3;
-      this.edge(wv[a], wv[a + 1], wv[a + 2], wv[b], wv[b + 1], wv[b + 2], L.edge, f0 !== f1 ? 1.25 : 0.85, Pri.Trail);
+      this.edge(wv[a], wv[a + 1], wv[a + 2], wv[b], wv[b + 1], wv[b + 2], L.edge, f0 !== f1 ? 1.5 : 1.05, Pri.Trail);
     }
   }
 
@@ -247,8 +247,8 @@ export class StationPainter extends HazardPainter {
       const lit = Math.max(0, this.n.x * sd.x + this.n.y * sd.y + this.n.z * sd.z), k = 0.28 + 0.72 * lit;
       this.toWorld(F.cx, F.cy, F.cz, o);
       if (!this.p.project(o, at)) continue;
-      const g = SHADE[Math.min(3, Math.floor(k * 3.6))];
-      this.poly(n, g, this.tone(F.tone), 0.35 + 0.55 * k, at.depth, Pri.Dust, step);
+      const g = SHADE[Math.min(2, Math.floor(k * 2.9))];
+      this.poly(n, g, this.tone(F.tone), 0.3 + 0.5 * k, at.depth, Pri.Dust, step);
     }
   }
 

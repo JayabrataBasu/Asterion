@@ -115,6 +115,7 @@ describe('approach panel: layout at every UI size', () => {
       expect(text).toContain('TOO FAST');
       expect(text).toContain('3.4k');
       expect(text).toContain('HOLD X');
+      expect(text).toMatch(/│ +\+ *■ *│/);   // the slot-view: the nose's cross and the slot right of it
     });
   }
   it('costs well under half a millisecond a frame', () => {

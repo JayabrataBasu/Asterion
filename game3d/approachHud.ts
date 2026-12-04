@@ -182,10 +182,7 @@ export class ApproachHud {
     for (let x = 1; x < W - 1; x++) canvas.put(x0 + x, y0, '═', P, R, b, 1, 0, FLAGS);
     for (let y = 1; y < H - 1; y++) { canvas.put(x0, y0 + y, '║', P, R, b, 1, 0, FLAGS); canvas.put(x0 + W - 1, y0 + y, '║', P, R, b, 1, 0, FLAGS); }
     // the slot-view: the nose at its centre, the slot (or an arrow on its rim) where it is
-    const sx = x0 + 2;
-    for (let r = 0; r < 5; r++) put(canvas, sx, top - 1 - r, SCOPE[r], b, 0.9);
-    const cx = sx + 4, cy = top - 3;
-    canvas.put(cx, cy, '+', P, R, COLOUR.hud, 1, 0, FLAGS);
+    const sx = x0 + 2, cx = sx + 4, cy = top - 3;
     const fx = i.right / SCOPE_DEG * 3, fy = i.up / SCOPE_DEG;
     if (!i.behind && Math.abs(fx) <= 3.4 && Math.abs(fy) <= 1.4) {
       canvas.put(cx + Math.round(fx), cy + Math.round(fy), '■', P, R, look.slot, 1.2, 0, FLAGS);
@@ -194,6 +191,8 @@ export class ApproachHud {
       const ax = Math.abs(ux) > Math.abs(uy) * 1.2;
       canvas.put(cx + Math.round(ux * 3), cy + Math.round(uy * 1), ax ? (ux > 0 ? '▶' : '◀') : uy > 0 ? '▲' : '▼', P, R, STYLE.sel, 1.2, 0, FLAGS);
     }
+    canvas.put(cx, cy, '+', P, R, COLOUR.hud, 1, 0, FLAGS);   // the nose (the slot's mark wins when on it)
+    for (let r = 0; r < 5; r++) put(canvas, sx, top - 1 - r, SCOPE[r], b, 0.9);   // the frame after the marks: its spaces are gaps
     // the text column
     const tx = x0 + 13, lab = COLOUR.hud;
     let y = top - 1, x = tx;
