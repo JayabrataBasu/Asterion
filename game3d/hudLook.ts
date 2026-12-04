@@ -6,18 +6,18 @@ import { type Rgb } from './dogCells';
 /** A colour that can be written to. */
 export type MRgb = [number, number, number];
 export type Level = 'ok' | 'low' | 'critical';
-export type Gauge = 'hull' | 'shield' | 'boost' | 'fuel' | 'cargo' | 'data' | 'scrap' | 'ore' | 'relics' | 'gun' | 'speed' | 'alt';
+export type Gauge = 'hull' | 'shield' | 'boost' | 'fuel' | 'cargo' | 'data' | 'scrap' | 'ore' | 'relics' | 'gun' | 'missile' | 'speed' | 'alt';
 
 /** Each gauge's own colour (the pickups' own where they have one: scrap is the gold diamond of siteDraw.ts). Hull and
  *  fuel turn amber then red with their level; the others keep their hue and say the level in words and by blinking. */
 export const GAUGE_RGB: Readonly<Record<Gauge, Rgb>> = Object.freeze({
   hull: [0.5, 2.0, 0.8], shield: [0.35, 1.25, 2.6], boost: [2.4, 1.35, 0.3], fuel: [1.6, 0.8, 2.5], cargo: [1.0, 1.05, 1.1],
-  data: [0.5, 1.9, 2.2], scrap: [2.0, 1.6, 0.35], ore: [2.2, 0.95, 0.45], gun: [1.2, 1.7, 2.3], relics: [2.2, 0.7, 1.6], speed: [0.45, 1.45, 1.0], alt: [0.4, 1.0, 0.8],
+  data: [0.5, 1.9, 2.2], scrap: [2.0, 1.6, 0.35], ore: [2.2, 0.95, 0.45], gun: [1.2, 1.7, 2.3], missile: [2.3, 1.5, 0.7], relics: [2.2, 0.7, 1.6], speed: [0.45, 1.45, 1.0], alt: [0.4, 1.0, 0.8],
 });
 export const AMBER: Rgb = [2.2, 1.5, 0.3], RED: Rgb = [2.2, 0.3, 0.25], GREY: Rgb = [0.5, 0.5, 0.55];
 /** The mini icon of each gauge (atlas characters; the atlas has no hearts or bolts). */
 export const ICON: Readonly<Record<Gauge, string>> = Object.freeze({
-  hull: '╬', shield: '◉', boost: '»', fuel: '▼', cargo: '□', data: '≡', scrap: '◆', ore: '◇', gun: '×', relics: '✦', speed: '▶', alt: '▲',
+  hull: '╬', shield: '◉', boost: '»', fuel: '▼', cargo: '□', data: '≡', scrap: '◆', ore: '◇', gun: '×', missile: '▪', relics: '✦', speed: '▶', alt: '▲',
 });
 
 /** What a gauge is doing now: `hit` a recent loss (a flash), `boosting` (a pulse), `down` (shield at 0). */
@@ -26,7 +26,7 @@ export interface Mood { level: Level; hit: boolean; boosting: boolean; down: boo
 /** The bar's colour into `out`. */
 export function gaugeRgb(out: MRgb, g: Gauge, m: Mood): void {
   let c = GAUGE_RGB[g], k = 1;
-  if ((g === 'hull' || g === 'fuel' || g === 'gun') && m.level !== 'ok') c = m.level === 'low' ? AMBER : RED;
+  if ((g === 'hull' || g === 'fuel' || g === 'gun' || g === 'missile') && m.level !== 'ok') c = m.level === 'low' ? AMBER : RED;
   if (g === 'shield') {
     if (m.down) { c = GREY; k = 0.8; } else if (m.hit) k = 1.7;
   } else if (g === 'boost') {

@@ -4,7 +4,7 @@ import { ChaseCamera, swayCamera } from './camera';
 import type { Action, Controls } from './controls';
 import { Approach, manualInput } from './approach';
 import type { Input, ShipState } from './flight';
-import { PACE, TRAVEL_PACE } from './shipMods';
+import { MODS, type Mods, PACE, TRAVEL_PACE } from './shipMods';
 import { parseSwish, type DogParams } from './dogConfig';
 import { CRISP, CellCanvas, DARK, NEVER_HIDDEN, Pri, Projector, Role, SOLID } from './dogCells';
 import { DogFlight } from './dogFlying';
@@ -22,8 +22,9 @@ import { Large } from './largeSites';
 import { PickKind, Pickups } from './pickups';
 import { Shatter } from './shatter';
 import { Weapon, inSafeZone } from './weapon';
+import { PRIMARY_NAMES, loadoutFor } from './weaponTable';
 import { WeaponSound } from './weaponSound';
-import { WeaponPainter, paintMarker } from './weaponDraw';
+import { WeaponPainter, paintLock, paintMarker } from './weaponDraw';
 import { noseOf } from './dogMath';
 import { Salvage, isSalvageKind, placeCaches } from './salvage';
 import { Hazards } from './hazards';
@@ -49,10 +50,11 @@ import { SystemFlight } from './systemFlight';
 import { type Chart, chartOf } from './systemMap';
 import { type Clear, newTarget, nextTarget, paintTarget, reached, setTarget, settleTarget } from './target';
 import { type Painted, STYLE, paintPanel } from './uiPanel';
-import { MODS } from './shipMods';
 
 /** The gun's sound, one for the page: a jump makes a new Game, which keeps hearing it. */
 let gunSound: WeaponSound | null = null;
+/** The primary weapon last chosen (a jump makes a new Game, which keeps it when it is still open). */
+let keepSel = 0;
 const TAN_Y = Math.tan(FOV_Y / 2);
 const siteAt = { x: 0, y: 0, depth: 0 };
 /** Ships get a bracket within TAG_RANGE and a name within NAME_RANGE (units); the tags' greys. */
@@ -104,6 +106,8 @@ export class Game {
    *  fight has its own. The gun's sound is one for the page (`unlockSound` on a click). */
   readonly weapon = new Weapon();
   readonly shatter = new Shatter();
+  /** The weapon's name shown for a moment after U, and the weapon levels the loadout was made from. */
+  private freeLoaded = false; private readonly gunNose = v3(); private weap: Readonly<Mods['weap']> | null = null;
   private readonly aim = v3(); private readonly noseV = v3();
   /** The system's station (stations.ts): the page enables it with the sites; off, nothing of it shows or acts. Painted
    *  on its own cell budget (stationDraw.ts), also behind a panel (docked). `stationClock`: seconds, the page's. */
@@ -318,6 +322,9 @@ export class Game {
       case 'radarIn': this.nav.zoomBy(-1); break;
       case 'radarOut': this.nav.zoomBy(1); break;
       case 'legend': this.extras.legend = !this.extras.legend; break;
+      // the weapons (M6 I3): U the next open primary, O a missile (the weapon takes it on its next step)
+      case 'weapon': if (!this.dog && !this.title && !this.controls.paused && this.weapon.cycle()) { keepSel = this.weapon.sel; this.scanned.announce(`WEAPON: ${PRIMARY_NAMES[this.weapon.sel]}`); } break;
+      case 'missile': if (!this.dog && !this.title && !this.controls.paused) this.weapon.wantMissile = true; break;
       default: a satisfies never;
     }
   }
@@ -421,7 +428,9 @@ export class Game {
     const n = this.system.bodies.length, ti = this.target.index - n;
     if (ti >= 0 && !(ti < this.sites.count ? this.sites.shown(ti) : ti === this.sites.count ? this.station.shown : this.traffic.isShown(ti - this.sites.count - 1))) this.target.index = this.target.first = -1;
     const passed = session.time - this.drawnTime;
+    camera.pos.x -= this.shk.x; camera.pos.y -= this.shk.y; camera.pos.z -= this.shk.z; this.shk.x = this.shk.y = this.shk.z = 0;
     camera.update(session.pos, session.q, planet, passed, moon?.body, ring);
+    this.shake();
     easeFlare(this.flare, session.ship.burn, passed);
     stepSwish(this.swish, session.q, passed);
     this.drawnTime = frame.time = session.time;
@@ -470,11 +479,12 @@ export class Game {
       this.proj.set(camera.pos, camera.q, renderer.cols, renderer.rows, TAN_Y);   // Free flight: no sites, but the gun's bolts
       this.hazardPaint.paintWeaponAlone(this.cells, this.proj, this.weapon, this.shatter);
     }
-    if (!dog && !this.title && !this.holding && !this.panel && this.weapon.markT > 0 && frame.ui) {   // the hit marker on the crosshair
+    if (!dog && !this.title && !this.holding && !this.panel && (this.weapon.markT > 0 || this.weapon.lock.state > 0) && frame.ui) {   // the hit marker on the crosshair, the missile lock's bracket
       const a = this.aim, n = noseOf(this.noseV, session.ship.q), p = session.ship.pos;
       a.x = p.x + n.x * 900; a.y = p.y + n.y * 900; a.z = p.z + n.z * 900;
       this.proj.set(camera.pos, camera.q, renderer.uiCols, renderer.uiRows, TAN_Y);
       paintMarker(frame.ui as CellCanvas, this.proj, this.weapon, a);
+      paintLock(frame.ui as CellCanvas, this.proj, this.weapon);
     }
     // the station: also behind a panel (docked) and through the docking glide
     if (!dog && !this.title && this.station.shown && frame.overlay) this.stationMarks();
@@ -509,6 +519,17 @@ export class Game {
     renderer.render(frame);
   }
 
+  /** Recoil: the view shaken by the weapon's kick (a few units, random each frame, taken off again before the camera's next update). */
+  private readonly shk = v3(); private shkSeed = 0x9e3779b1;
+  private shkRnd(): number { let s = this.shkSeed; s ^= s << 13; s ^= s >>> 17; s ^= s << 5; this.shkSeed = s >>> 0 || 1; return (this.shkSeed / 4294967296) * 2 - 1; }
+  private shake(): void {
+    const k = this.weapon.kick;
+    if (!(k > 0.01) || this.title || this.dog || this.controls.paused) return;
+    const a = 7 * k;
+    this.shk.x = this.shkRnd() * a; this.shk.y = this.shkRnd() * a; this.shk.z = this.shkRnd() * a;
+    const c = this.camera.pos; c.x += this.shk.x; c.y += this.shk.y; c.z += this.shk.z;
+  }
+
   /** The gun for this frame (M6 I1): the trigger, the heat, the bolts and what they hit. Voyage and Free flight; a fight has its own
    *  guns, the title, a menu, a jump and a docking glide have none. Firing ends a cruise and the docking assist. Refused inside
    *  a station's range, with a line on the warnings. */
@@ -517,6 +538,17 @@ export class Game {
     if (this.dog) { if (w.count > 0 || w.sparks > 0) { w.clear(); sh.clear(); } i.gunOn = false; return; }
     const armed = !this.title && !this.holding && !this.panel && !this.controls.paused;
     const dt = armed ? Math.min(seconds, 0.1) : 0, safe = this.station.shown && inSafeZone(this.station.distance);
+    // the module levels (a Voyage's own, or the plain Wren's free full loadout in Free flight); Free flight keeps its own magazine
+    if (this.weap !== MODS.weap) {
+      const first = this.weap === null;
+      this.weap = MODS.weap; w.setLoadout(loadoutFor(MODS.weap));
+      if (first && w.loadout.has[keepSel]) { w.sel = keepSel; w.setLoadout(w.loadout); }
+    }
+    w.free = i.fuelMax <= 0;
+    if (!w.free) this.freeLoaded = false;
+    if (w.free && !this.freeLoaded) { this.freeLoaded = true; w.ammo = w.loadout.missile.cap; }
+    const nose = noseOf(this.gunNose, ship.q);
+    sh.seek(dt, w, this.hazards, ship.pos.x, ship.pos.y, ship.pos.z, nose.x, nose.y, nose.z, armed && !safe);
     const shots = w.step(dt, ship.pos, ship.q, ship.vel, this.controls.fire, armed, safe);
     if (shots > 0) { ship.cruising = false; this.approach.cancel(); }
     sh.step(dt, w, this.hazards);
@@ -527,6 +559,7 @@ export class Game {
     sh.takeDrops();
     gunSound?.hear(w, armed && this.options.sound);
     i.gunOn = !this.title; i.heat = w.gun.heat; i.heatLocked = w.gun.locked;
+    i.weapon = w.sel; i.missiles = w.loadout.missiles ? w.ammo : -1; i.lock = w.lock.state;
     if (w.warning && armed) { i.alert = w.warning; i.alertLevel = 'low'; }
   }
 

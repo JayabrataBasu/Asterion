@@ -5,20 +5,26 @@
 import { CRISP, type CellCanvas, NEVER_HIDDEN, Pri, type Projector, Role, type Rgb } from './dogCells';
 import { SignalPainter } from './signalDraw';
 import type { Shatter } from './shatter';
-import { GUN, MAX_SPARKS, type Weapon } from './weapon';
+import { BOOM_T, GUN, MAX_BOOMS, MAX_SMOKE, MAX_SPARKS, type Weapon } from './weapon';
 
 const TRACER: Rgb = [3.6, 3.2, 1.7], TRAIL: Rgb = [2.4, 1.3, 0.45], FLASH: Rgb = [3.8, 3.4, 2.0], HEAD: Rgb = [4.0, 3.9, 3.2];
 const SPARK_HOT: Rgb = [3.6, 3.0, 1.6], SPARK_COOL: Rgb = [2.2, 0.8, 0.3];
 const FRAG: Rgb = [1.45, 1.0, 0.58], HITFLASH: Rgb = [3.2, 2.7, 1.8];
 const MARK: Rgb = [3.0, 3.0, 3.0], MARK_KILL: Rgb = [3.4, 1.0, 0.6];
 /** Cells the gun may take over the sites' budget. */
-export const WEAPON_CELLS = 600;
+export const WEAPON_CELLS = 900;
+const PELLET: Rgb = [3.4, 2.1, 0.9], BEAMC: Rgb = [1.3, 3.1, 3.8], BEAMH: Rgb = [3.0, 3.8, 4.0], MSL: Rgb = [3.8, 3.2, 2.2], EXH: Rgb = [3.0, 1.4, 0.4];
+const SMOKE_HOT: Rgb = [2.4, 1.5, 0.7], SMOKE_COOL: Rgb = [0.55, 0.55, 0.6];
+const BOOM_IN: Rgb = [4.0, 3.6, 2.6], BOOM_OUT: Rgb = [3.0, 1.2, 0.35];
+const LOCK_SEEK: Rgb = [2.4, 1.8, 0.4], LOCK_ON: Rgb = [3.0, 0.7, 0.4];
+const smk: [number, number, number] = [0, 0, 0], smkRgb: Rgb = smk;
 const at = { x: 0, y: 0, depth: 0 };
 const spk: [number, number, number] = [0, 0, 0], sp: Rgb = spk;
 const UI_FLAGS = NEVER_HIDDEN | CRISP;
 const PT = { x: 0, y: 0, z: 0 };
 
 export class WeaponPainter extends SignalPainter {
+  private beamPhase = 0;
   /** The same on its own, for a flight without sites (Free flight): sets the painter up for this frame first. */
   paintWeaponAlone(canvas: CellCanvas, proj: Projector, w: Weapon, sh: Shatter): void {
     this.c = canvas; this.p = proj; this.used = 0; this.cols = proj.cols; this.rows = proj.rows; this.tanY = proj.tanY;
@@ -39,6 +45,12 @@ export class WeaponPainter extends SignalPainter {
     const T = GUN.tracer;
     for (let i = 0; i < w.count; i++) {
       const vx = w.vx[i], vy = w.vy[i], vz = w.vz[i], hx = w.x[i], hy = w.y[i], hz = w.z[i];
+      if (w.kind[i] === 1) {   // a spread pellet: a short orange streak
+        this.line(hx, hy, hz, hx - vx * T * 0.55, hy - vy * T * 0.55, hz - vz * T * 0.55, '▓', '*', PELLET, 3.0, 1.2, Pri.Blast, Role.Flare, CRISP, false);
+        PT.x = hx; PT.y = hy; PT.z = hz;
+        if (this.p.project(PT, at)) this.put(at.x, at.y, '•', PELLET, 3.6, at.depth * 0.98, Pri.Blast, Role.Flare, CRISP);
+        continue;
+      }
       // the tracer: the bright head and a long body; behind it a short thinner trail
       this.line(hx, hy, hz, hx - vx * T, hy - vy * T, hz - vz * T, '█', '▓', TRACER, 3.4, 2.0, Pri.Blast, Role.Flare, CRISP, true);
       this.line(hx - vx * T, hy - vy * T, hz - vz * T, hx - vx * T * 2.6, hy - vy * T * 2.6, hz - vz * T * 2.6, '*', '·', TRAIL, 1.5, 0.15, Pri.Trail, Role.Trail, CRISP, false);
@@ -49,10 +61,51 @@ export class WeaponPainter extends SignalPainter {
       const k = w.flashT / GUN.flash;
       if (this.p.project(w.muzzle, at)) {
         const x = at.x, y = at.y, d = at.depth;
+        if (w.flashKind === 1) {   // the spread: a cone of flashes opening forward
+          this.put(x, y, '✦', FLASH, 4.5 * k + 0.5, d, Pri.Blast, Role.Flare, CRISP);
+          this.put(x - 2, y - 1, '╲', PELLET, 3 * k, d, Pri.Blast, Role.Flare, CRISP); this.put(x + 2, y - 1, '╱', PELLET, 3 * k, d, Pri.Blast, Role.Flare, CRISP);
+          this.put(x - 4, y - 2, '╲', PELLET, 2 * k, d, Pri.Blast, Role.Flare, CRISP); this.put(x + 4, y - 2, '╱', PELLET, 2 * k, d, Pri.Blast, Role.Flare, CRISP);
+          this.put(x, y - 2, '*', FLASH, 2.5 * k, d, Pri.Blast, Role.Flare, CRISP); this.put(x - 1, y, '▄', PELLET, 2 * k, d, Pri.Blast, Role.Flare, CRISP); this.put(x + 1, y, '▄', PELLET, 2 * k, d, Pri.Blast, Role.Flare, CRISP);
+        } else if (w.flashKind === 2) {   // a missile leaving: a fat puff
+          this.put(x, y, '◉', MSL, 4.5 * k + 0.5, d, Pri.Blast, Role.Flare, CRISP);
+          this.put(x - 1, y, '▓', EXH, 3 * k, d, Pri.Blast, Role.Flare, CRISP); this.put(x + 1, y, '▓', EXH, 3 * k, d, Pri.Blast, Role.Flare, CRISP);
+          this.put(x, y + 1, '▒', EXH, 2.4 * k, d, Pri.Blast, Role.Flare, CRISP); this.put(x, y - 1, '▒', EXH, 2.4 * k, d, Pri.Blast, Role.Flare, CRISP);
+        } else {
         this.put(x, y, '✦', FLASH, 4.5 * k + 0.5, d, Pri.Blast, Role.Flare, CRISP);
         this.put(x - 1, y, '*', FLASH, 2.2 * k, d, Pri.Blast, Role.Flare, CRISP); this.put(x + 1, y, '*', FLASH, 2.2 * k, d, Pri.Blast, Role.Flare, CRISP);
         this.put(x, y - 1, '·', FLASH, 1.8 * k, d, Pri.Blast, Role.Flare, CRISP); this.put(x, y + 1, '·', FLASH, 1.8 * k, d, Pri.Blast, Role.Flare, CRISP);
+        }
       }
+    }
+    if (w.beamOn) {   // the beam: a thick line from the muzzle to where it ends, a glow there
+      const m = w.muzzle, e = w.beamEnd, fl = 0.85 + 0.15 * Math.sin(this.beamPhase += 1.7);
+      this.line(m.x, m.y, m.z, e.x, e.y, e.z, '█', '▓', BEAMC, 3.2 * fl, 2.2 * fl, Pri.Blast, Role.Flare, CRISP, true);
+      this.line(m.x, m.y, m.z, e.x, e.y, e.z, '║', '│', BEAMH, 1.2, 1.2, Pri.Blast, Role.Flare, CRISP, false);
+      if (this.p.project(m, at)) this.put(at.x, at.y, '◉', BEAMH, 4.0 * fl, at.depth, Pri.Blast, Role.Flare, CRISP);
+      if (w.beamHit) this.blob(e, 40, 3, '█', '▓', BEAMH, 3.0 * fl, Pri.Blast, Role.Flare, CRISP);
+    }
+    for (let i = 0; i < w.mc; i++) {   // missiles: a hot head and a short exhaust
+      const vx = w.mvx[i], vy = w.mvy[i], vz = w.mvz[i], hx = w.mx[i], hy = w.my[i], hz = w.mz[i];
+      this.line(hx, hy, hz, hx - vx * 0.05, hy - vy * 0.05, hz - vz * 0.05, '█', '▓', EXH, 3.4, 1.6, Pri.Blast, Role.Flare, CRISP, true);
+      PT.x = hx; PT.y = hy; PT.z = hz;
+      if (this.p.project(PT, at)) this.put(at.x, at.y, '◆', MSL, 4.2, at.depth * 0.98, Pri.Blast, Role.Flare, CRISP);
+    }
+    for (let i = 0; i < MAX_SMOKE; i++) {   // smoke: hot orange for the first moment, then grey fading away
+      const t = w.smt[i];
+      if (t <= 0) continue;
+      PT.x = w.smx[i]; PT.y = w.smy[i]; PT.z = w.smz[i];
+      if (!this.p.project(PT, at)) continue;
+      const f = t / w.smt0[i], h = Math.max(0, f - 0.75) * 4;   // 1 new .. 0 gone; h the hot start
+      smk[0] = SMOKE_COOL[0] + (SMOKE_HOT[0] - SMOKE_COOL[0]) * h; smk[1] = SMOKE_COOL[1] + (SMOKE_HOT[1] - SMOKE_COOL[1]) * h; smk[2] = SMOKE_COOL[2] + (SMOKE_HOT[2] - SMOKE_COOL[2]) * h;
+      this.put(at.x, at.y, f > 0.6 ? '▒' : f > 0.3 ? '░' : '·', smkRgb, 0.5 + 0.9 * f, at.depth, Pri.Trail, Role.Smoke, CRISP);
+    }
+    for (let i = 0; i < MAX_BOOMS; i++) {   // explosions: a flash that swells, then a ring of fire that fades
+      const bt = w.bt[i];
+      if (bt <= 0) continue;
+      const k = bt / BOOM_T, swell = Math.min(1, (1 - k) * 3.5 + 0.25);
+      PT.x = w.bx[i]; PT.y = w.by[i]; PT.z = w.bz[i];
+      this.blob(PT, w.br[i] * swell, 9, '▓', '░', BOOM_OUT, 0.8 + 2.6 * k, Pri.Blast, Role.Flare, CRISP);
+      this.blob(PT, w.br[i] * swell * 0.55, 6, '█', '▓', BOOM_IN, 1.0 + 3.0 * k, Pri.Blast, Role.Flare, CRISP);
     }
     if (w.sparks > 0) {
       for (let i = 0; i < MAX_SPARKS; i++) {
@@ -85,4 +138,18 @@ export function paintMarker(ui: CellCanvas, proj: Projector, w: Weapon, aim: { x
   const x = Math.floor(at.x), y = Math.floor(at.y), k = Math.min(1, w.markT / GUN.marker), rgb = w.markKill ? MARK_KILL : MARK, o = w.markKill && k > 0.5 ? 2 : 1;
   ui.put(x - o * 2, y + o, '╲', Pri.Hud, Role.Hit, rgb, 0.8 + k, 0, UI_FLAGS); ui.put(x + o * 2, y + o, '╱', Pri.Hud, Role.Hit, rgb, 0.8 + k, 0, UI_FLAGS);
   ui.put(x - o * 2, y - o, '╱', Pri.Hud, Role.Hit, rgb, 0.8 + k, 0, UI_FLAGS); ui.put(x + o * 2, y - o, '╲', Pri.Hud, Role.Hit, rgb, 0.8 + k, 0, UI_FLAGS);
+}
+
+/** The missile lock's bracket on the rock it follows, in the interface's cells: four amber corners closing in while the lock builds,
+ *  red double-line corners with a cross once held. `proj` is set for the interface's grid. */
+export function paintLock(ui: CellCanvas, proj: Projector, w: Weapon): void {
+  const L = w.lock;
+  if (L.state === 0) return;
+  PT.x = L.x; PT.y = L.y; PT.z = L.z;
+  if (!proj.project(PT, at)) return;
+  const x = Math.floor(at.x), y = Math.floor(at.y), locked = L.state === 2, rgb = locked ? LOCK_ON : LOCK_SEEK;
+  const hw = locked ? 3 : Math.round(7 - 4 * L.progress), hh = locked ? 1 : Math.max(1, Math.round(3 - 2 * L.progress));
+  ui.put(x - hw, y - hh, locked ? '╔' : '┌', Pri.Hud, Role.Hit, rgb, 1.6, 0, UI_FLAGS); ui.put(x + hw, y - hh, locked ? '╗' : '┐', Pri.Hud, Role.Hit, rgb, 1.6, 0, UI_FLAGS);
+  ui.put(x - hw, y + hh, locked ? '╚' : '└', Pri.Hud, Role.Hit, rgb, 1.6, 0, UI_FLAGS); ui.put(x + hw, y + hh, locked ? '╝' : '┘', Pri.Hud, Role.Hit, rgb, 1.6, 0, UI_FLAGS);
+  if (locked) ui.put(x, y, '+', Pri.Hud, Role.Hit, rgb, 1.8, 0, UI_FLAGS);
 }

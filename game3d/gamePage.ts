@@ -49,6 +49,8 @@ import { STORM_BOOST_K, STORM_LEVEL, cometOffset } from './hazards';
 import { DRIVE, MODS, setMods } from './shipMods';
 import { GOODS, HOLD_CAP, doBuy, doSellGood, goodRows, holdUsed, nomadTrade, GOOD_NAMES } from './trade';
 import { doBuyModule, modsFor, moduleRows, partsReward } from './modules';
+import { loadoutFor, missilePrice, rearmQuote } from './weaponTable';
+import { stationFactor } from './economy';
 import { SHIELD_MAX, afterFight, destroyed, hurt, intake, newSeen, step as stepHull, stormOut, syncSeen } from './voyageHull';
 
 const READOUT_MS = 250;
@@ -268,10 +270,21 @@ function play(): void {
   }
   let crushSeen = 0, seenShip: unknown = null;
   let scooping = false, selSystem = -1;
+  /** The missile magazine, in step between the Voyage (saved, refilled at a station) and the flight's weapon: the weapon's own count
+   *  wins when it changed since the last look (a launch); the Voyage's when it changed (a rearm, a load) or a new Game or Voyage began. */
+  let ammoGame: unknown = null, ammoVoyage: unknown = null, ammoSeen = 0;
+  function syncAmmo(): void {
+    const w = game.weapon;
+    if (!active) { ammoVoyage = null; ammoGame = game; return; }
+    if (game !== ammoGame || active !== ammoVoyage) { ammoGame = game; ammoVoyage = active; w.ammo = ammoSeen = active.missiles; return; }
+    if (w.ammo !== ammoSeen) active.missiles = ammoSeen = w.ammo;
+    else if (active.missiles !== w.ammo) w.ammo = ammoSeen = active.missiles;
+  }
   /** The status block's fuel figures (flightHud.ts): only in a Voyage; the cost is of the system selected on the chart. */
   function driveHud(): void {
     const i = game.hud.input;
     game.showHull = !!active;
+    syncAmmo();
     if (!active) { i.fuelMax = 0; i.data = 0; i.scrap = 0; i.parts = 0; i.cargo = 0; i.cargoCap = 0; i.alert = ''; i.ore = 0; i.depleted = false; game.shatter.pool = 0; return; }
     const here = game.system.id === active.galaxy.st.current, left = here ? active.richLeft(game.system.id) : 0;
     game.shatter.pool = left; i.ore = active.ore; i.depleted = here && left <= 0;
@@ -914,11 +927,11 @@ function play(): void {
   let stationNote = '';
   let dockedMemo: NonNullable<MenuView['docked']> | null = null, dockedKey = '';
   function dockedView(): NonNullable<MenuView['docked']> {
-    const v = active!, key = `${game.station.name}|${repairedNow}|${v.scrap}|${v.data}|${Math.floor(v.ore)}|${v.fuel}|${v.parts}|${v.levels.join('')}|${v.cargo.join(',')}|${v.jobs.map(j => j.key + j.got).join(',')}|${v.rep.map(r => r.toFixed(2)).join(',')}|${bucketOf(v.clock)}|${v.done.length}|${v.galaxy.st.sys[v.galaxy.st.current].supply.join(',')}|${stationNote}`;
+    const v = active!, key = `${game.station.name}|${repairedNow}|${v.scrap}|${v.data}|${Math.floor(v.ore)}|${v.fuel}|${v.parts}|${v.levels.join('')}|${v.missiles}|${v.cargo.join(',')}|${v.jobs.map(j => j.key + j.got).join(',')}|${v.rep.map(r => r.toFixed(2)).join(',')}|${bucketOf(v.clock)}|${v.done.length}|${v.galaxy.st.sys[v.galaxy.st.current].supply.join(',')}|${stationNote}`;
     if (dockedMemo && key === dockedKey) return dockedMemo;
     const q = quoteOf(v, DRIVE.fuelMax);
     dockedKey = key;
-    return dockedMemo = { name: game.station.name, repaired: repairedNow, scrap: Math.floor(v.scrap), rows: stationRows(v, DRIVE.fuelMax), note: stationNote, sell: { units: q.dataUnits, scrap: q.dataScrap, ore: q.oreUnits, oreScrap: q.oreScrap },
+    return dockedMemo = { name: game.station.name, repaired: repairedNow, scrap: Math.floor(v.scrap), rows: stationRows(v, DRIVE.fuelMax, game.station.def?.type ?? 0), ore: Math.floor(v.ore), note: stationNote, sell: { units: q.dataUnits, scrap: q.dataScrap, ore: q.oreUnits, oreScrap: q.oreScrap },
       parts: v.parts, modules: moduleRows(v, game.station.def?.type ?? 0), trade: { used: holdUsed(v), cap: HOLD_CAP, goods: goodRows(v) },
       standing: standingLine(v), standingWord: standingLabel(v), type: game.station.def?.type ?? 0, system: game.system.name, jobs: { offers: boardFor(v).map(j => ({ key: j.key, title: jobTitle(v, j), progress: '', detail: jobDetail(v, j), why: whyNot(v, j) })),
         active: v.jobs.map(j => ({ key: j.key, title: jobTitle(v, j), progress: jobProgress(v, j), detail: jobDetail(v, j), why: '' })) } };
@@ -963,9 +976,10 @@ function play(): void {
       setMods(modsFor(v.levels));
       dockRepair(v.hull, MODS.hullMax, SHIELD_MAX); game.session.ship.boostE = MODS.boostCap;
       const name = moduleRows(v, 0).find(m => m.i === i)?.name ?? 'MODULE';
-      stationNote = `INSTALLED ${name} LEVEL ${r.paid.target} FOR ${r.paid.scrap} SCRAP${r.paid.parts ? ` AND ${r.paid.parts} RELICS` : ''}`;
+      stationNote = `INSTALLED ${name} LEVEL ${r.paid.target} FOR ${r.paid.scrap} SCRAP${r.paid.ore ? `${r.paid.parts ? ',' : ' AND'} ${r.paid.ore} ORE` : ''}${r.paid.parts ? ` AND ${r.paid.parts} RELICS` : ''}`;
+      if (i === 6 && r.paid.target === 1) stationNote += '   MISSILES NEED REARMING';
       game.scanned.announce(stationNote); saveNow();
-    } else stationNote = r.why === 'scrap' ? 'NOT ENOUGH SCRAP' : r.why === 'parts' ? 'NOT ENOUGH RELICS' : r.why === 'max' ? 'ALREADY AT LEVEL 5' : 'NOT AVAILABLE';
+    } else stationNote = r.why === 'scrap' ? 'NOT ENOUGH SCRAP' : r.why === 'parts' ? 'NOT ENOUGH RELICS' : r.why === 'ore' ? 'NOT ENOUGH ORE' : r.why === 'max' ? 'ALREADY AT LEVEL 5' : 'NOT AVAILABLE';
     menu.invalidate();
   }
   /** Buys or sells `qty` units (-1: as many as can be) of good `com` at this station: paid, moved and saved at once. */
@@ -983,6 +997,18 @@ function play(): void {
     const r = doRefuel(v, DRIVE.fuelMax);
     stationNote = r.units > 0 ? `BOUGHT ${r.units} FUEL FOR ${r.cost} SCRAP${v.fuel < DRIVE.fuelMax ? ' (TANK NOT FULL)' : ''}` : v.fuel >= DRIVE.fuelMax ? 'TANK FULL' : 'NO SCRAP FOR FUEL';
     if (r.units > 0) { game.scanned.announce(stationNote); saveNow(); }
+    menu.invalidate();
+  }
+  /** Refills the missile magazine at this station's price for as many as the scrap pays: spent and saved at once. */
+  function buyMissiles(): void {
+    const v = active;
+    if (!v || !v.docked) return;
+    const cap = loadoutFor(v.levels).missile.cap, f = stationFactor(game.station.def?.type ?? 0), q = rearmQuote(v.missiles, cap, v.scrap, f);
+    if (q.units > 0) {
+      v.scrap -= q.cost; v.missiles += q.units;
+      stationNote = `BOUGHT ${q.units} MISSILE${q.units > 1 ? 'S' : ''} FOR ${q.cost} SCRAP (${missilePrice(f)} EACH)${v.missiles < cap ? ' (MAGAZINE NOT FULL)' : ''}`;
+      game.scanned.announce(stationNote); saveNow();
+    } else stationNote = q.full ? 'MAGAZINE FULL' : 'NO SCRAP FOR MISSILES';
     menu.invalidate();
   }
   function undock(): void {
@@ -1219,6 +1245,7 @@ function play(): void {
       case 'undock': undock(); break;
       case 'sell': sellData(); break;
       case 'refuel': buyFuel(); break;
+      case 'rearm': buyMissiles(); break;
       case 'module': buyModule(command.i); break;
       case 'trade': tradeGood(command.com, command.buy, command.qty); break;
       case 'job': jobCommand(command.op, command.key); break;

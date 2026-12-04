@@ -90,9 +90,9 @@ describe('the status block with ore and the gun', () => {
     const L = linesOf(i);
     expect(L.length).toBe(before);
     expect(L.find(l => l.label === 'SCRAP')?.second).toMatchObject({ label: 'ORE', value: '12 DEPLETED', gauge: 'ore' });
-    expect(L.find(l => l.label === 'ALTITUDE')?.second).toMatchObject({ gauge: 'gun', bar: 6, level: 'low' });
+    expect(L.find(l => l.label === 'ALTITUDE')?.second).toMatchObject({ gauge: 'gun', label: 'PULSE', bar: 3, level: 'low' });
     i.heatLocked = true; i.heat = 1;
-    expect(linesOf(i).find(l => l.label === 'ALTITUDE')?.second).toMatchObject({ value: 'HOT', level: 'critical' });
+    expect(linesOf(i).find(l => l.label === 'ALTITUDE')?.second).toMatchObject({ label: 'HOT', level: 'critical' });
     const h = new FlightHud(); Object.assign(h.input, i); h.update();
     expect(h.cols).toBe(43); expect(h.rows).toBe(13);
   });
@@ -115,15 +115,29 @@ describe('the gun\'s sound', () => {
       createStereoPanner: node, createDynamicsCompressor: node, createBuffer: (_c: number, n: number) => ({ getChannelData: () => new Float32Array(n) }),
       suspend() { ctx.state = 'suspended'; return Promise.resolve(); }, resume() { ctx.state = 'running'; return Promise.resolve(); }, close() { return Promise.resolve(); } };
     const s = new WeaponSound(() => { ctxs.push(ctx); return ctx as unknown as AudioContext; });
-    s.hear(w, true); expect(s.played).toEqual([0, 0, 0, 0]);
+    s.hear(w, true); expect(s.played.slice(0, 4)).toEqual([0, 0, 0, 0]);
     s.unlock();
     w.shots += 3; s.hear(w, true); expect(s.played[0]).toBe(1);
-    w.hits++; w.kills++; w.shots++; s.hear(w, true); expect(s.played).toEqual([2, 0, 1, 0]);
+    w.hits++; w.kills++; w.shots++; s.hear(w, true); expect(s.played.slice(0, 4)).toEqual([2, 0, 1, 0]);
     w.hits++; s.hear(w, true); expect(s.played[1]).toBe(1);
     w.shots++; s.hear(w, false); expect(s.played[0]).toBe(2);   // paused: nothing is played, nothing is owed
     s.hear(w, true); expect(s.played[0]).toBe(2);
     w.warning = 'GUN OVERHEATED'; s.hear(w, true); s.hear(w, true); expect(s.played[3]).toBe(1);
     expect(ctxs.length).toBe(1);
+  });
+  it('plays its own voice for a spread shot, a beam tick, a launch, an explosion, a lock and a dry click', () => {
+    const w = new Weapon(), ctx = { state: 'running', currentTime: 0, sampleRate: 8000, suspend: () => Promise.resolve(), resume: () => Promise.resolve(), close: () => Promise.resolve() };
+    const node = (): Record<string, unknown> => { const p = (): Record<string, unknown> => ({ value: 0, setValueAtTime() {}, setTargetAtTime() {}, exponentialRampToValueAtTime() {}, linearRampToValueAtTime() {} });
+      return { connect: (n: unknown) => n, disconnect() {}, start() {}, stop() {}, gain: p(), frequency: p(), Q: p(), pan: p(), threshold: p(), ratio: p() }; };
+    Object.assign(ctx, { destination: node(), createGain: node, createOscillator: node, createBiquadFilter: node, createBufferSource: node, createStereoPanner: node, createDynamicsCompressor: node,
+      createBuffer: (_c: number, n: number) => ({ getChannelData: () => new Float32Array(n) }) });
+    const s = new WeaponSound(() => ctx as unknown as AudioContext); s.unlock();
+    w.spreads++; w.shots++; s.hear(w, true); expect(s.played[4]).toBe(1); expect(s.played[0]).toBe(0);
+    w.beamTicks++; s.hear(w, true); expect(s.played[5]).toBe(1);
+    w.launches++; w.shots++; s.hear(w, true); expect(s.played[6]).toBe(1);
+    w.booms++; s.hear(w, true); expect(s.played[7]).toBe(1);
+    w.lock.gained++; s.hear(w, true); expect(s.played[8]).toBe(1);
+    w.dry++; s.hear(w, true); expect(s.played[9]).toBe(1);
   });
 });
 
