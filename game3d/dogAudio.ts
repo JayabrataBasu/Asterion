@@ -32,7 +32,7 @@ const tT = { x: 0, y: 0, behind: false };
 const tP = { x: 0, y: 0, z: 0 };
 
 export class DogAudio {
-  private ctx: AudioContext | null = null;
+  protected ctx: AudioContext | null = null;
   private master!: GainNode;
   /** Every effect goes through this bus; a Restart swaps it so nothing of the old life rings on. */
   private bus!: GainNode;
@@ -51,7 +51,7 @@ export class DogAudio {
   readonly pan = new Float32Array(KINDS);
   /** The engine gain asked for last. */
   engineLevel = 0;
-  private readonly ended = (): void => { this.voices--; };
+  protected readonly ended = (): void => { this.voices--; };
 
   constructor(private readonly proj: Projector, private readonly open: AudioOpen = browserOpen) {}
 
@@ -185,7 +185,7 @@ export class DogAudio {
     else node.connect(this.bus);
   }
 
-  private tone(f0: number, f1: number, dur: number, type: OscillatorType, vol: number, pan: number, counted: boolean): void {
+  protected tone(f0: number, f1: number, dur: number, type: OscillatorType, vol: number, pan: number, counted: boolean): void {
     const ctx = this.ctx!, t = ctx.currentTime;
     const o = ctx.createOscillator(), g = ctx.createGain();
     o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
@@ -195,7 +195,7 @@ export class DogAudio {
     o.start(t); o.stop(t + dur + 0.02);
   }
 
-  private burst(freq: number, dur: number, vol: number, type: BiquadFilterType, pan: number, counted: boolean): void {
+  protected burst(freq: number, dur: number, vol: number, type: BiquadFilterType, pan: number, counted: boolean): void {
     const ctx = this.ctx!, t = ctx.currentTime;
     const src = ctx.createBufferSource(); src.buffer = this.noise;
     const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq;
@@ -208,7 +208,7 @@ export class DogAudio {
   }
 
   /** An explosion: low noise and a falling thump; `power` about 1 for a raider. */
-  private boom(power: number, pan: number): void {
+  protected boom(power: number, pan: number): void {
     this.burst(500 + 500 / (1 + power), 0.3 + power * 0.25, 0.2 * Math.min(1, power), 'lowpass', pan, true);
     this.tone(90, 34, 0.3 + power * 0.15, 'sine', 0.24 * Math.min(1, power), pan, false);
   }

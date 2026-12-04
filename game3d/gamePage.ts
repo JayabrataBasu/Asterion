@@ -115,9 +115,9 @@ function play(): void {
    *  stock itself left as it was: the pickups are then taken or credited in the flight as usual. */
   function counted<T>(save: (v: Voyage, s: VoyageStorage, now: number) => T): T | undefined {
     if (!active || !store) return undefined;
-    const v = active, pk = game.pickups, scrap = Math.floor(pk.pending(PickKind.Scrap)), heal = pk.pending(PickKind.Repair), hull = v.hull.hull;
-    v.scrap += scrap; v.stats.scrap += scrap; v.hull.hull = mend(hull, heal, MODS.hullMax);
-    try { return save(v, store, performance.now()); } finally { v.scrap -= scrap; v.stats.scrap -= scrap; v.hull.hull = hull; }
+    const v = active, pk = game.pickups, scrap = Math.floor(pk.pending(PickKind.Scrap)), heal = pk.pending(PickKind.Repair), ore = Math.floor(pk.pending(PickKind.Ore)), hull = v.hull.hull;
+    v.scrap += scrap; v.stats.scrap += scrap; v.ore += ore; v.hull.hull = mend(hull, heal, MODS.hullMax);
+    try { return save(v, store, performance.now()); } finally { v.scrap -= scrap; v.stats.scrap -= scrap; v.ore -= ore; v.hull.hull = hull; }
   }
   function readSave(): void {
     kept = null; voyageNote = null; asideSave = false; uncopied = false;
@@ -269,7 +269,9 @@ function play(): void {
   function driveHud(): void {
     const i = game.hud.input;
     game.showHull = !!active;
-    if (!active) { i.fuelMax = 0; i.data = 0; i.scrap = 0; i.parts = 0; i.cargo = 0; i.cargoCap = 0; i.alert = ''; return; }
+    if (!active) { i.fuelMax = 0; i.data = 0; i.scrap = 0; i.parts = 0; i.cargo = 0; i.cargoCap = 0; i.alert = ''; i.ore = 0; i.depleted = false; game.shatter.pool = 0; return; }
+    const here = game.system.id === active.galaxy.st.current, left = here ? active.richLeft(game.system.id) : 0;
+    game.shatter.pool = left; i.ore = active.ore; i.depleted = here && left <= 0;
     const hz = game.hazards, sv = game.salvage;
     if (game.station.prompt && game.station.canDock && game.approachHud.box.w === 0 && !game.dog && !active.docked && !launching) { i.alert = game.station.prompt; i.alertLevel = 'low'; }
     else if (hz.alert) { i.alert = hz.alert; i.alertLevel = hz.alertLevel; }
@@ -291,6 +293,13 @@ function play(): void {
     i.reserve = charge.kind === 'charging' && charge.reserve;
   }
 
+  /** The ore the rocks gave this frame is taken off the system's pool (kept in the Voyage, so leaving does not refill it). */
+  function richTick(): void {
+    const sh = game.shatter;
+    if (active && sh.spent > 0) active.spendRich(game.system.id, sh.spent);
+    sh.spent = 0;
+    if (sh.ranOut && active) { game.scanned.announce('ROCKS DEPLETED HERE'); saveNow(); }
+  }
   // ---- the Voyage's hull (voyageHull.ts): damage from the flight's counters, recovery, destruction. A dogfight keeps
   // its own hull; when it ends the Voyage keeps the worse of the two (afterFight) and is never killed by it.
   const seen = newSeen();
@@ -369,10 +378,11 @@ function play(): void {
     handPickups(seconds);
   }
   function handPickups(seconds: number): void {
-    const v = active!, pk = game.pickups, scrap = pk.scrap + pk.bankScrap, heal = pk.heal + pk.bankHeal;
+    const v = active!, pk = game.pickups, scrap = pk.scrap + pk.bankScrap, heal = pk.heal + pk.bankHeal, ore = pk.ore + pk.bankOre;
     if (scrap > 0) v.collect(scrap);
+    if (ore > 0) v.collectOre(ore);
     if (heal > 0) v.hull.hull = mend(v.hull.hull, heal, MODS.hullMax);
-    pickToast.note(pk.scrap, pk.heal);
+    pickToast.note(pk.scrap, pk.heal, pk.ore);
     pk.flush();
     const line = pickToast.step(seconds);
     if (line) game.scanned.announce(line);
@@ -885,11 +895,11 @@ function play(): void {
   let stationNote = '';
   let dockedMemo: NonNullable<MenuView['docked']> | null = null, dockedKey = '';
   function dockedView(): NonNullable<MenuView['docked']> {
-    const v = active!, key = `${game.station.name}|${repairedNow}|${v.scrap}|${v.data}|${v.fuel}|${v.parts}|${v.levels.join('')}|${v.cargo.join(',')}|${v.jobs.map(j => j.key + j.got).join(',')}|${v.rep.map(r => r.toFixed(2)).join(',')}|${bucketOf(v.clock)}|${v.done.length}|${v.galaxy.st.sys[v.galaxy.st.current].supply.join(',')}|${stationNote}`;
+    const v = active!, key = `${game.station.name}|${repairedNow}|${v.scrap}|${v.data}|${Math.floor(v.ore)}|${v.fuel}|${v.parts}|${v.levels.join('')}|${v.cargo.join(',')}|${v.jobs.map(j => j.key + j.got).join(',')}|${v.rep.map(r => r.toFixed(2)).join(',')}|${bucketOf(v.clock)}|${v.done.length}|${v.galaxy.st.sys[v.galaxy.st.current].supply.join(',')}|${stationNote}`;
     if (dockedMemo && key === dockedKey) return dockedMemo;
     const q = quoteOf(v, DRIVE.fuelMax);
     dockedKey = key;
-    return dockedMemo = { name: game.station.name, repaired: repairedNow, scrap: Math.floor(v.scrap), rows: stationRows(v, DRIVE.fuelMax), note: stationNote, sell: { units: q.dataUnits, scrap: q.dataScrap },
+    return dockedMemo = { name: game.station.name, repaired: repairedNow, scrap: Math.floor(v.scrap), rows: stationRows(v, DRIVE.fuelMax), note: stationNote, sell: { units: q.dataUnits, scrap: q.dataScrap, ore: q.oreUnits, oreScrap: q.oreScrap },
       parts: v.parts, modules: moduleRows(v, game.station.def?.type ?? 0), trade: { used: holdUsed(v), cap: HOLD_CAP, goods: goodRows(v) },
       standing: standingLine(v), standingWord: standingLabel(v), type: game.station.def?.type ?? 0, system: game.system.name, jobs: { offers: boardFor(v).map(j => ({ key: j.key, title: jobTitle(v, j), progress: '', detail: jobDetail(v, j), why: whyNot(v, j) })),
         active: v.jobs.map(j => ({ key: j.key, title: jobTitle(v, j), progress: jobProgress(v, j), detail: jobDetail(v, j), why: '' })) } };
@@ -919,8 +929,9 @@ function play(): void {
     const v = active;
     if (!v || !v.docked) return;
     const r = doSell(v);
-    stationNote = r.units > 0 ? `SOLD ${r.units} DATA FOR ${r.scrap} SCRAP` : 'NO DATA TO SELL';
-    if (r.units > 0) { game.scanned.announce(stationNote); saveNow(); }
+    stationNote = r.units > 0 && r.ore > 0 ? `SOLD ${r.units} DATA AND ${r.ore} ORE FOR ${r.scrap + r.oreScrap} SCRAP` : r.units > 0 ? `SOLD ${r.units} DATA FOR ${r.scrap} SCRAP`
+      : r.ore > 0 ? `SOLD ${r.ore} ORE FOR ${r.oreScrap} SCRAP` : 'NOTHING TO SELL';
+    if (r.units > 0 || r.ore > 0) { game.scanned.announce(stationNote); saveNow(); }
     menu.invalidate();
   }
   /** Installs the next level of module `i` at this station: spent and saved at once; the ship numbers follow (a bigger hull
@@ -1130,6 +1141,7 @@ function play(): void {
     if (a === 'legend') remember({ legend: extras.legend ? 'on' : 'off' });
     if (a === 'fight') {
       game.dog?.audio?.unlock(); // a key or a button: browsers allow sound
+      game.unlockSound();
       refresh();
     }
     nextReadout = 0;
@@ -1249,7 +1261,7 @@ function play(): void {
         remember({ options });
         for (const c of CHOICES) address(c.field, null); // an address's own switch would undo the change on a reload
         game.setOptions(options);
-        game.dog?.audio?.unlock();
+        game.dog?.audio?.unlock(); game.unlockSound();
         break;
       default: command satisfies never;
     }
@@ -1273,7 +1285,7 @@ function play(): void {
     keyed: code => {   // a key pressed in flight: its hint has done its work
       if (!game.title && !controls.paused && !cover.up && extras.hints.use(code)) remember({ hintsUsed: extras.hints.usedCodes() });
     },
-    clicked: () => game.dog?.audio?.unlock(),
+    clicked: () => { game.dog?.audio?.unlock(); game.unlockSound(); },
     lost,
     panel: {
       key(e, locked) {
@@ -1383,7 +1395,7 @@ function play(): void {
     trafficTick(seconds);
     applyNames();
     driveHud();
-    if (draw) game.tick(seconds);
+    if (draw) { game.tick(seconds); richTick(); }
     // flown to another body: the address, the menu and the remembered choice follow (a fight has ended with it)
     if (game.flight.switches !== switches) {
       switches = game.flight.switches;

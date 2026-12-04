@@ -9,8 +9,8 @@ const line = (h: KeyHints, mode: 'voyage' | 'free' | 'fight') => h.line(mode);
 describe('key hints', () => {
   it('list the keys that exist in each mode, on one line', () => {
     const h = new KeyHints();
-    expect(line(h, 'voyage')).toBe('Tab map  M chart  T target  Y cruise  F fight  H hide HUD  Esc menu');
-    expect(line(h, 'free')).toBe('Tab map  T target  Y cruise  F fight  H hide HUD  Esc menu');
+    expect(line(h, 'voyage')).toBe('Space fire  Tab map  M chart  T target  Y cruise  F fight  H hide HUD  Esc menu');
+    expect(line(h, 'free')).toBe('Space fire  Tab map  T target  Y cruise  F fight  H hide HUD  Esc menu');
     expect(line(h, 'fight')).toBe('Space fire  T target  F end fight  H hide HUD  Esc menu');
   });
   it('fade once their key is used, and are then gone', () => {
@@ -30,7 +30,7 @@ describe('key hints', () => {
   it('are remembered: what was used is gone at once next time, the rest shows', () => {
     const h = new KeyHints(); h.use('Tab'); h.use('Escape'); h.update(FADE_S + 1);
     const again = new KeyHints(h.usedCodes());
-    expect(line(again, 'free')).toBe('T target  Y cruise  F fight  H hide HUD');
+    expect(line(again, 'free')).toBe('Space fire  T target  Y cruise  F fight  H hide HUD');
     expect(again.usedCodes().sort()).toEqual(['Escape', 'Tab']);
   });
   it('ignore keys that have no hint, and reset brings them all back', () => {
@@ -71,7 +71,7 @@ describe('painting', () => {
     const e = new HudExtras(), c = new CellCanvas();
     c.begin(160, 45); e.paint(c, 'free', 11);
     const t = rowText(c, 44).replace(/\./g, ' ').trim().replace(/\s+/g, ' ');
-    expect(t).toBe('Tab map T target Y cruise F fight H hide HUD Esc menu');
+    expect(t).toBe('Space fire Tab map T target Y cruise F fight H hide HUD Esc menu');
     const first = rowText(c, 44).search(/\S/), last = rowText(c, 44).trimEnd().length;
     expect(Math.abs((first + last) / 2 - 80)).toBeLessThan(4);                  // centred
     c.begin(40, 20); e.paint(c, 'voyage', 5);

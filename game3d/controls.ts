@@ -39,8 +39,8 @@ const MOUSE_FIRE = 'Mouse0';
 const FLIGHT_KEYS = new Set(['KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyZ', 'KeyC', 'KeyR', 'KeyG', 'ShiftLeft', 'ShiftRight', 'KeyY', 'KeyQ', 'KeyX']);
 
 /** Whether the page keeps this key from the browser. `dogKeys`, `gameKeys`: as on `Controls`. */
-export function isGameKey(code: string, dogKeys = false, gameKeys = false): boolean {
-  return FLIGHT_KEYS.has(code) || ACTIONS.has(code) || (dogKeys && (code === FIRE_KEY || DOG_ACTIONS.has(code))) ||
+export function isGameKey(code: string, dogKeys = false, gameKeys = false, gunKeys = false): boolean {
+  return FLIGHT_KEYS.has(code) || ACTIONS.has(code) || ((dogKeys || gunKeys) && code === FIRE_KEY) || (dogKeys && DOG_ACTIONS.has(code)) ||
     (gameKeys && GAME_ACTIONS.has(code));
 }
 
@@ -50,6 +50,9 @@ export class Controls {
   dogKeys = false;
   /** Set by the joined game's page. */
   gameKeys = false;
+  /** Set by the joined game: Space and the left mouse button fire the ship's gun (Voyage and Free flight; M6 I1). The dogfight's
+   *  own switch is `dogKeys`; the trigger is the same one. */
+  gunKeys = false;
   /** The reticle, inside the unit circle: right and nose up are positive. */
   mx = 0; my = 0;
   private readonly held = new Set<string>();
@@ -86,7 +89,7 @@ export class Controls {
       ACTIONS.get(code) ?? (this.dogKeys ? DOG_ACTIONS.get(code) : undefined) ??
       (this.gameKeys ? GAME_ACTIONS.get(code) : undefined);
     if (action) return action;
-    if (this.paused || !(FLIGHT_KEYS.has(code) || (this.dogKeys && code === FIRE_KEY))) return null;
+    if (this.paused || !(FLIGHT_KEYS.has(code) || ((this.dogKeys || this.gunKeys) && code === FIRE_KEY))) return null;
     if (code === 'KeyY') this.presses++;
     else this.held.add(code);
     return null;
@@ -97,9 +100,9 @@ export class Controls {
   /** A mouse button pressed (MouseEvent.button). As with keys, only a press made while flying counts, so the click
    *  that captures the mouse does not fire; `modified` as for keys. */
   mouseDown(button: number, modified = false): Action | null {
-    if (!this.dogKeys || this.paused || modified) return null;
+    if (!(this.dogKeys || this.gunKeys) || this.paused || modified) return null;
     if (button === FIRE_BUTTON) this.held.add(MOUSE_FIRE);
-    return button === TARGET_BUTTON ? 'target' : null;
+    return button === TARGET_BUTTON && this.dogKeys ? 'target' : null;
   }
 
   mouseUp(button: number): void { if (button === FIRE_BUTTON) this.held.delete(MOUSE_FIRE); }

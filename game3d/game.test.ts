@@ -616,9 +616,9 @@ describe('the HUD helpers in the game', () => {
   it('shows the key hints of the mode at the top centre, and they fade once their key is used', () => {
     const { g, log, controls, run } = game('home', 'space');
     controls.resume(); run(0.1);
-    expect(topRow(log.last!.ui!)).toBe('Tab map T target Y cruise F fight H hide HUD Esc menu');
+    expect(topRow(log.last!.ui!)).toBe('Space fire Tab map T target Y cruise F fight H hide HUD Esc menu');
     g.extras.hints.use('KeyT'); run(2);
-    expect(topRow(log.last!.ui!)).toBe('Tab map Y cruise F fight H hide HUD Esc menu');
+    expect(topRow(log.last!.ui!)).toBe('Space fire Tab map Y cruise F fight H hide HUD Esc menu');
     g.startFight(); run(0.1);
     expect(topRow(log.last!.ui!)).toContain('Space fire');
     expect(topRow(log.last!.ui!)).toContain('F end fight');

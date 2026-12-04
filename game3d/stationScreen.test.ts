@@ -20,7 +20,7 @@ describe('the station screen\'s trades', () => {
     const v = newVoyage(1); v.data = 50;
     expect(doSell(v).units).toBe(50);
     const s = v.scrap;
-    expect(doSell(v)).toEqual({ scrap: 0, units: 0 });
+    expect(doSell(v)).toEqual({ scrap: 0, units: 0, ore: 0, oreScrap: 0 });
     expect(v.scrap).toBe(s); expect(v.stats.survey).toBe(50);
   });
   it('refuels what is needed at 0.35 a unit and the quote matches the charge', () => {

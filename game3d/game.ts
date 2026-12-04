@@ -17,10 +17,14 @@ import type { GameRenderer } from './gameRenderer';
 import { arrivalPose } from './hyperspace';
 import { type Arc, NavHud, newNavView } from './navHud';
 import { Scanner } from './scan';
-import { SignalPainter } from './signalDraw';
 import { Signals } from './surfaceSignals';
 import { Large } from './largeSites';
-import { Pickups } from './pickups';
+import { PickKind, Pickups } from './pickups';
+import { Shatter } from './shatter';
+import { Weapon, inSafeZone } from './weapon';
+import { WeaponSound } from './weaponSound';
+import { WeaponPainter, paintMarker } from './weaponDraw';
+import { noseOf } from './dogMath';
 import { Salvage, isSalvageKind, placeCaches } from './salvage';
 import { Hazards } from './hazards';
 import { Poi } from '../src/sim/galaxy';
@@ -45,6 +49,8 @@ import { type Clear, newTarget, nextTarget, paintTarget, reached, setTarget, set
 import { type Painted, STYLE, paintPanel } from './uiPanel';
 import { MODS } from './shipMods';
 
+/** The gun's sound, one for the page: a jump makes a new Game, which keeps hearing it. */
+let gunSound: WeaponSound | null = null;
 const TAN_Y = Math.tan(FOV_Y / 2);
 const siteAt = { x: 0, y: 0, depth: 0 };
 
@@ -89,7 +95,12 @@ export class Game {
   /** The surface signals and wrecks of the active land world (surfaceSignals.ts, signalDraw.ts): off in Free flight; the
    *  page enters a world's signals on arrival and runs the low-pass scan. */
   readonly signals: Signals;
-  private readonly hazardPaint = new SignalPainter();
+  private readonly hazardPaint = new WeaponPainter();
+  /** The ship's gun, its bolts and effects (weapon.ts) and what they do to the rocks (shatter.ts). Voyage and Free flight; the
+   *  fight has its own. The gun's sound is one for the page (`unlockSound` on a click). */
+  readonly weapon = new Weapon();
+  readonly shatter = new Shatter();
+  private readonly aim = v3(); private readonly noseV = v3();
   /** The system's station (stations.ts): the page enables it with the sites; off, nothing of it shows or acts. Painted
    *  on its own cell budget (stationDraw.ts), also behind a panel (docked). `stationClock`: seconds, the page's. */
   readonly station: Station;
@@ -156,7 +167,7 @@ export class Game {
   constructor(private readonly renderer: GameRenderer, private readonly controls: Controls, private options: DogParams,
     dest: DestId | number, start?: string | null, private readonly params = new URLSearchParams(),
     readonly system: LocalSystem = makeSystem(), extras = new HudExtras()) {
-    controls.gameKeys = true;
+    controls.gameKeys = true; controls.gunKeys = true;
     this.extras = extras;
     extras.input = this.hud.input;
     this.names = system.bodies.map(b => `${b.name} ${b.label}`);
@@ -417,6 +428,7 @@ export class Game {
       frame.camPos = camera.pos; frame.camQ = camera.q;
     }
     this.navigate(seconds);
+    this.gun(seconds);
     const { extras } = this, covered = !!this.panel, hudOn = extras.visible && !covered;
     extras.update(seconds);
     this.scanned.update(seconds);
@@ -444,6 +456,16 @@ export class Game {
     const ui = this.uiCells;
     if (!dog && (this.panel || shown)) { ui.begin(renderer.uiCols, renderer.uiRows); frame.ui = ui; }
     if (!dog && !this.title && !this.holding && !this.panel && this.sites.enabled) { this.hazardMarks(); this.siteMarks(); }
+    else if (!dog && !this.title && !this.holding && !this.panel && frame.overlay && (this.weapon.count > 0 || this.weapon.sparks > 0 || this.weapon.flashT > 0)) {
+      this.proj.set(camera.pos, camera.q, renderer.cols, renderer.rows, TAN_Y);   // Free flight: no sites, but the gun's bolts
+      this.hazardPaint.paintWeaponAlone(this.cells, this.proj, this.weapon, this.shatter);
+    }
+    if (!dog && !this.title && !this.holding && !this.panel && this.weapon.markT > 0 && frame.ui) {   // the hit marker on the crosshair
+      const a = this.aim, n = noseOf(this.noseV, session.ship.q), p = session.ship.pos;
+      a.x = p.x + n.x * 900; a.y = p.y + n.y * 900; a.z = p.z + n.z * 900;
+      this.proj.set(camera.pos, camera.q, renderer.uiCols, renderer.uiRows, TAN_Y);
+      paintMarker(frame.ui as CellCanvas, this.proj, this.weapon, a);
+    }
     // the station: also behind a panel (docked) and through the docking glide
     if (!dog && !this.title && this.station.shown && frame.overlay) this.stationMarks();
     // the ambient ships, also behind a panel (docked)
@@ -476,6 +498,34 @@ export class Game {
     renderer.render(frame);
   }
 
+  /** The gun for this frame (M6 I1): the trigger, the heat, the bolts and what they hit. Voyage and Free flight; a fight has its own
+   *  guns, the title, a menu, a jump and a docking glide have none. Firing ends a cruise and the docking assist. Refused inside
+   *  a station's range, with a line on the warnings. */
+  private gun(seconds: number): void {
+    const w = this.weapon, sh = this.shatter, ship = this.session.ship, i = this.hud.input;
+    if (this.dog) { if (w.count > 0 || w.sparks > 0) { w.clear(); sh.clear(); } i.gunOn = false; return; }
+    const armed = !this.title && !this.holding && !this.panel && !this.controls.paused;
+    const dt = armed ? Math.min(seconds, 0.1) : 0, safe = this.station.shown && inSafeZone(this.station.distance);
+    const shots = w.step(dt, ship.pos, ship.q, ship.vel, this.controls.fire, armed, safe);
+    if (shots > 0) { ship.cruising = false; this.approach.cancel(); }
+    sh.step(dt, w, this.hazards);
+    for (let d = 0; d < sh.dropN; d++) {
+      if (sh.dropOre[d] > 0) this.pickups.spawn(PickKind.Ore, sh.dropX[d], sh.dropY[d], sh.dropZ[d], sh.dropOre[d]);
+      if (sh.dropScrap[d] > 0) this.pickups.spawn(PickKind.Scrap, sh.dropX[d], sh.dropY[d], sh.dropZ[d], sh.dropScrap[d]);
+    }
+    sh.takeDrops();
+    gunSound?.hear(w, armed && this.options.sound);
+    i.gunOn = !this.title; i.heat = w.gun.heat; i.heatLocked = w.gun.locked;
+    if (w.warning && armed) { i.alert = w.warning; i.alertLevel = 'low'; }
+  }
+
+  /** From a click or key: browsers allow the gun's sound from here on. */
+  unlockSound(): void {
+    if (!this.options.sound) return;
+    gunSound ??= new WeaponSound();
+    gunSound.unlock();
+  }
+
   /** The mode the key hints are for. */
   mode(): HintMode { return this.dog ? 'fight' : this.hud.input.fuelMax > 0 ? 'voyage' : 'free'; }
 
@@ -504,6 +554,7 @@ export class Game {
     this.hazardPaint.paintPickups(this.pickups, this.hazardClock);
     this.hazardPaint.paintLarge(this.large, this.hazardClock);
     this.hazardPaint.paintSignals(this.signals, this.hazardClock);
+    this.hazardPaint.paintWeapon(this.weapon, this.shatter);
   }
 
   /** The sites' markers in the world (the staging of each kind is drawn apart, D5-D8): each kind's glyph, lit, where the

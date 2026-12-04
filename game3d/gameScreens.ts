@@ -79,7 +79,7 @@ export interface MenuView {
   lost?: { data: number };
   /** Docked at a station (stations.ts): its name, what docking did, the scrap held, the services' rows (stationScreen.ts) and
    *  the line about the last thing done there. `sell`: the data held and what it would fetch here. */
-  docked?: { name: string; repaired: boolean; scrap: number; rows: readonly { id: string; label: string }[]; note: string; sell: { units: number; scrap: number };
+  docked?: { name: string; repaired: boolean; scrap: number; rows: readonly { id: string; label: string }[]; note: string; sell: { units: number; scrap: number; ore?: number; oreScrap?: number };
     /** Salvage parts held, and the modules the station lists (modules.ts moduleRows) for the MODULES screen. */
     parts?: number; modules?: readonly ModuleRow[];
     /** The hold and the six goods for the TRADE screen (trade.ts). */
@@ -220,6 +220,11 @@ E       dock at a station (a Voyage only): near its bay and slow;
 X       hold within 6 km of a station: auto-approach, the nose turns
         to the bay and the ship flies in slowly; any control, or
         letting go, takes it back
+Space / left mouse (hold)   fire the gun (the GUN bar by ALTITUDE is its
+        heat; it locks at HOT until it cools); not near a station; firing
+        ends cruise and the docking assist. Shoot rocks in belts: they break
+        into smaller rocks that drop ORE and a little scrap (pick it up by
+        flying through it); each system's rocks hold a limited amount
 F       start a dogfight here
 B       back to the start place
 Y       cruise on / off: fast travel high above a planet or the
@@ -498,11 +503,13 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
       return {
         title: 'SELL DATA',
         rows: [
-          text(d?.sell.units ? `Sell ${d.sell.units} units of survey data for ${d.sell.scrap} scrap?` : 'No survey data to sell.'),
-          text('The data is used up in the sale.'),
+          text(d?.sell.units && d.sell.ore ? `Sell ${d.sell.units} units of survey data and ${d.sell.ore} ore for ${d.sell.scrap + (d.sell.oreScrap ?? 0)} scrap?`
+            : d?.sell.units ? `Sell ${d.sell.units} units of survey data for ${d.sell.scrap} scrap?`
+            : d?.sell.ore ? `Sell ${d.sell.ore} ore for ${d.sell.oreScrap} scrap?` : 'No survey data or ore to sell.'),
+          text(d?.sell.ore ? 'The data and the ore are used up in the sale.' : 'The data is used up in the sale.'),
           BLANK,
-          ...(d?.sell.units ? [action('sellyes', 'Sell')] : []),
-          action('back', d?.sell.units ? 'Keep it' : 'Back'),
+          ...(d?.sell.units || d?.sell.ore ? [action('sellyes', 'Sell')] : []),
+          action('back', d?.sell.units || d?.sell.ore ? 'Keep it' : 'Back'),
         ],
         footer: `${MOVE}   Esc back`,
       };
@@ -1033,7 +1040,7 @@ export class Menu {
       case 'relaunch': return { type: 'relaunch' };
       case 'undock': return { type: 'undock' };
       case 'sell':
-        if (!view.docked?.sell.units) return null;
+        if (!view.docked?.sell.units && !view.docked?.sell.ore) return null;
         this.stack.push({ screen: 'sell', state: newState('sellyes') });
         this.invalidate();
         return null;

@@ -84,6 +84,21 @@ export const tradeLine = (v: Voyage): string => `${GOODS} goods`.padEnd(9) + `HO
 /** The status block's CARGO value. */
 export const cargoText = (used: number, cap: number): string => `${used}/${cap}`;
 
+// ------------------------------------------------------------------ mined ore (M6 I1)
+/** Ore from shattered rocks (Voyage.ore) is sold as the trade list's ORE at this system's price, a unit at a time, the market moving
+ *  as in a sale of goods (it is a stock apart from the hold: it takes no room). `commit` false: works out the same and puts the market back. */
+export const ORE_GOOD = COMMODITIES.indexOf('ORE');
+export function sellOre(v: Voyage, commit: boolean): Opt {
+  const have = Math.floor(v.ore);
+  if (have <= 0) return { n: 0, total: 0 };
+  const w: Wallet = { scrap: v.scrap, data: 0, parts: 0 }, keep = commit ? null : marketNow(v);
+  let n = 0, total = 0;
+  for (; n < have; n++) { const p = sellGood(w, v.galaxy, ORE_GOOD); if (p <= 0) break; total += p; }
+  if (keep) marketBack(v, keep);
+  else if (n > 0) { v.scrap += total; v.ore -= n; }
+  return { n, total };
+}
+
 // ------------------------------------------------------------------ nomad fleets
 /** A nomad fleet buys one good, by its site's seed, at this much over the station's sell price here. */
 export const NOMAD_PREMIUM = 1.25;

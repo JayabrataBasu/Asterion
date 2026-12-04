@@ -69,7 +69,7 @@ export function bindInput(host: InputHost): () => void {
     if (host.panel?.key(e, locked)) { e.preventDefault(); return; }
     if (e.code === 'Escape') return;
     const modified = e.ctrlKey || e.metaKey || e.altKey;
-    if (!modified && isGameKey(e.code, controls.dogKeys, controls.gameKeys)) e.preventDefault();
+    if (!modified && isGameKey(e.code, controls.dogKeys, controls.gameKeys, controls.gunKeys)) e.preventDefault();
     const action = controls.keyDown(e.code, e.repeat, modified);
     if (action) host.act(action);
   });

@@ -30,6 +30,11 @@ export interface FlightHudInput {
   parts: number;
   /** Units in the hold and the hold's size (M5 E5): the row shows in a Voyage (cargoCap above 0). */
   cargo: number; cargoCap: number;
+  /** Ore held (a Voyage's stock: its figure shows beside SCRAP), and whether this system's rocks are spent (M6 I1). */
+  ore: number; depleted: boolean;
+  /** The gun's heat 0 to 1, whether it is overheated, and whether it exists in this flight (a small bar beside ALTITUDE; the
+   *  fight has its own HUD). */
+  heat: number; heatLocked: boolean; gunOn: boolean;
   speed: number; alt: number;
   /** The ship's name and role (the block's header), the speed the bar is full at, and whether the drive is cruising. */
   ship: string; speedMax: number; cruise: boolean;
@@ -39,7 +44,7 @@ export interface FlightHudInput {
 export function newFlightHudInput(): FlightHudInput {
   return {
     hull: 0, hullMax: 0, shield: 0, shieldMax: 0, boost: 0, boostMax: 0,
-    fuel: 0, fuelMax: 0, jump: -1, scoop: 0, charge: -1, reserve: false, data: 0, scrap: 0, parts: 0, cargo: 0, cargoCap: 0, speed: 0, alt: 0, ship: `${WREN.name} - ${WREN.role}`, speedMax: 0, cruise: false, alert: '', alertLevel: 'low',
+    fuel: 0, fuelMax: 0, jump: -1, scoop: 0, charge: -1, reserve: false, data: 0, scrap: 0, parts: 0, cargo: 0, cargoCap: 0, ore: 0, depleted: false, heat: 0, heatLocked: false, gunOn: false, speed: 0, alt: 0, ship: `${WREN.name} - ${WREN.role}`, speedMax: 0, cruise: false, alert: '', alertLevel: 'low',
   };
 }
 
@@ -73,7 +78,12 @@ export interface HudLine {
   label: string; bar: number; level: Level; value: string; note: string;
   /** Which gauge it is (its icon and colour; '' for the note line). */
   gauge: Gauge | '';
+  /** A second field on the same row (ORE beside SCRAP, GUN beside ALTITUDE): the block keeps its size. */
+  second?: Second;
 }
+/** `col`: its first cell from the row's first (the icon); `bar`: filled cells of an 8-cell bar (-1 none). */
+export interface Second { gauge: Gauge; label: string; value: string; col: number; bar: number; level: Level }
+export const GUN_CELLS = 8, ORE_COL = 19, GUN_COL = 20;
 
 /** The colours: the game's mint, the panels' amber, and a red. */
 export const HUD_RGB: Readonly<Record<Level, Rgb>> = Object.freeze({
@@ -103,11 +113,15 @@ export function linesOf(i: Readonly<FlightHudInput>): HudLine[] {
     out.push({ label: '', gauge: '', bar: -1, level: 'ok', value: '', note: parts.join('  ') });
   }
   if (i.fuelMax > 0 || i.data > 0) out.push({ label: 'DATA', gauge: 'data', bar: -1, level: 'ok', value: String(Math.round(i.data)), note: '' });
-  if (i.fuelMax > 0 || i.scrap > 0) out.push({ label: 'SCRAP', gauge: 'scrap', bar: -1, level: 'ok', value: String(Math.round(i.scrap)), note: '' });
+  const oreShown = i.fuelMax > 0 || i.ore > 0, oreAt: Second = { gauge: 'ore', label: 'ORE', value: String(Math.round(i.ore)) + (i.depleted ? ' DEPLETED' : ''), col: ORE_COL, bar: -1, level: 'ok' };
+  if (i.fuelMax > 0 || i.scrap > 0) out.push({ label: 'SCRAP', gauge: 'scrap', bar: -1, level: 'ok', value: String(Math.round(i.scrap)), note: '', second: oreShown ? oreAt : undefined });
+  else if (oreShown) out.push({ label: 'ORE', gauge: 'ore', bar: -1, level: 'ok', value: oreAt.value, note: '' });
   if (i.fuelMax > 0 || i.parts > 0) out.push({ label: 'RELICS', gauge: 'relics', bar: -1, level: 'ok', value: String(Math.round(i.parts)), note: '' });
   if (i.cargoCap > 0) out.push({ label: 'CARGO', gauge: 'cargo', bar: filled(i.cargo, i.cargoCap), level: 'ok', value: `${Math.round(i.cargo)}/${Math.round(i.cargoCap)}`, note: '' });
   out.push({ label: 'SPEED', gauge: 'speed', bar: i.speedMax > 0 ? 0 : -1, level: 'ok', value: speedText(i), note: '' });
-  out.push({ label: 'ALTITUDE', gauge: 'alt', bar: -1, level: 'ok', value: String(Math.round(i.alt)), note: '' });
+  const hot = i.heatLocked || i.heat >= 0.85, level: Level = hot ? 'critical' : i.heat >= 0.6 ? 'low' : 'ok';
+  out.push({ label: 'ALTITUDE', gauge: 'alt', bar: -1, level: 'ok', value: String(Math.round(i.alt)), note: '',
+    second: i.gunOn ? { gauge: 'gun', label: 'GUN', value: i.heatLocked ? 'HOT' : '', col: GUN_COL, bar: Math.round(Math.min(1, Math.max(0, i.heat)) * GUN_CELLS), level } : undefined });
   return out;
 }
 
@@ -153,8 +167,8 @@ const FLASH_S = 0.5, BOOST_HOLD_S = 0.25;
 export class FlightHud {
   readonly input = newFlightHudInput();
   private lines: HudLine[] = [];
-  private readonly key = new Float64Array(20).fill(NaN);
-  private readonly now = new Float64Array(20);
+  private readonly key = new Float64Array(24).fill(NaN);
+  private readonly now = new Float64Array(24);
   /** The block's size in cells, box included. */
   cols = 0; rows = 0;
   /** The header strip (in the top border): the ship, and the state word at its right ('' calm). */
@@ -174,8 +188,9 @@ export class FlightHud {
     n[11] = i.reserve ? 1 : 0; n[12] = Math.round(i.speed); n[13] = Math.round(i.alt);
     n[14] = Math.round(i.data); n[15] = Math.round(i.scrap); n[16] = Math.round(i.parts); n[17] = Math.round(i.cargo); n[18] = Math.round(i.cargoCap);
     n[19] = i.cruise ? 1 : 0;
+    n[20] = Math.round(i.ore); n[21] = Math.round(Math.min(1, Math.max(0, i.heat)) * GUN_CELLS); n[22] = (i.heatLocked ? 1 : 0) | (i.depleted ? 2 : 0); n[23] = i.gunOn ? 1 : 0;
     let same = true, shape = false;
-    for (let j = 0; j < 20; j++) if (k[j] !== n[j]) { same = false; if (j !== 12 && j !== 13) shape = true; k[j] = n[j]; }
+    for (let j = 0; j < 24; j++) if (k[j] !== n[j]) { same = false; if (j !== 12 && j !== 13) shape = true; k[j] = n[j]; }
     if (same) return false;
     if (shape || this.lines.length < 2) {
       this.lines = linesOf(i);
@@ -188,7 +203,11 @@ export class FlightHud {
       L[L.length - 2].value = digits(n[12]); L[L.length - 1].value = digits(n[13]);
     }
     let w = MIN_WIDTH;
-    for (const l of this.lines) w = Math.max(w, l.bar >= 0 ? LABEL + 1 + BAR_CELLS + 1 + l.value.length : l.label ? LABEL + 3 + l.value.length : LABEL + 1 + l.note.length);
+    for (const l of this.lines) {
+      w = Math.max(w, l.bar >= 0 ? LABEL + 1 + BAR_CELLS + 1 + l.value.length : l.label ? LABEL + 3 + l.value.length : LABEL + 1 + l.note.length);
+      const s = l.second;
+      if (s) w = Math.max(w, s.bar >= 0 ? s.col + 4 + GUN_CELLS + 2 + 3 : s.col + 2 + s.label.length + 1 + s.value.length);
+    }
     this.cols = w + 4 + MARGIN; this.rows = this.lines.length + 2;
     return true;
   }
@@ -244,6 +263,21 @@ export class FlightHud {
         canvas.text(bx + BAR_CELLS + 1, y, l.value, P, R, l.level === 'ok' ? rgb : HUD_RGB[l.level], 1, FLAGS);
       } else if (l.label) canvas.text(x0 + LABEL + 3, y, l.value, P, R, g === 'alt' ? COLOUR.hud : rgb, 1, FLAGS);
       else canvas.text(x0 + LABEL + 1, y, l.note, P, R, COLOUR.hud, 0.8, FLAGS);
+      const sd = l.second;
+      if (sd) {
+        const x2 = x0 + sd.col;
+        mood.level = sd.level; mood.t = t; mood.calm = calm; mood.hit = false; mood.boosting = false; mood.down = false;
+        gaugeRgb(rgb, sd.gauge, mood);
+        canvas.put(x2, y, ICON[sd.gauge], P, R, rgb, 1, 0, FLAGS);
+        if (labelOn(sd.level, t, calm)) canvas.text(x2 + 2, y, sd.label, P, R, sd.bar >= 0 ? COLOUR.hud : rgb, 0.85, FLAGS);
+        if (sd.bar >= 0) {
+          const bx = x2 + 4;
+          canvas.put(bx, y, '▐', P, R, border, 1.4, 0, FLAGS);
+          for (let c = 0; c < GUN_CELLS; c++) canvas.put(bx + 1 + c, y, barGlyph(c, sd.bar, GUN_CELLS), P, R, c < sd.bar ? rgb : GAP_RGB, barK(c, sd.bar, GUN_CELLS), 0, FLAGS);
+          canvas.put(bx + 1 + GUN_CELLS, y, '▌', P, R, border, 1.4, 0, FLAGS);
+          if (sd.value) canvas.text(bx + 3 + GUN_CELLS, y, sd.value, P, R, HUD_RGB[sd.level], 1, FLAGS);
+        } else canvas.text(x2 + 2 + sd.label.length + 1, y, sd.value, P, R, sd.value.endsWith('DEPLETED') ? HUD_RGB.low : rgb, 1, FLAGS);
+      }
       for (let x = 1; x < w - 1; x++) canvas.gap(m + x, y, P, R, FLAGS);
     }
   }

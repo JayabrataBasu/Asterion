@@ -63,6 +63,9 @@ export class Approach {
   private latched = false;
   private swinging = false;
 
+  /** Firing the gun ends the assist as any manual control does: it stays off until X is let go. */
+  cancel(): void { if (this.state !== 'off') { this.latched = true; this.state = 'cancelled'; } }
+
   /** Back to off (docking, a new place, a fight). */
   reset(): void { this.state = 'off'; this.latched = false; this.swinging = false; }
 

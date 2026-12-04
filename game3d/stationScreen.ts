@@ -2,28 +2,32 @@
  *  saves after each. Prices come from economy.ts only, so the quote on the screen is the charge. */
 import { type Wallet, addSurveySold, dataValue, fuelQuote, refuel, sellData } from './economy';
 import { MAX_JOBS, boardFor } from './jobs';
-import { GOODS, holdCap, holdUsed } from './trade';
+import { GOODS, holdCap, holdUsed, sellOre } from './trade';
 import type { Voyage } from './voyage';
 
 /** The wealth of the system the ship is in (it moves with trade, as in 2D). */
 export const wealthHere = (v: Voyage): number => v.galaxy.st.sys[v.galaxy.st.current]?.wealth ?? 0.5;
 
-export interface Quote { dataUnits: number; dataScrap: number; fuelUnits: number; fuelCost: number; fuelFull: boolean }
+export interface Quote { dataUnits: number; dataScrap: number; oreUnits: number; oreScrap: number; fuelUnits: number; fuelCost: number; fuelFull: boolean }
 export function quoteOf(v: Voyage, fuelMax: number): Quote {
   const f = fuelQuote(v.fuel, fuelMax, v.scrap), units = Math.max(0, Math.floor(v.data));
-  return { dataUnits: units, dataScrap: dataValue(units, wealthHere(v)), fuelUnits: f.units, fuelCost: f.cost, fuelFull: f.full };
+  const ore = sellOre(v, false);
+  return { dataUnits: units, dataScrap: dataValue(units, wealthHere(v)), oreUnits: ore.n, oreScrap: ore.total, fuelUnits: f.units, fuelCost: f.cost, fuelFull: f.full };
 }
 
 /** The Voyage's stocks as a wallet for economy.ts (parts: E4). */
 function wallet(v: Voyage): Wallet { return { scrap: v.scrap, data: Math.floor(v.data), parts: v.parts }; }
 
-/** Sells all the data at this system's wealth: consumed, scrap paid, the survey statistic raised. */
-export function doSell(v: Voyage): { scrap: number; units: number } {
+/** Sells all the data at this system's wealth, and all the ore at its price for ORE (trade.ts sellOre): consumed, scrap paid, the
+ *  survey statistic raised. `scrap` and `units` are the data's, `ore` and `oreScrap` the ore's. */
+export function doSell(v: Voyage): { scrap: number; units: number; ore: number; oreScrap: number } {
   const w = wallet(v), r = sellData(w, wealthHere(v));
-  if (r.units <= 0) return r;
-  v.scrap = w.scrap; v.data = Math.max(0, v.data - r.units);
-  addSurveySold(v.stats, r.units);
-  return r;
+  if (r.units > 0) {
+    v.scrap = w.scrap; v.data = Math.max(0, v.data - r.units);
+    addSurveySold(v.stats, r.units);
+  }
+  const o = sellOre(v, true);
+  return { ...r, units: Math.max(0, r.units), ore: o.n, oreScrap: o.total };
 }
 
 /** Buys fuel up to the top of the tank for what the scrap pays (a partial fill is allowed). */
@@ -47,7 +51,9 @@ export function stationRows(v: Voyage, fuelMax: number): StationRow[] {
     { id: 'modules', label: row3('MODULES', 'install and upgrade') },
     { id: 'trade', label: row3('TRADE', `${GOODS} goods`, `HOLD ${holdUsed(v)}/${holdCap(v)}`) },
     { id: 'jobs', label: row3('CONTRACTS', `${boardFor(v).length} offers`, `ACTIVE ${v.jobs.length}/${MAX_JOBS}`) },
-    { id: 'sell', label: q.dataUnits > 0 ? row3('SELL DATA', `${q.dataUnits} units`, `-> ${q.dataScrap} scrap`) : row3('SELL DATA', 'NO DATA TO SELL') },
+    { id: 'sell', label: q.dataUnits > 0 && q.oreUnits > 0 ? row3('SELL', `${q.dataUnits} DATA ${q.oreUnits} ORE`, `-> ${q.dataScrap + q.oreScrap} scrap`)
+      : q.dataUnits > 0 ? row3('SELL DATA', `${q.dataUnits} units`, `-> ${q.dataScrap} scrap`)
+      : q.oreUnits > 0 ? row3('SELL ORE', `${q.oreUnits} units`, `-> ${q.oreScrap} scrap`) : row3('SELL DATA', 'NO DATA TO SELL') },
     { id: 'refuel', label: q.fuelFull ? row3('REFUEL', 'TANK FULL') : q.fuelUnits <= 0 ? row3('REFUEL', 'NO SCRAP') : row3('REFUEL', `${q.fuelUnits} units`, `${q.fuelCost} scrap`) },
     { id: 'undock', label: 'UNDOCK' },
   ];

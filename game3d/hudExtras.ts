@@ -16,7 +16,7 @@ interface Def { code: string; key: string; label: string; modes: number; text: s
 const def = (code: string, key: string, label: string, modes: number): Def => ({ code, key, label, modes, text: `${key} ${label}` });
 /** In the order they are read. The keys of a mode are the keys that exist in it (controls.ts). */
 const DEFS: readonly Def[] = [
-  def('Space', 'Space', 'fire', FIGHT),
+  def('Space', 'Space', 'fire', ALL),
   def('Tab', 'Tab', 'map', VOYAGE | FREE),
   def('KeyM', 'M', 'chart', VOYAGE),
   def('KeyT', 'T', 'target', ALL),
