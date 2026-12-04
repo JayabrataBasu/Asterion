@@ -4,7 +4,7 @@ import { CellCanvas, Projector } from './dogCells';
 import { qIdentity, v3 } from './math';
 import { stationOf } from './stations';
 import { makeSystem } from './system';
-import { Role, Traffic, buildPlan } from './traffic';
+import { ROLES, Role, Traffic, buildPlan } from './traffic';
 import { FACTION_RGB, TRAFFIC_BUDGET, TrafficPainter } from './trafficDraw';
 
 const helix = makeSystem(), st = stationOf(helix)!;
@@ -31,7 +31,7 @@ function paint(tr: Traffic, cols = 240, rows = 67) {
 describe('the ambient ships in cells (the hulls are meshes: props.ts)', () => {
   it('each role near: its running lights and exhaust, only glyphs of the atlas', () => {
     for (const role of [Role.Hauler, Role.Shuttle, Role.Patrol, Role.Drifter]) {
-      const { painter, glyphs } = one(role, 600);
+      const { painter, glyphs } = one(role, ROLES[role].length * 1.5);
       expect(painter.drawn).toBe(1);
       expect(painter.taken, `${role}`).toBeGreaterThan(2);
       for (const g of glyphs) expect(CHARSET.includes(g), `${role}: ${g}`).toBe(true);
@@ -66,5 +66,29 @@ describe('the ambient ships in cells (the hulls are meshes: props.ts)', () => {
   });
   it('factions colour the liveries apart', () => {
     expect(new Set(FACTION_RGB.map(c => c.join())).size).toBe(4);
+  });
+  it('a moving ship leaves a trail of fading cells behind it, a stopped one none; a launch makes a burst', () => {
+    const mk = (speed: number, launch: number) => {
+      const tr = new Traffic(); tr.configure(plan().filter(d => d.role === Role.Hauler).slice(0, 1), []); tr.enabled = true; tr.step(100, 0.016, v3(0, 0, 0));
+      tr.ship[0] = 0; tr.visible[0] = 1; tr.role[0] = Role.Hauler; tr.rel[0].x = 0; tr.rel[0].y = 0; tr.rel[0].z = -9_000; tr.fwd[0].x = 1; tr.speed[0] = speed; tr.state[0] = speed > 0 ? 1 : 2; tr.launch[0] = launch;
+      for (let i = 0; i < 12; i++) tr.trails.push(0, i * 0.7, -i * 80, 0, -9_000);
+      return paint(tr);
+    };
+    const moving = mk(110, -1), still = mk(0, -1), burst = mk(110, 0.5);
+    expect(moving.painter.taken).toBeGreaterThan(still.painter.taken + 8);
+    expect(moving.glyphs.has('=') || moving.glyphs.has('-')).toBe(true);
+    expect(burst.painter.taken).toBeGreaterThan(moving.painter.taken + 8);
+  });
+  it('a far ship keeps a visible size: the hull is blown up (the painter marks its engine) up to 100k, a speck beyond the screen of use', () => {
+    const near = one(Role.Hauler, 60_000); expect(near.glyphs.has('●')).toBe(true);
+    expect(one(Role.Hauler, 1_000_000).painter.taken).toBe(1);
+  });
+  it('the trails and the bank are kept per slot and never grow: a thousand steps allocate nothing in the arrays', () => {
+    const tr = new Traffic(); tr.configure(plan(), helix.bodies); tr.enabled = true;
+    const pts = tr.trails.pts, bank = tr.bank;
+    for (let i = 0; i < 1000; i++) tr.step(50 + i * 0.1, 0.1, st.pos);
+    expect(tr.trails.pts).toBe(pts); expect(tr.bank).toBe(bank);
+    expect(tr.trails.count(0) + tr.trails.count(1) + tr.trails.count(2)).toBeGreaterThan(0);
+    for (let k = 0; k < 12; k++) expect(Math.abs(tr.bank[k])).toBeLessThanOrEqual(0.75 + 1e-6);
   });
 });

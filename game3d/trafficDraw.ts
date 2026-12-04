@@ -9,11 +9,12 @@ import { type Vec3, v3 } from './math';
 import { SHIP_MIN_PX, shipBasis } from './props';
 import { FACTION_RGB, lengthOf, shipShape } from './shipShapes';
 import { ROLES, TRAFFIC_CAP, type Traffic } from './traffic';
+import { TRAIL_N, sizeBoost } from './trafficLife';
 
 export { FACTION_RGB };
 /** The most cells a frame's traffic takes (the scene canvas holds 8192). */
 export const TRAFFIC_BUDGET = 2_400;
-const ENGINE: readonly Rgb[] = [[2.4, 1.3, 0.5], [0.6, 1.8, 2.4], [1.4, 1.8, 2.8], [0.8, 1.4, 3.0]];
+const ENGINE: readonly Rgb[] = [[3.0, 1.7, 0.6], [0.8, 2.4, 3.1], [1.8, 2.4, 3.4], [1.0, 1.8, 3.4]];
 const RED: Rgb = [3.0, 0.4, 0.35], GREEN: Rgb = [0.4, 2.8, 0.7], WHITE: Rgb = [3.2, 3.2, 3.0];
 const at = { x: 0, y: 0, depth: 0 };
 
@@ -34,13 +35,13 @@ export class TrafficPainter extends HazardPainter {
     for (let k = 0; k < TRAFFIC_CAP; k++) {
       if (!tr.isShown(k)) continue;
       const c = tr.rel[k], dist = Math.hypot(c.x - cam.x, c.y - cam.y, c.z - cam.z), role = tr.role[k], seed = tr.def(k)?.seed ?? k;
-      this.ship(c, tr.fwd[k], dist, role, ROLES[role].length, tr.speed[k], tr.state[k], t, seed, k);
+      this.ship(c, tr.fwd[k], dist, role, ROLES[role].length, tr.speed[k], tr.state[k], t, seed, k, tr);
       this.drawn++;
     }
   }
 
-  private ship(c: Vec3, f: Vec3, dist: number, role: number, length: number, speed: number, state: number, t: number, seed: number, slot: number): void {
-    const px = length * this.rows / (Math.max(dist, 1) * 2 * this.tanY), eng = ENGINE[role];
+  private ship(c: Vec3, f: Vec3, dist: number, role: number, length: number, speed: number, state: number, t: number, seed: number, slot: number, tr: Traffic): void {
+    const boost = sizeBoost(length, dist, this.rows, this.tanY), L = length * boost, px = L * this.rows / (Math.max(dist, 1) * 2 * this.tanY), eng = ENGINE[role];
     // a strobe's blink: a short flash every 1.4 s, each ship out of step
     const ph = ((t + (seed % 97) * 0.0151 + slot * 0.37) % 1.4) / 1.4, strobe = ph < 0.1 ? 1 : 0;
     // a speck: a blinking light only
@@ -49,10 +50,20 @@ export class TrafficPainter extends HazardPainter {
       this.put(at.x, at.y, strobe ? '✦' : '·', strobe ? WHITE : eng, strobe ? 2.6 : 0.9, at.depth, Pri.Hull, CellRole.Flare, CRISP);
       return;
     }
+    const F = this.F, U = this.U, R = this.R, o = this.o, shape = shipShape(role, seed), k = L / lengthOf(shape);
+    shipBasis(f, role, seed, t, F, U, R, this.t1, this.t2, tr.bank[slot]);
+    const thrust = state === 2 ? 0.25 : Math.min(1, 0.35 + speed / 160), launch = tr.launch[slot], burning = launch >= 0 ? 1.6 : 1;
+    // the engine's light: a bright point just behind the stern, on every ship that is big enough to see (the mesh has the rest)
+    const rx = c.x - F.x * L * 0.5, ry = c.y - F.y * L * 0.5, rz = c.z - F.z * L * 0.5;
+    if (px < 10) {
+      o.x = rx; o.y = ry; o.z = rz;
+      if (this.p.project(o, at)) this.put(at.x, at.y, thrust > 0.3 ? '●' : '•', eng, (1.6 + 1.4 * thrust) * burning * (0.85 + 0.15 * Math.sin(t * 17 + slot)), at.depth, Pri.Hull, CellRole.Flare, CRISP);
+    }
+    // the trail: the places the ship has been, joined, fading with age and stretched with the hull's blow-up
+    if (state === 1 && speed > 3 && px >= 1.2) this.trail(c, rx, ry, rz, boost, eng, thrust, slot, tr);
+    if (launch >= 0) this.burst(rx, ry, rz, launch, seed, eng);
     if (px < 2.5) return;   // a few cells: the mesh alone reads better than lights over it
-    const F = this.F, U = this.U, R = this.R, o = this.o, shape = shipShape(role, seed), k = length / lengthOf(shape);
-    shipBasis(f, role, seed, t, F, U, R, this.t1, this.t2);
-    const thrust = state === 2 ? 0.25 : Math.min(1, 0.35 + speed / 160), Lp = shape.lights, Lk = shape.lightKind;
+    const Lp = shape.lights, Lk = shape.lightKind;
     for (let i = 0; i < Lk.length; i++) {
       const x = Lp[i * 3] * k, y = Lp[i * 3 + 1] * k, z = Lp[i * 3 + 2] * k, kind = Lk[i];
       o.x = c.x + F.x * x + U.x * y + R.x * z; o.y = c.y + F.y * x + U.y * y + R.y * z; o.z = c.z + F.z * x + U.z * y + R.z * z;
@@ -61,11 +72,41 @@ export class TrafficPainter extends HazardPainter {
         // the exhaust: a short faint line behind the engine
         if (px >= 6) {
           const l = (30 + 120 * thrust) * k, bx = o.x - F.x * l, by = o.y - F.y * l, bz = o.z - F.z * l;
-          this.line(o.x, o.y, o.z, bx, by, bz, '·', ' ', eng, 0.7 * thrust, 0.05, Pri.Trail, CellRole.Trail, CRISP, false);
+          this.line(o.x, o.y, o.z, bx, by, bz, '·', ' ', eng, 0.9 * thrust, 0.05, Pri.Trail, CellRole.Trail, CRISP, false);
         }
       } else if (kind === 2) {
         if (strobe) this.put(at.x, at.y, '✦', WHITE, 2.6, at.depth, Pri.Hull, CellRole.Flare, CRISP);
-      } else if (px >= 5) this.put(at.x, at.y, '•', kind === 0 ? RED : GREEN, 1.5, at.depth, Pri.Hull, CellRole.Flare, CRISP);
+      } else if (px >= 5) {
+        // the running lights flicker a little, each out of step
+        const fl = 0.75 + 0.25 * Math.sin(t * 9 + i * 2.1 + slot * 1.7);
+        this.put(at.x, at.y, '•', kind === 0 ? RED : GREEN, 1.7 * fl, at.depth, Pri.Hull, CellRole.Flare, CRISP);
+      }
+    }
+  }
+
+  /** The engine trail of slot `slot`: from the stern (rx, ry, rz) back through the ring's places, brightest at the ship. */
+  private trail(c: Vec3, rx: number, ry: number, rz: number, boost: number, eng: Rgb, thrust: number, slot: number, tr: Traffic): void {
+    const T = tr.trails, org = tr.org, n = T.count(slot);
+    if (n === 0) return;
+    let px = rx, py = ry, pz = rz;
+    const bright = 0.7 + 1.5 * thrust;
+    for (let i = 0; i < n; i++) {
+      const o = T.at(slot, i);
+      const x = c.x + (T.pts[o] - org.x - c.x) * boost, y = c.y + (T.pts[o + 1] - org.y - c.y) * boost, z = c.z + (T.pts[o + 2] - org.z - c.z) * boost;
+      const k0 = bright * (1 - i / TRAIL_N), k1 = bright * (1 - (i + 1) / TRAIL_N);
+      this.line(px, py, pz, x, y, z, i < 3 ? '=' : '-', '·', eng, k0, k1, Pri.Trail, CellRole.Trail, CRISP, false);
+      px = x; py = y; pz = z;
+    }
+  }
+
+  /** A launch burst at the stern: sparks flying out of it in a ring for the first seconds. */
+  private burst(rx: number, ry: number, rz: number, age: number, seed: number, eng: Rgb): void {
+    const o = this.o; o.x = rx; o.y = ry; o.z = rz;
+    if (!this.p.project(o, at)) return;
+    const cx = at.x, cy = at.y, depth = at.depth, fade = 1 - age / 4, rad = 1 + age * 2.2;
+    for (let i = 0; i < 12; i++) {
+      const a = i * (Math.PI / 6) + (seed % 7) * 0.4 + age * 0.8;
+      this.put(cx + Math.cos(a) * rad * 2, cy + Math.sin(a) * rad, i % 3 === 0 ? '✦' : i % 3 === 1 ? '*' : '·', eng, 2.4 * fade, depth, Pri.Trail, CellRole.Flare, CRISP);
     }
   }
 }

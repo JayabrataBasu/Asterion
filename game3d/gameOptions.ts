@@ -22,6 +22,8 @@ export interface Saved {
   /** `legend`: the radar's legend line (radarKinds.ts): auto (shown for the first sessions), or as the player chose with V;
    *  `runs`: the sessions begun, counted once each by the page. */
   legend: LegendChoice; runs: number;
+  /** `radio`: nearby ships' radio lines show on the HUD (on unless switched off). */
+  radio: boolean;
 }
 
 const KEYS = ['steer', 'cam', 'lag', 'hud', 'foes', 'assist', 'blast', 'sound', 'seed'] as const;
@@ -71,7 +73,7 @@ export function parseSaved(raw: string | null, old: string | null = null, url = 
   const dest = parseDest(url.get('game') ?? stored.dest);
   return { options: parseDog(q)!, dest, start: parseStartId(dest, url.get('start') ?? stored.start), debug: (url.get('debug') ?? stored.debug) === '1',
     hints: (url.get('hints') ?? stored.hints) !== '0', hintsUsed: usedOf(stored.hintsUsed), ui: parseUi(url.get('ui') ?? stored.ui),
-    legend: parseLegend(url.get('legend') ?? stored.legend), runs: runsOf(stored.runs) };
+    legend: parseLegend(url.get('legend') ?? stored.legend), runs: runsOf(stored.runs), radio: (url.get('radio') ?? stored.radio) !== '0' };
 }
 
 /** The sessions counted: a whole number from 0 to 9999, else none. */

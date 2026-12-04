@@ -96,11 +96,14 @@ function play(): void {
   /** The key hints, the warnings and the HUD's switch: one for the page, handed to each flight made. */
   const extras = new HudExtras(undefined, saved.hintsUsed);
   extras.showHints = saved.hints;
+  /** Ship radio lines (trafficRadio.ts): an option, remembered; each game made is given it. */
+  let radioOn = saved.radio;
   // the radar's legend: shown for the first sessions, then as the player chose (V); this session is counted
   extras.legend = legendShown(saved.legend, saved.runs + 1);
   remember({ runs: Math.min(9999, saved.runs + 1) });
   let options = saved.options, pick: Place = { dest: saved.dest, start: saved.start };
   let game = new Game(renderer, controls, options, first, saved.start, params, system, extras);
+  game.radio.on = radioOn;
   game.title = titled;
   if (!titled && params.get('fight') === '1') game.startFight();
 
@@ -197,7 +200,7 @@ function play(): void {
     if (!next || nextGame || !nextPrepared) return;
     const t0 = performance.now();
     nextGame = new Game(renderer, controls, options, 0, null, params, next, extras);
-    game = nextGame;
+    game = nextGame; game.radio.on = radioOn;
     game.holding = true;
     game.arriveDeep();
     // thrown by a wormhole whose far end leads back: out of that one's eye
@@ -1072,7 +1075,7 @@ function play(): void {
   /** The title's choice when it is a body of a visited system (not remembered; the save is only read). */
   let far: FarPick | null = null;
   const menu = new Menu(() => ({
-    debug: debugOn, hints: extras.showHints, ui: uiChosen, here: game.flight.body.dest ? { dest: game.flight.body.dest, start: game.start } : pick, pick, options, fighting: !!game.dog, refused,
+    debug: debugOn, hints: extras.showHints, radio: radioOn, ui: uiChosen, here: game.flight.body.dest ? { dest: game.flight.body.dest, start: game.start } : pick, pick, options, fighting: !!game.dog, refused,
     system: placesOf(game.system, game.flight.active, game.start), voyaging: !!active, charging: charge.kind === 'charging', visited: visitedNow(), far,
     lost: dead ? { data: lostData } : undefined, jobLines: active ? activeLines(active) : undefined, docked: active?.docked ? dockedView() : undefined,
     chart: () => game.chart(), galaxy: () => (active ? galaxyChartOf(active) : null), codex: () => (active ? codexOf(active, systemsOf()) : null), voyage: { saved: !!kept, note: voyageNote, aside: asideSave, uncopied },
@@ -1263,6 +1266,10 @@ function play(): void {
         uiChosen = command.level;
         remember({ ui: uiChosen });
         break;
+      case 'radio':
+        radioOn = game.radio.on = command.on; game.radio.reset();
+        remember({ radio: command.on });
+        break;
       case 'hints':
         extras.showHints = command.on;
         if (command.on) extras.hints.reset();   // shown again: all of them, as for a new player
@@ -1378,7 +1385,7 @@ function play(): void {
         // another system (HELIX after another system, a visited system in Free flight): the one flown is let go under the cover
         const other = systemOf(wantSystem(to));
         renderer.setSystem(other, scratchRel, typeof to.dest === 'number' ? to.dest : other.index(to.dest));
-        game = new Game(renderer, controls, options, to.dest, to.start, params, other, extras);
+        game = new Game(renderer, controls, options, to.dest, to.start, params, other, extras); game.radio.on = radioOn;
         switches = game.flight.switches;
       }
       game.jump(to.dest, to.start);

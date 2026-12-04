@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CellCanvas } from './dogCells';
 import type { ScanReport } from './scan';
-import { CARD_S, CARD_W, DISC_RX, DISC_RY, PIC_H, ScanDisplay, TEXT_W, cardLines, discOf, wrap } from './scanCard';
+import { CARD_S, CARD_W, DISC_RX, DISC_RY, PIC_H, RADIO_S, ScanDisplay, TEXT_W, cardLines, discOf, wrap } from './scanCard';
 
 const report = (over: Partial<ScanReport> = {}): ScanReport => ({
   name: 'HELIX-417 [AB42]', body: 'HELIX I TERRAN', kind: 'terran', site: -1, ring: false, seed: 7, value: 45, temp: 288,
@@ -100,5 +100,17 @@ describe('a site\'s card', () => {
     const c = new CellCanvas(); c.begin(100, 40);
     const s = new ScanDisplay(); s.show(r); s.paint(c, 12);
     expect(screen(c)).toContain('QUIET SIGNAL');
+  });
+});
+
+describe('the radio line (M6 I2)', () => {
+  it('shows for RADIO_S seconds on its own row, dim, and leaves the toast and news rows alone', () => {
+    const d = new ScanDisplay(), c = new CellCanvas(); d.announce('NEWS LINE'); d.radio('HAULER ASH-H1002: LANTERN DEPOT, REQUESTING SLOT');
+    expect(d.radioLine).toContain('REQUESTING SLOT');
+    c.begin(200, 60); d.paint(c, 10); c.finish();
+    const row = (y: number): string => { let s = ''; for (let x = 0; x < 200; x++) s += c.at(x, y)?.glyph ?? ' '; return s; };
+    expect(row(60 - 4)).toContain('REQUESTING SLOT'); expect(row(60 - 3)).toContain('NEWS LINE');
+    d.update(RADIO_S + 0.1); expect(d.radioLine).toBe('');
+    c.begin(200, 60); d.paint(c, 10); c.finish(); expect(row(60 - 4)).not.toContain('REQUESTING');
   });
 });

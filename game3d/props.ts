@@ -17,6 +17,7 @@ import { lookOf } from './stationLook';
 import { SHAPES, shapeOf } from './stationShape';
 import type { Station } from './stations';
 import { ROLES, Role, TRAFFIC_CAP, type Traffic } from './traffic';
+import { sizeBoost } from './trafficLife';
 
 /** Every mesh the props pass can draw, in this order: the two station hulls (Depot, Armory), the Depot's ring, then the ships by role
  *  and variant. */
@@ -84,25 +85,33 @@ export class Props {
       if (!tr.isShown(k)) continue;
       const c = tr.rel[k], role = tr.role[k], length = ROLES[role].length, def = tr.def(k), seed = def?.seed ?? k;
       const dist = Math.hypot(c.x - cam.x, c.y - cam.y, c.z - cam.z);
-      if (length * rows / (Math.max(dist, 1) * 2 * tanY) < SHIP_MIN_PX) continue;
+      const boost = sizeBoost(length, dist, rows, tanY);
+      if (length * boost * rows / (Math.max(dist, 1) * 2 * tanY) < SHIP_MIN_PX) continue;
       const F = this.a, U = this.b, R = this.c;
-      shipBasis(tr.fwd[k], role, seed, t, F, U, R, this.d, this.e);
+      shipBasis(tr.fwd[k], role, seed, t, F, U, R, this.d, this.e, tr.bank[k]);
       const state = tr.state[k], thrust = state === 2 ? 0.25 : Math.min(1, 0.35 + tr.speed[k] / 160);
       const faction = def?.faction ?? 0;
-      this.put(shipMesh(role, variantOf(seed, role)), c, F, U, R, length / lengthOf(shipShape(role, seed)), FACTION_RGB[faction % FACTION_RGB.length], 0.55 + 0.6 * thrust);
+      this.put(shipMesh(role, variantOf(seed, role)), c, F, U, R, boost * length / lengthOf(shipShape(role, seed)), FACTION_RGB[faction % FACTION_RGB.length], 0.7 + 0.9 * thrust + (tr.launch[k] >= 0 ? 1.4 : 0));
     }
   }
 }
 
 /** A ship's frame: ahead `F` along `fwd`, `U` up (level with the system's +y; +x when heading near vertical), `R` to
  *  starboard (F x U); a drifter's turned about a seeded axis by its tumble at clock `t`. `t1`, `t2`: scratch. */
-export function shipBasis(fwd: Readonly<Vec3>, role: number, seed: number, t: number, F: Vec3, U: Vec3, R: Vec3, t1: Vec3, t2: Vec3): void {
+export function shipBasis(fwd: Readonly<Vec3>, role: number, seed: number, t: number, F: Vec3, U: Vec3, R: Vec3, t1: Vec3, t2: Vec3, bank = 0): void {
   const fl = Math.hypot(fwd.x, fwd.y, fwd.z) || 1;
   F.x = fwd.x / fl; F.y = fwd.y / fl; F.z = fwd.z / fl;
   if (Math.abs(F.y) < 0.96) { R.x = -F.z; R.y = 0; R.z = F.x; } else { R.x = 1; R.y = 0; R.z = 0; }
   const rl = Math.hypot(R.x, R.y, R.z) || 1; R.x /= rl; R.y /= rl; R.z /= rl;
   U.x = R.y * F.z - R.z * F.y; U.y = R.z * F.x - R.x * F.z; U.z = R.x * F.y - R.y * F.x;
-  if (role !== Role.Drifter) return;
+  if (role !== Role.Drifter) {
+    if (bank !== 0) {   // the lean: the wings roll about the heading, port down for a turn to port
+      const cs = Math.cos(bank), sn = Math.sin(bank), ux = U.x, uy = U.y, uz = U.z;
+      U.x = ux * cs - R.x * sn; U.y = uy * cs - R.y * sn; U.z = uz * cs - R.z * sn;
+      R.x = R.x * cs + ux * sn; R.y = R.y * cs + uy * sn; R.z = R.z * cs + uz * sn;
+    }
+    return;
+  }
   // the tumble: about an axis fixed by the seed, at a rate fixed by it (Rodrigues on each column)
   const ax = t1; ax.x = hs(seed, 1) - 0.5; ax.y = hs(seed, 2) - 0.2; ax.z = hs(seed, 3) - 0.5;
   const al = Math.hypot(ax.x, ax.y, ax.z) || 1; ax.x /= al; ax.y /= al; ax.z /= al;

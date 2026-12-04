@@ -79,6 +79,10 @@ describe('a page brought back by the browser (Back, Forward)', () => {
     expect(parseSaved(null, '{"steer=aim":true}').ui).toBe('large');   // the oldest menu's record
   });
 
+  it('ship radio is on unless switched off, and remembered', () => {
+    expect(parseSaved(null).radio).toBe(true); expect(parseSaved('{"radio":"0"}').radio).toBe(false); expect(parseSaved('{"radio":false}').radio).toBe(false);
+    expect(parseSaved('{"radio":true}').radio).toBe(true); expect(parseSaved(null, null, new URLSearchParams('radio=0')).radio).toBe(false);
+  });
   it('the radar legend is auto for a new player and for old options, and remembers what the player chose and the sessions begun', () => {
     const d = parseSaved(null);
     expect(d.legend).toBe('auto'); expect(d.runs).toBe(0);

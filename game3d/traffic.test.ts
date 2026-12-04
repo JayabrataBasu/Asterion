@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { Galaxy } from '../src/sim/galaxy';
 import { v3 } from './math';
-import { stationOf } from './stations';
+import { SPINDLE_HALF, stationOf } from './stations';
 import { makeSystem } from './system';
 import {
   KEEP_CLEAR, MAX_DEFS, Mode, ROLES, ROSTER, Role, SHIP_NEAR_SCAN, SHIP_SCAN_RANGE, ShipScan, Standing, TRAFFIC_CAP, TRAFFIC_LET_GO, TRAFFIC_RANGE, Traffic,
   buildPlan, cardOf, countNear, destAt, isHostile, newShipPose, poseAt, rosterFor, trafficCount,
 } from './traffic';
+import { DOCK_GAP } from './trafficLife';
 
 const fac = { faction: 'THE ASH CONCORD', factionIndex: 1 };
 const helix = makeSystem(); const helixStation = stationOf(helix);
@@ -17,7 +18,7 @@ describe('how many ships, by wealth and piracy', () => {
   it('richer systems have more, pirate-heavy ones fewer, always within 2 and MAX_DEFS', () => {
     expect(trafficCount(0.9, 0.05)).toBeGreaterThan(trafficCount(0.5, 0.05));
     expect(trafficCount(0.5, 0.05)).toBeGreaterThan(trafficCount(0.5, 0.6));
-    expect(trafficCount(0.3, 0.7)).toBe(6);   // never a thin system: the near ships are always there
+    expect(trafficCount(0.3, 0.7)).toBe(9);   // never a thin system: the near ships are always there
     expect(trafficCount(0.85, 0.1)).toBeGreaterThanOrEqual(9);
     for (let w = 0; w <= 1; w += 0.1) for (let p = 0; p <= 1; p += 0.1) { const n = trafficCount(w, p); expect(n).toBeGreaterThanOrEqual(6); expect(n).toBeLessThanOrEqual(MAX_DEFS); }
   });
@@ -102,7 +103,7 @@ describe('where a ship is: a function of the clock alone', () => {
         if (live && last && lastState !== 0) {
           const jump = Math.hypot(a.x - last[0], a.y - last[1], a.z - last[2]);
           // under 2.2 x the role's speed (a leg's peak is 1.5 x; long haulers cruise faster, up to 400)
-          const cap = (d.role === Role.Hauler ? 300 * 2.2 : ROLES[d.role].speed * 2.2) * 0.5 + 1;
+          const cap = (d.role === Role.Hauler || d.follow >= 0 ? 300 * 2.2 : ROLES[d.role].speed * 2.2) * 0.5 + 1;
           if (d.mode !== Mode.Line || jump < d.span / 2) expect(jump).toBeLessThan(cap);
         }
         last = [a.x, a.y, a.z]; lastState = live ? a.state : 0;
@@ -125,28 +126,27 @@ describe('where a ship is: a function of the clock alone', () => {
   });
   it('a shuttle going in and out of the slot is hidden while docked, for its dwell, and leaves and arrives at the slot', () => {
     const d = p.find(x => x.role === Role.Shuttle && x.mode === Mode.Leg)!;
-    expect(d.dockA).toBe(true);
-    const period = 2 * d.legT + d.dwellA + d.dwellB;
+    expect(d.dockA).toBe(true); expect(d.runT).toBeGreaterThan(0);
+    const period = 2 * d.legT + d.dwellA + d.dwellB + 2 * d.runT + d.qwait, S = { x: d.A.x - d.dA.x * d.qd, y: d.A.y - d.dA.y * d.qd, z: d.A.z - d.dA.z * d.qd };
     let hidden = 0, appears = 0, seen = 0, prev = -1;
     const dt = 0.25;
     for (let t = 0; t < period; t += dt) {
       const live = poseAt(d, t, a);
-      if (!live) { hidden += dt; expect(a.state).toBe(0); expect(Math.hypot(a.x - d.A.x, a.y - d.A.y, a.z - d.A.z)).toBeLessThan(1e-6); }
+      if (!live) { hidden += dt; expect(a.state).toBe(0); expect(Math.hypot(a.x - S.x, a.y - S.y, a.z - S.z)).toBeLessThan(1e-6); }
       else seen += dt;
-      if (live && prev === 0) { appears++; expect(Math.hypot(a.x - d.A.x, a.y - d.A.y, a.z - d.A.z)).toBeLessThan(8); }
+      if (live && prev === 0) { appears++; expect(Math.hypot(a.x - S.x, a.y - S.y, a.z - S.z)).toBeLessThan(8); }
       prev = live ? 1 : 0;
     }
     expect(hidden).toBeGreaterThan(d.dwellA - 0.6); expect(hidden).toBeLessThan(d.dwellA + 0.6);
     expect(seen).toBeCloseTo(period - d.dwellA, 0);
     expect(appears).toBeLessThanOrEqual(1);
     // a launch leaves along the bay's axis, an arrival comes in along it
-    const exit = newShipPose(); poseAt(d, 0, exit);
     for (let t = 0; t < period; t += 0.25) { if (poseAt(d, t, a) && a.speed > 5) { const along = a.fx * d.dA.x + a.fy * d.dA.y + a.fz * d.dA.z; expect(Math.abs(along)).toBeGreaterThan(0.5); break; } }
   });
   it('a hauler with a station port docks there for its dwell, a world port holds in space', () => {
     const h = p.find(x => x.role === Role.Hauler && x.dockA)!;
     expect(h.nameA).toBe(helixStation!.name);
-    const period = 2 * h.legT + h.dwellA + h.dwellB;
+    const period = 2 * h.legT + h.dwellA + h.dwellB + 2 * h.runT + h.qwait;
     let gone = 0; for (let t = 0; t < period; t += 0.5) if (!poseAt(h, t, a)) gone += 0.5;
     expect(gone).toBeGreaterThan(h.dwellA - 1); expect(gone).toBeLessThan(h.dwellA + 1);
     // at the world port it is held, state 2, with no speed
@@ -155,8 +155,8 @@ describe('where a ship is: a function of the clock alone', () => {
   });
   it('a lone drifter crosses a long straight line at a speed boost can catch', () => {
     const d = p.find(x => x.role === Role.Drifter)!;
-    poseAt(d, 0, a); poseAt(d, 100, b);
-    const v = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) / 100;
+    poseAt(d, 0, a); poseAt(d, 1, b);
+    const v = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
     expect(v).toBeCloseTo(d.v, 3); expect(v).toBeLessThan(390);
     expect(v).toBeGreaterThan(206 * 0.9);   // faster than a normal flight: needs boost
   });
@@ -292,7 +292,7 @@ describe('across galaxies', () => {
   it('a richer galaxy state gives more ships on average than a poorer one', () => {
     let rich = 0, poor = 0;
     for (const seed of [1, 2, 3, 4]) for (const s of new Galaxy(seed).systems) { rich += trafficCount(0.8, 0.15); poor += trafficCount(0.35, 0.55); void s; }
-    expect(rich).toBeGreaterThan(poor * 1.4);
+    expect(rich).toBeGreaterThan(poor * 1.25);
   });
 });
 void clock;
@@ -326,5 +326,72 @@ describe('ships are there to be seen (M5d H1)', () => {
     const pl = plan(0.9, 0.05);
     expect(countNear(pl, helixStation!.pos, 0, 1e9)).toBeGreaterThan(pl.length - 3);   // all but those docked inside it
     expect(countNear(pl, helixStation!.pos, 0, 0)).toBe(0);
+  });
+});
+
+describe('alive traffic (M6 I2)', () => {
+  type Plan = ReturnType<typeof buildPlan>;
+  const eachSystem = (f: (pl: Plan, st: NonNullable<ReturnType<typeof stationOf>>) => void): number => {
+    let n = 0;
+    for (const seed of [1, 2, 3]) {
+      const g = new Galaxy(seed);
+      for (const info of g.systems.slice(0, 40)) {
+        const sys = makeSystem(info, seed), st = stationOf(sys); if (!st) continue;
+        for (const w of [0.2, 0.5, 0.9]) f(buildPlan(sys, st, { wealth: w, piracy: 0.1, ...fac }), st);
+        n++;
+      }
+    }
+    return n;
+  };
+  const events = (pl: Plan, until: number): number[] => {
+    // the times a ship goes into the slot (visible, then hidden), over `until` seconds
+    const q = newShipPose(), out: number[] = [], was = pl.map(d => poseAt(d, 0, q));
+    for (let t = 0.25; t < until; t += 0.25) pl.forEach((d, i) => { const now = poseAt(d, t, q); if (was[i] && !now) out.push(t); was[i] = now; });
+    return out.sort((x, y) => x - y);
+  };
+  it('the hulls are big: a hauler 1600, a shuttle 600, a patrol 900', () => {
+    expect(ROLES[Role.Hauler].length).toBeGreaterThanOrEqual(1_600); expect(ROLES[Role.Shuttle].length).toBeGreaterThanOrEqual(600); expect(ROLES[Role.Patrol].length).toBeGreaterThanOrEqual(900);
+  });
+  it('ships go into the slot one at a time: no two within half the gap, over many systems', () => {
+    const n = eachSystem(pl => {
+      const ev = events(pl, 1_800);
+      expect(ev.length).toBeGreaterThan(2);
+      for (let i = 1; i < ev.length; i++) expect(ev[i] - ev[i - 1], `${pl.length} ships: ${ev[i - 1]} ${ev[i]}`).toBeGreaterThanOrEqual(DOCK_GAP * 0.45);
+    });
+    expect(n).toBeGreaterThan(30);
+  });
+  it('the timetable is a pure function: the same plan, the same events', () => {
+    expect(events(plan(0.9, 0.05), 900)).toEqual(events(plan(0.9, 0.05), 900));
+  });
+  it('a rich system has a convoy: three haulers and a patrol escort on one route, in formation, the haulers one gap apart', () => {
+    const pl = plan(0.9, 0.05), lead = pl.find(d => d.role === Role.Hauler && d.follow < 0 && d.dockA && pl.some(f => f.follow === d.index))!;
+    expect(lead).toBeTruthy();
+    const fol = pl.filter(d => d.follow === lead.index), haul = fol.filter(d => d.role === Role.Hauler), esc = fol.filter(d => d.role === Role.Patrol);
+    expect(haul.length).toBe(2); expect(esc.length).toBe(1);
+    expect(haul[0].lag - lead.lag).toBeCloseTo(DOCK_GAP, 6); expect(haul[1].lag - haul[0].lag).toBeCloseTo(DOCK_GAP, 6);
+    expect(esc[0].lag).toBeLessThan(0); expect(Math.abs(esc[0].side)).toBeGreaterThan(1_500);
+    const a = newShipPose(), b = newShipPose();
+    let min = 1e9, max = 0;
+    for (let t = 0.2 * lead.legT; t < 0.8 * lead.legT; t += 5) { poseAt(lead, t + lead.runT + 30, a); poseAt(esc[0], t + lead.runT + 30, b); const d = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z); if (a.state === 1 && b.state === 1) { min = Math.min(min, d); max = Math.max(max, d); } }
+    expect(min).toBeGreaterThan(100); expect(max).toBeLessThan(60_000);
+  });
+  it('a lane patrol pair: the wingman a little behind the leader and beside it', () => {
+    const pl = plan(0.9, 0.05), sweep = pl.filter(d => d.role === Role.Patrol && d.mode === Mode.Leg && d.follow < 0);
+    expect(sweep.length).toBe(2);
+    expect(Math.abs(sweep[0].side)).toBeGreaterThanOrEqual(1_500); expect(Math.abs(sweep[0].side)).toBeLessThanOrEqual(2_600);
+    expect(sweep[1].lag).toBeGreaterThan(0); expect(Math.abs(sweep[1].side)).toBeGreaterThan(Math.abs(sweep[0].side));
+  });
+  it('at undock (0 s) in every system: two ships within 6k and one on its way in to the slot; a launch within 30 s', () => {
+    const n = eachSystem((pl, st) => {
+      expect(countNear(pl, st.pos, 0, 6_000)).toBeGreaterThanOrEqual(2);
+      const q = newShipPose(), slot = { x: st.pos.x + st.axis.x * SPINDLE_HALF, y: st.pos.y + st.axis.y * SPINDLE_HALF, z: st.pos.z + st.axis.z * SPINDLE_HALF };
+      let inbound = 0, launch = 0;
+      for (const d of pl) if (d.runT > 0 && d.follow < 0) {
+        if (poseAt(d, 0, q) && Math.hypot(q.x - slot.x, q.y - slot.y, q.z - slot.z) < 6_000 && q.fx * d.dA.x + q.fy * d.dA.y + q.fz * d.dA.z < 0.2) inbound++;
+        for (let t = 0; t < 30; t += 0.25) { poseAt(d, t, q); if (q.launch >= 0) { launch++; break; } }
+      }
+      expect(inbound).toBeGreaterThanOrEqual(1); expect(launch).toBeGreaterThanOrEqual(1);
+    });
+    expect(n).toBeGreaterThan(30);
   });
 });

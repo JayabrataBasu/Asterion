@@ -55,6 +55,8 @@ export interface MenuView {
   debug?: boolean;
   /** The key hints are shown (an option; on for a new player). */
   hints?: boolean;
+  /** Nearby ships' radio lines are shown (an option; on by default). */
+  radio?: boolean;
   /** The UI SIZE chosen (uiSize.ts; Large when absent). */
   ui?: UiLevel;
   fighting: boolean;
@@ -145,6 +147,7 @@ export type Command =
   | { type: 'options'; options: DogParams }
   | { type: 'debug'; on: boolean }
   | { type: 'hints'; on: boolean }
+  | { type: 'radio'; on: boolean }
   | { type: 'ui'; level: UiLevel };
 
 /** The places of a system flown other than HELIX (HELIX: undefined, its destinations are the places). */
@@ -457,6 +460,7 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
         ...CHOICES.map((c): Row => ({ kind: 'choice', id: c.field, label: c.note ? `${c.label} (${c.note})` : c.label,
           value: choiceOf(options, c.field), values: c.choices })),
         { kind: 'choice', id: 'ui', label: 'UI size', value: view.ui ?? DEFAULT_UI, values: UI_LEVELS.map(l => [l, UI_LABEL[l]] as const) },
+        { kind: 'choice', id: 'radio', label: 'Ship radio chatter', value: view.radio === false ? '0' : '1', values: [['0', 'off'], ['1', 'on']] },
         { kind: 'choice', id: 'hints', label: 'Show key hints', value: view.hints === false ? '0' : '1', values: [['0', 'off'], ['1', 'on']] },
         { kind: 'choice', id: 'debug', label: 'Show debug readout', value: view.debug ? '1' : '0', values: [['0', 'off'], ['1', 'on']] },
         BLANK,
@@ -973,6 +977,7 @@ export class Menu {
       }
       if (event.id === 'start') return { type: 'pick', dest: view.pick.dest, start: parseStartId(view.pick.dest, event.value) };
       if (event.id === 'ui') return { type: 'ui', level: parseUi(event.value) };
+      if (event.id === 'radio') return { type: 'radio', on: event.value === '1' };
       if (event.id === 'hints') return { type: 'hints', on: event.value === '1' };
       if (event.id === 'debug') return { type: 'debug', on: event.value === '1' };
       return { type: 'options', options: withChoice(view.options, event.id as Choice['field'], event.value) };

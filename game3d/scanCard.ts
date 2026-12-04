@@ -11,7 +11,7 @@ import { FAR_LOOK } from './bodyLook';
 import { SITE_GLYPH, SITE_RGB } from './sites';
 
 /** Seconds the card stays, the last second fading; the toast and the news. */
-export const CARD_S = 9, FADE_S = 1, TOAST_S = 5, NEWS_S = 9;
+export const CARD_S = 9, FADE_S = 1, TOAST_S = 5, NEWS_S = 9, RADIO_S = 6;
 export const DISC_RX = 9, DISC_RY = 4;
 /** The card's inner picture: wide enough for a ring round the disc. */
 export const PIC_W = 25, PIC_H = 2 * DISC_RY + 1;
@@ -126,6 +126,7 @@ export class ScanDisplay {
   private age = 0;
   private toastText = ''; private toastAge = 0;
   private newsText = ''; private newsAge = 0;
+  private radioText = ''; private radioAge = RADIO_S;
 
   get showing(): boolean { return this.report !== null; }
   get card(): ScanReport | null { return this.report; }
@@ -149,12 +150,16 @@ export class ScanDisplay {
     this.toastText = toast; this.toastAge = 0;
   }
   announce(text: string): void { this.newsText = text; this.newsAge = 0; }
-  clear(): void { this.report = null; this.disc = null; this.toastAge = TOAST_S; this.newsAge = NEWS_S; }
+  /** A ship's radio line (trafficRadio.ts): a third, dim line under the toast and the news, for RADIO_S seconds. */
+  radio(text: string): void { this.radioText = text; this.radioAge = 0; }
+  get radioLine(): string { return this.radioAge < RADIO_S ? this.radioText : ''; }
+  clear(): void { this.report = null; this.disc = null; this.toastAge = TOAST_S; this.newsAge = NEWS_S; this.radioAge = RADIO_S; }
 
   update(dt: number): void {
     if (this.report) { this.age += dt; if (this.age >= CARD_S) { this.report = null; this.disc = null; } }
     if (this.toastAge < TOAST_S) this.toastAge += dt;
     if (this.newsAge < NEWS_S) this.newsAge += dt;
+    if (this.radioAge < RADIO_S) this.radioAge += dt;
   }
 
   /** The card height in cells, box included. */
@@ -172,6 +177,13 @@ export class ScanDisplay {
       const y = rows - 2 - i, x0 = (cols - t.length) >> 1;
       canvas.text(x0, y, t, P, R, i === 0 ? COLOUR.hudSel : STYLE.sel, 1, FLAGS);
       for (let j = -1; j <= t.length; j++) canvas.gap(x0 + j, y, P, R, FLAGS);
+    }
+    const rt = this.radioLine;
+    if (rt && rows >= 8 && rt.length <= cols - 4) {
+      // the radio: dimmer, a row below the others, fading in its last second
+      const y = rows - 4, x0 = (cols - rt.length - 2) >> 1, k = 0.55 * Math.min(1, (RADIO_S - this.radioAge) / 1.0);
+      canvas.text(x0, y, '~ ' + rt, P, R, STYLE.row, k, FLAGS);
+      for (let j = -1; j <= rt.length + 2; j++) canvas.gap(x0 + j, y, P, R, FLAGS);
     }
     const r = this.report, d = this.disc;
     if (!r || !d) return;

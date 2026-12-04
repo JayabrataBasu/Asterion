@@ -82,7 +82,7 @@ describe('props: the ambient ships as meshes', () => {
     expect(d).toBeGreaterThan(0.3);
   });
   it('far ships are left to the painter\'s speck; twelve ships and the station fit the cap', () => {
-    const far = new Props(); far.addTraffic(traffic([Role.Hauler], 60_000), v3(), 67, TAN, 0); expect(far.n).toBe(0);
+    const far = new Props(); far.addTraffic(traffic([Role.Hauler], 1_000_000), v3(), 67, TAN, 0); expect(far.n).toBe(0);
     const tr = traffic(Array.from({ length: 12 }, (_, k) => k % 4)), p = new Props(), st = station(StationType.Depot);
     p.addStation(st, camAt(st, 5_000), 67, TAN, 0); p.addTraffic(tr, v3(), 67, TAN, 0);
     expect(p.n).toBe(14); expect(p.n).toBeLessThanOrEqual(PROP_CAP);
