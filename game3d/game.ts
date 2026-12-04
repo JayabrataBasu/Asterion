@@ -22,7 +22,7 @@ import { Large } from './largeSites';
 import { PickKind, Pickups } from './pickups';
 import { Shatter } from './shatter';
 import { Weapon, inSafeZone } from './weapon';
-import { PRIMARY_NAMES, loadoutFor } from './weaponTable';
+import { PRIMARY_NAMES, loadoutOfWeap } from './weaponTable';
 import { WeaponSound } from './weaponSound';
 import { WeaponPainter, paintLock, paintMarker } from './weaponDraw';
 import { noseOf } from './dogMath';
@@ -541,7 +541,7 @@ export class Game {
     // the module levels (a Voyage's own, or the plain Wren's free full loadout in Free flight); Free flight keeps its own magazine
     if (this.weap !== MODS.weap) {
       const first = this.weap === null;
-      this.weap = MODS.weap; w.setLoadout(loadoutFor(MODS.weap));
+      this.weap = MODS.weap; w.setLoadout(loadoutOfWeap(MODS.weap));
       if (first && w.loadout.has[keepSel]) { w.sel = keepSel; w.setLoadout(w.loadout); }
     }
     w.free = i.fuelMax <= 0;

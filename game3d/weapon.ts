@@ -280,9 +280,10 @@ export class Weapon {
     this.mage[i] = this.mage[l]; this.msite[i] = this.msite[l]; this.mrock[i] = this.mrock[l]; this.mpuff[i] = this.mpuff[l];
   }
 
-  /** A puff of smoke at a point, living `t` seconds. */
-  puff(x: number, y: number, z: number, t: number): void {
-    for (let i = 0; i < MAX_SMOKE; i++) if (this.smt[i] <= 0) { this.smx[i] = x; this.smy[i] = y; this.smz[i] = z; this.smt[i] = this.smt0[i] = t; return; }
+  /** A puff of smoke at `pf` (set by the caller; no numbers are passed), living 0.9 s. */
+  readonly pf = v3();
+  puff(): void {
+    for (let i = 0; i < MAX_SMOKE; i++) if (this.smt[i] <= 0) { this.smx[i] = this.pf.x; this.smy[i] = this.pf.y; this.smz[i] = this.pf.z; this.smt[i] = this.smt0[i] = 0.9; return; }
   }
 
   /** An explosion of radius `r` at a point: its flash, its sparks, a mark if it struck something; `hit`, `kill`: it struck or destroyed a rock. */

@@ -38,7 +38,7 @@ export class Shatter {
   readonly fx = new Float64Array(FLASH_CAP); readonly fy = new Float64Array(FLASH_CAP); readonly fz = new Float64Array(FLASH_CAP);
   readonly fr = new Float32Array(FLASH_CAP); readonly ft = new Float32Array(FLASH_CAP);
   private flashAt = 0; private seed = 0x1d872b41;
-  private readonly near = v3();
+  private readonly near = v3(); private readonly sv = v3(); private readonly st = v3();
 
   private rnd(): number { let s = this.seed; s ^= s << 13; s ^= s >>> 17; s ^= s << 5; this.seed = s >>> 0 || 1; return (this.seed >>> 8) / 16777216; }
 
@@ -85,11 +85,14 @@ export class Shatter {
   }
 
   // ---- what a segment strikes: the result of `probe`
+  /** The segment `probe` tests, in a typed array (no boxed numbers): a, b, and the skin's extra thickness. */
+  private readonly sg = new Float64Array(7);
   private hKind = 0; private hSite = -1; private hRock = -1; private hRad = 0; private hD2 = 0; private hBest = 0;
 
   /** The nearest rock or fragment the segment a-b touches, its skin `inflate` units thicker: into the h* fields; false if none. Most
    *  rocks are turned away by plain arithmetic on the segment's bounding sphere. Kind 1 a belt's rock, 2 a fragment. */
-  private probe(ax: number, ay: number, az: number, bx: number, by: number, bz: number, inflate: number, hz: Hazards): boolean {
+  private probe(hz: Hazards): boolean {
+    const g = this.sg, ax = g[0], ay = g[1], az = g[2], bx = g[3], by = g[4], bz = g[5], inflate = g[6];
     const sites = hz.sites, dx = bx - ax, dy = by - ay, dz = bz - az, l2 = dx * dx + dy * dy + dz * dz;
     const mx = ax + dx * 0.5, my = ay + dy * 0.5, mz = az + dz * 0.5, hl = Math.sqrt(l2) * 0.5;
     let best = Infinity, kind = 0, bi = -1, bk = -1, brad = 0, bd2 = 0;
@@ -161,7 +164,8 @@ export class Shatter {
     for (let b = w.count - 1; b >= 0; b--) {
       const ax = w.px[b], ay = w.py[b], az = w.pz[b], bx = w.x[b], by = w.y[b], bz = w.z[b], dmg = w.dmg[b];
       if (hostile && hostile.strike(ax, ay, az, bx, by, bz, dmg, Dmg.Kinetic)) { w.remove(b); continue; }
-      if (!this.probe(ax, ay, az, bx, by, bz, 0, hz)) continue;
+      const g = this.sg; g[0] = ax; g[1] = ay; g[2] = az; g[3] = bx; g[4] = by; g[5] = bz; g[6] = 0;
+      if (!this.probe(hz)) continue;
       // the surface point: back from the nearest approach along the bolt by the half chord
       const dx = bx - ax, dy = by - ay, dz = bz - az, l = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;
       const along = Math.max(0, Math.sqrt(this.hBest) - Math.sqrt(Math.max(0, this.hRad * this.hRad - this.hD2))), ix = ax + dx / l * along, iy = ay + dy / l * along, iz = az + dz / l * along;
@@ -179,7 +183,8 @@ export class Shatter {
     let ex = m.x + d.x * range, ey = m.y + d.y * range, ez = m.z + d.z * range;
     w.beamHit = false;
     if (w.hostile?.strike(m.x, m.y, m.z, ex, ey, ez, w.loadout.beam.dps * dt, Dmg.Thermal)) w.beamHit = true;
-    if (this.probe(m.x, m.y, m.z, ex, ey, ez, 0, hz)) {
+    const g = this.sg; g[0] = m.x; g[1] = m.y; g[2] = m.z; g[3] = ex; g[4] = ey; g[5] = ez; g[6] = 0;
+    if (this.probe(hz)) {
       const along = Math.max(0, Math.sqrt(this.hBest) - Math.sqrt(Math.max(0, this.hRad * this.hRad - this.hD2)));
       ex = m.x + d.x * along; ey = m.y + d.y * along; ez = m.z + d.z * along; w.beamHit = true;
       const dead = this.strike(w.loadout.beam.dps * dt, hz, true);
@@ -197,7 +202,9 @@ export class Shatter {
       w.mage[i] += dt;
       const site = w.msite[i], rk = w.mrock[i];
       if (site >= 0 && this.rockPos(hz, site, rk, out)) {
-        steer(w.mvx[i], w.mvy[i], w.mvz[i], out.x - ax, out.y - ay, out.z - az, MISSILE.turn * dt, missileSpeed(w.mage[i]), out);
+        const sv = this.sv, st = this.st;
+        sv.x = w.mvx[i]; sv.y = w.mvy[i]; sv.z = w.mvz[i]; st.x = out.x - ax; st.y = out.y - ay; st.z = out.z - az;
+        steer(sv, st, MISSILE.turn * dt, missileSpeed(w.mage[i]), out);
         w.mvx[i] = out.x; w.mvy[i] = out.y; w.mvz[i] = out.z;
       } else {
         if (site >= 0) w.msite[i] = -1;   // its rock is gone: it flies on straight
@@ -207,9 +214,10 @@ export class Shatter {
       const bx = ax + w.mvx[i] * dt, by = ay + w.mvy[i] * dt, bz = az + w.mvz[i] * dt;
       w.mx[i] = bx; w.my[i] = by; w.mz[i] = bz;
       w.mpuff[i] += dt;
-      while (w.mpuff[i] >= 0.035) { w.mpuff[i] -= 0.035; w.puff(bx - w.mvx[i] * w.mpuff[i], by - w.mvy[i] * w.mpuff[i], bz - w.mvz[i] * w.mpuff[i], 0.9); }
+      while (w.mpuff[i] >= 0.035) { w.mpuff[i] -= 0.035; const pf = w.pf; pf.x = bx - w.mvx[i] * w.mpuff[i]; pf.y = by - w.mvy[i] * w.mpuff[i]; pf.z = bz - w.mvz[i] * w.mpuff[i]; w.puff(); }
       let bang = w.mage[i] >= MISSILE.life, hx = bx, hy = by, hz2 = bz;
-      if (this.probe(ax, ay, az, bx, by, bz, MISSILE.fuse, hz)) {
+      const g = this.sg; g[0] = ax; g[1] = ay; g[2] = az; g[3] = bx; g[4] = by; g[5] = bz; g[6] = MISSILE.fuse;
+      if (this.probe(hz)) {
         bang = true;
         const dx = bx - ax, dy = by - ay, dz = bz - az, l = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1, t = Math.sqrt(this.hBest) / l;
         hx = ax + dx * t; hy = ay + dy * t; hz2 = az + dz * t;

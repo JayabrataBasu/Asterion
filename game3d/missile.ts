@@ -41,7 +41,8 @@ export class Lock {
 
 /** Turns the direction of the velocity (vx, vy, vz) toward (tx, ty, tz) (the way to the target) by at most `turn` radians and
  *  gives it speed `speed`, into `out`. Along the great circle; a target dead behind turns about a sideways axis. */
-export function steer(vx: number, vy: number, vz: number, tx: number, ty: number, tz: number, turn: number, speed: number, out: Vec3): Vec3 {
+export function steer(v: Vec3, to: Vec3, turn: number, speed: number, out: Vec3): Vec3 {
+  const vx = v.x, vy = v.y, vz = v.z, tx = to.x, ty = to.y, tz = to.z;
   const vl = Math.sqrt(vx * vx + vy * vy + vz * vz) || 1, tl = Math.sqrt(tx * tx + ty * ty + tz * tz);
   const ux = vx / vl, uy = vy / vl, uz = vz / vl;
   if (tl < 1e-6) { out.x = ux * speed; out.y = uy * speed; out.z = uz * speed; return out; }

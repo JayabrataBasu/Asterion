@@ -42,6 +42,10 @@ export class WeaponPainter extends SignalPainter {
   }
 
   private draw(w: Weapon, sh: Shatter): void {
+    this.bolts(w); this.flash(w); this.beam(w); this.missiles(w); this.smoke(w); this.booms(w); this.sparks(w); this.frags(sh);
+  }
+
+  private bolts(w: Weapon): void {
     const T = GUN.tracer;
     for (let i = 0; i < w.count; i++) {
       const vx = w.vx[i], vy = w.vy[i], vz = w.vz[i], hx = w.x[i], hy = w.y[i], hz = w.z[i];
@@ -57,6 +61,9 @@ export class WeaponPainter extends SignalPainter {
       PT.x = hx; PT.y = hy; PT.z = hz;
       if (this.p.project(PT, at)) this.put(at.x, at.y, '●', HEAD, 4.2, at.depth * 0.98, Pri.Blast, Role.Flare, CRISP);
     }
+  }
+
+  private flash(w: Weapon): void {
     if (w.flashT > 0) {
       const k = w.flashT / GUN.flash;
       if (this.p.project(w.muzzle, at)) {
@@ -77,6 +84,9 @@ export class WeaponPainter extends SignalPainter {
         }
       }
     }
+  }
+
+  private beam(w: Weapon): void {
     if (w.beamOn) {   // the beam: a thick line from the muzzle to where it ends, a glow there
       const m = w.muzzle, e = w.beamEnd, fl = 0.85 + 0.15 * Math.sin(this.beamPhase += 1.7);
       this.line(m.x, m.y, m.z, e.x, e.y, e.z, '█', '▓', BEAMC, 3.2 * fl, 2.2 * fl, Pri.Blast, Role.Flare, CRISP, true);
@@ -84,12 +94,18 @@ export class WeaponPainter extends SignalPainter {
       if (this.p.project(m, at)) this.put(at.x, at.y, '◉', BEAMH, 4.0 * fl, at.depth, Pri.Blast, Role.Flare, CRISP);
       if (w.beamHit) this.blob(e, 40, 3, '█', '▓', BEAMH, 3.0 * fl, Pri.Blast, Role.Flare, CRISP);
     }
+  }
+
+  private missiles(w: Weapon): void {
     for (let i = 0; i < w.mc; i++) {   // missiles: a hot head and a short exhaust
       const vx = w.mvx[i], vy = w.mvy[i], vz = w.mvz[i], hx = w.mx[i], hy = w.my[i], hz = w.mz[i];
       this.line(hx, hy, hz, hx - vx * 0.05, hy - vy * 0.05, hz - vz * 0.05, '█', '▓', EXH, 3.4, 1.6, Pri.Blast, Role.Flare, CRISP, true);
       PT.x = hx; PT.y = hy; PT.z = hz;
       if (this.p.project(PT, at)) this.put(at.x, at.y, '◆', MSL, 4.2, at.depth * 0.98, Pri.Blast, Role.Flare, CRISP);
     }
+  }
+
+  private smoke(w: Weapon): void {
     for (let i = 0; i < MAX_SMOKE; i++) {   // smoke: hot orange for the first moment, then grey fading away
       const t = w.smt[i];
       if (t <= 0) continue;
@@ -99,6 +115,9 @@ export class WeaponPainter extends SignalPainter {
       smk[0] = SMOKE_COOL[0] + (SMOKE_HOT[0] - SMOKE_COOL[0]) * h; smk[1] = SMOKE_COOL[1] + (SMOKE_HOT[1] - SMOKE_COOL[1]) * h; smk[2] = SMOKE_COOL[2] + (SMOKE_HOT[2] - SMOKE_COOL[2]) * h;
       this.put(at.x, at.y, f > 0.6 ? '▒' : f > 0.3 ? '░' : '·', smkRgb, 0.5 + 0.9 * f, at.depth, Pri.Trail, Role.Smoke, CRISP);
     }
+  }
+
+  private booms(w: Weapon): void {
     for (let i = 0; i < MAX_BOOMS; i++) {   // explosions: a flash that swells, then a ring of fire that fades
       const bt = w.bt[i];
       if (bt <= 0) continue;
@@ -107,6 +126,9 @@ export class WeaponPainter extends SignalPainter {
       this.blob(PT, w.br[i] * swell, 9, '▓', '░', BOOM_OUT, 0.8 + 2.6 * k, Pri.Blast, Role.Flare, CRISP);
       this.blob(PT, w.br[i] * swell * 0.55, 6, '█', '▓', BOOM_IN, 1.0 + 3.0 * k, Pri.Blast, Role.Flare, CRISP);
     }
+  }
+
+  private sparks(w: Weapon): void {
     if (w.sparks > 0) {
       for (let i = 0; i < MAX_SPARKS; i++) {
         const life = w.slife[i];
@@ -118,6 +140,9 @@ export class WeaponPainter extends SignalPainter {
         this.put(at.x, at.y, f > 0.5 ? '*' : '·', sp, 0.6 + 2.4 * f, at.depth, Pri.Blast, Role.Flare, CRISP);
       }
     }
+  }
+
+  private frags(sh: Shatter): void {
     for (let f = 0; f < sh.count; f++) {
       PT.x = sh.x[f]; PT.y = sh.y[f]; PT.z = sh.z[f];
       this.blob(PT, sh.r[f], 4, '▓', 'O', FRAG, 0.95, Pri.Trail, Role.Smoke, CRISP);
@@ -128,6 +153,7 @@ export class WeaponPainter extends SignalPainter {
       this.blob(PT, sh.fr[i], 5, '█', '▓', HITFLASH, 1.0 + 2.2 * (sh.ft[i] / 0.14), Pri.Hull, Role.Flare, CRISP);
     }
   }
+
 }
 
 /** The hit marker on the crosshair into the interface's cells: a cross of four slashes that shrinks away, red and wider for

@@ -228,6 +228,14 @@ Space / left mouse (hold)   fire the gun (the GUN bar by ALTITUDE is its
         ends cruise and the docking assist. Shoot rocks in belts: they break
         into smaller rocks that drop ORE and a little scrap (pick it up by
         flying through it); each system's rocks hold a limited amount
+U       next weapon: PULSE (always), SPREAD (Spread module), BEAM
+        (Reactor level 2): the weapons row by ALTITUDE names it, with
+        its heat bar; the spread is strong close up, the beam cuts and
+        mines rocks (more ore, no scrap) but heats fast
+O       launch a homing missile (Missiles module; rearm at a station
+        for scrap): keep a rock in the lock cone, the bracket closes and
+        turns red with LOCK, then O; its blast splits rocks around it.
+        Without a lock it flies straight. Free flight has every weapon
 F       start a dogfight here
 B       back to the start place
 Y       cruise on / off: fast travel high above a planet or the

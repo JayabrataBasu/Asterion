@@ -47,26 +47,26 @@ describe('lock build-up', () => {
 describe('guidance step', () => {
   const o = v3();
   it('keeps its speed and turns no more than the limit', () => {
-    steer(1, 0, 0, 0, 1, 0, 0.2, 500, o);
+    steer(v3(1, 0, 0), v3(0, 1, 0), 0.2, 500, o);
     expect(Math.hypot(o.x, o.y, o.z)).toBeCloseTo(500);
     expect(Math.acos(o.x / 500)).toBeCloseTo(0.2, 5);
     expect(o.z).toBeCloseTo(0);
   });
   it('points at the target once within the limit', () => {
-    steer(1, 0, 0, 10, 1, 0, 0.5, 100, o);
+    steer(v3(1, 0, 0), v3(10, 1, 0), 0.5, 100, o);
     expect(o.x / 100).toBeCloseTo(10 / Math.hypot(10, 1)); expect(o.y / 100).toBeCloseTo(1 / Math.hypot(10, 1));
   });
   it('a curve closes on a target to the side: it hits it in time', () => {
     let px = 0, py = 0, pz = 0; const v = v3(1, 0, 0); let vx = 1, vy = 0, vz = 0, t = 0, best = 1e9;
     for (; t < 5; t += 0.02) {
-      steer(vx, vy, vz, 800 - px, 600 - py, -pz, MISSILE.turn * 0.02, missileSpeed(t), v); vx = v.x; vy = v.y; vz = v.z;
+      steer(v3(vx, vy, vz), v3(800 - px, 600 - py, -pz), MISSILE.turn * 0.02, missileSpeed(t), v); vx = v.x; vy = v.y; vz = v.z;
       px += vx * 0.02; py += vy * 0.02; pz += vz * 0.02;
       best = Math.min(best, Math.hypot(800 - px, 600 - py, pz));
     }
     expect(best).toBeLessThan(40);
   });
   it('a target dead behind still turns it', () => {
-    steer(1, 0, 0, -1, 0, 0, 0.3, 100, o);
+    steer(v3(1, 0, 0), v3(-1, 0, 0), 0.3, 100, o);
     expect(Math.hypot(o.x, o.y, o.z)).toBeCloseTo(100); expect(o.x / 100).toBeCloseTo(Math.cos(0.3));
   });
   it('speed climbs from launch to the best', () => {

@@ -55,6 +55,9 @@ export function loadoutFor(levels: readonly number[] | null): Loadout {
   };
 }
 
+/** The same from the flight's weapon levels (shipMods.ts `weap`: cannons, spread, missiles, reactor). */
+export const loadoutOfWeap = (w: readonly number[]): Loadout => loadoutFor([w[0], 0, 0, 0, 0, w[1], w[2], w[3]]);
+
 /** The next selectable primary after `cur` (wraps; stays put if nothing else is open). */
 export function nextPrimary(l: Loadout, cur: number): number {
   for (let k = 1; k <= 3; k++) { const n = (cur + k) % 3; if (l.has[n]) return n; }

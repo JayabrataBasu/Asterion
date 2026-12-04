@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BEAM_FROM, MISSILE, SPREAD_GUN, loadoutFor, missilePrice, nextPrimary, oreFor, pelletOffset, rearmQuote, weaponNext } from './weaponTable';
+import { BEAM_FROM, loadoutOfWeap, MISSILE, SPREAD_GUN, loadoutFor, missilePrice, nextPrimary, oreFor, pelletOffset, rearmQuote, weaponNext } from './weaponTable';
 import { GUN } from './weapon';
 
 const lv = (c = 0, s = 0, m = 0, r = 0): number[] => [c, 0, 0, 0, 0, s, m, r, 0, 0];
@@ -30,6 +30,9 @@ describe('weapon tables by module level', () => {
     expect(loadoutFor(lv(0, 0, 1)).missile.cap).toBe(4); expect(loadoutFor(lv(0, 0, 5)).missile.cap).toBe(8);
     expect(loadoutFor(lv(0, 0, 1)).missile.lock).toBeCloseTo(1.0); expect(loadoutFor(lv(0, 0, 5)).missile.lock).toBeCloseTo(0.6);
     expect(MISSILE.kinetic + MISSILE.em).toBe(60);
+  });
+  it('the flight\'s four weapon levels make the same loadout as the module levels', () => {
+    expect(loadoutOfWeap([3, 4, 2, 2])).toEqual(loadoutFor(lv(3, 4, 2, 2))); expect(loadoutOfWeap([3, 3, 3, 3])).toEqual(loadoutFor(null)); expect(loadoutOfWeap([0, 0, 0, 0]).has).toEqual([true, false, false]);
   });
   it('the free loadout has every weapon', () => {
     const l = loadoutFor(null); expect(l.has).toEqual([true, true, true]); expect(l.missiles).toBe(true); expect(l.missile.cap).toBe(6);

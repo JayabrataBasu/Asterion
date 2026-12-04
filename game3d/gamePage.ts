@@ -711,6 +711,13 @@ function play(): void {
     },
     // the gun (M6 I1): the counters, and the ship put `dist` units before rock `k` (-1: the first large one) of belt site `i`, nose to it
     asterionGun: () => { const w = game.weapon, sh = game.shatter, g = w.gun; return `shots ${w.shots} hits ${w.hits} kills ${w.kills} heat ${g.heat.toFixed(2)} locked ${g.locked} bolts ${w.count} sparks ${w.sparks} frags ${sh.count} destroyed ${sh.destroyed} pool ${sh.pool} ore ${active?.ore ?? '-'} left ${active ? active.richLeft(game.system.id) : '-'} warn '${w.warning}' pickups ${game.pickups.count} scrap ${active?.scrap ?? '-'} cells ${game.hazardCells}`; },
+    // the weapons (M6 I3): module levels cannons, spread, missiles, reactor and the magazine, set as a station purchase would (Voyage only)
+    asterionArm: (c: number, sp: number, m: number, r: number, ammo: number) => {
+      if (!active) return 'free flight: full loadout';
+      active.levels[0] = c; active.levels[5] = sp; active.levels[6] = m; active.levels[7] = r; setMods(modsFor(active.levels)); active.missiles = ammo;
+      return `levels ${active.levels.join("")} ammo ${ammo} mods ${MODS.weap.join("")}`;
+    },
+    asterionWeap: () => { const w = game.weapon, l = w.lock; return `sel ${w.sel} ammo ${w.ammo} mc ${w.mc} lock ${l.state}/${l.progress.toFixed(2)} launches ${w.launches} booms ${w.booms} spreads ${w.spreads} beam ${w.beamOn}/${w.beamTicks} dry ${w.dry} kick ${w.kick.toFixed(2)} smoke ${w.smt.reduce((n, t) => n + (t > 0 ? 1 : 0), 0)} has ${w.loadout.has.join()} m ${w.loadout.missiles} voy ${active?.missiles ?? '-'} levels ${active?.levels.join('') ?? '-'}`; },
     asterionAim: (i: number, k: number, dist: number) => {
       const a = game.hazards.rocks[i], r = game.sites.rel[i], ship = game.session.ship;
       if (!a) return false;
