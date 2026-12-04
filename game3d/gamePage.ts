@@ -22,7 +22,10 @@ import { type Command, type FarPick, Menu, type MenuView, type Place, type Syste
 import { guardedFrame, noStartText } from './lost';
 import { HudExtras } from './hudExtras';
 import { cross, len, qFromBasis, qSlerp, v3 } from './math';
-import { DOCK_TIME, dockedPose, launchPose, newPose, poseQ } from './stations';
+import { DOCK_SIT, DOCK_TIME, LAUNCH_SPEED, type StationDef, dockedPose, launchPose, newPose, poseQ } from './stations';
+import { slotOut } from './stationShape';
+/** The launch out of the slot, seconds (M5b F4). */
+const LAUNCH_TIME = 1.1;
 import { doRefuel, doSell, quoteOf, stationRows } from './stationScreen';
 import { syncLots } from './lots';
 import { abandonJob, acceptJob, activeLines, boardFor, creditKills, jobDetail, jobProgress, jobTitle, settleJobs, standingLabel, standingLine, whyNot, bucketOf } from './jobs';
@@ -245,7 +248,7 @@ function play(): void {
   /** Everything of the drive that follows flight time: the charge, the scoop. */
   function driveTick(seconds: number): void {
     scooping = false;
-    if (!active || game.title || controls.paused || cover.up || hyperBusy(hyper) || docking) return;
+    if (!active || game.title || controls.paused || cover.up || hyperBusy(hyper) || docking || launching) return;
     if (game.dog) { abandon(); return; }
     const ship = game.session.ship;
     if (ship !== seenShip) { seenShip = ship; crushSeen = ship.crushDamage; } // a new flight's ship starts afresh
@@ -267,10 +270,10 @@ function play(): void {
     game.showHull = !!active;
     if (!active) { i.fuelMax = 0; i.data = 0; i.scrap = 0; i.parts = 0; i.cargo = 0; i.cargoCap = 0; i.alert = ''; return; }
     const hz = game.hazards, sv = game.salvage;
-    if (game.station.prompt && game.station.canDock && !game.dog && !active.docked) { i.alert = game.station.prompt; i.alertLevel = 'low'; }
+    if (game.station.prompt && game.station.canDock && !game.dog && !active.docked && !launching) { i.alert = game.station.prompt; i.alertLevel = 'low'; }
     else if (hz.alert) { i.alert = hz.alert; i.alertLevel = hz.alertLevel; }
     else if (game.approach.line && !game.dog && !active.docked) { i.alert = game.approach.line; i.alertLevel = 'low'; }
-    else if (game.station.prompt && !game.dog && !active.docked) { i.alert = game.station.prompt; i.alertLevel = 'low'; }
+    else if (game.station.prompt && !game.dog && !active.docked && !launching) { i.alert = game.station.prompt; i.alertLevel = 'low'; }
     else if (ambush >= 0 && game.dog) { i.alert = ambushDone ? AMBUSH_CLEARED : AMBUSH_ON; i.alertLevel = ambushDone ? 'low' : 'critical'; }
     else if (sv.alert) { i.alert = sv.alert; i.alertLevel = sv.alertLevel; }
     else if (jobNote && performance.now() < jobNoteUntil) { i.alert = jobNote; i.alertLevel = 'low'; }
@@ -301,7 +304,7 @@ function play(): void {
   }
   function hullTick(seconds: number): void {
     if (active && !dead && !controls.paused && (cover.up || hyperBusy(hyper) || docking || active.docked) && game.pickups.count > 0) bankPickups();
-    if (!active || dead || game.title || controls.paused || cover.up || hyperBusy(hyper) || docking || active.docked) { game.pickups.idle(); game.hazards.idle(); game.salvage.idle(); game.large.idle(); return; }
+    if (!active || dead || game.title || controls.paused || cover.up || hyperBusy(hyper) || docking || launching || active.docked) { game.pickups.idle(); game.hazards.idle(); game.salvage.idle(); game.large.idle(); return; }
     const ship = game.session.ship;
     if (game.dog) {
       game.salvage.idle(); game.large.idle(); game.pickups.idle();
@@ -696,6 +699,12 @@ function play(): void {
   /** The glide in: seconds so far (null: none), from where, to where. */
   let docking: { t: number } | null = null, pendingDock = false, repairedNow = false;
   const dockFrom = v3(), dockFromQ = { x: 0, y: 0, z: 0, w: 1 }, dockToQ = { x: 0, y: 0, z: 0, w: 1 }, dockTo = newPose();
+  /** The glide's bend: a point out on the lane it curves through when it starts in front of the bay (else straight). */
+  const dockVia = v3();
+  let dockBend = false;
+  /** The launch (M5b F4): seconds so far (null: none), out of the slot along the lane to the launch pose, fast then easing. */
+  let launching: { t: number } | null = null;
+  const launchFrom = v3(), launchTo = newPose();
   let dockMs = 0;
   function tryDock(): void {
     const st = game.station;
@@ -705,6 +714,11 @@ function play(): void {
     const ship = game.session.ship;
     Object.assign(dockFrom, ship.pos); Object.assign(dockFromQ, ship.q);
     dockedPose(st.def, game.flight.origin, dockTo); poseQ(dockTo, dockToQ);
+    // in front of the bay the glide swings onto the lane first, so it comes in along the guide rings
+    const A = st.def.axis, r = st.rel, px = ship.pos.x - r.x, py = ship.pos.y - r.y, pz = ship.pos.z - r.z, d = Math.hypot(px, py, pz) || 1;
+    dockBend = (px * A.x + py * A.y + pz * A.z) / d > 0.2;
+    const out = Math.max(DOCK_SIT + 600, Math.min(d, DOCK_SIT + 1_800));
+    dockVia.x = r.x + A.x * out; dockVia.y = r.y + A.y * out; dockVia.z = r.z + A.z * out;
     controls.neutral();
     docking = { t: 0 };
     game.scanned.announce(`DOCKING AT ${st.name}`);
@@ -715,13 +729,32 @@ function play(): void {
     const t0 = performance.now();
     docking.t += Math.min(seconds, 0.1);
     const u = Math.min(1, docking.t / DOCK_TIME), k = u * u * (3 - 2 * u), ship = game.session.ship;
-    ship.pos.x = dockFrom.x + (dockTo.pos.x - dockFrom.x) * k; ship.pos.y = dockFrom.y + (dockTo.pos.y - dockFrom.y) * k; ship.pos.z = dockFrom.z + (dockTo.pos.z - dockFrom.z) * k;
-    qSlerp(ship.q, dockFromQ, dockToQ, k);
+    if (dockBend) {   // a quadratic curve through the lane point
+      const a = (1 - k) * (1 - k), b = 2 * k * (1 - k), c = k * k;
+      ship.pos.x = dockFrom.x * a + dockVia.x * b + dockTo.pos.x * c; ship.pos.y = dockFrom.y * a + dockVia.y * b + dockTo.pos.y * c; ship.pos.z = dockFrom.z * a + dockVia.z * b + dockTo.pos.z * c;
+    } else { ship.pos.x = dockFrom.x + (dockTo.pos.x - dockFrom.x) * k; ship.pos.y = dockFrom.y + (dockTo.pos.y - dockFrom.y) * k; ship.pos.z = dockFrom.z + (dockTo.pos.z - dockFrom.z) * k; }
+    qSlerp(ship.q, dockFromQ, dockToQ, Math.min(1, k * 1.4));
+    game.stationGlow = u;
     Object.assign(ship.prevPos, ship.pos); Object.assign(ship.prevQ, ship.q);
     ship.vel.x = ship.vel.y = ship.vel.z = 0; ship.cruising = false;
     game.session.moved();
     if (u >= 1) { docking = null; finishDock(); }
     dockMs = Math.max(dockMs, performance.now() - t0);
+  }
+  /** Each frame of the launch: the ship shot out along the lane, its speed shown (the guide rings rush by), the bay's
+   *  lights dimming behind; then the launch pose, flying. */
+  function launchTick(seconds: number): void {
+    if (!launching) return;
+    launching.t += Math.min(seconds, 0.1);
+    const u = Math.min(1, launching.t / LAUNCH_TIME), k = 1 - (1 - u) * (1 - u), ship = game.session.ship, to = launchTo.pos;
+    const dx = to.x - launchFrom.x, dy = to.y - launchFrom.y, dz = to.z - launchFrom.z, span = Math.hypot(dx, dy, dz);
+    ship.pos.x = launchFrom.x + dx * k; ship.pos.y = launchFrom.y + dy * k; ship.pos.z = launchFrom.z + dz * k;
+    Object.assign(ship.prevPos, ship.pos);
+    const speed = Math.max(LAUNCH_SPEED, 2 * (1 - u) * span / LAUNCH_TIME), f = launchTo.fwd;
+    ship.vel.x = f.x * speed; ship.vel.y = f.y * speed; ship.vel.z = f.z * speed;
+    game.stationGlow = 1 - u; game.stationLaunch = true;
+    game.session.moved();
+    if (u >= 1) { launching = null; game.stationLaunch = false; game.stationGlow = 0; game.placeShip(launchTo, false); }
   }
   function finishDock(): void {
     const v = active;
@@ -830,7 +863,16 @@ function play(): void {
     const v = active, st = game.station;
     if (!v || !v.docked) return;
     v.docked = false; repairedNow = false; stationNote = '';
-    if (st.def) game.placeShip(launchPose(st.def, game.flight.origin, dockTo));
+    if (st.def) {
+      // out of the slot: from just in front of the bay face, fast, easing to the launch pose's speed
+      launchPose(st.def, game.flight.origin, launchTo);
+      const A = st.def.axis, out = slotOut(st.def.type) + 220;
+      launchFrom.x = st.rel.x + A.x * out; launchFrom.y = st.rel.y + A.y * out; launchFrom.z = st.rel.z + A.z * out;
+      game.placeShip(launchPose(st.def, game.flight.origin, dockTo));
+      launching = { t: 0 };
+      launchTick(0);
+      game.scanned.announce(`LAUNCHED FROM ${st.name}`);
+    }
     saveNow();
     menu.open('pause', performance.now());
     refresh();
@@ -855,6 +897,20 @@ function play(): void {
       game.placeShip(p); game.session.ship.cruising = cruise; return true;
     },
     asterionDock: () => tryDock(),
+    /** Harness only (M5b F4): show this system's station as type `t` (0 depot, 1 armory, 2 black market) for a look. */
+    asterionStationType: (t: number) => { const d = game.station.def; if (!d) return false; (game.station as unknown as { def: StationDef }).def = { ...d, type: t }; menu.invalidate(); return true; },
+    /** Harness only: the ship `by` out along the bay's axis and `side` across, still, nose on the station's centre. */
+    asterionStationView: (by: number, side = 0) => {
+      const d = game.station.def; if (!d) return false;
+      const p = dockedPose(d, game.flight.origin, newPose()), u = d.up;
+      p.pos.x += d.axis.x * (by - DOCK_SIT) + u.x * side; p.pos.y += d.axis.y * (by - DOCK_SIT) + u.y * side; p.pos.z += d.axis.z * (by - DOCK_SIT) + u.z * side;
+      const r = game.station.rel, fx = r.x - p.pos.x, fy = r.y - p.pos.y, fz = r.z - p.pos.z, l = Math.hypot(fx, fy, fz) || 1;
+      p.fwd.x = fx / l; p.fwd.y = fy / l; p.fwd.z = fz / l;
+      const k = p.fwd.x * u.x + p.fwd.y * u.y + p.fwd.z * u.z;   // up square to the nose
+      p.up.x = u.x - p.fwd.x * k; p.up.y = u.y - p.fwd.y * k; p.up.z = u.z - p.fwd.z * k;
+      const ul = Math.hypot(p.up.x, p.up.y, p.up.z) || 1; p.up.x /= ul; p.up.y /= ul; p.up.z /= ul;
+      p.speed = 0; game.placeShip(p); return true;
+    },
   });
 
   /** The systems of the voyage flown as the codex reads them (made once per voyage). */
@@ -931,7 +987,7 @@ function play(): void {
 
   // ---- jumps and keys
   function jump(to: Jump): void {
-    if (docking) return;   // the glide into the station is not interrupted by the pause menu
+    if (docking || launching) return;   // the glide into the station and the launch are not interrupted by the pause menu
     if (game.dog) { game.endFight(); refresh(); } // silent at once
     controls.neutral();
     cover.show(to, performance.now());
@@ -1004,7 +1060,7 @@ function play(): void {
         active = v; setMods(modsFor(v.levels));
         charge = IDLE; crushSeen = 0;
         dead = false; fought.on = false; seenFor = null; ambush = -1; game.salvage.reset(); game.pickups.clear(); game.signals.reset(); game.hazards.dispose(); game.large.reset();
-        voyageNote = null; docking = null; repairedNow = false;
+        voyageNote = null; docking = null; launching = null; repairedNow = false;
         pendingDock = v.docked;   // a new voyage, or one saved docked: opens docked at the station
         game.title = false;
         menu.open('pause', performance.now());
@@ -1021,7 +1077,7 @@ function play(): void {
         // after a destruction (already saved as relaunched): HELIX's orbit; the flight starts again as a Voyage's does
         if (!active) break;
         dead = false; fought.on = false; seenFor = null; charge = IDLE; ambush = -1; game.salvage.reset(); game.pickups.clear(); game.signals.reset(); game.large.reset();
-        docking = null; repairedNow = false; pendingDock = active.docked;   // docked at HELIX's station (voyage.ts onDestroyed)
+        docking = null; launching = null; repairedNow = false; pendingDock = active.docked;   // docked at HELIX's station (voyage.ts onDestroyed)
         menu.open('pause', performance.now());
         refresh();
         jump({ dest: 'home', start: 'orbit', once: true });
@@ -1035,7 +1091,7 @@ function play(): void {
       case 'trade': tradeGood(command.com, command.buy, command.qty); break;
       case 'job': jobCommand(command.op, command.key); break;
       case 'launch':
-        active = null; setMods(null); charge = IDLE; dead = false; ambush = -1; docking = null; pendingDock = false; // Free flight: nothing is saved, no module applies
+        active = null; setMods(null); charge = IDLE; dead = false; ambush = -1; docking = null; launching = null; pendingDock = false; // Free flight: nothing is saved, no module applies
         game.title = false;
         menu.open('pause', performance.now());
         refresh();
@@ -1063,7 +1119,7 @@ function play(): void {
       case 'savequit': case 'title': {
         settleFight();
         const failed = !!active && (!store || !counted(onLeave));
-        active = null; setMods(null); charge = IDLE; dead = false; fought.on = false; docking = null; pendingDock = false;
+        active = null; setMods(null); charge = IDLE; dead = false; fought.on = false; docking = null; launching = null; pendingDock = false;
         readSave();
         if (failed) voyageNote = 'The voyage could not be saved.';
         game.endFight();
@@ -1209,7 +1265,9 @@ function play(): void {
     sync();
     const draw = hyperTick(seconds);
     dockTick(seconds);
-    game.holding = cover.up || hyperBusy(hyper) || !!docking;
+    launchTick(seconds);
+    if (!docking && !launching) game.stationGlow = active?.docked ? 1 : 0;
+    game.holding = cover.up || hyperBusy(hyper) || !!docking || !!launching;
     game.stationClock = now / 1000;
     // the size: the one chosen, a step smaller (said on screen) where the screen cannot hold what is shown
     const wanted = levelFor(uiChosen, renderer.W, renderer.H, renderer.cwPx, menuUp() ? menu.need() : NEED_HUD);

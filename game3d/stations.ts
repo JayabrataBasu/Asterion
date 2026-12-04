@@ -42,7 +42,7 @@ export const SLOW_ZONE = 80_000, CRUISE_DROP = 2_500, CRUISE_BASE = 2_200, SLOW_
 /** Docked: the ship this far out along the bay's axis, facing the bay. Launched: this far out, facing away, this fast. */
 export const DOCK_SIT = SPINDLE_HALF + 900, LAUNCH_OUT = SPINDLE_HALF + 1_100, LAUNCH_SPEED = 60;
 /** The docking glide, seconds. */
-export const DOCK_TIME = 1.2;
+export const DOCK_TIME = 1.6;
 /** Clearances: from a body's keep-out, from a hazard site (pulsar jets, storms, comets, belts reach far), from any other. */
 export const STATION_BODY_CLEAR = 20_000, STATION_HAZARD_CLEAR = 90_000, STATION_SITE_CLEAR = 60_000;
 /** The station's own glyph (radar, marker, maps, chart): from the atlas, none of the radar's or the sites'. */
