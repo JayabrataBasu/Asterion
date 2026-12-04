@@ -32,7 +32,7 @@ import { abandonJob, acceptJob, activeLines, boardFor, creditKills, jobDetail, j
 import { addScan, dockRepair, reserveJumpCost, selfRepairLimit } from './economy';
 import { SITE, finishScan } from './scan';
 import { ShipScan, buildPlan, countNear, newShipPose, poseAt } from './traffic';
-import { beaconKindOf, beaconNeedsSalvage, resolveSite, resolvedKey } from './sites';
+import { beaconKindOf, beaconNeedsSalvage, resolveSite, resolvedKey, siteTag } from './sites';
 import { DETECTED_TEXT, SignalKind, carriesSignals, signalKey } from './surfaceSignals';
 import { ALERT as SALVAGE_ALERT, AMBUSH_FOES, BEACON_SCRAP, CACHE_HEAL, CACHE_SCRAP, DERELICT_SCRAP, ambushAt, cacheKey, hullAxes, salvagedKey, tradeStub } from './salvage';
 import { Poi } from '../src/sim/galaxy';
@@ -671,6 +671,8 @@ function play(): void {
     asterionSites: () => game.sites.list.map(x => `${x.kind}:${x.state}`).join(' ') + (game.sites.enabled ? '' : ' (off)'),
     // hazard sites: what they do now; a site made a pulsar (the harness's system has no pulsar); the ship by a comet's head
     asterionHazards: () => { const h = game.hazards; return `clock ${game.hazardClock.toFixed(1)} rad ${h.radiation.toFixed(2)} storm ${h.storm.toFixed(2)} contact ${h.contact} scrap ${h.scrap} alert '${h.alert}' hull ${active?.hull.hull.toFixed(1)} shield ${active?.hull.shield.toFixed(1)} sc ${active?.scrap} slowed ${game.scan.slowed} cells ${game.hazardCells}`; },
+    /** Harness only (M5d H1): site `i` made a distress beacon of beacon kind `bk` (0 salvage, 1 signal, 2 both). */
+    asterionBeacon: (i: number, bk: number) => { const s = game.sites.list[i] as { kind: number; seed: number }; if (!s) return false; for (let q = 1; q < 999; q++) if (beaconKindOf(q / 1000) === bk) { s.seed = q / 1000; break; } s.kind = 0; return siteTag(0, s.seed); },
     asterionKind: (i: number, kind: number) => { (game.sites.list[i] as { kind: number }).kind = kind; },
     // the ship put into the belt's rock `k` (site `i`) with the speed (along its heading): a chip when gentle, a strike when fast
     asterionToRock: (i: number, k: number, speed: number) => {

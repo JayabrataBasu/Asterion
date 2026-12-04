@@ -91,6 +91,6 @@ describe('the galaxy chart', () => {
     ch = galaxyChartOf(v); l = layoutChart(ch, 0, 120, 40);
     expect(ch.systems[0].unresolved).toBe(0);
     expect(l.runs.filter(r => r.text === SIGNAL)).toHaveLength(0);
-    expect(all()).toContain('SITES    2 KNOWN  0 TO RESOLVE');
+    expect(all()).toContain('SITES    1 KNOWN  0 TO RESOLVE');   // HELIX's beacon is finished: gone from the count (M5d H1)
   });
 });
