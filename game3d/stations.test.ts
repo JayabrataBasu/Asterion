@@ -196,7 +196,7 @@ describe('on the maps', () => {
     const c = chartOf(flight, -1, [], null, st);
     expect(c.station?.name).toBe(st.name);
     const text = layoutMap(c, 0, 120, 40).runs.map(r => r.text).join('');
-    expect(text).toContain(STATION_GLYPH); expect(text).toContain('station');
+    expect(text).toContain(STATION_GLYPH); expect(text).toContain('dock');
     expect(chartOf(flight, -1).station).toBeUndefined();
     const v = newVoyage(1), gc = galaxyChartOf(v);
     expect(gc.systems[0].station).toBe(st.name);

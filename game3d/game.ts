@@ -363,7 +363,7 @@ export class Game {
   }
 
   /** What the system map shows now. */
-  chart(): Chart { return chartOf(this.flight, this.target.index, this.given, this.sites, this.station.shown ? this.station : null); }
+  chart(): Chart { return chartOf(this.flight, this.target.index, this.given, this.sites, this.station.shown ? this.station : null, this.traffic); }
 
   /** The pilot's names for the bodies, by index ('' for none; an empty list: none at all). The radar's readout and the
    *  target marker read the names array, which is changed in place. */

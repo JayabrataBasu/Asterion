@@ -346,6 +346,31 @@ describe('the system map', () => {
     return t.menu.key(code, repeat, false, false, LATE);
   };
 
+  it('F6: + and - zoom, I J K L pan, C centres, 0 shows the whole system; the keys are the map\'s and the view resets on opening', () => {
+    const t = setup('pause');
+    t.enter('map');
+    expect(map(t).view.zoom).toBe(0);
+    expect(on(t, 'Equal')).toEqual({ taken: true, command: null });
+    expect(map(t).view.zoom).toBe(1);
+    const sel = map(t).selected, b = map(t).chart.bodies[sel];
+    expect([map(t).view.fx, map(t).view.fz]).toEqual([b.x, b.z]);
+    on(t, 'KeyL'); expect(map(t).view.fx).toBeGreaterThan(b.x);
+    on(t, 'KeyJ'); on(t, 'KeyJ'); expect(map(t).view.fx).toBeLessThan(b.x);
+    on(t, 'KeyC'); expect(map(t).view.fx).toBe(b.x);
+    on(t, 'Equal', true); expect(map(t).view.zoom).toBe(2); // held, it runs on
+    on(t, 'KeyC', true); // held, centre does not repeat (harmless)
+    on(t, 'ArrowDown'); // the view follows the cursor
+    const next = map(t).chart.bodies[map(t).selected];
+    expect([map(t).view.fx, map(t).view.fz]).toEqual([next.x, next.z]);
+    on(t, 'Digit0'); expect(map(t).view.zoom).toBe(0);
+    on(t, 'Equal'); on(t, 'Minus'); expect(map(t).view.zoom).toBe(0);
+    on(t, 'Equal'); on(t, 'Escape');
+    t.enter('map'); expect(map(t).view.zoom).toBe(0);
+    // the map keys are not the chart's, and the pause screen does not take them
+    const u = setup('pause'); u.menu.picture(160, 45);
+    expect(u.menu.key('Equal', false, false, false, LATE).taken).toBe(false);
+  });
+
   it('opens from the pause screen by its row and by Tab, and both Esc and Tab go back there', () => {
     for (const close of ['Escape', 'Tab']) {
       const t = setup('pause');

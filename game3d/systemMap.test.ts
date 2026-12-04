@@ -183,7 +183,7 @@ describe('the map on screen', () => {
   });
 
   it('says what Tab and Esc do, on a wide grid and a narrow one', () => {
-    expect(text(layoutMap(chart(), 0, 160, 45))).toContain('Tab close   Esc pause menu');
+    expect(text(layoutMap(chart(), 0, 160, 45))).toContain('Tab close   Esc pause');
     expect(text(layoutMap(chart(), 0, 40, 22))).toContain('Esc pause menu');
   });
 
@@ -197,7 +197,7 @@ describe('the map on screen', () => {
     const l = layoutMap(chart(), ICE, 80, 22), c = painted(l), { x, y } = l.bodies[ICE];
     expect([glyph(c, x - 1, y), glyph(c, x + 1, y)]).toEqual(['[', ']']);
     expect(colourAt(l, x, y)).toEqual(STYLE.sel);
-    expect(text(l)).toMatch(/HELIX IV {2,}ICE {2,}distance 4000/);
+    expect(text(l)).toMatch(/HELIX IV {2,}ICE {2,}4\.0k {1,2}~/);
     expect(text(l)).toContain('[ set course ]');
     const r = layoutMap(chart(), RINGED, 80, 22), p = painted(r), at = r.bodies[RINGED];
     expect([-2, -1, 0, 1, 2].map(d => glyph(p, at.x + d, at.y)).join('')).toBe('[(●)]');
@@ -205,7 +205,7 @@ describe('the map on screen', () => {
 
   it('draws the course: dots from the ship to the body, which takes the course colour', () => {
     const none = layoutMap(chart(), HOME, 160, 45);
-    const dots = (l: MapLayout) => l.runs.filter(r => r.text === '·');
+    const dots = (l: MapLayout) => l.runs.filter(r => r.text === '·' && r.rgb === MAP.course);
     expect(dots(none)).toHaveLength(0);
     const l = layoutMap(chart({}, ICE), HOME, 160, 45), line = dots(l);
     expect(line.length).toBeGreaterThan(4);
@@ -277,5 +277,143 @@ describe('choosing on the map', () => {
     expect(clickMap(here, row.x + 2, row.y).event).toBeNull();
     // beside everything: nothing
     expect(clickMap(l, l.box.x, l.box.y)).toEqual({ selected: HOME, event: null });
+  });
+});
+
+// ------------------------------------------------------------------ M5b F6: the upgraded map
+
+import { uiGrid, levelFor, UI_LEVELS, NEED } from './uiSize';
+import { VIEW0, cruiseEta, fmtDist, fmtTime } from './mapView';
+import { BODY_RGB, HAZARD_ZONE, ZONE } from './systemMap';
+import { lookOf } from './stationLook';
+import { Poi } from '../src/sim/galaxy';
+
+const rich = (extra: Partial<Chart> = {}): Chart => ({
+  ...chart({ x: 40_000, z: -90_000, hx: 0, hz: -1 }, ICE),
+  sites: [
+    { index: 0, kind: Poi.Pulsar, x: 250_000, z: 60_000, glyph: '✦', dim: false },
+    { index: 1, kind: Poi.IonStorm, x: -100_000, z: -200_000, glyph: '≈', dim: false },
+    { index: 2, kind: Poi.Beacon, x: 120_000, z: 220_000, glyph: '!', dim: true },
+  ],
+  station: { name: 'LANTERN DEPOT', x: 300_000, z: -120_000, type: 1 },
+  traffic: [{ x: 10_000, z: 20_000 }, { x: -150_000, z: 100_000 }, { x: 200_000, z: -40_000 }],
+  ...extra,
+});
+
+describe('the upgraded map (F6)', () => {
+  const t = (l: MapLayout) => text(l);
+  it('shows the list of bodies with distance and cruise time, and the selected one in detail', () => {
+    const l = layoutMap(rich(), GAS, 160, 45), s = t(l);
+    expect(l.list).toBe(true);
+    for (const b of l.chart.bodies) expect(s).toContain(b.name);
+    expect(s).toContain(fmtDist(3000)); expect(s).toContain(fmtTime(cruiseEta(3000)));
+    for (const w of ['BODIES', 'DISTANCE', 'CRUISE', 'FLYING', '[ set course ]']) expect(s, w).toContain(w);
+    expect(s).toContain('LANTERN DEPOT'); expect(s).toContain('3 SITES KNOWN'); expect(s).toContain('3 SHIPS IN RANGE');
+  });
+  it('a list row is a hit; up and down walk the list in order, wrapping; left and right are by place', () => {
+    const l = layoutMap(rich(), HOME, 160, 45);
+    expect(l.hits.filter(h => h.body === GAS).length).toBeGreaterThanOrEqual(2); // its mark or name, and its row
+    const n = system.bodies.length;
+    expect(pressMap(l, 'down').selected).toBe((HOME + 1) % n);
+    expect(pressMap(layoutMap(rich(), 0, 160, 45), 'up').selected).toBe(n - 1);
+    expect(pressMap(l, 'left').selected).toBe(ICE);
+    const row = l.hits.filter(h => h.body === DESERT).sort((a, b) => b.x - a.x)[0];
+    expect(clickMap(l, row.x + 2, row.y)).toEqual({ selected: DESERT, event: null });
+  });
+  it('without the room for a list (narrow), the arrows keep to the map', () => {
+    const l = layoutMap(rich(), HOME, 80, 22);
+    expect(l.list).toBe(false);
+    expect(pressMap(l, 'up').selected).toBe(LAVA);
+  });
+  it('draws the body glyph in its kind colour, the target marker over the course body, and a legend', () => {
+    const l = layoutMap(rich(), HOME, 160, 45), c = painted(l);
+    const col = (i: number) => colourAt(l, l.bodies[i].x, l.bodies[i].y);
+    expect(col(LAVA)).toEqual(BODY_RGB.lava); expect(col(DESERT)).toEqual(BODY_RGB.desert); expect(col(GAS)).toEqual(BODY_RGB.gas);
+    expect(glyph(c, l.bodies[ICE].x, l.bodies[ICE].y - 1)).toBe('▼');
+    const s = t(l);
+    for (const w of ['terran', 'lava', 'moon', 'target', 'orbit', 'hazard']) expect(s, w).toContain(w);
+  });
+  it('draws orbit rings round the star on free cells', () => {
+    const l = layoutMap(rich(), HOME, 160, 45);
+    expect(l.runs.filter(r => r.text === '·' && r.rgb === MAP.ring).length).toBeGreaterThan(60);
+  });
+  it('shades hazard zones, draws the station by its type and neutral grey ship dots', () => {
+    const l = layoutMap(rich(), HOME, 160, 45), s = t(l);
+    expect(s).toContain(ZONE);
+    expect(HAZARD_ZONE[Poi.Pulsar]).toBeGreaterThan(0);
+    expect(s).toContain(lookOf(1).glyph);
+    const dots = l.runs.filter(r => r.text === '∙');
+    expect(dots.length).toBeGreaterThanOrEqual(2);
+    for (const d of dots) { expect(d.rgb[0]).toBe(d.rgb[1]); expect(d.rgb[2]).toBeGreaterThanOrEqual(d.rgb[0]); expect(d.rgb[0]).toBeLessThan(1); }
+    expect(t(layoutMap(rich({ traffic: [] }), HOME, 160, 45))).not.toContain('∙ ship'.slice(0, 0) + '3 SHIPS');
+  });
+  it('has the ship with its heading and a ruler line with distance and time to the selected body', () => {
+    const l = layoutMap(rich({ course: -1 }), LAVA, 160, 45);
+    expect(l.runs.some(r => r.text === '·' && r.rgb === MAP.ruler)).toBe(true);
+    const d = fmtDist(l.chart.bodies[LAVA].distance), eta = fmtTime(cruiseEta(l.chart.bodies[LAVA].distance));
+    expect(t(l).replace(/\n/g, ' ')).toContain(`${d} ~${eta}`);
+    expect(glyph(painted(l), l.you.x, l.you.y)).toBe('@');
+    // none to the body the ship is at
+    const here = layoutMap(rich({ course: -1, bodies: rich().bodies.map((b, i) => ({ ...b, here: i === LAVA })) }), LAVA, 160, 45);
+    expect(here.runs.some(r => r.rgb === MAP.ruler)).toBe(false);
+  });
+  it('draws a scale bar of a nice length with its figure', () => {
+    const l = layoutMap(rich(), HOME, 160, 45), s = t(l);
+    expect(s).toMatch(/├─+┤ (1|2|5)(0+k| ?\d{0,3}k|M)/);
+  });
+  it('zooms: a column spans fewer units, bodies off the view are not drawn, the view follows the focus', () => {
+    const whole = layoutMap(rich(), HOME, 160, 45);
+    const z = layoutMap(rich(), HOME, 160, 45, { zoom: 3, fx: system.bodies[HOME].pos.x, fz: system.bodies[HOME].pos.z });
+    expect(z.colUnits).toBeLessThan(whole.colUnits / 3);
+    sound(z); expect(z.bodies[HOME].x).toBeCloseTo((z.box.x + 1 + (z.box.w - 1 - 34 - 1) / 2), -0.5);
+    const hidden = system.bodies.map((_, i) => i).filter(i => i !== HOME && !z.hits.some(h => h.body === i && h.w > 0 && h.x < z.box.x + z.box.w - 35 && h.x >= z.box.x));
+    expect(hidden.length).toBeGreaterThan(0);
+    const moved = layoutMap(rich(), HOME, 160, 45, { zoom: 3, fx: system.bodies[ICE].pos.x, fz: system.bodies[ICE].pos.z });
+    expect(moved.bodies[ICE].x).toBeLessThan(moved.bodies[HOME].x);
+    sound(moved);
+  });
+  it('never spills at any zoom or focus, on any grid', () => {
+    for (const zoom of [0, 1, 4, 8]) for (const [fx, fz] of [[0, 0], [370_000, 0], [-390_000, 400_000], [5e6, -5e6]]) {
+      for (const [cols, rows] of [[80, 22], [160, 45], [100, 30]]) sound(layoutMap(rich(), 2, cols, rows, { zoom, fx, fz }), `z${zoom} ${fx},${fz} ${cols}x${rows}`);
+    }
+  });
+  it('is the same as before at zoom 0 with the whole view', () => {
+    expect(layoutMap(rich(), 0, 160, 45).view).toBe(VIEW0);
+  });
+});
+
+describe('the map at the three UI sizes with the longest names (F6)', () => {
+  const longNames = (c: Chart): Chart => ({
+    ...c, system: 'WWWWWWWWWWWWWWWWWWWW',
+    bodies: c.bodies.map((b, i) => ({ ...b, name: 'WWWWWWWWWWWWWWWWWWWW', label: 'GAS GIANT OF THE FAR REACHES', ...(i % 2 ? { given: 'THE PILOTS OWN VERY LONG NAME' } : {}) })),
+    station: { name: 'WWWWWWWWWWWW BLACK MARKET', x: 300_000, z: -120_000, type: 2 },
+  });
+  const c = longNames(rich());
+  for (const [W, H] of [[1280, 720], [1920, 1080], [2560, 1440]]) for (const chosen of UI_LEVELS) {
+    it(`${W}x${H} ${chosen}`, () => {
+      const level = levelFor(chosen, W, H, 8, NEED.map), g = uiGrid(W, H, 8, level);
+      for (const sel of [0, 3, 5]) for (const view of [VIEW0, { zoom: 2, fx: 0, fz: 0 }]) sound(layoutMap(c, sel, g.cols, g.rows, view), `${W}x${H} ${chosen} sel ${sel}`);
+    });
+  }
+});
+
+describe('label placement (F6)', () => {
+  it('names never overlap each other or anything, even for bodies on top of each other', () => {
+    const base = chart({}, -1);
+    const crowd: Chart = { ...base, bodies: base.bodies.map((b, i) => ({ ...b, x: 100_000 + (i % 2) * 3000, z: 50_000 + i * 2500 })) };
+    for (const [cols, rows] of [[100, 30], [160, 45], [80, 22]]) {
+      const l = layoutMap(crowd, 0, cols, rows);
+      sound(l, `crowd ${cols}x${rows}`);
+      const names = l.runs.filter(r => /HELIX/.test(r.text) && r.y > l.box.y && r.x < l.box.x + l.box.w - 36);
+      for (let a = 0; a < names.length; a++) for (let b = a + 1; b < names.length; b++) {
+        if (names[a].y !== names[b].y) continue;
+        expect(names[a].x + names[a].text.length <= names[b].x || names[b].x + names[b].text.length <= names[a].x).toBe(true);
+      }
+    }
+  });
+  it('a name is dropped rather than put over a mark', () => {
+    const base = chart({}, -1);
+    const tight: Chart = { ...base, bodies: base.bodies.map(b => ({ ...b, x: 5000, z: 5000 })) };
+    sound(layoutMap(tight, 0, 100, 30), 'tight');
   });
 });

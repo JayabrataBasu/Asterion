@@ -206,7 +206,7 @@ const bar = (v: number): string => { const n = clamp(Math.round(v * 10), 0, 10);
 const shade = (c: Rgb, k: number): Rgb => [c[0] * k, c[1] * k, c[2] * k];
 
 /** One line of a legend: a glyph, its colour, and its word at three lengths (full, short, none). */
-interface Key { readonly glyph: string; readonly rgb: Rgb; readonly words: readonly [string, string] }
+export interface Key { readonly glyph: string; readonly rgb: Rgb; readonly words: readonly [string, string] }
 const MARKER_KEYS: readonly Key[] = [
   { glyph: '@', rgb: CH.here, words: ['you', 'you'] }, { glyph: HOME, rgb: CH.home, words: ['home', 'hm'] },
   { glyph: VISITED, rgb: CH.visited, words: ['visited', 'vis'] }, { glyph: SCANNED, rgb: CH.visited, words: ['scanned', 'scn'] },
@@ -216,7 +216,7 @@ const MARKER_KEYS: readonly Key[] = [
 ];
 const CLASS_KEYS: readonly Key[] = STAR_CLASS.map((c, i): Key => ({ glyph: VISITED, rgb: STAR_RGB[i], words: [`${c} ${['yellow', 'red', 'blue', 'white', 'orange'][i]}`, `${c} ${STAR_SHORT[i].toLowerCase()}`] }));
 /** The legend keys that fit `width` columns: each tier's words, else glyphs alone (cut to what fits). */
-function legendKeys(keys: readonly Key[], width: number): { text: string; rgb: Rgb }[][] {
+export function legendKeys(keys: readonly Key[], width: number): { text: string; rgb: Rgb }[][] {
   for (const tier of [0, 1, -1]) {
     const parts = keys.map(k => [k.glyph, tier < 0 ? '' : ` ${k.words[tier]}`] as const);
     const total = parts.reduce((a, p) => a + p[0].length + p[1].length, 0) + parts.length - 1;

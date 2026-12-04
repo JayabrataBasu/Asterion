@@ -21,6 +21,7 @@ import { DESTS, DEST_IDS, type DestId, type StartId, parseDest, parseStartId, st
 import { CHOICES, type Choice, choiceOf, withChoice } from './gameOptions';
 import { DEFAULT_UI, NEED, UI_LABEL, UI_LEVELS, type UiLevel, parseUi } from './uiSize';
 import { type Chart, type MapLayout, type MapResult, clickMap, layoutMap, pressMap } from './systemMap';
+import { type MapView, VIEW0, mapKeyOf, stepView } from './mapView';
 import {
   type Layout, type Painted, type Panel, type PanelEvent, type PanelState, type Row, click, hitAt, hover, keyOf,
   layoutPanel, newState, press, wheel,
@@ -631,6 +632,8 @@ export class Menu {
   private note = '';
   /** The galaxy chart's filter (keys 1-4) and the destination of the route plotted (R), -1 for none; they outlast the chart being closed. */
   private chartFilter: Filter = 'all';
+  /** The system map's zoom and centre (+ - I J K L C 0); the whole system each time it opens. */
+  private mapView: MapView = VIEW0;
   private routeTo = -1;
   private cols = 80;
   private rows = 24;
@@ -709,7 +712,7 @@ export class Menu {
   /** The top screen, which is the map, likewise. Its state's `sel` is the selected body's index. */
   map(cols = this.cols, rows = this.rows): MapLayout {
     this.sized(cols, rows);
-    return this.chart ??= layoutMap(this.view().chart(), Number(this.top.state.sel), cols, rows);
+    return this.chart ??= layoutMap(this.view().chart(), Number(this.top.state.sel), cols, rows, this.mapView);
   }
 
   /** The top screen, which is the galaxy chart, likewise. Its state's `sel` is the selected system's id. */
@@ -758,6 +761,18 @@ export class Menu {
     return null;
   }
 
+  /** The system map's own keys: zoom, pan, centre on the selected body, the whole system. */
+  private mapAct(code: string, repeat: boolean): boolean {
+    const act = mapKeyOf(code);
+    if (!act) return false;
+    if (repeat && act.t !== 'pan' && act.t !== 'zoom') return true;
+    const lay = this.map(), b = lay.chart.bodies[lay.selected];
+    const was = this.mapView;
+    this.mapView = stepView(was, act, lay.colUnits, b ? { x: b.x, z: b.z } : null);
+    if (this.mapView !== was) this.invalidate();
+    return true;
+  }
+
   private select(id: number): void {
     if (String(id) !== this.top.state.sel) { this.top.state = newState(String(id)); this.note = ''; }
   }
@@ -779,6 +794,7 @@ export class Menu {
       const done = this.chartAct(code, repeat);
       if (done !== undefined) return taken(done);
     }
+    if (this.screen === 'map' && !modified && this.mapAct(code, repeat)) return taken();
     // the codex key: as M does for the chart
     if (code === 'KeyN' && !modified) {
       if (repeat) return taken();
@@ -830,6 +846,7 @@ export class Menu {
   private showMap(fromFlight: boolean): void {
     const { course, you } = this.view().chart();
     this.fromFlight = fromFlight;
+    this.mapView = VIEW0;
     this.stack.push({ screen: 'map', state: newState(String(course >= 0 ? course : you.at)) });
     this.invalidate();
   }
@@ -902,7 +919,12 @@ export class Menu {
     // Esc stops at the pause screen, even over a flight: a browser gives no page the mouse for that key
     if (event === 'back') { this.closeMap(); return null; }
     const sel = String(selected);
-    if (sel !== this.top.state.sel) { this.top.state = newState(sel); this.invalidate(); }
+    if (sel !== this.top.state.sel) {
+      this.top.state = newState(sel);
+      const b = this.view().chart().bodies[selected];
+      if (b) this.mapView = stepView(this.mapView, { t: 'focus' }, 0, { x: b.x, z: b.z }); // zoomed in, the view follows the cursor
+      this.invalidate();
+    }
     if (event !== 'course') return null;
     this.invalidate(); // the course on it changes
     return { type: 'course', body: selected };
