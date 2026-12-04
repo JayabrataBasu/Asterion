@@ -18,6 +18,7 @@ import {
 } from './radarKinds';
 import type { Sites } from './sites';
 import type { Station } from './stations';
+import { ROLES, type Traffic } from './traffic';
 import { LOOKS, lookOf } from './stationLook';
 /** The type line of a station target, by its type (made once). */
 const STATION_TYPE = LOOKS.map(l => `STATION, ${l.word}`);
@@ -123,6 +124,8 @@ export interface NavView {
   sun?: Readonly<Vec3> | null;
   /** Ambient ships' blips (radarKinds.ts), neutral grey; F5 fills them. */
   neutral?: Neutrals | null;
+  /** The ambient ships (traffic.ts): the targets after the station, one per slot (`rel.length` + sites + 1 + slot). */
+  traffic?: Traffic | null;
   /** The legend line shows under the radar, and the manual range step (each step halves or doubles the range). */
   legend?: boolean; zoom?: number;
 }
@@ -208,6 +211,9 @@ export class NavHud {
       this.toTarget = Math.hypot(dx, dy, dz);
       this.toTargetEdge = Math.max(0, this.toTarget - (t < v.rel.length ? v.radii[t] : 0));
       this.closeSpeed = closing(dx, dy, dz, v.vel);
+      // a ship under way: the closing speed is the player's against its own
+      const ship = shipSlot(v, t);
+      if (ship >= 0 && v.traffic) { const tr = v.traffic, f = tr.fwd[ship], sp = tr.speed[ship], d = Math.hypot(dx, dy, dz) || 1; this.closeSpeed -= sp * (f.x * dx + f.y * dy + f.z * dz) / d; }
     } else { this.toTarget = -1; this.toTargetEdge = 0; this.closeSpeed = 0; }
     this.auto = rangeFor(this.toActive, v.radii[v.active] ?? 1, far, this.toTarget);
     this.goal = zoomed(this.auto, v.zoom ?? 0, niceRange);
@@ -278,14 +284,18 @@ export class NavHud {
     const v = this.view, n = v.rel.length;
     if (t < n) return v.labels?.[t] ?? 'WORLD';
     const s = v.sites, k = s ? s.count : 0;
+    const ship = shipSlot(v, t);
+    if (ship >= 0) return v.traffic ? ROLES[v.traffic.role[ship]].name : 'SHIP';
     return t - n < k ? POI_NAME[s!.list[t - n].kind] ?? 'SITE' : v.station?.def ? STATION_TYPE[v.station.def.type] ?? 'STATION' : 'STATION';
   }
   private glyphOf(t: number): string {
     const v = this.view, n = v.rel.length, s = v.sites, k = s ? s.count : 0;
+    if (shipSlot(v, t) >= 0) return GLYPH.neutral;
     return t < n ? GLYPH.world : t - n < k ? siteGlyph(s!.list[t - n].kind) : v.station?.def ? lookOf(v.station.def.type).glyph : GLYPH.station;
   }
   private rgbOf(t: number): Rgb {
     const v = this.view, n = v.rel.length, s = v.sites, k = s ? s.count : 0;
+    if (shipSlot(v, t) >= 0) return GROUP_RGB.traffic;
     return t < n ? GROUP_RGB.world : t - n < k ? siteRgb(s!.list[t - n].kind) : GROUP_RGB.station;
   }
 
@@ -468,7 +478,16 @@ export function targetAt(v: Readonly<NavView>): Readonly<Vec3> | null {
   if (t >= 0 && t < n) return v.rel[t];
   const s = v.sites, k = s ? s.count : 0;
   if (s && t >= n && t - n < k) return s.rel[t - n];
+  const ship = shipSlot(v, t);
+  if (ship >= 0) return v.traffic && v.traffic.isShown(ship) ? v.traffic.rel[ship] : null;
   return v.station && v.station.shown && t === n + k ? v.station.rel : null;
+}
+
+/** The slot of an ambient ship when the target `t` is one (they come after the station), else -1. */
+export function shipSlot(v: Readonly<NavView>, t: number): number {
+  if (!v.traffic) return -1;
+  const s = t - (v.rel.length + (v.sites ? v.sites.count : 0) + 1);
+  return s >= 0 && s < v.traffic.ship.length ? s : -1;
 }
 
 function fits(canvas: CellCanvas, z: Size, reserve: number): boolean { return canvas.cols >= z.w + MARGIN + reserve + 2 && canvas.rows >= heightOf(z); }

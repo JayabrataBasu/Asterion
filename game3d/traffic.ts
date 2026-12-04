@@ -235,7 +235,7 @@ function orbit(d: ShipDef, r: Rng, c: Readonly<Vec3>, R: number, flat: number, s
 
 /** A ship's place and heading at an instant (system coordinates). `state`: 0 gone (inside the station), 1 under way, 2 holding. */
 export interface Pose { x: number; y: number; z: number; fx: number; fy: number; fz: number; speed: number; state: 0 | 1 | 2 }
-export const newPose = (): Pose => ({ x: 0, y: 0, z: 0, fx: 1, fy: 0, fz: 0, speed: 0, state: 1 });
+export const newShipPose = (): Pose => ({ x: 0, y: 0, z: 0, fx: 1, fy: 0, fz: 0, speed: 0, state: 1 });
 
 const smooth = (u: number): number => u * u * (3 - 2 * u);
 const dsmooth = (u: number): number => 6 * u * (1 - u);
@@ -336,7 +336,7 @@ export class Traffic {
   /** Milliseconds the last step took (the harness reads it). */
   lastMs = 0;
   private hide: { pos: Readonly<Vec3>; r: number }[] = [];
-  private readonly pose = newPose();
+  private readonly pose = newShipPose();
   private clock = 0;
 
   get isConfigured(): boolean { return this.configured; }

@@ -31,6 +31,7 @@ import { syncLots } from './lots';
 import { abandonJob, acceptJob, activeLines, boardFor, creditKills, jobDetail, jobProgress, jobTitle, settleJobs, standingLabel, standingLine, whyNot, bucketOf } from './jobs';
 import { addScan, dockRepair, reserveJumpCost, selfRepairLimit } from './economy';
 import { finishScan } from './scan';
+import { ShipScan, buildPlan, newShipPose, poseAt } from './traffic';
 import { resolveSite, resolvedKey } from './sites';
 import { DETECTED_TEXT, SignalKind, carriesSignals, signalKey } from './surfaceSignals';
 import { ALERT as SALVAGE_ALERT, AMBUSH_FOES, BEACON_SCRAP, CACHE_HEAL, CACHE_SCRAP, DERELICT_SCRAP, ambushAt, cacheKey, hullAxes, salvagedKey, tradeStub } from './salvage';
@@ -561,12 +562,33 @@ function play(): void {
 
   const LISTENING = 'LISTENING...';
   // ---- scanning (scan.ts): hold Q in a Voyage; nothing of it exists in Free flight or a fight
+  const shipScan = new ShipScan();
+  const SHIP_GLYPH = ['■', '◆', '▲', '✦'] as const, SHIP_RGB: [number, number, number] = [0.75, 0.75, 0.85];
+  /** The ambient ships (traffic.ts) at the Voyage's clock, the player's place in the system's coordinates. Docked they stand
+   *  still with the clock (a frozen picture behind the panel); in a fight, a jump or a menu they are off. */
+  function trafficTick(seconds: number): void {
+    const tr = game.traffic;
+    if (!tr.enabled) { if (shipScan.progress > 0) shipScan.reset(); return; }
+    if (!active || dead || game.title || hyperBusy(hyper)) return;
+    const o = game.flight.origin, p = game.session.ship.pos, ps = trafficAt;
+    ps.x = p.x + o.x; ps.y = p.y + o.y; ps.z = p.z + o.z;
+    tr.step(active.clock, controls.paused ? 0 : seconds, ps);
+  }
+  const trafficAt = { x: 0, y: 0, z: 0 };
   function scanTick(seconds: number): void {
     const v = game.nav.view, sc = game.scan, sites = game.sites;
     // the sites (sites.ts) show in a Voyage of the system flown, as its record has them
     const here = !!active && !dead && game.system.id === active.galaxy.st.current;
     sites.enabled = here;
     game.station.enabled = here;
+    // the ambient ships live in the system of the Voyage's record, not in a fight; their plan is made once a visit from the
+    // system's wealth and piracy and its faction (traffic.ts), then the clock alone decides where each is
+    const tr = game.traffic;
+    tr.enabled = here && !game.dog;
+    if (here && !tr.isConfigured) {
+      const g = active!.galaxy, sid = game.system.id, q = g.st.sys[sid], info = g.systems[sid];
+      tr.configure(buildPlan(game.system, game.station.def, { wealth: q.wealth, piracy: q.piracy, faction: g.factions[info.faction], factionIndex: info.faction }), game.system.bodies);
+    }
     const sg = game.signals;
     sg.enabled = here;
     if (here) {
@@ -593,6 +615,20 @@ function play(): void {
     if (sg.engaged) {
       if (sc.progress > 0 || sc.prompt) sc.reset();
       v.scanPrompt = sg.prompt; v.scanProgress = sg.progress;
+      return;
+    }
+    // an ambient ship: the one targeted within reach takes the key; else the nearest within a short reach when nothing else
+    // is on offer. A short scan, a card, no data (nothing to survey); it is never hostile (traffic.ts)
+    const ti = game.target.index - (game.stationIndex + 1), cand = tr.candidate(v.pos, ti >= 0 ? ti : -1);
+    const shipCand = cand >= 0 && (cand === ti || (sc.near < 0 && sc.progress === 0)) ? cand : -1;
+    const shipDone = shipScan.step(seconds * (sc.slowed ? 0.5 : 1), controls.scanning, shipCand, sc.scanRate * MODS.sensor);
+    if (shipCand >= 0) {
+      if (sc.progress > 0 || sc.prompt) sc.reset();
+      v.scanPrompt = tr.prompt(shipCand, shipScan.progress > 0); v.scanProgress = shipScan.progress;
+      if (shipDone >= 0) {
+        const c = tr.card(shipDone), d = tr.def(shipDone);
+        if (c && d) { game.scanned.showFind(c.name, c.body, c.lines, SHIP_GLYPH[d.role], SHIP_RGB, `SCANNED ${c.name}`); }
+      }
       return;
     }
     const id = sc.step(seconds, controls.scanning, v, active.galaxy.scannedIn(game.system.id));
@@ -666,6 +702,11 @@ function play(): void {
     },
     asterionToCache: (n: number, by: number) => { const r = game.salvage.cacheRel[n], ship = game.session.ship; if (!r) return false; ship.pos.x = r.x; ship.pos.y = r.y; ship.pos.z = r.z + by; Object.assign(ship.prevPos, ship.pos); ship.vel.x = ship.vel.y = ship.vel.z = 0; game.session.moved(); return true; },
     asterionToHull: (i: number, off: number) => { const r = game.sites.rel[i], e1 = { x: 0, y: 0, z: 0 }, e2 = { x: 0, y: 0, z: 0 }, ship = game.session.ship; if (!r) return false; hullAxes(game.sites.list[i].seed, e1, e2); ship.pos.x = r.x + e2.x * off - e1.x * 1200; ship.pos.y = r.y + e2.y * off - e1.y * 1200; ship.pos.z = r.z + e2.z * off - e1.z * 1200; Object.assign(ship.prevPos, ship.pos); ship.vel.x = ship.vel.y = ship.vel.z = 0; game.session.moved(); return true; },
+    // ambient traffic (traffic.ts): what is in range now; the ship put `by` units from ship `i` of the plan at the clock (looking along -z),
+    // the Voyage clock set (harness only)
+    asterionTraffic: () => { const t = game.traffic, o = game.flight.origin, p = game.session.ship.pos; return `enabled ${t.enabled} plan ${t.count} used ${t.used} shown ${t.shown} ms ${t.lastMs.toFixed(3)} cells ${game.trafficCells} clock ${active?.clock.toFixed(1)} target ${game.target.index - game.stationIndex - 1} blips ${t.neutrals.count} | ` + t.plan().map((d, i) => { const k = t.ship.indexOf(i); const q = newShipPose(); poseAt(d, active?.clock ?? 0, q); return `${i}:${d.name}${k >= 0 ? `@${k}${t.visible[k] ? '' : 'h'}` : ''} d${Math.round(Math.hypot(q.x - o.x - p.x, q.y - o.y - p.y, q.z - o.z - p.z))}`; }).join(' '); },
+    asterionToTraffic: (i: number, by: number, side = 0) => { const d = game.traffic.plan()[i], ship = game.session.ship, q = newShipPose(); if (!d || !active) return false; poseAt(d, active.clock, q); const o = game.flight.origin; ship.pos.x = q.x - o.x + side; ship.pos.y = q.y - o.y; ship.pos.z = q.z - o.z + by; Object.assign(ship.prevPos, ship.pos); ship.vel.x = ship.vel.y = ship.vel.z = 0; game.session.moved(); return true; },
+    asterionClock: (t: number) => { if (active) { active.clock = t; } return active?.clock; },
     asterionToConvoy: (i: number, by: number) => { const a = game.salvage.ships[i], ship = game.session.ship; if (!a) return false; ship.pos.x = a[0].x; ship.pos.y = a[0].y; ship.pos.z = a[0].z + by; Object.assign(ship.prevPos, ship.pos); ship.vel.x = ship.vel.y = ship.vel.z = 0; game.session.moved(); return true; },
     // large sites: what they do now; the ship put on a megastructure's arc (`up` over its first piece's middle), and
     // over a rogue planet (`alt` over its surface, looking down at it)
@@ -1059,7 +1100,7 @@ function play(): void {
         if (command.mode === 'new' && store) eraseVoyage(store);
         active = v; setMods(modsFor(v.levels));
         charge = IDLE; crushSeen = 0;
-        dead = false; fought.on = false; seenFor = null; ambush = -1; game.salvage.reset(); game.pickups.clear(); game.signals.reset(); game.hazards.dispose(); game.large.reset();
+        dead = false; fought.on = false; seenFor = null; ambush = -1; game.salvage.reset(); game.traffic.reset(); shipScan.reset(); game.pickups.clear(); game.signals.reset(); game.hazards.dispose(); game.large.reset();
         voyageNote = null; docking = null; launching = null; repairedNow = false;
         pendingDock = v.docked;   // a new voyage, or one saved docked: opens docked at the station
         game.title = false;
@@ -1076,7 +1117,7 @@ function play(): void {
       case 'relaunch': {
         // after a destruction (already saved as relaunched): HELIX's orbit; the flight starts again as a Voyage's does
         if (!active) break;
-        dead = false; fought.on = false; seenFor = null; charge = IDLE; ambush = -1; game.salvage.reset(); game.pickups.clear(); game.signals.reset(); game.large.reset();
+        dead = false; fought.on = false; seenFor = null; charge = IDLE; ambush = -1; game.salvage.reset(); game.traffic.reset(); shipScan.reset(); game.pickups.clear(); game.signals.reset(); game.large.reset();
         docking = null; launching = null; repairedNow = false; pendingDock = active.docked;   // docked at HELIX's station (voyage.ts onDestroyed)
         menu.open('pause', performance.now());
         refresh();
@@ -1279,6 +1320,7 @@ function play(): void {
     killTick();
     hullTick(seconds);
     scanTick(seconds);
+    trafficTick(seconds);
     applyNames();
     driveHud();
     if (draw) game.tick(seconds);

@@ -5,7 +5,7 @@ import { stationOf } from './stations';
 import { makeSystem } from './system';
 import {
   KEEP_CLEAR, MAX_DEFS, Mode, ROLES, ROSTER, Role, SHIP_NEAR_SCAN, SHIP_SCAN_RANGE, ShipScan, Standing, TRAFFIC_CAP, TRAFFIC_LET_GO, TRAFFIC_RANGE, Traffic,
-  buildPlan, cardOf, destAt, isHostile, newPose, poseAt, rosterFor, trafficCount,
+  buildPlan, cardOf, destAt, isHostile, newShipPose, poseAt, rosterFor, trafficCount,
 } from './traffic';
 
 const fac = { faction: 'THE ASH CONCORD', factionIndex: 1 };
@@ -69,7 +69,7 @@ describe('the plan', () => {
     const p = plan(0.9, 0.05, helix, null);
     expect(p.length).toBeGreaterThan(5);
     for (const d of p) { expect(d.dockA).toBe(false); expect(d.dockB).toBe(false); }
-    const out = newPose();
+    const out = newShipPose();
     for (const d of p) for (let t = 0; t < 4000; t += 37) expect(poseAt(d, t, out)).toBe(true);
   });
   it('haulers carry a good and name where they are bound; shuttles carry people; patrols none', () => {
@@ -85,7 +85,7 @@ describe('the plan', () => {
 });
 
 describe('where a ship is: a function of the clock alone', () => {
-  const p = plan(0.9, 0.05), a = newPose(), b = newPose();
+  const p = plan(0.9, 0.05), a = newShipPose(), b = newShipPose();
   it('the same clock gives the same place, in any order (Continue agrees)', () => {
     for (const d of p) {
       const ts = [0, 10, 1234.5, 99999, 7, 1234.5];
@@ -140,7 +140,7 @@ describe('where a ship is: a function of the clock alone', () => {
     expect(seen).toBeCloseTo(period - d.dwellA, 0);
     expect(appears).toBeLessThanOrEqual(1);
     // a launch leaves along the bay's axis, an arrival comes in along it
-    const exit = newPose(); poseAt(d, 0, exit);
+    const exit = newShipPose(); poseAt(d, 0, exit);
     for (let t = 0; t < period; t += 0.25) { if (poseAt(d, t, a) && a.speed > 5) { const along = a.fx * d.dA.x + a.fy * d.dA.y + a.fz * d.dA.z; expect(Math.abs(along)).toBeGreaterThan(0.5); break; } }
   });
   it('a hauler with a station port docks there for its dwell, a world port holds in space', () => {
@@ -179,7 +179,7 @@ describe('the ships in range', () => {
     const tr = made(); const p = v3(here.x + 3000, here.y, here.z);
     tr.step(300, 0.016, p);
     expect(tr.used).toBeGreaterThan(0); expect(tr.used).toBeLessThanOrEqual(TRAFFIC_CAP);
-    const a = newPose();
+    const a = newShipPose();
     for (let k = 0; k < TRAFFIC_CAP; k++) if (tr.ship[k] >= 0) { poseAt(plan(0.9, 0.05)[tr.ship[k]], 300, a); expect(Math.hypot(a.x - p.x, a.y - p.y, a.z - p.z)).toBeLessThan(TRAFFIC_RANGE + 1); }
     // far from everything: none
     tr.step(301, 0.016, v3(9e7, 0, 0)); expect(tr.used).toBe(0);
@@ -196,7 +196,7 @@ describe('the ships in range', () => {
   it('a ship on the edge keeps its slot until the let-go range (no flicker)', () => {
     const pl = plan(0.9, 0.05).filter(d => d.role === Role.Patrol).slice(0, 1).map(d => ({ ...d }));
     const tr = new Traffic(); tr.configure(pl, []); tr.enabled = true;
-    const a = newPose(); poseAt(pl[0], 50, a);
+    const a = newShipPose(); poseAt(pl[0], 50, a);
     tr.step(50, 0.016, v3(a.x + TRAFFIC_RANGE - 100, a.y, a.z)); expect(tr.used).toBe(1);
     tr.step(50, 0.016, v3(a.x + TRAFFIC_RANGE + 2000, a.y, a.z)); expect(tr.used).toBe(1);
     tr.step(50, 0.016, v3(a.x + TRAFFIC_LET_GO + 100, a.y, a.z)); expect(tr.used).toBe(0);
@@ -223,7 +223,7 @@ describe('the ships in range', () => {
   it('steers aside softly from a player in its keep-clear bubble, and comes back', () => {
     const pl = plan(0.9, 0.05).filter(d => d.role === Role.Patrol).slice(0, 1);
     const tr = new Traffic(); tr.configure(pl, []); tr.enabled = true;
-    const a = newPose(); poseAt(pl[0], 20, a);
+    const a = newShipPose(); poseAt(pl[0], 20, a);
     const p = v3(a.x + 100, a.y, a.z);   // 100 units from where the ship is
     for (let i = 0; i < 120; i++) tr.step(20, 1 / 60, p);
     const k = tr.ship.findIndex(x => x === 0), d = Math.hypot(tr.sys[k].x - p.x, tr.sys[k].y - p.y, tr.sys[k].z - p.z);
@@ -278,7 +278,7 @@ describe('scanning a ship', () => {
 
 describe('across galaxies', () => {
   it('every system of three galaxies gets a plan with finite paths', () => {
-    const a = newPose();
+    const a = newShipPose();
     for (const seed of [1, 2, 3]) {
       const g = new Galaxy(seed);
       for (const s of g.systems) {

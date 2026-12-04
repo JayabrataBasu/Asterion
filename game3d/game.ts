@@ -27,6 +27,8 @@ import { Poi } from '../src/sim/galaxy';
 import { SITE_GLYPH, SITE_RGB, Sites } from './sites';
 import { type Pose, Station, poseQ, stationOf } from './stations';
 import { StationPainter } from './stationDraw';
+import { TRAFFIC_CAP, Traffic } from './traffic';
+import { TrafficPainter } from './trafficDraw';
 import { ApproachHud, putDist, readApproach } from './approachHud';
 import { lookOf } from './stationLook';
 import { ScanDisplay } from './scanCard';
@@ -92,6 +94,12 @@ export class Game {
   readonly station: Station;
   private readonly stationPaint = new StationPainter();
   stationClock = 0;
+  /** The ambient ships (traffic.ts, trafficDraw.ts): the page enables and steps them in a Voyage's own system; off, nothing
+   *  of them exists (Free flight, a fight, another system's tunnel). T picks them after the station. */
+  readonly traffic = new Traffic();
+  private readonly trafficPaint = new TrafficPainter();
+  /** Cells the ships took in the last frame (the harness reads it). */
+  get trafficCells(): number { return this.traffic.enabled ? this.trafficPaint.taken : 0; }
   /** The bay's lights, 0..1 (the page: the docking glide raises it, docked full, the launch lets it go), and whether the
    *  lane runs outward (the launch). */
   stationGlow = 0; stationLaunch = false;
@@ -108,7 +116,8 @@ export class Game {
   /** A rogue planet is targeted as its body, not again as its site. The station is the last point. */
   private readonly usable = (i: number): boolean => i < this.system.bodies.length ||
     (this.sites.shown(i - this.system.bodies.length) && this.sites.list[i - this.system.bodies.length].kind !== Poi.Rogue) ||
-    (i === this.stationIndex && this.station.shown);
+    (i === this.stationIndex && this.station.shown) ||
+    (i > this.stationIndex && this.traffic.isShown(i - this.stationIndex - 1));
   /** The station's index among the points T picks from (after the bodies and the sites). */
   get stationIndex(): number { return this.system.bodies.length + this.sites.count; }
   /** The key hints, the warnings and H, the HUD's switch (hudExtras.ts): the page's, kept across systems. */
@@ -158,6 +167,7 @@ export class Game {
     this.names.push(...this.sites.names);
     this.station = new Station(stationOf(system));
     this.names.push(this.station.name || 'STATION');
+    for (let k = 0; k < TRAFFIC_CAP; k++) this.names.push('');   // the ambient ships' names, written in place as they come
     this.flight = new SystemFlight(system, dest, startOf(system, dest, start), {
       beforeStep: (ship, input) => {
         PACE.k = this.dog ? 1 : TRAVEL_PACE;   // the dogfight keeps its own tuning (shipMods.ts PACE)
@@ -172,9 +182,11 @@ export class Game {
     this.nav.view.sites = this.sites;
     this.nav.view.signals = this.signals;
     this.nav.view.station = this.station;
+    this.nav.view.neutral = this.traffic.neutrals;
+    this.nav.view.traffic = this.traffic;
     this.nav.view.labels = system.bodies.map(b => b.label);
     this.nav.view.sun = this.sun;
-    this.points = [...this.flight.rel, ...this.sites.rel, this.station.rel];
+    this.points = [...this.flight.rel, ...this.sites.rel, this.station.rel, ...this.traffic.rel];
     this.sites.look(this.flight.origin); this.salvage.look(this.flight.origin); this.station.look(this.flight.origin);
     this.scan = new Scanner(system, undefined, undefined, this.sites);
     renderer.setSystem(system, this.flight.rel, this.flight.active);
@@ -380,8 +392,11 @@ export class Game {
     // the sites from the active body; a site target that is no longer shown (Free flight, another system) is dropped
     this.sites.look(flight.origin); this.salvage.look(flight.origin); this.station.look(flight.origin);
     this.station.update(session.ship.pos, session.ship.vel, session.ship.cruising, !!this.dog);
+    this.traffic.look(flight.origin);
+    const tn = this.traffic.name, base = this.stationIndex + 1;
+    for (let k = 0; k < TRAFFIC_CAP; k++) if (this.names[base + k] !== tn[k]) this.names[base + k] = tn[k];
     const n = this.system.bodies.length, ti = this.target.index - n;
-    if (ti >= 0 && !(ti < this.sites.count ? this.sites.shown(ti) : ti === this.sites.count && this.station.shown)) this.target.index = this.target.first = -1;
+    if (ti >= 0 && !(ti < this.sites.count ? this.sites.shown(ti) : ti === this.sites.count ? this.station.shown : this.traffic.isShown(ti - this.sites.count - 1))) this.target.index = this.target.first = -1;
     const passed = session.time - this.drawnTime;
     camera.update(session.pos, session.q, planet, passed, moon?.body, ring);
     easeFlare(this.flare, session.ship.burn, passed);
@@ -425,6 +440,8 @@ export class Game {
     if (!dog && !this.title && !this.holding && !this.panel && this.sites.enabled) { this.hazardMarks(); this.siteMarks(); }
     // the station: also behind a panel (docked) and through the docking glide
     if (!dog && !this.title && this.station.shown && frame.overlay) this.stationMarks();
+    // the ambient ships, also behind a panel (docked)
+    if (!dog && !this.title && this.traffic.enabled && frame.overlay) this.trafficMarks();
     if (marked) this.mark();
     if (!dog && shown && hudOn) {
       this.hud.paint(ui); this.clear.cols = this.hud.cols + 1; this.clear.rows = this.hud.rows + 1;
@@ -494,6 +511,13 @@ export class Game {
       const look = lookOf(station.def?.type ?? 0);
       this.cells.put(siteAt.x, siteAt.y, look.glyph, Pri.Blast, Role.Flare, look.tag, 1, siteAt.depth, CRISP);
     }
+  }
+
+  /** The ambient ships in this frame's cells. */
+  private trafficMarks(): void {
+    const { proj, camera, renderer } = this;
+    proj.set(camera.pos, camera.q, renderer.cols, renderer.rows, TAN_Y);
+    this.trafficPaint.paintTraffic(this.cells, proj, this.traffic, this.stationClock);
   }
 
   /** The station's name tag in the interface grid, under it while it is ahead and not the target (the target marker says
