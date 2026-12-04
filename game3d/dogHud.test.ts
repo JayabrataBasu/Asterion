@@ -166,6 +166,33 @@ describe('brackets and the target box', () => {
     });
   }
 
+  it('with an interface grid (UI SIZE) the readout and the KILLS line are written in it, near the box, and not in the scene grid', () => {
+    const r = runTarget(80, -900), v = newView(), proj = new Projector(), st = newHudState();
+    const thrust = { mx: 0, my: 0, thrust: false, brake: false, roll: 0, strafeX: 0, strafeY: 0, boost: false, cruise: false };
+    let seen = 0;
+    for (let n = 0; n < 120; n++) {
+      stepShip(r.ship, thrust, planet, DT); r.sim.step(r.ship, false, DT);
+      r.sim.view(v, r.ship, 1, r.sim.drawTime(1));
+      chase(proj, v.shipPos, v.shipQ);
+      const scene = new CellCanvas(), ui = new CellCanvas();
+      scene.begin(COLS, ROWS); ui.begin(160, 45);
+      paintHud(scene, proj, v, newHudState(), 'min', true, ui);
+      const only = (c: CellCanvas, w: string): boolean => { for (let row = 0; row < c.rows; row++) if (rowText(c, row, 0, c.cols - 1).includes(w)) return true; return false; };
+      expect(only(scene, 'KILLS')).toBe(false); expect(only(ui, 'KILLS')).toBe(true);
+      if (v.aim.target !== 0) continue;
+      const p = P(); proj.project(v.enemies[0].pos, p);
+      // the range, in the interface grid, within a few of its cells of the box's place on the screen
+      let near = false;
+      for (let row = 0; row < ui.rows; row++) {
+        const text = rowText(ui, row, 0, ui.cols - 1), at = text.search(/\d+ [▼▲]?\d+/);
+        if (at >= 0 && /[▼▲]/.test(text) && Math.abs(at - p.x * 160 / COLS) < 14 && Math.abs(row - p.y * 45 / ROWS) < 8) near = true;
+      }
+      if (near) seen++;
+      expect(only(scene, '▼')).toBe(false);
+    }
+    expect(seen).toBeGreaterThan(5);
+  });
+
   it('no target: no box, no lead, no readout, no NaN', () => {
     const v = handView(), proj = chase(new Projector(), v.shipPos, v.shipQ);
     placeEnemy(v, 0, v3(0, 0, -500));

@@ -134,8 +134,8 @@ export function paintHud(canvas: CellCanvas, proj: Projector, view: DogView, sta
     const front = proj.project(e.pos, pa);
     const on = front && pa.x >= 0 && pa.x < proj.cols && pa.y >= 0 && pa.y < proj.rows;
     const isTarget = i === target, warm = e.charge > 0 || underFire(view, state, i);
-    if (on) brackets(canvas, proj, pa.x, pa.y, pa.depth, isTarget, warm, state, mode === 'full' ? e.hull : -1);
-    else arrow(canvas, proj, e.pos, isTarget || mode === 'full', isTarget, warm, aimRange(view, i));
+    if (on) brackets(canvas, proj, pa.x, pa.y, pa.depth, isTarget, warm, state, mode === 'full' ? e.hull : -1, text);
+    else arrow(canvas, proj, e.pos, isTarget || mode === 'full', isTarget, warm, aimRange(view, i), text);
   }
 
   bars(text ?? canvas, view, state, ownBars);   // the figures are the interface's: its own grid where the page has one
@@ -227,7 +227,7 @@ function refreshReadout(view: DogView, state: HudState, target: number): void {
 
 /** Brackets on an enemy; on the target its readout, and with `hull` >= 0 (?hud=full) its hull pips on the other side. */
 function brackets(canvas: CellCanvas, proj: Projector, x: number, y: number, depth: number, isTarget: boolean, warm: boolean,
-  state: HudState, hull: number): void {
+  state: HudState, hull: number, text?: CellCanvas): void {
   const cells = RAIDER.radius * proj.rows / (proj.tanY * depth);       // columns of the radius
   const m = isTarget ? 1 : 0;
   const hw = Math.max((DOG.bracketCols - 1) / 2, Math.ceil(cells)) + m;
@@ -244,12 +244,15 @@ function brackets(canvas: CellCanvas, proj: Projector, x: number, y: number, dep
   // readout under the box (over it when there is no room): range, then ▼ closing / ▲ opening
   const c = state.closing, arrowCh = c > HUD.closingDead ? '▼' : c < -HUD.closingDead ? '▲' : '';
   const wR = digitCount(state.range), wC = digitCount(Math.abs(c)), width = wR + 1 + (arrowCh ? 1 : 0) + wC;
-  const row = cy - hh - 1 >= 0 ? cy - hh - 1 : cy + hh + 1;
-  let col = cx - Math.floor(width / 2);
-  col += canvas.digits(col, row, state.range, Pri.Hud, Role.Hud, COLOUR.hudSel, 1, FLAGS) + 1;
+  const below = cy - hh - 1 >= 0;
+  // the figures are the interface's (its bigger cells) where the page has a grid for it: placed by the box's screen position
+  const t = text ?? canvas, rx = t.cols / canvas.cols, ry = t.rows / canvas.rows;
+  const row = text ? (below ? Math.floor((cy - hh) * ry) - 1 : Math.floor((cy + hh + 1) * ry) + 1) : below ? cy - hh - 1 : cy + hh + 1;
+  let col = (text ? Math.floor((cx + 0.5) * rx) : cx) - Math.floor(width / 2);
+  col += t.digits(col, row, state.range, Pri.Hud, Role.Hud, COLOUR.hudSel, 1, FLAGS) + 1;
   const crgb = c >= -HUD.closingDead ? COLOUR.hudSel : COLOUR.hud, ck = c >= -HUD.closingDead ? 1 : HUD.otherK;
-  if (arrowCh) canvas.put(col++, row, arrowCh, Pri.Hud, Role.Hud, crgb, ck, 0, FLAGS);
-  canvas.digits(col, row, Math.abs(c), Pri.Hud, Role.Hud, crgb, ck, FLAGS);
+  if (arrowCh) t.put(col++, row, arrowCh, Pri.Hud, Role.Hud, crgb, ck, 0, FLAGS);
+  t.digits(col, row, Math.abs(c), Pri.Hud, Role.Hud, crgb, ck, FLAGS);
   if (hull < 0) return;
   const n = Math.ceil(DOG.enemyHull / HUD.pipHull), on = Math.ceil(Math.max(0, hull) / HUD.pipHull);
   const prow = row < cy ? cy + hh + 1 : cy - hh - 1, p0 = cx - Math.floor(n / 2);
@@ -264,7 +267,7 @@ export function arrowCell(proj: Projector, dx: number, dy: number, out: { x: num
 }
 
 function arrow(canvas: CellCanvas, proj: Projector, p: { x: number; y: number; z: number }, range: boolean,
-  isTarget: boolean, warm: boolean, dist: number): void {
+  isTarget: boolean, warm: boolean, dist: number, text?: CellCanvas): void {
   proj.toward(p, tw);
   arrowCell(proj, tw.x, tw.y, pb);
   const side = Math.abs(tw.x) >= Math.abs(tw.y);
@@ -272,9 +275,10 @@ function arrow(canvas: CellCanvas, proj: Projector, p: { x: number; y: number; z
   const rgb = warm ? COLOUR.enemyFire : isTarget ? COLOUR.hudSel : COLOUR.arrow;
   canvas.put(pb.x, pb.y, g, Pri.Hud, Role.Hud, rgb, 1, 0, FLAGS);
   if (!range) return;
-  const w = digitCount(dist);
-  if (side) canvas.digits(tw.x > 0 ? pb.x - 1 - w : pb.x + 2, pb.y, dist, Pri.Hud, Role.Hud, rgb, 1, FLAGS);
-  else canvas.digits(pb.x - Math.floor(w / 2), tw.y > 0 ? pb.y - 1 : pb.y + 1, dist, Pri.Hud, Role.Hud, rgb, 1, FLAGS);
+  const w = digitCount(dist), t = text ?? canvas;
+  const x = text ? Math.floor((pb.x + 0.5) * t.cols / canvas.cols) : pb.x, y = text ? Math.floor((pb.y + 0.5) * t.rows / canvas.rows) : pb.y;
+  if (side) t.digits(tw.x > 0 ? x - 1 - w : x + 2, y, dist, Pri.Hud, Role.Hud, rgb, 1, FLAGS);
+  else t.digits(x - Math.floor(w / 2), tw.y > 0 ? y - 1 : y + 1, dist, Pri.Hud, Role.Hud, rgb, 1, FLAGS);
 }
 
 /** Empty dark cells in [c0, c1) of a row where no instrument is. */
