@@ -45,10 +45,10 @@ export interface RoleInfo {
   readonly dwell: readonly [number, number];
 }
 export const ROLES: readonly RoleInfo[] = [
-  { name: 'HAULER', letter: 'H', length: 190, speed: 110, dwell: [50, 140] },
-  { name: 'SHUTTLE', letter: 'S', length: 70, speed: 140, dwell: [20, 55] },
-  { name: 'PATROL', letter: 'P', length: 110, speed: 165, dwell: [0, 0] },
-  { name: 'DRIFTER', letter: 'D', length: 60, speed: 240, dwell: [0, 0] },
+  { name: 'HAULER', letter: 'H', length: 320, speed: 110, dwell: [50, 140] },
+  { name: 'SHUTTLE', letter: 'S', length: 110, speed: 140, dwell: [20, 55] },
+  { name: 'PATROL', letter: 'P', length: 170, speed: 165, dwell: [0, 0] },
+  { name: 'DRIFTER', letter: 'D', length: 90, speed: 240, dwell: [0, 0] },
 ];
 
 /** Who has the first places: the plan takes the first `count` entries (a patrol pair is both or neither). `v` picks the
@@ -180,6 +180,7 @@ export function buildPlan(system: PlanSystem, station: StationDef | null, climat
       d.legT = Math.max(60, len * 1.25 / v);
       d.dwellA = pick(r, info.dwell[0], info.dwell[1]); d.dwellB = pick(r, info.dwell[0], info.dwell[1]);
       d.phase = r.next() * (2 * d.legT + d.dwellA + d.dwellB);
+      if (i === 0) d.phase = d.dwellA + 0.12 * d.legT;   // the first hauler has just left its port when a voyage begins (clock 0)
     } else if (e.role === Role.Shuttle && e.v === 0 && station) {
       def = blank(i, e.role, Mode.Leg, num, name, faction, climate.faction, r.next() < 0.5 ? 'CREW AND MAIL' : `${2 + Math.floor(r.next() * 9)} PASSENGERS`);
       const d = def, ax = station.axis, up = station.up, side = cross(v3(), ax, up), s = r.next() < 0.5 ? -1 : 1;
@@ -194,6 +195,7 @@ export function buildPlan(system: PlanSystem, station: StationDef | null, climat
       d.legT = len * 1.2 / info.speed;
       d.dwellA = pick(r, info.dwell[0], info.dwell[1]); d.dwellB = pick(r, 4, 14);
       d.phase = r.next() * (2 * d.legT + d.dwellA + d.dwellB);
+      if (i === 1) d.phase = d.dwellA + 0.06 * d.legT;   // and the first shuttle is just out of the slot
     } else if (e.role === Role.Shuttle) {
       // circles the station, or a world where there is none
       def = blank(i, e.role, Mode.Orbit, num, name, faction, climate.faction, r.next() < 0.5 ? 'CREW AND MAIL' : `${2 + Math.floor(r.next() * 9)} PASSENGERS`);
@@ -306,7 +308,7 @@ export function destAt(d: ShipDef, t: number): string {
 /** The words a scan card shows for a ship at clock `t` and a speed. */
 export interface ShipCard { name: string; body: string; lines: string[] }
 export function cardOf(d: ShipDef, t: number, speed: number): ShipCard {
-  return { name: d.name, body: `${ROLES[d.role].name} - ${factionWord(d.factionName)}`, lines: [`CARGO ${d.cargo}`, `BOUND FOR ${destAt(d, t)}`, `SPEED ${Math.round(speed)}`, `STANDING ${standingWord(d)}`] };
+  return { name: d.name, body: `${ROLES[d.role].name} - ${factionWord(d.factionName)}`, lines: [`CARGO ${d.cargo}`, d.mode === Mode.Leg ? `BOUND FOR ${destAt(d, t)}` : destAt(d, t), `SPEED ${Math.round(speed)}`, `STANDING ${standingWord(d)}`] };
 }
 
 /** The ships of the system flown: those in range have a slot (system and active-body coordinates, heading, name), a

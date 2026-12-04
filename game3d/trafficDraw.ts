@@ -148,7 +148,7 @@ export class TrafficPainter extends HazardPainter {
       const a = edges[e * 2], b = edges[e * 2 + 1];
       const g = this.ok[a] && this.ok[b] ? TrafficPainter.slope(this.sx[b] - this.sx[a], this.sy[b] - this.sy[a]) : '█';
       // the spine and the first lines carry the faction's colour a little brighter
-      this.line(wv[a * 3], wv[a * 3 + 1], wv[a * 3 + 2], wv[b * 3], wv[b * 3 + 1], wv[b * 3 + 2], g, g, hull, (e < 4 ? 1.25 : 0.95) * shade, (e < 4 ? 1.25 : 0.95) * shade, Pri.Hull, CellRole.Smoke, CRISP, false);
+      this.line(wv[a * 3], wv[a * 3 + 1], wv[a * 3 + 2], wv[b * 3], wv[b * 3 + 1], wv[b * 3 + 2], g, g, hull, (e < 4 ? 1.9 : 1.4) * shade, (e < 4 ? 1.9 : 1.4) * shade, Pri.Hull, CellRole.Smoke, CRISP, false);
     }
     // the engine's exhaust: a short line behind, longer the faster it goes
     const thrust = state === 2 ? 0.25 : Math.min(1, 0.35 + speed / 160);
@@ -158,7 +158,7 @@ export class TrafficPainter extends HazardPainter {
       o.x = c.x + F.x * x + U.x * y + R.x * z; o.y = c.y + F.y * x + U.y * y + R.y * z; o.z = c.z + F.z * x + U.z * y + R.z * z;
       if (!this.p.project(o, at)) continue;
       if (L.kind === 3) {
-        this.blob(o, 14 * k * (0.7 + thrust), 2, '▓', '▒', eng, (0.8 + 0.5 * thrust) * pulse, Pri.Hull, CellRole.Flare, CRISP);
+        this.blob(o, 9 * k * (0.7 + thrust), 1.3, '▓', '▒', eng, (0.7 + 0.5 * thrust) * pulse, Pri.Hull, CellRole.Flare, CRISP);
         if (px >= 3) {
           const l = (60 + 220 * thrust) * k, bx = o.x - F.x * l, by = o.y - F.y * l, bz = o.z - F.z * l;
           this.line(o.x, o.y, o.z, bx, by, bz, '·', ' ', eng, 1.0 * thrust, 0.05, Pri.Trail, CellRole.Trail, CRISP, false);

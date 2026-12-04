@@ -563,6 +563,7 @@ function play(): void {
   const LISTENING = 'LISTENING...';
   // ---- scanning (scan.ts): hold Q in a Voyage; nothing of it exists in Free flight or a fight
   const shipScan = new ShipScan();
+  let trafficOff = false;   // harness only: asterionTrafficOff
   const SHIP_GLYPH = ['■', '◆', '▲', '✦'] as const, SHIP_RGB: [number, number, number] = [0.75, 0.75, 0.85];
   /** The ambient ships (traffic.ts) at the Voyage's clock, the player's place in the system's coordinates. Docked they stand
    *  still with the clock (a frozen picture behind the panel); in a fight, a jump or a menu they are off. */
@@ -584,7 +585,7 @@ function play(): void {
     // the ambient ships live in the system of the Voyage's record, not in a fight; their plan is made once a visit from the
     // system's wealth and piracy and its faction (traffic.ts), then the clock alone decides where each is
     const tr = game.traffic;
-    tr.enabled = here && !game.dog;
+    tr.enabled = here && !game.dog && !trafficOff;
     if (here && !tr.isConfigured) {
       const g = active!.galaxy, sid = game.system.id, q = g.st.sys[sid], info = g.systems[sid];
       tr.configure(buildPlan(game.system, game.station.def, { wealth: q.wealth, piracy: q.piracy, faction: g.factions[info.faction], factionIndex: info.faction }), game.system.bodies);
@@ -706,6 +707,21 @@ function play(): void {
     // the Voyage clock set (harness only)
     asterionTraffic: () => { const t = game.traffic, o = game.flight.origin, p = game.session.ship.pos; return `enabled ${t.enabled} plan ${t.count} used ${t.used} shown ${t.shown} ms ${t.lastMs.toFixed(3)} cells ${game.trafficCells} clock ${active?.clock.toFixed(1)} target ${game.target.index - game.stationIndex - 1} blips ${t.neutrals.count} | ` + t.plan().map((d, i) => { const k = t.ship.indexOf(i); const q = newShipPose(); poseAt(d, active?.clock ?? 0, q); return `${i}:${d.name}${k >= 0 ? `@${k}${t.visible[k] ? '' : 'h'}` : ''} d${Math.round(Math.hypot(q.x - o.x - p.x, q.y - o.y - p.y, q.z - o.z - p.z))}`; }).join(' '); },
     asterionToTraffic: (i: number, by: number, side = 0) => { const d = game.traffic.plan()[i], ship = game.session.ship, q = newShipPose(); if (!d || !active) return false; poseAt(d, active.clock, q); const o = game.flight.origin; ship.pos.x = q.x - o.x + side; ship.pos.y = q.y - o.y; ship.pos.z = q.z - o.z + by; Object.assign(ship.prevPos, ship.pos); ship.vel.x = ship.vel.y = ship.vel.z = 0; game.session.moved(); return true; },
+    /** Harness only: the pilot `dist` from ship `i` of the plan (now), seen from a bearing `az`/`el` degrees off its heading's side, nose on it. */
+    asterionLookAtTraffic: (i: number, dist: number, az = 40, el = 12) => {
+      const d = game.traffic.plan()[i]; if (!d || !active) return false;
+      const q = newShipPose(); poseAt(d, active.clock, q); const o = game.flight.origin;
+      // a direction square to the ship's heading, turned by az, lifted by el
+      let sx = -q.fz, sz = q.fx; const sl = Math.hypot(sx, sz) || 1; sx /= sl; sz /= sl;
+      const a = az * Math.PI / 180, e = el * Math.PI / 180, cx = Math.cos(a), sn = Math.sin(a);
+      const dx = (sx * cx + q.fx * sn) * Math.cos(e), dy = Math.sin(e), dz = (sz * cx + q.fz * sn) * Math.cos(e);
+      const p = newPose(); p.pos.x = q.x - o.x + dx * dist; p.pos.y = q.y - o.y + dy * dist; p.pos.z = q.z - o.z + dz * dist;
+      p.fwd.x = -dx; p.fwd.y = -dy; p.fwd.z = -dz;
+      const k = p.fwd.y; p.up.x = -p.fwd.x * k; p.up.y = 1 - p.fwd.y * k; p.up.z = -p.fwd.z * k;
+      const ul = Math.hypot(p.up.x, p.up.y, p.up.z) || 1; p.up.x /= ul; p.up.y /= ul; p.up.z /= ul;
+      p.speed = 0; game.placeShip(p); return true;
+    },
+    asterionTrafficOff: (b: boolean) => { trafficOff = b; return b; },
     asterionClock: (t: number) => { if (active) { active.clock = t; } return active?.clock; },
     asterionToConvoy: (i: number, by: number) => { const a = game.salvage.ships[i], ship = game.session.ship; if (!a) return false; ship.pos.x = a[0].x; ship.pos.y = a[0].y; ship.pos.z = a[0].z + by; Object.assign(ship.prevPos, ship.pos); ship.vel.x = ship.vel.y = ship.vel.z = 0; game.session.moved(); return true; },
     // large sites: what they do now; the ship put on a megastructure's arc (`up` over its first piece's middle), and
