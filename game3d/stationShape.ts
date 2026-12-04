@@ -137,34 +137,39 @@ function armory(): Shape {
   const STEEL: C = [0.42, 0.4, 0.4], ARMOUR: C = [0.58, 0.22, 0.14], PLATE: C = [0.26, 0.24, 0.25], DARK: C = [0.15, 0.13, 0.13];
   const HAZ: C = [0.95, 0.48, 0.1], BARREL: C = [0.2, 0.19, 0.19];
   const k = new Kit(), L: Lights = { p: [], s: [] }, X = 820;
-  const oct = Math.PI / 8;
-  k.prism([-1_480, 0, 0], [X - 200, 0, 0], 260, 260, 8, (i: number) => (i % 2 ? STEEL : PLATE), DARK, null, oct);
+  const oct = Math.PI / 8, R = 430;
+  k.prism([-1_480, 0, 0], [X - 200, 0, 0], 230, 230, 8, (i: number) => (i % 2 ? STEEL : PLATE), DARK, null, oct);
+  // the spine's ribs and a lit stripe along its top and bottom, seen in the gaps between the sections
+  for (let x = -1_400; x < 500; x += 120) k.prism([x - 12, 0, 0], [x + 12, 0, 0], 252, 252, 8, DARK, null, null, oct);
+  for (const sy of [-1, 1]) k.box([-480, sy * 236, 0], [880, 6, 26], [1.5, 0.6, 0.14]);
   // three armoured sections, chamfered at both ends, panels in two tones
   for (const cx of [-1_080, -520, 40]) {
-    k.prism([cx - 210, 0, 0], [cx + 210, 0, 0], 520, 520, 8, (i: number) => (i % 2 ? ARMOUR : STEEL), null, null, oct);
-    k.prism([cx - 300, 0, 0], [cx - 210, 0, 0], 340, 520, 8, PLATE, null, null, oct);
-    k.prism([cx + 210, 0, 0], [cx + 300, 0, 0], 520, 340, 8, PLATE, null, null, oct);
+    k.prism([cx - 150, 0, 0], [cx + 150, 0, 0], R, R, 8, (i: number) => (i % 2 ? ARMOUR : STEEL), null, null, oct);
+    k.prism([cx - 230, 0, 0], [cx - 150, 0, 0], 280, R, 8, PLATE, null, null, oct);
+    k.prism([cx + 150, 0, 0], [cx + 230, 0, 0], R, 280, 8, PLATE, null, null, oct);
     // angled plates on the four diagonals
     for (let i = 0; i < 4; i++) {
-      const t = (i + 0.5) / 4 * 2 * Math.PI, cy = Math.cos(t), cz = Math.sin(t), r = 520 * Math.cos(oct) + 28;
-      k.obox([cx, cy * r, cz * r], [180, 0, 0], [0, cy * 22, cz * 22], [0, -cz * 150, cy * 150], [PLATE, PLATE, STEEL, DARK, STEEL, DARK]);
+      const t = (i + 0.5) / 4 * 2 * Math.PI, cy = Math.cos(t), cz = Math.sin(t), r = R * Math.cos(oct) + 28;
+      k.obox([cx, cy * r, cz * r], [130, 0, 0], [0, cy * 22, cz * 22], [0, -cz * 120, cy * 120], [PLATE, PLATE, STEEL, DARK, STEEL, DARK]);
     }
     // a warning light each side
-    lit(L, [cx + 300, 0, -560], 0); lit(L, [cx + 300, 0, 560], 1);
+    lit(L, [cx + 230, 0, -R - 30], 0); lit(L, [cx + 230, 0, R + 30], 1);
   }
   // six turrets: a ring base, a housing, twin barrels forward
   const turret = (cx: number, dir: P): void => {
-    const r = 520 * Math.cos(oct), b: P = [cx, dir[1] * r, dir[2] * r], o: P = [cx, dir[1] * (r + 80), dir[2] * (r + 80)];
-    const side: P = [0, -dir[2], dir[1]];
-    k.prism(b, o, 130, 110, 8, PLATE, null, STEEL);
-    k.obox([cx + 20, dir[1] * (r + 135), dir[2] * (r + 135)], [110, 0, 0], [0, dir[1] * 55, dir[2] * 55], [0, side[1] * 95, side[2] * 95], [STEEL, DARK, PLATE, STEEL, PLATE, ARMOUR]);
-    for (const s of [-45, 45]) {
-      const y = dir[1] * (r + 135) + side[1] * s, z = dir[2] * (r + 135) + side[2] * s;
-      k.prism([cx + 120, y, z], [cx + 520, y, z], 20, 16, 6, BARREL, null, [0.08, 0.07, 0.07]);
+    const r = R * Math.cos(oct), b: P = [cx, dir[1] * r, dir[2] * r], o: P = [cx, dir[1] * (r + 90), dir[2] * (r + 90)];
+    const side: P = [0, -dir[2], dir[1]], h = r + 160;
+    k.prism(b, o, 160, 140, 8, PLATE, null, STEEL);
+    k.obox([cx + 10, dir[1] * h, dir[2] * h], [150, 0, 0], [0, dir[1] * 75, dir[2] * 75], [0, side[1] * 125, side[2] * 125], [STEEL, DARK, ARMOUR, STEEL, ARMOUR, ARMOUR]);
+    k.box([cx - 40, dir[1] * (h + 80) + side[1] * 60, dir[2] * (h + 80) + side[2] * 60], [30, 12, 12], [2.6, 0.5, 0.3]);   // a sight light
+    for (const s of [-55, 55]) {
+      const y = dir[1] * h + side[1] * s, z = dir[2] * h + side[2] * s;
+      k.prism([cx + 150, y, z], [cx + 640, y, z], 28, 20, 6, BARREL, null, [0.08, 0.07, 0.07]);
+      k.prism([cx + 150, y, z], [cx + 260, y, z], 38, 38, 6, STEEL, DARK, null);   // the barrel's collar
     }
   };
   turret(-520, [0, 1, 0]); turret(-520, [0, -1, 0]); turret(40, [0, 1, 0]); turret(40, [0, -1, 0]);
-  turret(-1_080, [0, 0, 1]); turret(-1_080, [0, 0, -1]);
+  turret(-1_080, [0, 0, 1]); turret(-1_080, [0, 0, -1]); turret(-520, [0, 0, 1]); turret(-520, [0, 0, -1]);
   // the gate: a flared block, the slot in its face with hazard stripes round it
   k.taper(500, X, 0, 0, 300, 480, [DARK, tone(STEEL, 0.6), ARMOUR, STEEL, ARMOUR, STEEL], 1.12);
   const slot = { x: X, y: 0, z: 0, hy: 130, hz: 420 };
@@ -182,7 +187,7 @@ function armory(): Shape {
     lit(L, [-1_340, sy * 905, 0], 0);
   }
   // orange accent bands at the section joins (glowing strips, always lit)
-  for (const cx of [-800, -240]) k.prism([cx - 20, 0, 0], [cx + 20, 0, 0], 300, 300, 8, [1.4, 0.55, 0.12], null, null, oct);
+  for (const cx of [-800, -240]) k.prism([cx - 20, 0, 0], [cx + 20, 0, 0], 262, 262, 8, [1.4, 0.55, 0.12], null, null, oct);
   return finish(StationType.Armory, slot, k.done(), null, L);
 }
 
@@ -221,6 +226,21 @@ function blackMarket(): Shape {
   k.prism([280, -1_000, -320], [280, -800, -320], 40, 230, 8, tone(GREEN, 0.8), null, null);
   k.prism([280, -820, -320], [280, -780, -320], 262, 262, 8, DARK, null, null);
   k.box([280, -500, -320], [50, 130, 50], GIRDER);
+  // an open truss boom along the underside, four longerons braced every 200, three big tanks slung under it
+  const by = -560;
+  for (const [y, z] of [[by + 70, -110], [by + 70, 110], [by - 70, -110], [by - 70, 110]]) k.prism([-1_250, y, z], [560, y, z], 16, 16, 4, GIRDER, GIRDER, GIRDER, Math.PI / 4);
+  for (let x = -1_200; x <= 500; x += 200) {
+    k.obox([x, by, 0], [10, 0, 0], [0, 80, 0], [0, 0, 120], [GIRDER, GIRDER, DARK, DARK, DARK, DARK]);
+    k.prism([x, by + 70, -110], [x + 200, by - 70, 110], 9, 9, 4, GIRDER, null, null);
+  }
+  for (const [x, col] of [[-1_050, RUST], [-750, SCRAP], [-450, GREEN]] as const) {
+    k.prism([x, by - 80, 0], [x, by - 140, 0], 60, 160, 10, DARK, null, null);
+    k.prism([x, by - 140, 0], [x, by - 420, 0], 160, 160, 10, (i: number) => (i % 5 === 0 ? DARK : col), null, null);
+    k.prism([x, by - 420, 0], [x, by - 480, 0], 160, 70, 10, tone(col, 0.8), null, DARK);
+    k.prism([x, by - 270, 0], [x, by - 250, 0], 166, 166, 10, GIRDER, null, null);   // a band
+  }
+  k.box([-1_200, by, 0], [60, 90, 140], RUST);   // a counterweight at the boom's end
+  lit(L, [-1_250, by + 100, 0], 0);
   // bolted-on tanks on the sides
   for (const [x, y, z, r] of [[-380, -150, -420, 90], [80, 200, -470, 70], [-420, 150, -420, 80]] as const) {
     k.prism([x - 220, y, z], [x + 220, y, z], r, r, 8, (i: number) => (i % 2 ? SCRAP : RUST), DARK, DARK);
