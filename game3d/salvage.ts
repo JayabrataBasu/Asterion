@@ -14,7 +14,7 @@ import { Rng, hash2 } from '../src/core/util';
 import { COMMODITIES, Poi } from '../src/sim/galaxy';
 import { axes, draw, segment } from './hazards';
 import { type Vec3, v3 } from './math';
-import { type Site, type Sites, VISIT_RANGE, salvagedKey, extentOf, keepOut } from './sites';
+import { type Site, type Sites, VISIT_RANGE, salvagedKey, extentOf, keepOut, BeaconKind, beaconKindOf, beaconNeedsSalvage, vanishesWhenDone } from './sites';
 import type { LocalSystem } from './system';
 import { MODS } from './shipMods';
 
@@ -113,6 +113,8 @@ export function hullDistance(seed: number, centre: Readonly<Vec3>, pos: Readonly
 export type AlertLevel = 'low' | 'critical';
 export const ALERT = {
   beacon: 'DISTRESS BEACON - APPROACH TO SALVAGE',
+  beaconSignal: 'DISTRESS BEACON - HOLD Q TO SCAN',
+  beaconScanFirst: 'DISTRESS BEACON - SCAN IT FIRST (Q)',
   derelict: 'DERELICT AHEAD - FLY ALONG THE HULL',
   salvaging: 'SALVAGING - STAY CLOSE TO THE HULL',
   nomads: 'NOMAD FLEET - NEUTRAL, THEY WILL NOT FIRE',
@@ -201,7 +203,7 @@ export class Salvage {
     for (let i = 0; i < sites.count; i++) {
       const s = sites.list[i], kind = s.kind;
       if (!isSalvageKind(kind) || s.state === 'hidden') continue;
-      if (kind === Poi.Beacon && s.state === 'resolved') { this.live[i] = 0; this.ships[i] = null; continue; }   // finished: gone
+      if (vanishesWhenDone(kind) && s.state === 'resolved') { this.live[i] = 0; this.ships[i] = null; continue; }   // finished: gone
       const d = sites.distance(i, pos), range = LIVE_RANGE[kind];
       if (d < range) this.live[i] = 1; else if (d > range * 1.25) { this.live[i] = 0; this.ships[i] = null; }
       if (kind === Poi.Beacon) this.beaconAt(i, s, d);
@@ -214,6 +216,9 @@ export class Salvage {
 
   private beaconAt(i: number, s: Site, d: number): void {
     if (s.state === 'resolved') return;
+    const bk = beaconKindOf(s.seed);
+    if (!beaconNeedsSalvage(bk)) { if (d < NEAR_CUE * 2) this.offer(ALERT.beaconSignal); return; }   // a signal beacon: only the scan counts
+    if (bk === BeaconKind.Both && s.state !== 'scanned') { if (d < NEAR_CUE * 2) this.offer(ALERT.beaconScanFirst); return; }   // salvage waits for the scan
     if (d < VISIT_RANGE) { if (!this.fired[i]) { this.fired[i] = 1; this.beacon = i; } }
     else if (d < NEAR_CUE * 2) this.offer(ALERT.beacon);
   }

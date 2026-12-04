@@ -30,9 +30,9 @@ import { doRefuel, doSell, quoteOf, stationRows } from './stationScreen';
 import { syncLots } from './lots';
 import { abandonJob, acceptJob, activeLines, boardFor, creditKills, jobDetail, jobProgress, jobTitle, settleJobs, standingLabel, standingLine, whyNot, bucketOf } from './jobs';
 import { addScan, dockRepair, reserveJumpCost, selfRepairLimit } from './economy';
-import { finishScan } from './scan';
+import { SITE, finishScan } from './scan';
 import { ShipScan, buildPlan, countNear, newShipPose, poseAt } from './traffic';
-import { resolveSite, resolvedKey } from './sites';
+import { beaconKindOf, beaconNeedsSalvage, resolveSite, resolvedKey } from './sites';
 import { DETECTED_TEXT, SignalKind, carriesSignals, signalKey } from './surfaceSignals';
 import { ALERT as SALVAGE_ALERT, AMBUSH_FOES, BEACON_SCRAP, CACHE_HEAL, CACHE_SCRAP, DERELICT_SCRAP, ambushAt, cacheKey, hullAxes, salvagedKey, tradeStub } from './salvage';
 import { Poi } from '../src/sim/galaxy';
@@ -471,6 +471,15 @@ function play(): void {
     }
     settleBeacon(i, first ? `DISTRESS BEACON: SALVAGED +${BEACON_SCRAP} SCRAP` : 'DISTRESS BEACON: NOTHING LEFT TO SALVAGE');
   }
+  /** A distress beacon scanned (M5d H1): a SIGNAL one is finished by it (its data paid, its lore kept, and it is gone); a SIGNAL+SALVAGE
+   *  one now takes its salvage (scan.ts offers the scan, salvage.ts waits for it). */
+  function beaconScanned(i: number): void {
+    const v = active, s = game.sites.list[i];
+    if (!v || !s || game.system.id !== v.galaxy.st.current) return;
+    if (beaconNeedsSalvage(beaconKindOf(s.seed))) { game.scanned.announce('SIGNAL DECODED - FLY IN TO SALVAGE THE WRECK'); return; }
+    const r = resolveSite(v.galaxy, game.system, i);
+    game.scanned.announce(`BEACON SIGNAL DECODED${r && r.frag >= 0 ? ' - ' + r.text : ''}`); v.noteScan(game.system.id); saveNow();
+  }
   function settleBeacon(i: number, text: string): void {
     const v = active;
     if (!v || game.system.id !== v.galaxy.st.current) return;
@@ -650,6 +659,7 @@ function play(): void {
     active.noteScan(game.system.id);   // the codex lists the newest scans first
     addScan(active.stats);
     game.scanned.show(r);
+    if (r.site === Poi.Beacon) beaconScanned(id - SITE);
     if (r.site === Poi.Nomads) { const n = game.sites.list.find(x => x.kind === Poi.Nomads && Math.floor(x.seed * 0x7fffffff) === r.seed); if (n) game.scanned.announce(tradeStub(n.seed)); }
     if (r.fully) game.scanned.announce(`${game.system.name} FULLY SURVEYED`);
     if (r.site === Poi.Mega) { const np = partsReward(r.seed / 0x7fffffff); active.findParts(np); game.scanned.announce(`+${np} RELICS`); }

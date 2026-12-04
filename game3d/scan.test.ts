@@ -9,7 +9,8 @@ import {
   sensorRange, surveyOf,
 } from './scan';
 import { SCALE } from './scale';
-import { SITE_SCAN_RANGE, Sites, siteKey } from './sites';
+import { BeaconKind, SITE_SCAN_RANGE, Sites, beaconKindOf, siteKey } from './sites';
+const seedOfBeacon = (k: BeaconKind): number => { for (let i = 1; i < 999; i++) if (beaconKindOf(i / 1000) === k) return i / 1000; throw new Error('no seed'); };
 import { makeSystem } from './system';
 import { newVoyage, parseVoyage, serialiseVoyage } from './voyage';
 
@@ -257,6 +258,7 @@ describe('a finished scan', () => {
 describe('scanning a site', () => {
   const sites = new Sites(sys);
   sites.enabled = true;
+  (sites.list[0] as { seed: number }).seed = seedOfBeacon(BeaconKind.Both);
   const near = (i: number, by: number): NavView => {
     const v = viewAt(0, 0);
     sites.look(sys.bodies[0].pos);
@@ -272,8 +274,20 @@ describe('scanning a site', () => {
     expect(id).toBe(SITE + 0);
     expect(sc.keyOf(id)).toBe(siteKey(0));
     const v = newVoyage(1), r = finishScan(v, sc, id)!;
-    expect(r.kind).toBe('site'); expect(r.site).toBe(0); expect(r.body).toBe('DISTRESS BEACON'); expect(r.value).toBe(20);
+    expect(r.kind).toBe('site'); expect(r.site).toBe(0); expect(r.body).toBe('BEACON ! SIGNAL+SALVAGE'); expect(r.value).toBe(20);
     expect(v.data).toBe(20); expect(v.galaxy.scannedIn(0)).toEqual([-1]);
+  });
+  it('offers no scan of a SALVAGE-only beacon, and a SIGNAL-only one is scanned like any (M5d H1)', () => {
+    const was = sites.list[0].seed;
+    (sites.list[0] as { seed: number }).seed = seedOfBeacon(BeaconKind.Salvage);
+    expect(sites.scannable(0)).toBe(false);
+    expect(hold(new Scanner(sys, undefined, undefined, sites), near(0, SITE_SCAN_RANGE * 0.3), 5)[0]).not.toBe(SITE + 0);
+    (sites.list[0] as { seed: number }).seed = seedOfBeacon(BeaconKind.Signal);
+    expect(sites.scannable(0)).toBe(true);
+    const sc = new Scanner(sys, undefined, undefined, sites), [id] = hold(sc, near(0, SITE_SCAN_RANGE * 0.3), 5);
+    expect(id).toBe(SITE + 0);
+    expect(finishScan(newVoyage(1), sc, id)!.body).toBe('BEACON ! SIGNAL');
+    (sites.list[0] as { seed: number }).seed = was;
   });
   it('does not scan a hidden quiet signal', () => {
     const sc = new Scanner(sys, undefined, undefined, sites);

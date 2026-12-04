@@ -13,10 +13,10 @@
  *  from its orbit, from where a cruise drops out near it (a fraction of a radius up) and from a deep-space arrival (7
  *  radii from its centre, hyperspace.ts ARRIVE_RADII), and never from another body's side of the system. */
 import { WREN } from '../src/sim/ships';
-import type { Galaxy } from '../src/sim/galaxy';
+import { type Galaxy, Poi } from '../src/sim/galaxy';
 import type { NavView } from './navHud';
 import { SCALE } from './scale';
-import { SITE_SCAN_RANGE, type Sites, siteKey, siteName, siteValue } from './sites';
+import { SITE_SCAN_RANGE, type Sites, siteKey, siteName, siteTag, siteTint, siteValue } from './sites';
 import type { BodyKind, LocalSystem } from './system';
 import { MODS } from './shipMods';
 
@@ -86,6 +86,8 @@ export interface ScanReport {
   seed: number;
   value: number;
   temp: number; comp: string; km: number;
+  /** A beacon's tint by its tasks (sites.ts siteTint), else absent. */
+  rgb?: readonly [number, number, number];
   /** The system's survey after this scan, 0..1. */
   survey: number;
   /** This scan took the system to 100%. */
@@ -169,7 +171,7 @@ export class Scanner {
     // the sites shown (sites.ts), from nearer than a body's range
     const st = this.sites;
     if (st && st.enabled) for (let i = 0; i < st.count; i++) {
-      if (!st.shown(i) || done.includes(siteKey(i))) continue;
+      if (!st.shown(i) || !st.scannable(i) || done.includes(siteKey(i))) continue;
       // a rogue planet's from its surface, as a body's (its value is its site's: POI_VALUE)
       const r = st.radius[i], d = st.distance(i, p) - r;
       if (d < (r > 0 ? range : SITE_SCAN_RANGE * MODS.sensor) && d < bd) { bd = d; best = SITE + i; }
@@ -213,8 +215,8 @@ export function finishScan(v: { galaxy: Galaxy; data: number }, sc: Scanner, id:
     v.data += value;
     const survey = surveyOf(g, sys.id, n), fully = survey >= 1 && before < 1;
     if (fully) g.news('SURVEY OF ' + sys.name + ' COMPLETE');
-    return { name: g.discoveryName(sys.id, key), body: siteName(s.kind), kind, site: s.kind, ring: false, seed: Math.floor(s.seed * 0x7fffffff),
-      value, temp: 0, comp: '', km: 0, survey, fully };
+    return { name: g.discoveryName(sys.id, key), body: s.kind === Poi.Beacon ? 'BEACON ' + siteTag(s.kind, s.seed) : siteName(s.kind), kind, site: s.kind, ring: false, seed: Math.floor(s.seed * 0x7fffffff),
+      value, temp: 0, comp: '', km: 0, survey, fully, ...(s.kind === Poi.Beacon ? { rgb: siteTint(s.kind, s.seed) } : {}) };
   }
   const r2 = sc.radius2d(id, moonRadius), value = bodyValue(r2, kind === 'gas');
   v.data += value;

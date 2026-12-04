@@ -5,7 +5,7 @@
 import { type Vec3, qRotate, v3 } from './math';
 import type { BodyKind } from './system';
 import type { SystemFlight } from './systemFlight';
-import { SITE_GLYPH, SITE_RGB, type Sites } from './sites';
+import { SITE_GLYPH, SITE_RGB, type Sites, siteTint } from './sites';
 import { STATION_RGB, type Station } from './stations';
 import { lookOf } from './stationLook';
 import { type MapView, VIEW0, cruiseEta, flyEta, fmtDist, fmtTime, niceScale, zoomK } from './mapView';
@@ -48,7 +48,7 @@ export interface Chart {
   readonly traffic?: readonly { readonly x: number; readonly z: number }[];
 }
 
-export interface ChartSite { readonly index: number; readonly kind: number; readonly x: number; readonly z: number; readonly glyph: string; readonly dim: boolean }
+export interface ChartSite { readonly index: number; readonly kind: number; readonly x: number; readonly z: number; readonly glyph: string; readonly dim: boolean; /** The marker's colour when it is not the kind's (a beacon's by its tasks). */ readonly rgb?: readonly [number, number, number] }
 
 const NOSE: Readonly<Vec3> = v3(0, 0, -1);
 
@@ -68,7 +68,7 @@ export function chartOf(flight: SystemFlight, course: number, given: readonly st
     you: { x: flight.origin.x + at.x, z: flight.origin.z + at.z, hx: nose.x, hz: nose.z, at: active },
     course,
     sites: !sites ? [] : sites.list.filter((_, i) => sites.shown(i)).map(st => ({
-      index: st.index, kind: st.kind, x: st.pos.x, z: st.pos.z, glyph: SITE_GLYPH[st.kind] ?? '?', dim: st.state === 'resolved',
+      index: st.index, kind: st.kind, x: st.pos.x, z: st.pos.z, glyph: SITE_GLYPH[st.kind] ?? '?', dim: st.state === 'resolved', ...(st.kind === Poi.Beacon ? { rgb: siteTint(st.kind, st.seed) } : {}),
     })),
     ...(station?.def ? { station: { name: station.def.name, x: station.def.pos.x, z: station.def.pos.z, type: station.def.type } } : {}),
     ...(traffic?.enabled && traffic.used > 0 ? { traffic: trafficSpots(traffic) } : {}),
@@ -229,7 +229,7 @@ export function layoutMap(chart: Chart, selected: number, cols: number, rows: nu
     return xx === undefined ? null : { x: xx, y };
   };
   for (const t of chart.sites ?? []) {
-    const c = SITE_RGB[t.kind] ?? SITE_RGB[10], k = t.dim ? 0.45 : 0.9, at = spot(t.x, t.z);
+    const c = t.rgb ?? SITE_RGB[t.kind] ?? SITE_RGB[10], k = t.dim ? 0.45 : 0.9, at = spot(t.x, t.z);
     if (at) mark(at.x, at.y, t.glyph, shade(c, k));
   }
   // the station: the glyph of its type where it is

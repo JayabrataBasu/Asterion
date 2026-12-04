@@ -24,7 +24,7 @@ import { Pickups } from './pickups';
 import { Salvage, isSalvageKind, placeCaches } from './salvage';
 import { Hazards } from './hazards';
 import { Poi } from '../src/sim/galaxy';
-import { SITE_GLYPH, SITE_RGB, Sites } from './sites';
+import { SITE_GLYPH, Sites, siteTint } from './sites';
 import { type Pose, Station, poseQ, stationOf } from './stations';
 import { StationPainter } from './stationDraw';
 import { TRAFFIC_CAP, Traffic } from './traffic';
@@ -514,7 +514,7 @@ export class Game {
     for (let i = 0; i < sites.count; i++) {
       if (!sites.shown(i) || !proj.project(sites.rel[i], siteAt)) continue;
       const s = sites.list[i], k = (s.state === 'resolved' ? 0.4 : s.state === 'scanned' ? 0.7 : 1) * (s.kind === 10 ? 0.6 : 1);
-      this.cells.put(siteAt.x, siteAt.y, SITE_GLYPH[s.kind] ?? '?', Pri.Blast, Role.Flare, SITE_RGB[s.kind] ?? SITE_RGB[10], k, siteAt.depth, CRISP);
+      this.cells.put(siteAt.x, siteAt.y, SITE_GLYPH[s.kind] ?? '?', Pri.Blast, Role.Flare, siteTint(s.kind, s.seed), k, siteAt.depth, CRISP);
     }
   }
 

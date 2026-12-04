@@ -136,7 +136,7 @@ export class ScanDisplay {
   /** A scan has finished: the card, and the toast under the hints. */
   show(r: ScanReport): void {
     this.report = r; this.age = 0;
-    this.disc = discOf(r.kind, r.ring, r.seed, r.site);
+    this.disc = r.rgb ? siteDisc(r.site, undefined, r.rgb as Rgb) : discOf(r.kind, r.ring, r.seed, r.site);
     this.lines = cardLines(r);
     this.toastText = `SCANNED ${r.name}   +${r.value} DATA   SURVEY ${Math.round(r.survey * 100)}%`; this.toastAge = 0;
   }

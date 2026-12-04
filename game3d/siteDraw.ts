@@ -11,6 +11,7 @@ import { axes } from './hazards';
 import { type Vec3, v3 } from './math';
 import { MAX_PICKUPS, PickKind, type Pickups } from './pickups';
 import { CONVOY_SHIPS, HULL_LEN, type Salvage, hullAxes } from './salvage';
+import { vanishesWhenDone } from './sites';
 
 const BEACON: Rgb = [2.4, 0.7, 0.45], WRECK: Rgb = [0.75, 0.8, 0.95], HULL: Rgb = [0.85, 1.0, 1.3], LIGHT: Rgb = [1.9, 1.5, 0.6];
 const P_SCRAP: Rgb = [2.0, 1.6, 0.35], P_REPAIR: Rgb = [0.5, 2.0, 0.8], P_AMMO: Rgb = [0.6, 1.1, 2.4];
@@ -30,7 +31,7 @@ export class SitePainter extends HazardPainter {
     for (let i = 0; i < sites.count; i++) {
       if (!sv.live[i]) continue;
       const s = sites.list[i];
-      if (s.kind === Poi.Beacon && s.state === 'resolved') continue;
+      if (vanishesWhenDone(s.kind) && s.state === 'resolved') continue;
       const dim = s.state === 'resolved' ? 0.5 : 1;
       switch (s.kind) {
         case Poi.Beacon: this.beacon(sv, i, t, dim); break;

@@ -16,7 +16,7 @@ import {
   GLYPH, GROUP_RGB, type Bearing, type Compact, type LegendItem, Neutrals, arrowOf, bearingOf, coneCells, compact, labelAt, legendFor, rimPoint, siteGlyph, siteRgb,
   stepZoom, zoomed,
 } from './radarKinds';
-import type { Sites } from './sites';
+import { type Sites, siteTag } from './sites';
 import type { Station } from './stations';
 import { ROLES, type Traffic } from './traffic';
 import { LOOKS, lookOf } from './stationLook';
@@ -293,7 +293,7 @@ export class NavHud {
     const s = v.sites, k = s ? s.count : 0;
     const ship = shipSlot(v, t);
     if (ship >= 0) return v.traffic ? ROLES[v.traffic.role[ship]].name : 'SHIP';
-    return t - n < k ? POI_NAME[s!.list[t - n].kind] ?? 'SITE' : v.station?.def ? STATION_TYPE[v.station.def.type] ?? 'STATION' : 'STATION';
+    return t - n < k ? (s!.list[t - n].kind === 0 ? siteTag(0, s!.list[t - n].seed) : POI_NAME[s!.list[t - n].kind] ?? 'SITE') : v.station?.def ? STATION_TYPE[v.station.def.type] ?? 'STATION' : 'STATION';
   }
   private glyphOf(t: number): string {
     const v = this.view, n = v.rel.length, s = v.sites, k = s ? s.count : 0;
@@ -303,7 +303,7 @@ export class NavHud {
   private rgbOf(t: number): Rgb {
     const v = this.view, n = v.rel.length, s = v.sites, k = s ? s.count : 0;
     if (shipSlot(v, t) >= 0) return GROUP_RGB.traffic;
-    return t < n ? GROUP_RGB.world : t - n < k ? siteRgb(s!.list[t - n].kind) : GROUP_RGB.station;
+    return t < n ? GROUP_RGB.world : t - n < k ? siteRgb(s!.list[t - n].kind, s!.list[t - n].seed) : GROUP_RGB.station;
   }
 
   /** The readout under the radar: the legend, then the target in labelled lines and the system. */
@@ -401,7 +401,7 @@ export class NavHud {
     if (st && st.enabled) for (let i = 0; i < st.count; i++) {
       if (!st.shown(i) || n + i === v.target) continue;
       const k = st.list[i].kind, c = st.rel[i], state = st.list[i].state;
-      this.blip(canvas, c.x - p.x, c.y - p.y, c.z - p.z, q, siteGlyph(k), siteRgb(k), D_BLIP, cx, cy, rx, ry, range, 0,
+      this.blip(canvas, c.x - p.x, c.y - p.y, c.z - p.z, q, siteGlyph(k), siteRgb(k, st.list[i].seed), D_BLIP, cx, cy, rx, ry, range, 0,
         state === 'resolved' ? 0.45 : state === 'scanned' ? 0.7 : 1);
     }
     // the station

@@ -11,7 +11,7 @@
  *  A Voyage keeps what it learned in the galaxy's scan list as 2D does: -1 - i a site scanned, -1000 - i a site
  *  resolved (visited). A quiet signal is hidden until heard: hold the scan key near it (LISTEN_RANGE) for LISTEN_TIME.
  *  Pure: no DOM, no graphics; nothing is made per frame. */
-import { Rng } from '../src/core/util';
+import { Rng, hash2 } from '../src/core/util';
 import { FRAGMENTS, type Galaxy, POI_NAME, POI_VALUE, Poi, type PoiDef } from '../src/sim/galaxy';
 import { type Vec3, v3 } from './math';
 import { MOON_RADIUS2D, ORBIT_RADII } from './moon';
@@ -113,6 +113,23 @@ export function placeSites(system: SiteSystem, pois: readonly PoiDef[] = system.
   return out;
 }
 
+/** A distress beacon's tasks (M5d H1), decided by its seed: SALVAGE only (fly close and salvage it), SIGNAL only (scan it: its
+ *  data or lore is its pay) or both (scan to reveal, then salvage; finished when both are done). A finished one is gone. */
+export const enum BeaconKind { Salvage = 0, Signal = 1, Both = 2 }
+export const BEACON_TAG: readonly string[] = ['! SALVAGE', '! SIGNAL', '! SIGNAL+SALVAGE'];
+export function beaconKindOf(seed: number): BeaconKind { return Math.min(2, Math.floor(hash2(Math.floor(seed * 1e6) + 1, 0xbea) * 3)) as BeaconKind; }
+export const beaconNeedsScan = (k: BeaconKind): boolean => k !== BeaconKind.Salvage;
+export const beaconNeedsSalvage = (k: BeaconKind): boolean => k !== BeaconKind.Signal;
+/** The kinds that leave the world once their tasks are done (a distress beacon, a derelict: scrap picked, log read). */
+export const vanishesWhenDone = (kind: number): boolean => kind === Poi.Beacon || kind === Poi.Derelict;
+/** The tint of each beacon kind (above 1 glows): salvage green, signal violet, both pink-white. */
+export const BEACON_RGB: readonly (readonly [number, number, number])[] = [[0.6, 1.9, 0.7], [1.7, 0.8, 2.3], [2.3, 1.6, 1.8]];
+/** The colour of a site's marker (a beacon's by its kind, else the kind's). */
+export const siteTint = (kind: number, seed: number): readonly [number, number, number] =>
+  kind === Poi.Beacon ? BEACON_RGB[beaconKindOf(seed)] : SITE_RGB[kind] ?? SITE_RGB[10];
+/** "! SALVAGE", "! SIGNAL", "! SIGNAL+SALVAGE" for a beacon, else ''. */
+export const siteTag = (kind: number, seed: number): string => kind === Poi.Beacon ? BEACON_TAG[beaconKindOf(seed)] : '';
+
 /** The scan-list key of a site scanned, and of one resolved (2D explore.ts). */
 export const siteKey = (i: number): number => -1 - i;
 export const resolvedKey = (i: number): number => -1000 - i;
@@ -122,8 +139,13 @@ export const salvagedKey = (i: number): number => -3000 - i;
 export function siteOfKey(key: number): number { return key < 0 && key > -1000 ? -1 - key : -1; }
 
 /** What a Voyage's record says of site `i` of `kind`: `heard` for a quiet signal heard this visit. */
-export function stateFrom(kind: number, i: number, scanned: readonly number[], heard: boolean): SiteState {
-  if (scanned.includes(resolvedKey(i)) || (kind === Poi.Beacon && scanned.includes(salvagedKey(i)))) return 'resolved';
+export function stateFrom(kind: number, i: number, scanned: readonly number[], heard: boolean, seed = 0): SiteState {
+  if (scanned.includes(resolvedKey(i))) return 'resolved';
+  if (kind === Poi.Beacon) {
+    // done by its kind's tasks, whether or not the page has settled it (a fight or a jump came between)
+    const bk = beaconKindOf(seed), sc = scanned.includes(siteKey(i)), sv = scanned.includes(salvagedKey(i));
+    if (bk === BeaconKind.Salvage ? sv : bk === BeaconKind.Signal ? sc : sc && sv) return 'resolved';
+  }
   if (scanned.includes(siteKey(i))) return 'scanned';
   return kind === Poi.Signal && !heard ? 'hidden' : 'known';
 }
@@ -172,15 +194,21 @@ export class Sites {
 
   /** The states from the Voyage's record of this system. Allocates nothing. */
   sync(scanned: readonly number[]): void {
-    for (let i = 0; i < this.list.length; i++) { const s = this.list[i] as Site; s.state = stateFrom(s.kind, i, scanned, this.heard[i] === 1); }
+    for (let i = 0; i < this.list.length; i++) { const s = this.list[i] as Site; s.state = stateFrom(s.kind, i, scanned, this.heard[i] === 1, s.seed); }
   }
 
-  /** Shown (radar, map, marker, target, scan) when enabled and not hidden. A finished distress beacon (resolved or salvaged)
-   *  is gone from all of them, for good: the state is read from the saved record at every visit. */
+  /** Shown (radar, map, marker, target, scan) when enabled and not hidden. A finished distress beacon or derelict is gone from
+   *  all of them, for good: the state is read from the saved record at every visit. */
   shown(i: number): boolean {
     if (!this.enabled || i < 0 || i >= this.list.length) return false;
     const s = this.list[i];
-    return s.state !== 'hidden' && !(s.state === 'resolved' && s.kind === Poi.Beacon);
+    return s.state !== 'hidden' && !(s.state === 'resolved' && vanishesWhenDone(s.kind));
+  }
+
+  /** Whether a scan can be offered for site `i`: a SALVAGE-only beacon has nothing to read. */
+  scannable(i: number): boolean {
+    const s = this.list[i];
+    return !!s && !(s.kind === Poi.Beacon && !beaconNeedsScan(beaconKindOf(s.seed)));
   }
 
   /** Listening: `held` the scan key, `pos` the ship (active body's coordinates). Returns a quiet signal just heard,

@@ -3,7 +3,7 @@ import { Galaxy, N_SYS, Poi } from '../src/sim/galaxy';
 import { v3 } from './math';
 import {
   FAR_SHARE, LISTEN_RANGE, LISTEN_TIME, SITE_APART, SITE_CLEAR, SITE_GLYPH, SITE_HEIGHT, Sites, VISIT_RANGE, extentOf, keepOut,
-  placeSites, resolveSite, resolvedKey, salvagedKey, siteKey, siteOfKey, stateFrom,
+  BEACON_RGB, BEACON_TAG, BeaconKind, beaconKindOf, beaconNeedsSalvage, beaconNeedsScan, siteTag, vanishesWhenDone, placeSites, resolveSite, resolvedKey, salvagedKey, siteKey, siteOfKey, stateFrom,
 } from './sites';
 import { makeSystem } from './system';
 import { SystemFlight } from './systemFlight';
@@ -75,14 +75,48 @@ describe('keys and states', () => {
   });
 });
 
+/** A seed whose beacon is of the kind (the first found on a fixed grid). */
+const seedOfBeacon = (k: BeaconKind): number => { for (let i = 1; i < 999; i++) if (beaconKindOf(i / 1000) === k) return i / 1000; throw new Error('no seed'); };
+
+describe('beacon kinds by seed (M5d H1)', () => {
+  it('three kinds, all common, the same for the same seed, with their tags and tints apart', () => {
+    const n = [0, 0, 0];
+    for (let i = 0; i < 3000; i++) { const s = (i + 0.5) / 3000, k = beaconKindOf(s); expect(beaconKindOf(s)).toBe(k); n[k]++; }
+    for (const c of n) { expect(c).toBeGreaterThan(800); expect(c).toBeLessThan(1200); }
+    expect(BEACON_TAG).toEqual(['! SALVAGE', '! SIGNAL', '! SIGNAL+SALVAGE']);
+    expect(siteTag(Poi.Beacon, seedOfBeacon(BeaconKind.Both))).toBe('! SIGNAL+SALVAGE'); expect(siteTag(Poi.Derelict, 0.3)).toBe('');
+    expect(new Set(BEACON_RGB.map(c => c.join())).size).toBe(3);
+    expect(beaconNeedsScan(BeaconKind.Salvage)).toBe(false); expect(beaconNeedsSalvage(BeaconKind.Signal)).toBe(false);
+    expect(beaconNeedsScan(BeaconKind.Both) && beaconNeedsSalvage(BeaconKind.Both)).toBe(true);
+  });
+  it('is finished by its own tasks: salvage alone, scan alone, or both', () => {
+    const sv = seedOfBeacon(BeaconKind.Salvage), sg = seedOfBeacon(BeaconKind.Signal), bo = seedOfBeacon(BeaconKind.Both);
+    expect(stateFrom(Poi.Beacon, 0, [salvagedKey(0)], false, sv)).toBe('resolved');
+    expect(stateFrom(Poi.Beacon, 0, [siteKey(0)], false, sv)).toBe('scanned');
+    expect(stateFrom(Poi.Beacon, 0, [siteKey(0)], false, sg)).toBe('resolved');
+    expect(stateFrom(Poi.Beacon, 0, [salvagedKey(0)], false, sg)).toBe('known');
+    expect(stateFrom(Poi.Beacon, 0, [siteKey(0)], false, bo)).toBe('scanned');
+    expect(stateFrom(Poi.Beacon, 0, [salvagedKey(0)], false, bo)).toBe('known');
+    expect(stateFrom(Poi.Beacon, 0, [siteKey(0), salvagedKey(0)], false, bo)).toBe('resolved');
+    expect(stateFrom(Poi.Beacon, 0, [resolvedKey(0)], false, bo)).toBe('resolved');   // an older save's settled beacon
+  });
+  it('finished beacons and derelicts leave every list: shown(), scannable and the counts', () => {
+    const mkK = (kinds: [number, number][]) => new Sites(makeSystem(), kinds.map(([k, seed], i) => ({ index: i, kind: k, pos: v3(i * 90_000, 0, -50_000), seed, link: -1, state: 'known' as const })));
+    const s = mkK([[Poi.Beacon, seedOfBeacon(BeaconKind.Both)], [Poi.Beacon, seedOfBeacon(BeaconKind.Signal)], [Poi.Derelict, 0.3], [Poi.Nomads, 0.3]]); s.enabled = true;
+    s.sync([siteKey(0), siteKey(1), resolvedKey(2), resolvedKey(3)]);
+    expect([0, 1, 2, 3].map(i => s.shown(i))).toEqual([true, false, false, true]);   // the half-done beacon stays; nomads are not one-shot
+    expect(vanishesWhenDone(Poi.Beacon) && vanishesWhenDone(Poi.Derelict)).toBe(true); expect(vanishesWhenDone(Poi.Signal)).toBe(false);
+  });
+});
+
 describe('a finished distress beacon is gone', () => {
-  const mk = (kinds: number[]) => new Sites(makeSystem(), kinds.map((k, i) => ({ index: i, kind: k, pos: v3(i * 90_000, 0, -50_000), seed: 0.3, link: -1, state: 'known' as const })));
+  const mk = (kinds: number[]) => new Sites(makeSystem(), kinds.map((k, i) => ({ index: i, kind: k, pos: v3(i * 90_000, 0, -50_000), seed: seedOfBeacon(BeaconKind.Salvage), link: -1, state: 'known' as const })));
   it('is shown while open or only scanned, hidden once resolved or salvaged, in every list that asks shown()', () => {
     const s = mk([Poi.Beacon, Poi.Beacon, Poi.Beacon, Poi.Derelict]); s.enabled = true;
     s.sync([siteKey(0)]); expect(s.shown(0)).toBe(true);   // scanned only: its scrap is still there
     s.sync([resolvedKey(1)]); expect(s.shown(1)).toBe(false); expect(s.list[1].state).toBe('resolved');
     s.sync([salvagedKey(2)]); expect(s.shown(2)).toBe(false);   // salvaged, a fight or a jump before it was settled
-    s.sync([resolvedKey(3)]); expect(s.shown(3)).toBe(true);   // derelicts and the like stay, dimmed
+    s.sync([resolvedKey(3)]); expect(s.shown(3)).toBe(false);   // a finished derelict is gone too (M5d H1)
   });
   it('stays gone after a save, a reload and a new visit of the system, the same every time', () => {
     const v = newVoyage();

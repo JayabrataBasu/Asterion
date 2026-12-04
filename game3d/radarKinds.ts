@@ -3,7 +3,7 @@
  *  the neutral blips that ambient ships (M5b F5) will fill. Nothing here touches cells; navHud.ts paints it. */
 import type { Rgb } from './dogCells';
 import { type Vec3, v3 } from './math';
-import { SITE_GLYPH } from './sites';
+import { BEACON_RGB, SITE_GLYPH, beaconKindOf } from './sites';
 import { STATION_GLYPH, STATION_RGB } from './stations';
 
 export type Group = 'world' | 'moon' | 'star' | 'station' | 'hazard' | 'danger' | 'salvage' | 'lore' | 'gate' | 'traffic';
@@ -21,7 +21,7 @@ export const GROUP_NAME: Readonly<Record<Group, string>> = {
  *  nomad fleet, megastructure, quiet signal). The glyph of each stays its own (sites.ts SITE_GLYPH). */
 export const SITE_GROUP: readonly Group[] = ['salvage', 'salvage', 'danger', 'lore', 'gate', 'hazard', 'salvage', 'hazard', 'danger', 'lore', 'lore'];
 export const siteGroup = (kind: number): Group => SITE_GROUP[kind] ?? 'lore';
-export const siteRgb = (kind: number): Rgb => GROUP_RGB[siteGroup(kind)];
+export const siteRgb = (kind: number, seed = -1): Rgb => kind === 0 && seed >= 0 ? BEACON_RGB[beaconKindOf(seed)] : GROUP_RGB[siteGroup(kind)];
 export const siteGlyph = (kind: number): string => SITE_GLYPH[kind] ?? '?';
 
 export const GLYPH = { world: '●', moon: '○', star: '★', station: STATION_GLYPH, neutral: '∙', target: '◉', ship: '▲', far: '▪' } as const;

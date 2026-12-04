@@ -6,7 +6,7 @@ import {
   DERELICT_PIECES, DERELICT_SCRAP, HULL_LEN, HULL_NEAR, MEET_RANGE, PIECE_SECONDS, Salvage, ambushAt, cacheKey, convoyOffset, hullDistance, placeCaches,
   salvagedKey, tradeStub,
 } from './salvage';
-import { type Site, Sites, keepOut, placeSites, resolveSite, resolvedKey } from './sites';
+import { BeaconKind, type Site, Sites, beaconKindOf, keepOut, placeSites, resolveSite, resolvedKey } from './sites';
 import { makeSystem } from './system';
 import { newVoyage, parseVoyage, serialiseVoyage } from './voyage';
 import { codexOf } from './codex';
@@ -18,6 +18,7 @@ function world(caches: ReturnType<typeof placeCaches> = [], ...list: Site[]): { 
   const sv = new Salvage(sites, caches); sv.look(v3());
   return { sites, sv };
 }
+const seedOf = (k: BeaconKind): number => { for (let i = 1; i < 999; i++) if (beaconKindOf(i / 1000) === k) return i / 1000; throw new Error('no seed'); };
 const g = new Galaxy(1);
 const systems = g.systems.map(s => (s.id === 0 ? makeSystem() : makeSystem(s, g.seed)));
 
@@ -46,7 +47,7 @@ describe('ambush by seed', () => {
 
 describe('beacon', () => {
   it('is reached once within the visit range, then not again', () => {
-    const { sv } = world([], site(0, Poi.Beacon, 0, 0, -10000));
+    const { sv } = world([], site(0, Poi.Beacon, 0, 0, -10000, seedOf(BeaconKind.Salvage)));
     sv.step(1, 0.016, v3()); expect(sv.beacon).toBe(-1);
     sv.step(1.016, 0.016, v3(0, 0, -8000)); expect(sv.beacon).toBe(0);
     sv.step(1.032, 0.016, v3(0, 0, -8000)); expect(sv.beacon).toBe(-1);
@@ -56,8 +57,23 @@ describe('beacon', () => {
     const { sv } = world([], s); sv.step(1, 0.016, v3()); expect(sv.beacon).toBe(-1);
   });
   it('cues the approach in text', () => {
-    const { sv } = world([], site(0, Poi.Beacon, 0, 0, -30000)); sv.step(1, 0.016, v3());
+    const { sv } = world([], site(0, Poi.Beacon, 0, 0, -30000, seedOf(BeaconKind.Salvage))); sv.step(1, 0.016, v3());
     expect(sv.alert).toBe(ALERT.beacon);
+  });
+  it('a SIGNAL-only beacon cannot be salvaged: flying in does nothing, the cue says to scan (M5d H1)', () => {
+    const { sv } = world([], site(0, Poi.Beacon, 0, 0, -10000, seedOf(BeaconKind.Signal)));
+    sv.step(1, 0.016, v3(0, 0, -9000)); expect(sv.beacon).toBe(-1); expect(sv.alert).toBe(ALERT.beaconSignal);
+    sv.step(1.016, 0.016, v3(0, 0, -9990)); expect(sv.beacon).toBe(-1);
+  });
+  it('a SIGNAL+SALVAGE beacon is salvaged only once scanned', () => {
+    const s = site(0, Poi.Beacon, 0, 0, -10000, seedOf(BeaconKind.Both)), { sv } = world([], s);
+    sv.step(1, 0.016, v3(0, 0, -9990)); expect(sv.beacon).toBe(-1); expect(sv.alert).toBe(ALERT.beaconScanFirst);
+    s.state = 'scanned';
+    sv.step(1.016, 0.016, v3(0, 0, -9990)); expect(sv.beacon).toBe(0);
+  });
+  it('a finished derelict is gone: not live, not offered', () => {
+    const s = site(0, Poi.Derelict, 0, 0, -2000); s.state = 'resolved';
+    const { sv } = world([], s); sv.step(1, 0.016, v3()); expect(sv.live[0]).toBe(0); expect(sv.alert).toBe('');
   });
 });
 

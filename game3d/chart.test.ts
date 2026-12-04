@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { N_SYS } from '../src/sim/galaxy';
+import { Galaxy, N_SYS } from '../src/sim/galaxy';
+import { BeaconKind, beaconKindOf } from './sites';
 import { CHARSET } from '../src/gfx/atlas';
 import { CellCanvas } from './dogCells';
 import {
   type ChartLayout, type GalaxyChart, chartReserve, clickChart, engageRefusal, isReserveJump, galaxyChartOf, layoutChart, neighbour, pressChart,
-  wormLinksKnown,
+  wormLinksKnown, standingIn, unresolvedIn,
 } from './chart';
 import { Poi } from '../src/sim/galaxy';
 import { UI, paintPanel } from './uiPanel';
@@ -340,5 +341,17 @@ describe('the chart at the three UI sizes with the longest names (F6)', () => {
   it('the smallest grid the chart needs still draws without overlap', () => {
     sound(layoutChart(c, 0, NEED.chart.cols, NEED.chart.rows), 'need');
     for (const [cols, rows] of SIZES) sound(layoutChart(c, 3, cols, rows, '', { filter: 'danger' }), `${cols}x${rows}`);
+  });
+});
+
+describe('finished beacons leave the counts (M5d H1)', () => {
+  it('a SIGNAL beacon scanned and a SALVAGE beacon salvaged are no longer counted as sites or left to resolve', () => {
+    const g = new Galaxy(1), sys = g.systems.find(s => s.pois.filter(p => p.kind === Poi.Beacon).length >= 1)!;
+    const bi = sys.pois.findIndex(p => p.kind === Poi.Beacon), bk = beaconKindOf(sys.pois[bi].seed);
+    const before = standingIn(g, sys.id), open = unresolvedIn(g, sys.id);
+    expect(before).toBe(sys.pois.length);
+    if (bk !== BeaconKind.Salvage) g.recordScan(-1 - bi);
+    if (bk !== BeaconKind.Signal) g.recordScan(-3000 - bi);
+    expect(standingIn(g, sys.id)).toBe(before - 1); expect(unresolvedIn(g, sys.id)).toBe(open - 1);
   });
 });

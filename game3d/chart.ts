@@ -13,6 +13,7 @@ import { WREN } from '../src/sim/ships';
 import { reserveTarget } from './hyperdrive';
 import { bodiesIn, surveyOf } from './scan';
 import { makeSystem } from './system';
+import { stateFrom, vanishesWhenDone } from './sites';
 import { STATION_GLYPH, STATION_RGB, hasStation, nameOf, stationTypeOf } from './stations';
 import { lookOf, standingRgb } from './stationLook';
 import { BASE_PRICE, midPrice } from './economy';
@@ -98,7 +99,7 @@ export function galaxyChartOf(voyage: Voyage): GalaxyChart {
       distance: d, cost: Galaxy.jumpFuel(d, WREN.fuelBurn), inRange: d <= range,
       piracy: g.st.sys[s.id].piracy,
       surveyed: seen ? surveyOf(g, s.id, bodiesIn(makeSystem(s, g.seed))) : 0,
-      sites: seen ? s.pois.length : 0, unresolved: seen ? unresolvedIn(g, s.id) : 0, worm: worm(s.id),
+      sites: seen ? standingIn(g, s.id) : 0, unresolved: seen ? unresolvedIn(g, s.id) : 0, worm: worm(s.id),
       station: seen && hasStation(g.seed, s.id) ? nameOf(s, stationTypeOf(g.seed, s.id)) : '',
       stationType: seen && hasStation(g.seed, s.id) ? stationTypeOf(g.seed, s.id) : -1,
       starIdx: seen ? s.star : -1, factionIdx: seen ? s.faction : -1,
@@ -129,9 +130,17 @@ export function wormLinksKnown(g: Galaxy): [number, number][] {
 
 /** Sites of system `id` the Voyage has not resolved (2D: -1000 - i in its scan list). */
 export function unresolvedIn(g: Galaxy, id: number): number {
-  const sc = g.st.scanned[id] ?? [];
+  const sc = g.st.scanned[id] ?? [], pois = g.systems[id].pois;
   let n = 0;
-  for (let i = 0; i < g.systems[id].pois.length; i++) if (!sc.includes(-1000 - i)) n++;
+  for (let i = 0; i < pois.length; i++) if (stateFrom(pois[i].kind, i, sc, true, pois[i].seed) !== 'resolved') n++;
+  return n;
+}
+
+/** Sites of system `id` still out there: a finished distress beacon or derelict is gone (M5d H1), so it is not counted. */
+export function standingIn(g: Galaxy, id: number): number {
+  const sc = g.st.scanned[id] ?? [], pois = g.systems[id].pois;
+  let n = 0;
+  for (let i = 0; i < pois.length; i++) if (!(vanishesWhenDone(pois[i].kind) && stateFrom(pois[i].kind, i, sc, true, pois[i].seed) === 'resolved')) n++;
   return n;
 }
 
