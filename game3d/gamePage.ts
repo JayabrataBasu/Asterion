@@ -1118,7 +1118,7 @@ function play(): void {
         if (command.mode === 'new' && store) eraseVoyage(store);
         active = v; setMods(modsFor(v.levels));
         charge = IDLE; crushSeen = 0;
-        dead = false; fought.on = false; seenFor = null; ambush = -1; game.salvage.reset(); game.traffic.reset(); shipScan.reset(); game.pickups.clear(); game.signals.reset(); game.hazards.dispose(); game.large.reset();
+        dead = false; fought.on = false; seenFor = null; ambush = -1; menu.forget(); game.approach.reset(); game.salvage.reset(); game.traffic.reset(); shipScan.reset(); game.pickups.clear(); game.signals.reset(); game.hazards.dispose(); game.large.reset();
         voyageNote = null; docking = null; launching = null; repairedNow = false;
         pendingDock = v.docked;   // a new voyage, or one saved docked: opens docked at the station
         game.title = false;

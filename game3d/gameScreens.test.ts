@@ -698,6 +698,18 @@ describe('the galaxy chart', () => {
     }
   });
 
+  it('F7: a new or continued voyage forgets the route and filter of the last one', () => {
+    const t = withVoyage();
+    t.enter('chart');
+    const id = galaxy().systems.find(s => s.id !== 0 && s.fog > 0 && planRoute(galaxy(), s.id))!.id;
+    while (t.menu.galaxy(160, 45).selected !== id) on(t, 'KeyN');
+    on(t, 'KeyR'); on(t, 'Digit2');
+    expect(t.menu.galaxy(160, 45).route).not.toBeNull();
+    t.menu.forget();
+    expect(t.menu.galaxy(160, 45).route).toBeNull();
+    expect(t.menu.galaxy(160, 45).filter).toBe('all');
+  });
+
   it('opened from flight, M closes it and flies on, Esc goes to the pause screen', () => {
     const t = withVoyage();
     t.menu.openChart(0);

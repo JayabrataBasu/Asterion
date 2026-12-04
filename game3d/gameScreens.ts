@@ -642,6 +642,8 @@ export class Menu {
   /** The system map's zoom and centre (+ - I J K L C 0); the whole system each time it opens. */
   private mapView: MapView = VIEW0;
   private routeTo = -1;
+  /** A new or continued voyage: the last one's route, filter and map view mean nothing in it. */
+  forget(): void { this.routeTo = -1; this.chartFilter = 'all'; this.mapView = VIEW0; this.invalidate(); }
   private cols = 80;
   private rows = 24;
   private openedAt = 0;
