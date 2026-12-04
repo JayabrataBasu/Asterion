@@ -27,10 +27,13 @@ export const enum Standing { Neutral = 0, Hostile = 1 }
 
 /** At most this many ships have a slot (are simulated, drawn, on the radar); the plan itself holds at most MAX_DEFS. */
 export const TRAFFIC_CAP = 12, MAX_DEFS = 14;
+/** No system has fewer: the first six hold the station's own lane traffic (a hauler, a shuttle, a patrol pair, an orbiting
+ *  shuttle), so there are always ships within 8k of the station. */
+export const MIN_DEFS = 6;
 /** A ship is taken up within TRAFFIC_RANGE of the player and let go beyond TRAFFIC_LET_GO (so one on the edge does not flicker). */
-export const TRAFFIC_RANGE = 60_000, TRAFFIC_LET_GO = 75_000;
+export const TRAFFIC_RANGE = 150_000, TRAFFIC_LET_GO = 180_000;
 /** The keep-clear bubble round the player: a ship inside it steers aside, a little more the nearer it is (no collision). */
-export const KEEP_CLEAR = 700, KEEP_PUSH = 420;
+export const KEEP_CLEAR = 1_400, KEEP_PUSH = 800;
 /** Scanning a ship: seconds at scan rate 1, the reach for the targeted ship and for the nearest one. */
 export const SHIP_SCAN_TIME = 1.5, SHIP_SCAN_RANGE = 3_500, SHIP_NEAR_SCAN = 1_500;
 
@@ -45,10 +48,10 @@ export interface RoleInfo {
   readonly dwell: readonly [number, number];
 }
 export const ROLES: readonly RoleInfo[] = [
-  { name: 'HAULER', letter: 'H', length: 320, speed: 110, dwell: [50, 140] },
-  { name: 'SHUTTLE', letter: 'S', length: 110, speed: 140, dwell: [20, 55] },
-  { name: 'PATROL', letter: 'P', length: 170, speed: 165, dwell: [0, 0] },
-  { name: 'DRIFTER', letter: 'D', length: 90, speed: 240, dwell: [0, 0] },
+  { name: 'HAULER', letter: 'H', length: 900, speed: 110, dwell: [50, 140] },
+  { name: 'SHUTTLE', letter: 'S', length: 340, speed: 140, dwell: [20, 55] },
+  { name: 'PATROL', letter: 'P', length: 520, speed: 165, dwell: [0, 0] },
+  { name: 'DRIFTER', letter: 'D', length: 300, speed: 240, dwell: [0, 0] },
 ];
 
 /** Who has the first places: the plan takes the first `count` entries (a patrol pair is both or neither). `v` picks the
@@ -58,15 +61,15 @@ export const ROLES: readonly RoleInfo[] = [
 export interface Entry { readonly role: Role; readonly v: number; readonly pair?: number }
 export const ROSTER: readonly Entry[] = [
   { role: Role.Hauler, v: 0 }, { role: Role.Shuttle, v: 0 }, { role: Role.Patrol, v: 0, pair: 0 }, { role: Role.Patrol, v: 1, pair: 0 },
-  { role: Role.Hauler, v: 1 }, { role: Role.Shuttle, v: 1 }, { role: Role.Drifter, v: 0 }, { role: Role.Hauler, v: 2 },
+  { role: Role.Shuttle, v: 1 }, { role: Role.Hauler, v: 1 }, { role: Role.Drifter, v: 0 }, { role: Role.Hauler, v: 2 },
   { role: Role.Patrol, v: 0, pair: 1 }, { role: Role.Patrol, v: 1, pair: 1 }, { role: Role.Shuttle, v: 0 }, { role: Role.Hauler, v: 2 },
   { role: Role.Drifter, v: 0 }, { role: Role.Hauler, v: 1 },
 ];
 
 /** How many ships a system has: richer systems have more, pirate-heavy ones fewer (wealth and piracy 0..1, the galaxy's). */
 export function trafficCount(wealth: number, piracy: number): number {
-  const n = Math.round(3 + 9 * wealth - 6 * piracy);
-  return Math.max(2, Math.min(MAX_DEFS, n));
+  const n = Math.round(4 + 8 * wealth - 5 * piracy);
+  return Math.max(MIN_DEFS, Math.min(MAX_DEFS, n));
 }
 
 /** The roster's first `count` entries, a patrol pair kept whole (a leader left last on its own is dropped). */
@@ -205,7 +208,7 @@ export function buildPlan(system: PlanSystem, station: StationDef | null, climat
       def = blank(i, e.role, Mode.Orbit, num, name, faction, climate.faction, 'NONE - PATROL CRAFT');
       const pairR = rngOf(seed, sid, (e.pair ?? 0) + 100, 0x7a5d);   // both of a pair fly the same loop
       const body = e.pair === 0 && station ? null : patrolBody;
-      const centre = body ? body.pos : (station ? station.pos : anchor.pos), R = body ? keepOut(body) + pairR.next() * 8_000 + 9_000 : pairR.next() * 5_000 + 9_000;
+      const centre = body ? body.pos : (station ? station.pos : anchor.pos), R = body ? keepOut(body) + pairR.next() * 8_000 + 9_000 : pairR.next() * 2_500 + 5_000;
       orbit(def, pairR, centre, R, 0.75, info.speed, body ? bodyName(body) : station ? station.name : bodyName(anchor));
       if (e.v === 1) { def.lag = 2.4; }
     } else {
@@ -457,4 +460,12 @@ export class ShipScan {
     return -1;
   }
   reset(): void { this.progress = 0; this.slot = -1; }
+}
+
+/** How many ships of a plan are out in the open within `r` of the point `c` at the Voyage clock `t` (docked ones are hidden,
+ *  so not counted). Pure; the test and the harness measure the station's traffic with it. */
+export function countNear(plan: readonly ShipDef[], c: Readonly<Vec3>, t: number, r: number): number {
+  const q = newShipPose(); let n = 0;
+  for (const d of plan) if (poseAt(d, t, q) && Math.hypot(q.x - c.x, q.y - c.y, q.z - c.z) <= r) n++;
+  return n;
 }

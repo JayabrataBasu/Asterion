@@ -1,3 +1,4 @@
+import { Traffic } from './traffic';
 import { describe, expect, it } from 'vitest';
 import { CellCanvas, SOLID } from './dogCells';
 import { ROOM } from './dogTypes';
@@ -272,6 +273,16 @@ describe('the scan in the cluster', () => {
     s.view.scanPrompt = '';
     const b = paint(s);
     expect(rowText(b.c, 0, b.h.x, b.h.x + FULL.w)).toBe('╚' + '═'.repeat(FULL.w - 2) + '╝');
+  });
+  it('says TRAFFIC and how many ships are in range on the bottom border, right side, only when there are some (M5d H1)', () => {
+    const s = scene(), tr = new Traffic(); tr.enabled = true; tr.shown = 5; s.view.traffic = tr;
+    const a = paint(s);
+    expect(rowText(a.c, 0, a.h.x, a.h.x + FULL.w)).toContain('TRAFFIC 5');
+    tr.shown = 0;
+    expect(rowText(paint(s).c, 0, a.h.x, a.h.x + FULL.w)).not.toContain('TRAFFIC');
+    tr.shown = 3; s.view.scanPrompt = 'Q SCAN AN EXTREMELY LONG BODY NAME THAT GOES ON';
+    const b = rowText(paint(s).c, 0, a.h.x, a.h.x + FULL.w);
+    expect(b).toContain('TRAFFIC 3'); expect(b.length).toBe(FULL.w);
   });
   it('fills the radar rim clockwise from the top as the scan goes', () => {
     const ring = (f: number): { n: number; top: boolean; bottom: boolean } => {

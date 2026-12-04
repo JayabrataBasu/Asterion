@@ -25,7 +25,7 @@ describe('glyph per kind', () => {
     const sg = siteRgb(0); expect(sg[1]).toBeGreaterThan(sg[0] * 2); expect(b).toBeGreaterThan(0);  // green
     expect(siteRgb(9)[2]).toBeGreaterThan(siteRgb(9)[1] * 2);                         // violet
     expect(siteRgb(4)[2]).toBeGreaterThan(siteRgb(4)[0] * 3);                         // blue
-    const t = GROUP_RGB.traffic; expect(Math.abs(t[0] - t[1])).toBeLessThan(0.1);     // neutral grey
+    const t = GROUP_RGB.traffic; expect(Math.max(...t)).toBeGreaterThan(1.2); expect(t[2]).toBeGreaterThan(t[0]);     // a pale cyan that glows (M5d: grey was lost on the radar)
   });
 });
 

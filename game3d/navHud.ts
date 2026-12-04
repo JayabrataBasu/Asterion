@@ -264,11 +264,18 @@ export class NavHud {
       canvas.gap(x0 + 2 + n, h - 1, P, R, FLAGS);
     }
     // the scan's line on the bottom border, likewise
+    // and, at its right end, TRAFFIC and the ships in range (the radar's blips are tiny at a system's range)
+    const tn = v.traffic && v.traffic.enabled ? v.traffic.shown : 0, tt = tn > 0 && big ? `TRAFFIC ${tn}` : '';
     const sp = v.scanPrompt;
     if (big && sp) {
-      const t = sp.length > w - 6 ? sp.slice(0, w - 6) : sp;
+      const room = w - 6 - (tt ? tt.length + 3 : 0), t = sp.length > room ? sp.slice(0, room) : sp;
       canvas.text(x0 + 2, 0, t, P, R, v.scanProgress > 0 ? STYLE.sel : STYLE.title, 1, FLAGS);
       for (let i = 1; i <= t.length + 2; i++) canvas.gap(x0 + i, 0, P, R, FLAGS);
+    }
+    if (tt) {
+      const tx = x0 + w - 2 - tt.length;
+      canvas.text(tx, 0, tt, P, R, GROUP_RGB.traffic, 1, FLAGS);
+      for (let i = -1; i <= tt.length; i++) canvas.gap(tx + i, 0, P, R, FLAGS);
     }
     paintBox(canvas, x0, w, h);
     const cx = x0 + (w >> 1), cy = s.text + (legend ? 1 : 0) + 1 + s.ry, range = this.range > 0 ? this.range : this.goal || 1;

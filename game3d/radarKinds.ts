@@ -9,10 +9,10 @@ import { STATION_GLYPH, STATION_RGB } from './stations';
 export type Group = 'world' | 'moon' | 'star' | 'station' | 'hazard' | 'danger' | 'salvage' | 'lore' | 'gate' | 'traffic';
 
 /** The colour of each group: hazards red (`danger`: pulsar, nomads) and orange (`hazard`: ion storm, comet), salvage
- *  green, lore violet, wormhole blue, traffic neutral grey (above 1 glows). */
+ *  green, lore violet, wormhole blue, traffic pale cyan (above 1 glows). */
 export const GROUP_RGB: Readonly<Record<Group, Rgb>> = {
   world: [0.5, 1.5, 1.3], moon: [0.7, 0.9, 1.4], star: [2.2, 1.9, 0.8], station: STATION_RGB,
-  danger: [2.3, 0.45, 0.4], hazard: [2.2, 1.3, 0.4], salvage: [0.6, 1.9, 0.7], lore: [1.7, 0.8, 2.3], gate: [0.5, 0.9, 2.5], traffic: [0.62, 0.62, 0.66],
+  danger: [2.3, 0.45, 0.4], hazard: [2.2, 1.3, 0.4], salvage: [0.6, 1.9, 0.7], lore: [1.7, 0.8, 2.3], gate: [0.5, 0.9, 2.5], traffic: [0.9, 1.5, 1.8],
 };
 export const GROUP_NAME: Readonly<Record<Group, string>> = {
   world: 'WORLD', moon: 'MOON', star: 'STAR', station: 'DOCK', hazard: 'STORM', danger: 'DANGER', salvage: 'SALVAGE', lore: 'LORE', gate: 'GATE', traffic: 'SHIP',

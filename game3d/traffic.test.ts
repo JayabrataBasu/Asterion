@@ -5,7 +5,7 @@ import { stationOf } from './stations';
 import { makeSystem } from './system';
 import {
   KEEP_CLEAR, MAX_DEFS, Mode, ROLES, ROSTER, Role, SHIP_NEAR_SCAN, SHIP_SCAN_RANGE, ShipScan, Standing, TRAFFIC_CAP, TRAFFIC_LET_GO, TRAFFIC_RANGE, Traffic,
-  buildPlan, cardOf, destAt, isHostile, newShipPose, poseAt, rosterFor, trafficCount,
+  buildPlan, cardOf, countNear, destAt, isHostile, newShipPose, poseAt, rosterFor, trafficCount,
 } from './traffic';
 
 const fac = { faction: 'THE ASH CONCORD', factionIndex: 1 };
@@ -17,9 +17,9 @@ describe('how many ships, by wealth and piracy', () => {
   it('richer systems have more, pirate-heavy ones fewer, always within 2 and MAX_DEFS', () => {
     expect(trafficCount(0.9, 0.05)).toBeGreaterThan(trafficCount(0.5, 0.05));
     expect(trafficCount(0.5, 0.05)).toBeGreaterThan(trafficCount(0.5, 0.6));
-    expect(trafficCount(0.3, 0.7)).toBeLessThanOrEqual(3);
+    expect(trafficCount(0.3, 0.7)).toBe(6);   // never a thin system: the near ships are always there
     expect(trafficCount(0.85, 0.1)).toBeGreaterThanOrEqual(9);
-    for (let w = 0; w <= 1; w += 0.1) for (let p = 0; p <= 1; p += 0.1) { const n = trafficCount(w, p); expect(n).toBeGreaterThanOrEqual(2); expect(n).toBeLessThanOrEqual(MAX_DEFS); }
+    for (let w = 0; w <= 1; w += 0.1) for (let p = 0; p <= 1; p += 0.1) { const n = trafficCount(w, p); expect(n).toBeGreaterThanOrEqual(6); expect(n).toBeLessThanOrEqual(MAX_DEFS); }
   });
   it('the plan has that many ships, a patrol pair whole', () => {
     for (let n = 0; n <= 20; n++) {
@@ -29,7 +29,7 @@ describe('how many ships, by wealth and piracy', () => {
       expect(leaders).toBe(wings);
     }
     expect(plan(0.9, 0.05).length).toBeGreaterThan(plan(0.3, 0.6).length);
-    expect(plan(0.3, 0.6).length).toBeGreaterThanOrEqual(2);
+    expect(plan(0.3, 0.6).length).toBeGreaterThanOrEqual(6);
   });
   it('the roster starts with a hauler and a shuttle and has every role', () => {
     expect(ROSTER[0].role).toBe(Role.Hauler); expect(ROSTER[1].role).toBe(Role.Shuttle);
@@ -292,7 +292,39 @@ describe('across galaxies', () => {
   it('a richer galaxy state gives more ships on average than a poorer one', () => {
     let rich = 0, poor = 0;
     for (const seed of [1, 2, 3, 4]) for (const s of new Galaxy(seed).systems) { rich += trafficCount(0.8, 0.15); poor += trafficCount(0.35, 0.55); void s; }
-    expect(rich).toBeGreaterThan(poor * 2);
+    expect(rich).toBeGreaterThan(poor * 1.4);
   });
 });
 void clock;
+
+describe('ships are there to be seen (M5d H1)', () => {
+  it('the hulls are big enough to read at 3-8k: the hauler is at least 800, a shuttle 300', () => {
+    expect(ROLES[Role.Hauler].length).toBeGreaterThanOrEqual(800);
+    expect(ROLES[Role.Shuttle].length).toBeGreaterThanOrEqual(300);
+    expect(ROLES[Role.Patrol].length).toBeGreaterThanOrEqual(450);
+  });
+  it('the range reaches across a real system and the keep-clear bubble clears the longest hull', () => {
+    expect(TRAFFIC_RANGE).toBeGreaterThanOrEqual(120_000);
+    expect(KEEP_CLEAR).toBeGreaterThan(ROLES[Role.Hauler].length);
+  });
+  it('at least 3 ships are within 8k of the station at undock (0 s), after 30 s and 120 s, in every system, poor or rich', () => {
+    let systems = 0;
+    for (const seed of [1, 2, 3]) {
+      const g = new Galaxy(seed);
+      for (const info of g.systems.slice(0, 40)) {
+        const sys = makeSystem(info, seed), st = stationOf(sys); if (!st) continue;
+        for (const [w, p] of [[0.2, 0.8], [0.5, 0.3], [0.9, 0.05]]) {
+          const pl = buildPlan(sys, st, { wealth: w, piracy: p, ...fac });
+          for (const t of [0, 30, 120, 400]) expect(countNear(pl, st.pos, t, 8_000)).toBeGreaterThanOrEqual(3);
+        }
+        systems++;
+      }
+    }
+    expect(systems).toBeGreaterThan(30);
+  });
+  it('countNear counts the ships within a radius of a point at a clock, docked ones (hidden inside a station) left out', () => {
+    const pl = plan(0.9, 0.05);
+    expect(countNear(pl, helixStation.pos, 0, 1e9)).toBeGreaterThan(pl.length - 3);   // all but those docked inside it
+    expect(countNear(pl, helixStation.pos, 0, 0)).toBe(0);
+  });
+});

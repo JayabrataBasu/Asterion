@@ -42,7 +42,7 @@ describe('the ambient ships in cells (the hulls are meshes: props.ts)', () => {
     expect(glyphs.has('•')).toBe(true);
   });
   it('far away a ship is a single blinking light; farther than the screen, nothing', () => {
-    const far = one(Role.Hauler, 40_000);
+    const far = one(Role.Hauler, 120_000);
     expect(far.painter.taken).toBe(1);
     const behind = (() => { const tr = new Traffic(); tr.configure(plan(), []); tr.enabled = true; tr.step(100, 0.016, v3(0, 0, 0)); tr.ship[0] = 0; tr.visible[0] = 1; tr.rel[0].z = 5000; return paint(tr); })();
     expect(behind.painter.taken).toBe(0);
