@@ -31,7 +31,7 @@ import { syncLots } from './lots';
 import { abandonJob, acceptJob, activeLines, boardFor, creditKills, jobDetail, jobProgress, jobTitle, settleJobs, standingLabel, standingLine, whyNot, bucketOf } from './jobs';
 import { addScan, dockRepair, reserveJumpCost, selfRepairLimit } from './economy';
 import { SITE, finishScan } from './scan';
-import { ShipScan, buildPlan, countNear, newShipPose, poseAt } from './traffic';
+import { ShipScan, TRAFFIC_CAP, buildPlan, countNear, newShipPose, poseAt } from './traffic';
 import { beaconKindOf, beaconNeedsSalvage, resolveSite, resolvedKey, siteTag } from './sites';
 import { DETECTED_TEXT, SignalKind, carriesSignals, signalKey } from './surfaceSignals';
 import { ALERT as SALVAGE_ALERT, AMBUSH_FOES, BEACON_SCRAP, CACHE_HEAL, CACHE_SCRAP, DERELICT_SCRAP, ambushAt, cacheKey, hullAxes, salvagedKey, tradeStub } from './salvage';
@@ -51,6 +51,11 @@ import { GOODS, HOLD_CAP, doBuy, doSellGood, goodRows, holdUsed, nomadTrade, GOO
 import { doBuyModule, modsFor, moduleRows, partsReward } from './modules';
 import { loadoutFor, missilePrice, rearmQuote } from './weaponTable';
 import { stationFactor } from './economy';
+import { DREAD_GAIN, FoeKind, KILL_GAIN, SHOT_COST, foeCard, hash4, killLine, lootOf, newLoot, relationOf } from './foeTable';
+import { FOE_CAP, KILL_RING } from './foes';
+import { applyRep } from '../src/game/contracts';
+import { addBoss } from './economy';
+import { factionWord } from './traffic';
 import { SHIELD_MAX, afterFight, destroyed, hurt, intake, newSeen, step as stepHull, stormOut, syncSeen } from './voyageHull';
 
 const READOUT_MS = 250;
@@ -597,7 +602,9 @@ function play(): void {
 
   const LISTENING = 'LISTENING...';
   // ---- scanning (scan.ts): hold Q in a Voyage; nothing of it exists in Free flight or a fight
-  const shipScan = new ShipScan();
+  const shipScan = new ShipScan(), foeScan = new ShipScan();
+  /** A foe can be scanned from this far. */
+  const FOE_SCAN_RANGE = 4_000, TRAFFIC_SLOTS = TRAFFIC_CAP;
   let trafficOff = false;   // harness only: asterionTrafficOff
   const SHIP_GLYPH = ['■', '◆', '▲', '✦'] as const, SHIP_RGB: [number, number, number] = [0.75, 0.75, 0.85];
   /** The ambient ships (traffic.ts) at the Voyage's clock, the player's place in the system's coordinates. Docked they stand
@@ -611,6 +618,88 @@ function play(): void {
     tr.step(active.clock, controls.paused ? 0 : seconds, ps);
   }
   const trafficAt = { x: 0, y: 0, z: 0 };
+
+  // ---- the hostiles of the system flown (foes.ts, M6 I4): configured once a visit from its piracy and faction; stepped at the
+  // Voyage's clock like the traffic (still behind a panel, off in a fight, Free flight, a jump, the title); the damage they do goes
+  // to the Voyage's hull, the standing follows the shots and the kills, and each kill of the pilot's leaves its loot
+  let foesOff = false, foesWere = false, killSeen = 0, penSeen = 0;
+  const foeAt = { x: 0, y: 0, z: 0 }, stationAt = { x: 0, y: 0, z: 0 }, foeLoot = newLoot();
+  function foeTick(seconds: number): void {
+    const fs = game.foes, v = active;
+    const here = !!v && !dead && game.system.id === v.galaxy.st.current;
+    fs.enabled = here && !game.dog && !game.title && !foesOff;
+    if (fs.enabled && !foesWere) fs.arrive();
+    foesWere = fs.enabled;
+    if (!fs.enabled || !v) { fs.step(0, 0, foeAt, foeAt, null); game.nav.view.relation = 0; return; }
+    const g = v.galaxy, sid = game.system.id, info = g.systems[sid], faction = info?.faction ?? 0;
+    if (!fs.configured || fs.system !== sid) { fs.configure(g.seed, sid, g.st.sys[sid]?.piracy ?? 0, faction, factionWord(g.factions[faction] ?? '')); killSeen = fs.kills; penSeen = fs.penalties; }
+    const rel = relationOf(v.rep[faction] ?? 0, fs.flagged);
+    fs.relation = rel; game.nav.view.relation = rel;
+    const frozen = v.docked || game.holding || controls.paused || hyperBusy(hyper) || cover.up;
+    const o = game.flight.origin, p = game.session.ship.pos;
+    foeAt.x = p.x + o.x; foeAt.y = p.y + o.y; foeAt.z = p.z + o.z;
+    const st = game.station.shown ? game.station.rel : null;
+    if (st) { stationAt.x = st.x + o.x; stationAt.y = st.y + o.y; stationAt.z = st.z + o.z; }
+    fs.step(frozen ? 0 : Math.min(seconds, 0.1), v.clock, foeAt, game.session.ship.vel, st ? stationAt : null);
+    if (fs.damage > 0 && !destroyed(v.hull)) hurt(v.hull, fs.damage);
+    if (fs.news) { game.scanned.announce(fs.news); fs.news = ''; }
+    if (fs.radio) { game.scanned.radio(fs.radio); fs.radio = ''; }
+    let changed = false;
+    // shots on ships not at war: standing lost (spread to the faction's friends, as the station's jobs do)
+    for (; penSeen < fs.penalties; penSeen++) { applyRep(v.rep, faction, -SHOT_COST, g.st.rel); changed = true; }
+    // kills: loot from the pilot's own (pickups where it died; data and relics straight in), counted for hunts and the stats,
+    // standing for pirates killed in the faction's space; every kill in the feed
+    if (fs.kills - killSeen > KILL_RING) killSeen = fs.kills - KILL_RING;
+    for (; killSeen < fs.kills; killSeen++) {
+      const r = killSeen % KILL_RING, kind = fs.killKind[r] as FoeKind, pirate = fs.killOwner[r] < 0, mine = fs.killMine[r] === 1, hostile = fs.killSide[r] === 0;
+      if (!hostile) { game.scanned.radio(`PATROL DOWN - ${fs.factionWord}`); continue; }
+      lootOf(kind, hash4(g.seed, sid, killSeen, 7), hash4(g.seed, sid, killSeen, 8), foeLoot);
+      if (!pirate) { foeLoot.ore = 0; foeLoot.data = 0; foeLoot.relics = 0; }
+      if (!mine) { foeLoot.data = 0; foeLoot.relics = 0; }
+      const x = fs.killX[r] - o.x, y = fs.killY[r] - o.y, z = fs.killZ[r] - o.z;
+      game.pickups.spawnScrap(x, y, z, foeLoot.scrap);
+      if (foeLoot.ore > 0) game.pickups.spawn(PickKind.Ore, x, y + 30, z, foeLoot.ore);
+      if (foeLoot.data > 0) v.data += foeLoot.data;
+      if (foeLoot.relics > 0) v.findParts(foeLoot.relics);
+      if (mine) {
+        creditKills(v, 1, sid, false);
+        if (kind === FoeKind.Dreadnought) addBoss(v.stats);
+        if (pirate) applyRep(v.rep, faction, kind === FoeKind.Dreadnought ? DREAD_GAIN : KILL_GAIN, g.st.rel);
+        const j = v.jobs.find(x => x.kind === 1 && x.from === sid);
+        if (j) { jobNote = `HUNT ${jobProgress(v, j)}`; jobNoteUntil = performance.now() + 6000; }
+      }
+      game.foeHud.feed.push(killLine(kind, pirate ? 'PIRATE' : fs.factionWord, foeLoot));
+      changed = true;
+    }
+    if (changed) saveNow();
+  }
+  /** A finished scan of a foe: its card (kind, hull, threat, hint). */
+  function foeScanned(i: number): void {
+    const fs = game.foes;
+    if (!fs.live[i]) return;
+    const c = foeCard(fs.kind[i] as FoeKind, fs.name[i], fs.owner[i] < 0 ? 'PIRATE' : fs.factionWord, fs.hp[i], fs.side[i] === 0);
+    game.scanned.showFind(c.name, c.body, c.lines, '◆', fs.side[i] === 0 ? [1.9, 0.3, 0.25] : [0.4, 1.7, 0.55], `SCANNED ${c.name}`);
+  }
+  // for the harness: the foes' figures, a foe put ahead of the ship, the standing here set, the foes switched off
+  Object.assign(window, {
+    asterionFoes: () => { const fs = game.foes, v = active, f = fs.faction; return `en ${fs.enabled} conf ${fs.configured} sys ${fs.system} tier ${fs.tier} rel ${fs.relation} flagged ${fs.flagged} hostiles ${fs.hostiles} allies ${fs.allies} nearest ${fs.nearest.toFixed(0)} kills ${fs.kills} bolts ${fs.bc} debris ${fs.debris} turret ${fs.turretShots} hits ${fs.hits} pen ${fs.penalties} ms ${fs.lastMs.toFixed(3)} hull ${v?.hull.hull.toFixed(1)} shield ${v?.hull.shield.toFixed(1)} rep ${v?.rep[f]?.toFixed(3)} scrap ${v?.scrap} ore ${v?.ore} data ${v?.data} relics ${v?.parts} kills ${v?.stats.kills} bosses ${v?.stats.bosses} target ${game.target.index - game.foeIndex} danger ${game.hud.input.danger} feed '${game.foeHud.feed.lines[0]}' clock ${v?.clock.toFixed(1)}`; },
+    asterionFoeList: () => { const fs = game.foes, out: string[] = []; for (let i = 0; i < FOE_CAP; i++) if (fs.live[i]) out.push(`${i}:${fs.kind[i]}${fs.side[i] ? 'a' : 'h'}@${fs.dist[i] < 1e9 ? fs.dist[i].toFixed(0) : '-'} hp ${fs.hp[i].hull.toFixed(0)}/${fs.hp[i].shield.toFixed(0)}`); return out.join(' '); },
+    asterionFoeSpawn: (kind: number, dist: number, side = 0, lateral = 0) => {
+      const fs = game.foes, ship = game.session.ship, o = game.flight.origin, q = ship.q;
+      const nx = 2 * (q.x * q.z + q.w * q.y) * -1, ny = 2 * (q.y * q.z - q.w * q.x) * -1, nz = (1 - 2 * (q.x * q.x + q.y * q.y)) * -1;
+      const rx = 1 - 2 * (q.y * q.y + q.z * q.z), ry = 2 * (q.x * q.y + q.w * q.z), rz = 2 * (q.x * q.z - q.w * q.y);
+      const x = ship.pos.x + o.x + nx * dist + rx * lateral, y = ship.pos.y + o.y + ny * dist + ry * lateral, z = ship.pos.z + o.z + nz * dist + rz * lateral;
+      const i = fs.spawn(kind as FoeKind, x, y, z, -nx, -ny, -nz, side);
+      if (i >= 0) fs.name[i] = `TEST-${i}`;
+      return i;
+    },
+    asterionRep: (x: number) => { if (active) active.rep[game.foes.faction] = x; return active?.rep[game.foes.faction]; },
+    asterionFoesOff: (off: boolean) => { foesOff = off; },
+    asterionFoesClear: () => { game.foes.dispose(); },
+    asterionPiracy: (x: number) => { if (!active) return -1; const q = active.galaxy.st.sys[game.system.id]; if (q) q.piracy = x; game.foes.reset(); return game.system.id; },
+    asterionFoeStep: (s: number) => { const fs = game.foes; fs.arrive(); for (let k = 0; k < Math.round(s * 10); k++) fs.step(0.1, (active?.clock ?? 0) + k * 0.1, fs.player, fs.playerVel, null); return fs.hostiles; },
+  });
+  void FOE_CAP;
   function scanTick(seconds: number): void {
     const v = game.nav.view, sc = game.scan, sites = game.sites;
     // the sites (sites.ts) show in a Voyage of the system flown, as its record has them
@@ -655,7 +744,16 @@ function play(): void {
     }
     // an ambient ship: the one targeted within reach takes the key; else the nearest within a short reach when nothing else
     // is on offer. A short scan, a card, no data (nothing to survey); it is never hostile (traffic.ts)
-    const ti = game.target.index - (game.stationIndex + 1), cand = tr.candidate(v.pos, ti >= 0 ? ti : -1);
+    // a hostile or an ally targeted within reach: a quick scan gives its card (kind, hull, threat, the way to beat it)
+    const fi = game.target.index - game.foeIndex, fsx = game.foes;
+    if (fi >= 0 && fi < FOE_CAP && fsx.enabled && fsx.live[fi] && Math.hypot(fsx.rel[fi].x - v.pos.x, fsx.rel[fi].y - v.pos.y, fsx.rel[fi].z - v.pos.z) < FOE_SCAN_RANGE) {
+      if (sc.progress > 0 || sc.prompt) sc.reset();
+      const done = foeScan.step(seconds, controls.scanning, fi, 1.5 * sc.scanRate * MODS.sensor);
+      v.scanPrompt = foeScan.progress > 0 ? 'SCANNING CONTACT' : 'Q SCAN CONTACT'; v.scanProgress = foeScan.progress;
+      if (done >= 0) foeScanned(done);
+      return;
+    }
+    const ti = game.target.index - (game.stationIndex + 1), cand = tr.candidate(v.pos, ti >= 0 && ti < TRAFFIC_SLOTS ? ti : -1);
     const shipCand = cand >= 0 && (cand === ti || (sc.near < 0 && sc.progress === 0)) ? cand : -1;
     const shipDone = shipScan.step(seconds * (sc.slowed ? 0.5 : 1), controls.scanning, shipCand, sc.scanRate * MODS.sensor);
     if (shipCand >= 0) {
@@ -1450,6 +1548,7 @@ function play(): void {
     hullTick(seconds);
     scanTick(seconds);
     trafficTick(seconds);
+    foeTick(seconds);
     applyNames();
     driveHud();
     if (draw) { game.tick(seconds); richTick(); }

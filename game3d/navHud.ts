@@ -18,7 +18,9 @@ import {
 } from './radarKinds';
 import { type Sites, siteTag } from './sites';
 import type { Station } from './stations';
-import { ROLES, type Traffic } from './traffic';
+import { ROLES, TRAFFIC_CAP, type Traffic } from './traffic';
+import { FOE_CAP, type Foes } from './foes';
+import { FOES, RELATION_RGB } from './foeTable';
 import { LOOKS, lookOf } from './stationLook';
 /** The type line of a station target, by its type (made once). */
 const STATION_TYPE = LOOKS.map(l => `STATION, ${l.word}`);
@@ -126,6 +128,11 @@ export interface NavView {
   neutral?: Neutrals | null;
   /** The ambient ships (traffic.ts): the targets after the station, one per slot (`rel.length` + sites + 1 + slot). */
   traffic?: Traffic | null;
+  /** The hostiles and allies (foes.ts, M6 I4): the targets after the ambient ships (`rel.length` + sites + 1 + TRAFFIC_CAP +
+   *  slot); red and green blips, and the threat on the radar's border. */
+  foes?: Foes | null;
+  /** The ambient ships' colour by the faction's standing (foeTable.ts Relation: 0 grey, 1 red, 2 green). */
+  relation?: number;
   /** The legend line shows under the radar, and the manual range step (each step halves or doubles the range). */
   legend?: boolean; zoom?: number;
 }
@@ -272,10 +279,22 @@ export class NavHud {
       canvas.text(x0 + 2, 0, t, P, R, v.scanProgress > 0 ? STYLE.sel : STYLE.title, 1, FLAGS);
       for (let i = 1; i <= t.length + 2; i++) canvas.gap(x0 + i, 0, P, R, FLAGS);
     }
+    let right = x0 + w - 2;
     if (tt) {
-      const tx = x0 + w - 2 - tt.length;
-      canvas.text(tx, 0, tt, P, R, GROUP_RGB.traffic, 1, FLAGS);
+      const tx = right - tt.length;
+      canvas.text(tx, 0, tt, P, R, RELATION_RGB[v.relation ?? 0] as Rgb, 1, FLAGS);
       for (let i = -1; i <= tt.length; i++) canvas.gap(tx + i, 0, P, R, FLAGS);
+      right = tx - 2;
+    }
+    // the threat beside it: the hostiles near and the nearest's distance, in red
+    const fs = v.foes, hn = fs && fs.enabled ? Math.min(fs.hostiles, FOE_CAP) : 0;
+    if (hn > 0 && big && Number.isFinite(fs!.nearest)) {
+      const word = HOSTILE_TEXT[hn], dw = metricWidth(fs!.nearest), tx = right - word.length - 1 - dw;
+      if (tx > x0 + 2) {
+        canvas.text(tx, 0, word, P, R, RELATION_RGB[1] as Rgb, 1.1, FLAGS);
+        metric(canvas, tx + word.length + 1, 0, fs!.nearest, RELATION_RGB[1] as Rgb, 1);
+        for (let i = -1; i <= word.length + 1 + dw; i++) canvas.gap(tx + i, 0, P, R, FLAGS);
+      }
     }
     paintBox(canvas, x0, w, h);
     const cx = x0 + (w >> 1), cy = s.text + (legend ? 1 : 0) + 1 + s.ry, range = this.range > 0 ? this.range : this.goal || 1;
@@ -289,6 +308,8 @@ export class NavHud {
   /** What the target is, as its type line says: a body's kind, a site's name, the station. */
   private typeOf(t: number): string {
     const v = this.view, n = v.rel.length;
+    const fo = foeSlot(v, t);
+    if (fo >= 0) return FOES[v.foes!.kind[fo]].name;
     if (t < n) return v.labels?.[t] ?? 'WORLD';
     const s = v.sites, k = s ? s.count : 0;
     const ship = shipSlot(v, t);
@@ -298,11 +319,14 @@ export class NavHud {
   private glyphOf(t: number): string {
     const v = this.view, n = v.rel.length, s = v.sites, k = s ? s.count : 0;
     if (shipSlot(v, t) >= 0) return GLYPH.neutral;
+    if (foeSlot(v, t) >= 0) return '◆';
     return t < n ? GLYPH.world : t - n < k ? siteGlyph(s!.list[t - n].kind) : v.station?.def ? lookOf(v.station.def.type).glyph : GLYPH.station;
   }
   private rgbOf(t: number): Rgb {
     const v = this.view, n = v.rel.length, s = v.sites, k = s ? s.count : 0;
-    if (shipSlot(v, t) >= 0) return GROUP_RGB.traffic;
+    if (shipSlot(v, t) >= 0) return RELATION_RGB[v.relation ?? 0] as Rgb;
+    const fo = foeSlot(v, t);
+    if (fo >= 0) return RELATION_RGB[v.foes!.side[fo] === 0 ? 1 : 2] as Rgb;
     return t < n ? GROUP_RGB.world : t - n < k ? siteRgb(s!.list[t - n].kind, s!.list[t - n].seed) : GROUP_RGB.station;
   }
 
@@ -414,11 +438,18 @@ export class NavHud {
       const c = sg.list[i].pos;
       this.blip(canvas, c.x - p.x, c.y - p.y, c.z - p.z, q, sg.list[i].kind === 1 ? '%' : '+', GROUP_RGB.salvage, D_BLIP, cx, cy, rx, ry, range, 0, 1);
     }
-    // ambient ships: neutral grey
-    const nu = v.neutral;
+    // ambient ships: grey, or the faction's standing's colour
+    const nu = v.neutral, trgb = RELATION_RGB[v.relation ?? 0] as Rgb;
     if (nu) for (let i = 0; i < nu.count; i++) {
       const c = nu.rel[i];
-      this.blip(canvas, c.x - p.x, c.y - p.y, c.z - p.z, q, GLYPH.neutral, GROUP_RGB.traffic, D_BLIP, cx, cy, rx, ry, range, 0, 1);
+      this.blip(canvas, c.x - p.x, c.y - p.y, c.z - p.z, q, GLYPH.neutral, trgb, D_BLIP, cx, cy, rx, ry, range, 0, 1);
+    }
+    // hostiles red, allies green, over the rest
+    const fs = v.foes;
+    if (fs && fs.enabled) for (let i = 0; i < FOE_CAP; i++) {
+      if (!fs.live[i]) continue;
+      const c = fs.rel[i];
+      this.blip(canvas, c.x - p.x, c.y - p.y, c.z - p.z, q, '◆', RELATION_RGB[fs.side[i] === 0 ? 1 : 2] as Rgb, D_BLIP, cx, cy, rx, ry, range, 0, 1.3);
     }
     const t = v.target, c = targetAt(v);
     if (c) this.blip(canvas, c.x - p.x, c.y - p.y, c.z - p.z, q, t < n ? GLYPH.target : this.glyphOf(t), STYLE.sel, D_TARGET, cx, cy, rx, ry, range, 1, 1);
@@ -487,6 +518,8 @@ export function targetAt(v: Readonly<NavView>): Readonly<Vec3> | null {
   if (s && t >= n && t - n < k) return s.rel[t - n];
   const ship = shipSlot(v, t);
   if (ship >= 0) return v.traffic && v.traffic.isShown(ship) ? v.traffic.rel[ship] : null;
+  const fo = foeSlot(v, t);
+  if (fo >= 0) return v.foes!.enabled && v.foes!.live[fo] ? v.foes!.rel[fo] : null;
   return v.station && v.station.shown && t === n + k ? v.station.rel : null;
 }
 
@@ -496,5 +529,13 @@ export function shipSlot(v: Readonly<NavView>, t: number): number {
   const s = t - (v.rel.length + (v.sites ? v.sites.count : 0) + 1);
   return s >= 0 && s < v.traffic.ship.length ? s : -1;
 }
+
+/** The slot of a foe when the target `t` is one (they come after the ambient ships), else -1. */
+export function foeSlot(v: Readonly<NavView>, t: number): number {
+  if (!v.foes) return -1;
+  const s = t - (v.rel.length + (v.sites ? v.sites.count : 0) + 1 + TRAFFIC_CAP);
+  return s >= 0 && s < FOE_CAP ? s : -1;
+}
+const HOSTILE_TEXT = Array.from({ length: FOE_CAP + 1 }, (_, n) => `HOSTILE ${n}`);
 
 function fits(canvas: CellCanvas, z: Size, reserve: number): boolean { return canvas.cols >= z.w + MARGIN + reserve + 2 && canvas.rows >= heightOf(z); }

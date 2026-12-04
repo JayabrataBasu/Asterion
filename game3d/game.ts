@@ -36,6 +36,9 @@ import { ROLES, TRAFFIC_CAP, Traffic } from './traffic';
 import { sizeBoost } from './trafficLife';
 import { TrafficPainter } from './trafficDraw';
 import { Radio } from './trafficRadio';
+import { FOE_CAP, Foes } from './foes';
+import { FoeHud, FoePainter } from './foeDraw';
+import { TARGET_FIRST, dangerState, nextHostile } from './foeTable';
 import { Props } from './props';
 import { ApproachHud, forTarget, putDist, readApproach } from './approachHud';
 import { lookOf } from './stationLook';
@@ -120,6 +123,14 @@ export class Game {
   private readonly trafficPaint = new TrafficPainter();
   /** Ship radio lines (trafficRadio.ts); the page sets `on` from the option. */
   readonly radio = new Radio();
+  /** The hostiles and allies of a Voyage's own system (foes.ts): the page configures, enables and steps them; the gun strikes
+   *  them through `weapon.hostile`; T picks them after the ambient ships (hostiles first when near). */
+  readonly foes = new Foes();
+  private readonly foePaint = new FoePainter();
+  /** Their brackets, the hit marks and the kill feed (foeDraw.ts). */
+  readonly foeHud = new FoeHud();
+  /** The first foe's index among the points T picks from. */
+  get foeIndex(): number { return this.stationIndex + 1 + TRAFFIC_CAP; }
   /** The station's and the ships' meshes this frame (props.ts). */
   private readonly props = new Props();
   /** Cells the ships took in the last frame (the harness reads it). */
@@ -141,7 +152,8 @@ export class Game {
   private readonly usable = (i: number): boolean => i < this.system.bodies.length ||
     (this.sites.shown(i - this.system.bodies.length) && this.sites.list[i - this.system.bodies.length].kind !== Poi.Rogue) ||
     (i === this.stationIndex && this.station.shown) ||
-    (i > this.stationIndex && this.traffic.isShown(i - this.stationIndex - 1));
+    (i > this.stationIndex && this.traffic.isShown(i - this.stationIndex - 1)) ||
+    (i >= this.foeIndex && i < this.foeIndex + FOE_CAP && this.foes.enabled && this.foes.live[i - this.foeIndex] === 1);
   /** The station's index among the points T picks from (after the bodies and the sites). */
   get stationIndex(): number { return this.system.bodies.length + this.sites.count; }
   /** The key hints, the warnings and H, the HUD's switch (hudExtras.ts): the page's, kept across systems. */
@@ -192,6 +204,7 @@ export class Game {
     this.station = new Station(stationOf(system));
     this.names.push(this.station.name || 'STATION');
     for (let k = 0; k < TRAFFIC_CAP; k++) this.names.push('');   // the ambient ships' names, written in place as they come
+    for (let k = 0; k < FOE_CAP; k++) this.names.push('');       // and the foes'
     this.flight = new SystemFlight(system, dest, startOf(system, dest, start), {
       beforeStep: (ship, input) => {
         PACE.k = this.dog ? 1 : TRAVEL_PACE;   // the dogfight keeps its own tuning (shipMods.ts PACE)
@@ -208,9 +221,11 @@ export class Game {
     this.nav.view.station = this.station;
     this.nav.view.neutral = this.traffic.neutrals;
     this.nav.view.traffic = this.traffic;
+    this.nav.view.foes = this.foes;
+    this.foes.weapon = this.weapon; this.foes.traffic = this.traffic; this.weapon.hostile = this.foes;
     this.nav.view.labels = system.bodies.map(b => b.label);
     this.nav.view.sun = this.sun;
-    this.points = [...this.flight.rel, ...this.sites.rel, this.station.rel, ...this.traffic.rel];
+    this.points = [...this.flight.rel, ...this.sites.rel, this.station.rel, ...this.traffic.rel, ...this.foes.rel];
     this.sites.look(this.flight.origin); this.salvage.look(this.flight.origin); this.station.look(this.flight.origin);
     this.scan = new Scanner(system, undefined, undefined, this.sites);
     renderer.setSystem(system, this.flight.rel, this.flight.active);
@@ -309,6 +324,12 @@ export class Game {
         if (this.dog) this.dog.act(a, ship, now);
         else if (!this.controls.paused) {
           const { rel, active, body } = this.flight;
+          // hostiles near: T goes through them first, nearest first
+          const fs = this.foes, cur = this.target.index - this.foeIndex;
+          if (fs.enabled && fs.hostiles > 0 && fs.nearest <= TARGET_FIRST) {
+            const h = nextHostile(fs.dist, cur >= 0 && cur < FOE_CAP ? cur : -1);
+            if (h >= 0) { this.target.index = this.foeIndex + h; this.target.first = this.target.index; break; }
+          }
           nextTarget(this.target, this.sites.enabled ? this.points : rel, ship.pos, ship.q, reached(body.radius, ship.pos) ? active : -1, this.usable);
           if (this.target.index >= 0 && this.target.index < rel.length) void this.renderer.prepare(this.target.index);
         }
@@ -423,10 +444,13 @@ export class Game {
     this.sites.look(flight.origin); this.salvage.look(flight.origin); this.station.look(flight.origin);
     this.station.update(session.ship.pos, session.ship.vel, session.ship.cruising, !!this.dog);
     this.traffic.look(flight.origin);
-    const tn = this.traffic.name, base = this.stationIndex + 1;
+    this.foes.look(flight.origin);
+    const tn = this.traffic.name, base = this.stationIndex + 1, fb = this.foeIndex, fn = this.foes.name;
     for (let k = 0; k < TRAFFIC_CAP; k++) if (this.names[base + k] !== tn[k]) this.names[base + k] = tn[k];
+    for (let k = 0; k < FOE_CAP; k++) if (this.names[fb + k] !== fn[k]) this.names[fb + k] = fn[k];
     const n = this.system.bodies.length, ti = this.target.index - n;
-    if (ti >= 0 && !(ti < this.sites.count ? this.sites.shown(ti) : ti === this.sites.count ? this.station.shown : this.traffic.isShown(ti - this.sites.count - 1))) this.target.index = this.target.first = -1;
+    if (this.target.index >= fb) { if (!this.usable(this.target.index)) this.target.index = this.target.first = -1; }
+    else if (ti >= 0 && !(ti < this.sites.count ? this.sites.shown(ti) : ti === this.sites.count ? this.station.shown : this.traffic.isShown(ti - this.sites.count - 1))) this.target.index = this.target.first = -1;
     const passed = session.time - this.drawnTime;
     camera.pos.x -= this.shk.x; camera.pos.y -= this.shk.y; camera.pos.z -= this.shk.z; this.shk.x = this.shk.y = this.shk.z = 0;
     camera.update(session.pos, session.q, planet, passed, moon?.body, ring);
@@ -467,6 +491,7 @@ export class Game {
       const i = this.hud.input;
       if (!this.showHull) { i.hullMax = 0; i.shieldMax = 0; }   // free flight has neither; a Voyage's page has set them
       fromShip(i, session.ship);
+      i.danger = this.foes.enabled && dangerState(this.foes.hostiles, this.foes.nearest) === 'danger';
     }
     if (!dog && (shown || (this.station.shown && !this.title))) {
       this.cells.begin(renderer.cols, renderer.rows);
@@ -490,12 +515,18 @@ export class Game {
     if (!dog && !this.title && this.station.shown && frame.overlay) this.stationMarks();
     // the ambient ships, also behind a panel (docked)
     if (!dog && !this.title && this.traffic.enabled && frame.overlay) this.trafficMarks();
+    // the hostiles' bolts, mines, debris and lights
+    if (!dog && !this.title && this.foes.enabled && frame.overlay) {
+      this.proj.set(camera.pos, camera.q, renderer.cols, renderer.rows, TAN_Y);
+      this.foePaint.paintFoes(this.cells, this.proj, this.foes, this.stationClock);
+    }
     // the station and the ships as meshes (props.ts), drawn with the ships
     const props = this.props;
     props.clear();
     if (!dog && !this.title) {
       if (this.station.shown) props.addStation(this.station, frame.camPos, renderer.rows, TAN_Y, this.stationClock, this.stationGlow);
       props.addTraffic(this.traffic, frame.camPos, renderer.rows, TAN_Y, this.stationClock);
+      props.addFoes(this.foes, frame.camPos, renderer.rows, TAN_Y, this.stationClock);
     }
     frame.props = props.n > 0 ? props : undefined;
     if (!dog) frame.ship = this.hideShip ? null : this.ship;
@@ -513,6 +544,12 @@ export class Game {
     if (!dog && shown && hudOn) ap.paint(ui, st, this.approach.state, this.hud.cols, this.hud.rows, this.nav.cols, this.nav.rows);
     if (!dog && shown && hudOn && st.shown && !this.holding && this.target.index !== this.stationIndex) this.stationTag();
     if (!dog && shown && hudOn && !this.holding && this.traffic.enabled) this.trafficTags();
+    this.foeHud.update(this.holding || this.controls.paused ? 0 : seconds, this.foes);
+    if (!dog && shown && hudOn && !this.holding && this.foes.enabled) {
+      this.proj.set(camera.pos, camera.q, renderer.uiCols, renderer.uiRows, TAN_Y);
+      const c = this.clear;
+      this.foeHud.paint(ui, this.proj, this.foes, session.ship.pos, this.target.index - this.foeIndex, c.cols, c.rows, c.rcols ?? 0, c.rrows ?? 0, this.stationClock);
+    }
     if (!dog && shown && hudOn) this.scanned.paint(ui, this.nav.rows);
     if (this.panel) paintPanel(frame.ui!, this.panel);
     if (this.uiNote && frame.ui) paintNote(frame.ui, this.uiNote, !!this.panel);

@@ -44,11 +44,13 @@ export interface FlightHudInput {
   ship: string; speedMax: number; cruise: boolean;
   /** A hazard site's warning line (hazards.ts ALERT; '' none) and how loud it is: the warnings line shows it first. */
   alert: string; alertLevel: 'low' | 'critical';
+  /** Hostiles within 5 km (M6 I4, foeTable.ts dangerState): the border goes red and the header says DANGER. */
+  danger: boolean;
 }
 export function newFlightHudInput(): FlightHudInput {
   return {
     hull: 0, hullMax: 0, shield: 0, shieldMax: 0, boost: 0, boostMax: 0,
-    fuel: 0, fuelMax: 0, jump: -1, scoop: 0, charge: -1, reserve: false, data: 0, scrap: 0, parts: 0, cargo: 0, cargoCap: 0, ore: 0, depleted: false, heat: 0, heatLocked: false, gunOn: false, weapon: 0, missiles: -1, lock: 0, speed: 0, alt: 0, ship: `${WREN.name} - ${WREN.role}`, speedMax: 0, cruise: false, alert: '', alertLevel: 'low',
+    fuel: 0, fuelMax: 0, jump: -1, scoop: 0, charge: -1, reserve: false, data: 0, scrap: 0, parts: 0, cargo: 0, cargoCap: 0, ore: 0, depleted: false, heat: 0, heatLocked: false, gunOn: false, weapon: 0, missiles: -1, lock: 0, speed: 0, alt: 0, ship: `${WREN.name} - ${WREN.role}`, speedMax: 0, cruise: false, alert: '', alertLevel: 'low', danger: false,
   };
 }
 
@@ -240,13 +242,14 @@ export class FlightHud {
     if (!L.length || w > canvas.cols || h > canvas.rows) return;
     this.watch(t);
     const P = Pri.Hud, R = Role.Hud, calm = motion.calm, mood = this.mood, rgb = this.rgb, inp = this.input;
-    borderRgb(border, this.state, t, calm);
+    const danger = inp.danger && this.state !== 'critical';
+    borderRgb(border, danger ? 'critical' : this.state, t, calm);
     // the header strip, in the top border: written first, so that the border does not cover it
     const head = this.header, hx = m + 3;
     if (head.length + 6 < w) {
       strip(canvas, hx, h - 1, head, STYLE.title);
-      const word = this.state === 'critical' ? ' CRITICAL ' : this.state === 'low' ? ' ALERT ' : ' SYSTEMS OK ';
-      if (word.length + head.length + 8 < w) strip(canvas, m + w - 3 - word.length, h - 1, word, this.state === 'ok' ? border : this.state === 'low' ? HUD_RGB.low : HUD_RGB.critical);
+      const word = this.state === 'critical' ? ' CRITICAL ' : danger ? ' DANGER ' : this.state === 'low' ? ' ALERT ' : ' SYSTEMS OK ';
+      if (word.length + head.length + 8 < w) strip(canvas, m + w - 3 - word.length, h - 1, word, danger ? HUD_RGB.critical : this.state === 'ok' ? border : this.state === 'low' ? HUD_RGB.low : HUD_RGB.critical);
     }
     paintBox(canvas, m, w, h);
     for (let j = 0; j < L.length; j++) {
