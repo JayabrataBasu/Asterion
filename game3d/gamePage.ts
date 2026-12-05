@@ -21,7 +21,8 @@ import { makeGameRenderer } from './gameRenderer';
 import { type Command, type FarPick, Menu, type MenuView, type Place, type SystemPlaces, placesOf, visitedPlaces } from './gameScreens';
 import { guardedFrame, noStartText } from './lost';
 import { HudExtras } from './hudExtras';
-import { cross, len, qFromBasis, qSlerp, v3 } from './math';
+import { cross, len, qFromBasis, qRotate, qSlerp, v3 } from './math';
+import { noseOf } from './dogMath';
 import { DOCK_SIT, DOCK_TIME, LAUNCH_SPEED, type StationDef, dockedPose, launchPose, newPose, poseQ } from './stations';
 import { slotOut } from './stationShape';
 /** The launch out of the slot, seconds (M5b F4). */
@@ -618,9 +619,12 @@ function play(): void {
     if (!active || dead || game.title || hyperBusy(hyper)) return;
     const o = game.flight.origin, p = game.session.ship.pos, ps = trafficAt;
     ps.x = p.x + o.x; ps.y = p.y + o.y; ps.z = p.z + o.z;
-    tr.step(active.clock, controls.paused ? 0 : seconds, ps);
+    // the fly-bys (trafficPass.ts) take their line from the pilot as each window opens; none while docked
+    const sh = game.session.ship; pilotNow.vel = sh.vel; noseOf(pilotNow.nose, sh.q); qRotate(pilotNow.up, sh.q, UP_Y);
+    tr.step(active.clock, controls.paused ? 0 : seconds, ps, active.docked ? null : pilotNow);
   }
-  const trafficAt = { x: 0, y: 0, z: 0 };
+  const trafficAt = { x: 0, y: 0, z: 0 }, UP_Y = v3(0, 1, 0);
+  const pilotNow = { vel: v3(), nose: v3(), up: v3() };
 
   // ---- the hostiles of the system flown (foes.ts, M6 I4): configured once a visit from its piracy and faction; stepped at the
   // Voyage's clock like the traffic (still behind a panel, off in a fight, Free flight, a jump, the title); the damage they do goes

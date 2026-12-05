@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Galaxy } from '../src/sim/galaxy';
 import { v3 } from './math';
-import { SPINDLE_HALF, stationOf } from './stations';
+import { LAUNCH_OUT, SPINDLE_HALF, stationOf } from './stations';
 import { makeSystem } from './system';
 import {
   KEEP_CLEAR, MAX_DEFS, Mode, ROLES, ROSTER, Role, SHIP_NEAR_SCAN, SHIP_SCAN_RANGE, ShipScan, Standing, TRAFFIC_CAP, TRAFFIC_LET_GO, TRAFFIC_RANGE, Traffic,
@@ -383,7 +383,8 @@ describe('alive traffic (M6 I2)', () => {
   });
   it('at undock (0 s) in every system: two ships within 6k and one on its way in to the slot; a launch within 30 s', () => {
     const n = eachSystem((pl, st) => {
-      expect(countNear(pl, st.pos, 0, 6_000)).toBeGreaterThanOrEqual(2);
+      const lp = { x: st.pos.x + st.axis.x * LAUNCH_OUT, y: st.pos.y + st.axis.y * LAUNCH_OUT, z: st.pos.z + st.axis.z * LAUNCH_OUT };   // M6 J1: from where the pilot is put
+      expect(countNear(pl, lp, 0, 6_000)).toBeGreaterThanOrEqual(2);
       const q = newShipPose(), slot = { x: st.pos.x + st.axis.x * SPINDLE_HALF, y: st.pos.y + st.axis.y * SPINDLE_HALF, z: st.pos.z + st.axis.z * SPINDLE_HALF };
       let inbound = 0, launch = 0;
       for (const d of pl) if (d.runT > 0 && d.follow < 0) {
