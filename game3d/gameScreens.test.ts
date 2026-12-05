@@ -628,6 +628,13 @@ describe('the other bodies in the menu', () => {
       for (const s of ['[ ]', 'V       radar legend', 'Chart keys', '1-4', 'R plot', 'G go', 'Map keys', 'I J K L', 'X       hold within 6 km', 'a ship you have picked']) expect(all, s).toContain(s);
     }
   });
+  it('K2: lists every M6 key in the controls: fire, U, O, J, hostiles first for T and the lock, a hostile\'s scan', () => {
+    for (const root of ['title', 'pause'] as const) {
+      const t = setup(root);
+      const all = JSON.stringify(panelOf('help', t.view, root).rows);
+      for (const s of ['Space / left mouse', 'U       next weapon', 'O       launch a homing missile', 'J       cancel a hyperdrive charge', 'hostiles within 8 km first', 'Hostile ships are locked', 'threat and weakness']) expect(all, s).toContain(s);
+    }
+  });
 });
 
 

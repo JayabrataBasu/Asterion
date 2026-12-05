@@ -212,7 +212,8 @@ const FREE_KEYS = `M       galaxy chart (a Voyage only): systems, range, fuel; E
 Tab     system map: choose a body there and set the course
         (from flight: Tab flies on, Esc goes to the pause screen)
 T       choose a body to fly to: first the one nearest the nose,
-        then round the others, then none
+        then round the others, then none; hostiles within 8 km first
+J       cancel a hyperdrive charge (the jump is set on the M chart)
 Q       hold to scan (a Voyage only): the nearest unscanned body or
         site in range, or, low over a world, to listen for its quiet
         signals (surface finds); data, names, the survey on the M chart
@@ -235,6 +236,7 @@ U       next weapon: PULSE (always), SPREAD (Spread module), BEAM
 O       launch a homing missile (Missiles module; rearm at a station
         for scrap): keep a rock in the lock cone, the bracket closes and
         turns red with LOCK, then O; its blast splits rocks around it.
+        Hostile ships are locked before rocks.
         Without a lock it flies straight. Free flight has every weapon
 F       start a dogfight here
 B       back to the start place
@@ -242,7 +244,8 @@ Y       cruise on / off: fast travel high above a planet or the
         moon, ends by itself near it
 [ ]     radar range closer / farther (the range is then set)
 V       radar legend on / off (it shows the first few runs)
-Q       also scans a ship you have picked with T (name, cargo)
+Q       also scans a ship you have picked with T (name, cargo;
+        a hostile's kind, threat and weakness)
 Chart keys (M): 1-4 filters, N / P next / previous system,
         R plot a route, G go along it, Home back to here
 Map keys (Tab): + - zoom, I J K L pan, C centre, 0 whole system,
