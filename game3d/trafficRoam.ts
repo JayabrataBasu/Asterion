@@ -12,7 +12,7 @@ import type { Vec3 } from './math';
 /** Most waypoints of a route: a circuit that circles a world for laps takes 8 a lap. */
 export const MAXW = 40;
 /** A visit's length (s), how many are out together, the cruise-in/out time and the distance it starts and ends from. */
-export const LOCAL_LIFE = 120, LOCAL_SLOTS = 4, LOCAL_WARP = 14, LOCAL_GAP = 32_000;
+export const LOCAL_LIFE = 120, LOCAL_SLOTS = 2, LOCAL_WARP = 14, LOCAL_GAP = 32_000;
 
 export interface Wander {
   /** Waypoints in use. */

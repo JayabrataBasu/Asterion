@@ -45,6 +45,8 @@ export const LANE_MAX = 26_000, SWEEP_LEN = 36_000;
 export const KEEP_CLEAR = 1_400, KEEP_PUSH = 3_000;
 /** Two ships stand at least this many times their mean hull length apart (M6 J2). */
 export const SEP_K = 1.2;
+/** At most this many of the plan's ships have a slot within 25k of the pilot. */
+export const PLAN_NEAR = 3;
 /** A ship starts to move aside this far off (ahead of time, so it is already aside as it passes). */
 export const KEEP_AHEAD = KEEP_CLEAR * 1.8;
 /** Scanning a ship: seconds at scan rate 1, the reach for the targeted ship and for the nearest one. */
@@ -567,7 +569,7 @@ export class Traffic {
     // a crowd round the pilot (a station's lanes: 4 or more of the plan's ships within 25k) is enough: the visits step back until it thins
     let planNear = 0;
     for (let s = 0; s < TRAFFIC_CAP; s++) if (this.ship[s] >= 0 && this.ship[s] < this.passFirst && this.slotD2[s] < SHOW_FAR * SHOW_FAR) planNear++;
-    if (planNear >= 4) this.crowded = true; else if (planNear <= 2) this.crowded = false;
+    if (planNear >= PLAN_NEAR) this.crowded = true; else if (planNear <= 1) this.crowded = false;
     // the fly-bys and the visits first (they always find a slot); the plan's ships leave SPECIAL_SLOTS slots for them
     const n = this.defs.length, P = n - this.passFirst;
     for (let q = 0; q < n; q++) {
@@ -676,6 +678,8 @@ export class Traffic {
         if (d2 < bd) { bd = d2; best = i; }
       }
       if (best < 0) return;
+      // at most PLAN_NEAR of the plan's ships within 25k of the pilot (a station's lanes are not the whole sky)
+      if (bd < SHOW_FAR * SHOW_FAR) { let nh = 0; for (let s = 0; s < TRAFFIC_CAP; s++) if (this.ship[s] >= 0 && this.ship[s] < this.passFirst && this.slotD2[s] < SHOW_FAR * SHOW_FAR) nh++; if (nh >= PLAN_NEAR) return; }
       let k = -1;
       if (held < room) { for (let s = 0; s < TRAFFIC_CAP; s++) if (this.ship[s] < 0) { k = s; break; } }
       else if (far >= 0 && fd > SHOW_FAR * SHOW_FAR && bd * 2.25 < fd) { k = far; this.release(far); }

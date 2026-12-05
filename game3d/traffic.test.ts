@@ -4,7 +4,7 @@ import { v3 } from './math';
 import { LAUNCH_OUT, SPINDLE_HALF, stationOf } from './stations';
 import { makeSystem } from './system';
 import {
-  KEEP_CLEAR, MAX_DEFS, MIN_DEFS, MIN_ROAM, SPECIAL_SLOTS, type ShipDef, Mode, ROLES, ROSTER, Role, SHIP_NEAR_SCAN, SHIP_SCAN_RANGE, ShipScan, Standing, TRAFFIC_CAP, TRAFFIC_LET_GO, TRAFFIC_RANGE, Traffic,
+  KEEP_CLEAR, MAX_DEFS, MIN_DEFS, PLAN_NEAR, MIN_ROAM, SPECIAL_SLOTS, type ShipDef, Mode, ROLES, ROSTER, Role, SHIP_NEAR_SCAN, SHIP_SCAN_RANGE, ShipScan, Standing, TRAFFIC_CAP, TRAFFIC_LET_GO, TRAFFIC_RANGE, Traffic,
   buildPlan, cardOf, countNear, destAt, isHostile, newShipPose, poseAt, rosterFor, trafficCount,
 } from './traffic';
 import { DOCK_GAP } from './trafficLife';
@@ -192,7 +192,8 @@ describe('the ships in range', () => {
     expect(pl.length).toBe(MAX_DEFS);
     const tr = new Traffic(); tr.configure(pl, []); tr.enabled = true;
     for (let k = 0; k < 4; k++) tr.step(10 + k * 0.016, 0.016, v3(0, 0, 0));
-    expect(tr.used).toBe(TRAFFIC_CAP - SPECIAL_SLOTS);   // the specials' slots are kept for them
+    expect(tr.used).toBeLessThanOrEqual(TRAFFIC_CAP - SPECIAL_SLOTS);   // the specials' slots are kept for them
+    expect(tr.used).toBeGreaterThanOrEqual(PLAN_NEAR);
   });
   it('a ship on the edge keeps its slot until the let-go range (no flicker)', () => {
     const pl = plan(0.9, 0.05).filter(d => d.role === Role.Patrol).slice(0, 1).map(d => ({ ...d }));

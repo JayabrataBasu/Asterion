@@ -901,6 +901,10 @@ function play(): void {
       p.speed = 0; game.placeShip(p); return true;
     },
     asterionTrafficOff: (b: boolean) => { trafficOff = b; return b; },
+    // M6 J2 harness: the pilot put at a point of the system (system coordinates), at rest; the bodies and sites to choose from; the ships near the pilot
+    asterionToPoint: (x: number, y: number, z: number) => { if (!active) return false; const ship = game.session.ship, o = game.flight.origin; ship.pos.x = x - o.x; ship.pos.y = y - o.y; ship.pos.z = z - o.z; Object.assign(ship.prevPos, ship.pos); ship.vel.x = ship.vel.y = ship.vel.z = 0; game.session.moved(); return true; },
+    asterionPlaces: () => game.system.bodies.map((b, i) => `B${i} ${b.kind}${b.ring ? ' ring' : ''}${b.moon ? ' moon' : ''} r${Math.round(b.radius)} @${Math.round(b.pos.x)},${Math.round(b.pos.y)},${Math.round(b.pos.z)}`).concat(game.sites.list.map((s, i) => `S${i} kind${s.kind} @${s.pos.x},${s.pos.y},${s.pos.z}`)).concat(['ST ' + (game.station.def ? `${Math.round(game.station.def.pos.x)},${Math.round(game.station.def.pos.y)},${Math.round(game.station.def.pos.z)}` : 'none')]).join(' | '),
+    asterionShips: (r = 25000) => { const t = game.traffic, p = game.session.ship.pos, o = game.flight.origin, out: string[] = []; for (let k = 0; k < TRAFFIC_CAP; k++) if (t.isShown(k)) { const c = t.rel[k], d = Math.hypot(c.x - p.x, c.y - p.y, c.z - p.z); if (d <= r) out.push(`${k}|${t.name[k]}:${Math.round(d)}@${Math.round(c.x + o.x)},${Math.round(c.z + o.z)}`); } return out.join(' '); },
     /** Harness only (M6 I2): how many shown ships are within `r` of the pilot. */
     asterionTrafficCount: (r: number) => { const t = game.traffic, p = game.session.ship.pos; let n = 0; for (let k = 0; k < 12; k++) if (t.isShown(k)) { const c = t.rel[k]; if (Math.hypot(c.x - p.x, c.y - p.y, c.z - p.z) <= r) n++; } return n; },
     /** Harness only (M6 I2): per shown slot, its name, state, speed, launch age, bank, trail length, distance, and the radio's last line. */
