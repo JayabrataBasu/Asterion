@@ -27,7 +27,7 @@ describe('ambient ship hulls', () => {
     expect(ratio(SHIP_SHAPES[Role.Shuttle][0].mesh).span).toBeGreaterThan(0.7);
     expect(ratio(SHIP_SHAPES[Role.Patrol][0].mesh).span).toBeGreaterThan(0.7);
     expect(ratio(SHIP_SHAPES[Role.Patrol][1].mesh).span).toBeGreaterThan(0.45);
-    expect(ratio(SHIP_SHAPES[Role.Shuttle][1].mesh).long).toBeGreaterThan(2);
+    expect(ratio(SHIP_SHAPES[Role.Shuttle][1].mesh).span).toBeGreaterThan(0.6);   // M6 J1: the tug's engine pods ride on stubby wings
     for (const s of SHIP_SHAPES[Role.Drifter]) expect(ratio(s.mesh).long, s.name).toBeLessThan(3.2);
     // the patrol's nose is a point: the foremost vertices are close to the axis
     for (const s of SHIP_SHAPES[Role.Patrol]) {

@@ -18,6 +18,8 @@ import { SHAPES, shapeOf } from './stationShape';
 import type { Station } from './stations';
 import { ROLES, Role, TRAFFIC_CAP, type Traffic } from './traffic';
 import { sizeBoost } from './trafficLife';
+import { ROLE_K, camAxes, silBoost } from './trafficSize';
+import type { Quat } from './math';
 import { FOE_CAP, type Foes } from './foes';
 import { FOE_SHAPES, PIRATE_RGB, foeLength } from './foeShapes';
 import { FOES, FoeKind } from './foeTable';
@@ -46,17 +48,20 @@ export class Props {
   /** Livery colour (0..1), and the glow level of the `pulse` parts. */
   readonly livery = new Float32Array(PROP_CAP * 3);
   readonly glow = new Float32Array(PROP_CAP);
+  /** How much the lit parts are lifted out of the dark (0 the station; 1 a ship, so its hull reads against the sky, M6 J1). */
+  readonly lift = new Float32Array(PROP_CAP);
 
   clear(): void { this.n = 0; }
 
-  private put(mesh: number, c: Readonly<Vec3>, x: Readonly<Vec3>, y: Readonly<Vec3>, z: Readonly<Vec3>, s: number, rgb: readonly number[], glow: number): void {
+  private put(mesh: number, c: Readonly<Vec3>, x: Readonly<Vec3>, y: Readonly<Vec3>, z: Readonly<Vec3>, s: number, rgb: readonly number[], glow: number, lift = 0, top = 0.85): void {
     if (this.n >= PROP_CAP) return;
     const i = this.n++, r = this.rot, o = i * 9;
+    this.lift[i] = lift;
     this.mesh[i] = mesh;
     this.pos[i * 3] = c.x; this.pos[i * 3 + 1] = c.y; this.pos[i * 3 + 2] = c.z;
     r[o] = x.x * s; r[o + 1] = x.y * s; r[o + 2] = x.z * s; r[o + 3] = y.x * s; r[o + 4] = y.y * s; r[o + 5] = y.z * s;
     r[o + 6] = z.x * s; r[o + 7] = z.y * s; r[o + 8] = z.z * s;
-    const m = Math.max(rgb[0], rgb[1], rgb[2], 1e-3), k = 0.85 / Math.max(m, 0.85);
+    const m = Math.max(rgb[0], rgb[1], rgb[2], 1e-3), k = top / Math.max(m, top);
     this.livery[i * 3] = rgb[0] * k; this.livery[i * 3 + 1] = rgb[1] * k; this.livery[i * 3 + 2] = rgb[2] * k;
     this.glow[i] = glow;
   }
@@ -83,20 +88,19 @@ export class Props {
     }
   }
 
-  /** Every shown ship of `tr` at the page's clock `t`. */
-  addTraffic(tr: Traffic, cam: Readonly<Vec3>, rows: number, tanY: number, t: number): void {
+  /** Every shown ship of `tr` at the page's clock `t`, each at the size and lean `sizeTraffic` gave it this frame. */
+  addTraffic(tr: Traffic, t: number): void {
     if (!tr.enabled) return;
     for (let k = 0; k < TRAFFIC_CAP; k++) {
       if (!tr.isShown(k)) continue;
+      const boost = tr.boost[k];
+      if (boost <= 0) continue;   // the painter's speck
       const c = tr.rel[k], role = tr.role[k], length = ROLES[role].length, def = tr.def(k), seed = def?.seed ?? k;
-      const dist = Math.hypot(c.x - cam.x, c.y - cam.y, c.z - cam.z);
-      const boost = sizeBoost(length, dist, rows, tanY);
-      if (length * boost * rows / (Math.max(dist, 1) * 2 * tanY) < SHIP_MIN_PX) continue;
       const F = this.a, U = this.b, R = this.c;
-      shipBasis(tr.fwd[k], role, seed, t, F, U, R, this.d, this.e, tr.bank[k]);
+      shipBasis(tr.fwd[k], role, seed, t, F, U, R, this.d, this.e, tr.bank[k] + tr.roll[k]);
       const state = tr.state[k], thrust = state === 2 ? 0.25 : Math.min(1, 0.35 + tr.speed[k] / 160);
       const faction = def?.faction ?? 0;
-      this.put(shipMesh(role, variantOf(seed, role)), c, F, U, R, boost * length / lengthOf(shipShape(role, seed)), FACTION_RGB[faction % FACTION_RGB.length], 0.7 + 0.9 * thrust + (tr.launch[k] >= 0 ? 1.4 : 0));
+      this.put(shipMesh(role, variantOf(seed, role)), c, F, U, R, boost * length / lengthOf(shipShape(role, seed)), FACTION_RGB[faction % FACTION_RGB.length], 1.1 + 1.1 * thrust + (tr.launch[k] >= 0 ? 1.4 : 0), 1, 1.15);
     }
   }
 
@@ -118,10 +122,42 @@ export class Props {
       const built = patrol ? lengthOf(shipShape(Role.Patrol, seed)) : foeLength(FOE_SHAPES[k]);
       const fl = fs.flash[i], base = patrol ? FACTION_RGB[Math.max(0, fs.owner[i]) % FACTION_RGB.length] : PIRATE_RGB;
       const rgb = this.flashRgb; rgb[0] = base[0] + (2.2 - base[0]) * fl; rgb[1] = base[1] + (2.2 - base[1]) * fl; rgb[2] = base[2] + (2.2 - base[2]) * fl;
-      this.put(mesh, c, F, U, R, boost * length / built, rgb, 0.8 + 1.4 * thrust + 1.5 * fl);
+      this.put(mesh, c, F, U, R, boost * length / built, rgb, 0.8 + 1.4 * thrust + 1.5 * fl, 1);
     }
   }
   private readonly flashRgb: number[] = [0, 0, 0];
+}
+
+const sF = { x: 0, y: 0, z: 0 }, sU = { x: 0, y: 0, z: 0 }, sR = { x: 0, y: 0, z: 0 }, s1 = { x: 0, y: 0, z: 0 }, s2 = { x: 0, y: 0, z: 0 }, sRel = { x: 0, y: 0, z: 0 };
+const sM = new Float64Array(9);
+/** The most a far ship is leaned toward the camera (radians), the share of the full lean it takes, and the distances over
+ *  which the lean comes in (nearer it flies as it is). */
+export const SHOW_ROLL = 0.95, ROLL_K = 0.7, ROLL_NEAR = 1_500, ROLL_FAR = 3_500;
+
+/** Each shown ship's size and lean for this frame (M6 J1), for the painter and the props alike: `tr.roll` leans a far ship
+ *  about its heading so its top (wings, deck, containers) turns toward the camera; `tr.boost` blows it up (shape kept) so its
+ *  box is at least trafficSize.ts's floor (0 beyond SHOW_FAR: the speck). Camera at `cam` turned by `q`; allocates nothing. */
+export function sizeTraffic(tr: Traffic, cam: Readonly<Vec3>, q: Readonly<Quat>, rows: number, tanY: number, t: number): void {
+  if (!tr.enabled) return;
+  camAxes(q, sM);
+  for (let k = 0; k < TRAFFIC_CAP; k++) {
+    if (!tr.isShown(k)) continue;
+    const c = tr.rel[k], role = tr.role[k], length = ROLES[role].length, seed = tr.def(k)?.seed ?? k, shape = shipShape(role, seed);
+    sRel.x = c.x - cam.x; sRel.y = c.y - cam.y; sRel.z = c.z - cam.z;
+    const dist = Math.hypot(sRel.x, sRel.y, sRel.z) || 1;
+    // the lean: the direction to the camera, square to the heading, measured from the ship's level up toward its port side
+    shipBasis(tr.fwd[k], role, seed, t, sF, sU, sR, s1, s2, 0);
+    let roll = 0;
+    if (role !== Role.Drifter && dist > ROLL_NEAR) {
+      const cx = -sRel.x / dist, cy = -sRel.y / dist, cz = -sRel.z / dist, a = cx * sU.x + cy * sU.y + cz * sU.z, b = cx * sR.x + cy * sR.y + cz * sR.z;
+      const w = Math.min(1, (dist - ROLL_NEAR) / (ROLL_FAR - ROLL_NEAR)), th = Math.atan2(-b, Math.max(a, 0) + 1e-6);
+      roll = Math.max(-SHOW_ROLL, Math.min(SHOW_ROLL, th * ROLL_K)) * w * w * (3 - 2 * w);
+    }
+    tr.roll[k] = roll;
+    shipBasis(tr.fwd[k], role, seed, t, sF, sU, sR, s1, s2, tr.bank[k] + roll);
+    const m = shape.mesh;
+    tr.boost[k] = silBoost(ROLE_K[role], length, m.min, m.max, length / lengthOf(shape), sF, sU, sR, sRel, sM, rows, tanY);
+  }
 }
 
 /** A ship's frame: ahead `F` along `fwd`, `U` up (level with the system's +y; +x when heading near vertical), `R` to

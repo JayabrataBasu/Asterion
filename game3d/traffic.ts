@@ -36,7 +36,7 @@ export const TRAFFIC_RANGE = 150_000, TRAFFIC_LET_GO = 180_000;
 /** The keep-clear bubble round the player: a ship inside it steers aside, a little more the nearer it is (no collision). */
 /** The longest lane a station's ships fly before they go out of sight into it, and the lane patrol's length (units). */
 export const LANE_MAX = 26_000, SWEEP_LEN = 36_000;
-export const KEEP_CLEAR = 3_400, KEEP_PUSH = 1_800;
+export const KEEP_CLEAR = 1_250, KEEP_PUSH = 600;
 /** Scanning a ship: seconds at scan rate 1, the reach for the targeted ship and for the nearest one. */
 export const SHIP_SCAN_TIME = 1.5, SHIP_SCAN_RANGE = 3_500, SHIP_NEAR_SCAN = 1_500;
 
@@ -51,10 +51,10 @@ export interface RoleInfo {
   readonly dwell: readonly [number, number];
 }
 export const ROLES: readonly RoleInfo[] = [
-  { name: 'HAULER', letter: 'H', length: 2_200, speed: 110, dwell: [50, 140] },
+  { name: 'HAULER', letter: 'H', length: 1_700, speed: 110, dwell: [50, 140] },
   { name: 'SHUTTLE', letter: 'S', length: 800, speed: 140, dwell: [20, 55] },
-  { name: 'PATROL', letter: 'P', length: 1_200, speed: 165, dwell: [0, 0] },
-  { name: 'DRIFTER', letter: 'D', length: 700, speed: 240, dwell: [0, 0] },
+  { name: 'PATROL', letter: 'P', length: 1_000, speed: 165, dwell: [0, 0] },
+  { name: 'DRIFTER', letter: 'D', length: 800, speed: 240, dwell: [0, 0] },
 ];
 
 /** Who has the first places: the plan takes the first `count` entries (a patrol pair is both or neither). `v` picks the
@@ -437,6 +437,11 @@ export class Traffic {
   /** Per slot: the bank (radians, + to port) the ship leans into its turn with, smoothed; seconds since it left the slot (-1 not just launched). */
   readonly bank = new Float32Array(TRAFFIC_CAP);
   readonly launch = new Float32Array(TRAFFIC_CAP).fill(-1);
+  /** Per slot: this frame's blow-up of the hull (trafficSize.ts silBoost; 0 the far speck), set by props.ts `sizeTraffic`
+   *  before the painter and the props read it. */
+  readonly boost = new Float32Array(TRAFFIC_CAP).fill(1);
+  /** Per slot: this frame's lean toward the camera (radians, added to the bank; props.ts `sizeTraffic`). */
+  readonly roll = new Float32Array(TRAFFIC_CAP);
   /** Each slot's last places in system coordinates (the engine trail), and the active body's origin `look` last saw. */
   readonly trails = new Trails(TRAFFIC_CAP);
   readonly org: Vec3 = v3();

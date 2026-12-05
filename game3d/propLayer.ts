@@ -29,6 +29,7 @@ in vec3 vN; in vec3 vCol; in vec3 vRel; in float vW; flat in int vLit;
 uniform sampler2D uDep;
 uniform vec3 uSky;
 uniform float uFC;
+uniform float uLift;
 out vec4 o;
 ${sunGlsl(SUN.join(', '))}
 void main(){
@@ -38,7 +39,7 @@ void main(){
   if (vLit == 1) {
     float diff = max(dot(n, normalize(L)), 0.0);
     float rim = pow(1.0 - abs(dot(n, normalize(-vRel))), 2.0);
-    col = vCol * (0.13 + 0.95 * diff) + uSky * (0.5 + 0.5 * n.y) * 0.1 + vec3(0.07) * rim;
+    col = vCol * (0.13 + 0.32 * uLift + (0.95 - 0.1 * uLift) * diff) + uSky * (0.5 + 0.5 * n.y) * 0.1 + vec3(0.07 + 0.22 * uLift) * rim;
   }
   o = vec4(col, 1.0);
   gl_FragDepth = z;
@@ -56,7 +57,7 @@ export class PropLayer {
 
   constructor(private readonly gl: WebGL2RenderingContext, prog: (vs: string, fs: string) => WebGLProgram) {
     this.prog = prog(VS_PROP, FS_PROP);
-    for (const n of ['uVP', 'uRot', 'uOff', 'uLivery', 'uGlow', 'uDep', 'uSky', 'uFC']) this.u[n] = gl.getUniformLocation(this.prog, n);
+    for (const n of ['uVP', 'uRot', 'uOff', 'uLivery', 'uGlow', 'uDep', 'uSky', 'uFC', 'uLift']) this.u[n] = gl.getUniformLocation(this.prog, n);
     let verts = 0;
     this.first = new Int32Array(PROP_MESHES.length); this.count = new Int32Array(PROP_MESHES.length);
     PROP_MESHES.forEach((m, i) => { this.first[i] = verts; this.count[i] = m.pos.length / 3; verts += m.pos.length / 3; });
@@ -86,7 +87,7 @@ export class PropLayer {
       for (let j = 0; j < 9; j++) m[j] = p.rot[i * 9 + j];
       gl.uniformMatrix3fv(u.uRot, false, m);
       gl.uniform3f(u.uOff, p.pos[i * 3] - cam.x, p.pos[i * 3 + 1] - cam.y, p.pos[i * 3 + 2] - cam.z);
-      gl.uniform3f(u.uLivery, p.livery[i * 3], p.livery[i * 3 + 1], p.livery[i * 3 + 2]); gl.uniform1f(u.uGlow, p.glow[i]);
+      gl.uniform3f(u.uLivery, p.livery[i * 3], p.livery[i * 3 + 1], p.livery[i * 3 + 2]); gl.uniform1f(u.uGlow, p.glow[i]); gl.uniform1f(u.uLift, p.lift[i]);
       gl.drawArrays(gl.TRIANGLES, this.first[k], this.count[k]);
       this.tris += this.count[k] / 3;
     }

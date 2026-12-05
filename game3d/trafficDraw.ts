@@ -6,10 +6,10 @@
 import { CRISP, type CellCanvas, Pri, type Projector, Role as CellRole, type Rgb } from './dogCells';
 import { HazardPainter } from './hazardDraw';
 import { type Vec3, v3 } from './math';
-import { SHIP_MIN_PX, shipBasis } from './props';
+import { shipBasis } from './props';
 import { FACTION_RGB, lengthOf, shipShape } from './shipShapes';
 import { ROLES, TRAFFIC_CAP, type Traffic } from './traffic';
-import { TRAIL_N, sizeBoost } from './trafficLife';
+import { TRAIL_N } from './trafficLife';
 
 export { FACTION_RGB };
 /** The most cells a frame's traffic takes (the scene canvas holds 8192). */
@@ -41,23 +41,23 @@ export class TrafficPainter extends HazardPainter {
   }
 
   private ship(c: Vec3, f: Vec3, dist: number, role: number, length: number, speed: number, state: number, t: number, seed: number, slot: number, tr: Traffic): void {
-    const boost = sizeBoost(length, dist, this.rows, this.tanY), L = length * boost, px = L * this.rows / (Math.max(dist, 1) * 2 * this.tanY), eng = ENGINE[role];
+    const boost = tr.boost[slot], L = length * Math.max(boost, 1), px = boost > 0 ? L * this.rows / (Math.max(dist, 1) * 2 * this.tanY) : 0, eng = ENGINE[role];
     // a strobe's blink: a short flash every 1.4 s, each ship out of step
     const ph = ((t + (seed % 97) * 0.0151 + slot * 0.37) % 1.4) / 1.4, strobe = ph < 0.1 ? 1 : 0;
     // a speck: a blinking light only
-    if (px < SHIP_MIN_PX) {
+    if (boost <= 0) {
       if (!this.p.project(c, at)) return;
       this.put(at.x, at.y, strobe ? '✦' : '·', strobe ? WHITE : eng, strobe ? 2.6 : 0.9, at.depth, Pri.Hull, CellRole.Flare, CRISP);
       return;
     }
     const F = this.F, U = this.U, R = this.R, o = this.o, shape = shipShape(role, seed), k = L / lengthOf(shape);
-    shipBasis(f, role, seed, t, F, U, R, this.t1, this.t2, tr.bank[slot]);
+    shipBasis(f, role, seed, t, F, U, R, this.t1, this.t2, tr.bank[slot] + tr.roll[slot]);
     const thrust = state === 2 ? 0.25 : Math.min(1, 0.35 + speed / 160), launch = tr.launch[slot], burning = launch >= 0 ? 1.6 : 1;
     // the engine's light: a bright point just behind the stern, on every ship that is big enough to see (the mesh has the rest)
-    const rx = c.x - F.x * L * 0.5, ry = c.y - F.y * L * 0.5, rz = c.z - F.z * L * 0.5;
-    if (px < 10) {
+    const rx = c.x - F.x * L * 0.58, ry = c.y - F.y * L * 0.58, rz = c.z - F.z * L * 0.58;   // just clear of the hull, so the mesh does not hide it
+    if (px < 24) {   // far: a bright point at the stern, always lit (a ship at 10k is still found by its engine)
       o.x = rx; o.y = ry; o.z = rz;
-      if (this.p.project(o, at)) this.put(at.x, at.y, thrust > 0.3 ? '●' : '•', eng, (1.6 + 1.4 * thrust) * burning * (0.85 + 0.15 * Math.sin(t * 17 + slot)), at.depth, Pri.Hull, CellRole.Flare, CRISP);
+      if (this.p.project(o, at)) this.put(at.x, at.y, '●', eng, (2.2 + 1.4 * thrust) * burning * (0.85 + 0.15 * Math.sin(t * 17 + slot)), at.depth, Pri.Hull, CellRole.Flare, CRISP);
     }
     // the trail: the places the ship has been, joined, fading with age and stretched with the hull's blow-up
     if (state === 1 && speed > 3 && px >= 1.2) this.trail(c, rx, ry, rz, boost, eng, thrust, slot, tr, px);

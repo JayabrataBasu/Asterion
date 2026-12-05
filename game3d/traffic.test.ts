@@ -305,7 +305,7 @@ describe('ships are there to be seen (M5d H1)', () => {
   });
   it('the range reaches across a real system and the keep-clear bubble clears the longest hull', () => {
     expect(TRAFFIC_RANGE).toBeGreaterThanOrEqual(120_000);
-    expect(KEEP_CLEAR).toBeGreaterThan(ROLES[Role.Hauler].length);
+    expect(KEEP_CLEAR).toBeGreaterThan(ROLES[Role.Hauler].length / 2 + 300);   // M6 J1: a hull's half and a margin (passes at 1-2.5k)
   });
   it('at least 3 ships are within 8k of the station at undock (0 s), after 30 s and 120 s, in every system, poor or rich', () => {
     let systems = 0;
@@ -349,8 +349,8 @@ describe('alive traffic (M6 I2)', () => {
     for (let t = 0.25; t < until; t += 0.25) pl.forEach((d, i) => { const now = poseAt(d, t, q); if (was[i] && !now && near(q.x, q.y, q.z)) out.push(t); was[i] = now; });
     return out.sort((x, y) => x - y);
   };
-  it('the hulls are big: a hauler 2200, a shuttle 800, a patrol 1200', () => {
-    expect(ROLES[Role.Hauler].length).toBeGreaterThanOrEqual(2_200); expect(ROLES[Role.Shuttle].length).toBeGreaterThanOrEqual(800); expect(ROLES[Role.Patrol].length).toBeGreaterThanOrEqual(1_200);
+  it('the hulls are big (M6 J1: a hauler 1700, a shuttle 800, a patrol 1000; far ones blown up by trafficSize.ts)', () => {
+    expect(ROLES[Role.Hauler].length).toBeGreaterThanOrEqual(1_700); expect(ROLES[Role.Shuttle].length).toBeGreaterThanOrEqual(800); expect(ROLES[Role.Patrol].length).toBeGreaterThanOrEqual(1_000);
   });
   it('ships go into the slot one at a time: no two within half the gap, over many systems', () => {
     const n = eachSystem((pl, st) => {

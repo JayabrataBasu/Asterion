@@ -39,7 +39,7 @@ import { Radio } from './trafficRadio';
 import { FOE_CAP, Foes } from './foes';
 import { FoeHud, FoePainter } from './foeDraw';
 import { TARGET_FIRST, dangerState, nextHostile } from './foeTable';
-import { Props } from './props';
+import { Props, sizeTraffic } from './props';
 import { ApproachHud, forTarget, putDist, readApproach } from './approachHud';
 import { lookOf } from './stationLook';
 import { ScanDisplay } from './scanCard';
@@ -67,6 +67,8 @@ export class Game {
   /** The flight among the system's bodies: one for the whole game. */
   readonly flight: SystemFlight;
   readonly camera = new ChaseCamera();
+  /** Harness only (M6 J1): the ships' cell painting (lights, trails) left out, so a screenshot diff measures the hulls alone. */
+  trafficLightsOff = false;
   dog: DogFlight | null = null;
   /** True while a jump covers the picture: the flight stands still. */
   holding = false;
@@ -514,6 +516,7 @@ export class Game {
     // the station: also behind a panel (docked) and through the docking glide
     if (!dog && !this.title && this.station.shown && frame.overlay) this.stationMarks();
     // the ambient ships, also behind a panel (docked)
+    if (!dog && !this.title) sizeTraffic(this.traffic, camera.pos, camera.q, renderer.rows, TAN_Y, this.stationClock);
     if (!dog && !this.title && this.traffic.enabled && frame.overlay) this.trafficMarks();
     // the hostiles' bolts, mines, debris and lights
     if (!dog && !this.title && this.foes.enabled && frame.overlay) {
@@ -525,7 +528,7 @@ export class Game {
     props.clear();
     if (!dog && !this.title) {
       if (this.station.shown) props.addStation(this.station, frame.camPos, renderer.rows, TAN_Y, this.stationClock, this.stationGlow);
-      props.addTraffic(this.traffic, frame.camPos, renderer.rows, TAN_Y, this.stationClock);
+      props.addTraffic(this.traffic, this.stationClock);
       props.addFoes(this.foes, frame.camPos, renderer.rows, TAN_Y, this.stationClock);
     }
     frame.props = props.n > 0 ? props : undefined;
@@ -664,6 +667,7 @@ export class Game {
   /** The ambient ships in this frame's cells. */
   private trafficMarks(): void {
     const { proj, camera, renderer } = this;
+    if (this.trafficLightsOff) return;
     proj.set(camera.pos, camera.q, renderer.cols, renderer.rows, TAN_Y);
     this.trafficPaint.paintTraffic(this.cells, proj, this.traffic, this.stationClock);
   }

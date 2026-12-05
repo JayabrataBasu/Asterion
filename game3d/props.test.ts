@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { v3 } from './math';
-import { PROP_CAP, PROP_MESHES, Props, RING_MESH, shipMesh } from './props';
+import { PROP_CAP, PROP_MESHES, Props, RING_MESH, shipMesh, sizeTraffic } from './props';
 import { SHIP_SHAPES, lengthOf, variantOf } from './shipShapes';
 import { SPIN } from './stationDraw';
 import { shapeOf } from './stationShape';
@@ -59,39 +59,42 @@ describe('props: the station as meshes', () => {
   });
 });
 
+/** As the game's frame: each ship's size and lean for a camera at the origin looking down -z, then the meshes. */
+function add(p: Props, tr: Traffic, t: number): void { sizeTraffic(tr, v3(), { x: 0, y: 0, z: 0, w: 1 }, 67, TAN, t); p.addTraffic(tr, t); }
+
 describe('props: the ambient ships as meshes', () => {
   it('each ship: its role\'s variant by seed, nose along its heading, scaled to the role\'s length, faction livery', () => {
     const roles = [Role.Hauler, Role.Shuttle, Role.Patrol], tr = traffic(roles), p = new Props();
-    p.addTraffic(tr, v3(), 67, TAN, 5);
+    add(p, tr, 5);
     expect(p.n).toBe(3);
     roles.forEach((role, k) => {
       const seed = tr.def(k)!.seed, v = variantOf(seed, role);
       expect(p.mesh[k]).toBe(shipMesh(role, v));
       expect(PROP_MESHES[p.mesh[k]]).toBe(SHIP_SHAPES[role][v].mesh);
       const x = col(p, k, 0), s = ROLES[role].length / lengthOf(SHIP_SHAPES[role][v]);
-      expect(L(x)).toBeCloseTo(s, 4);
+      expect(L(x)).toBeCloseTo(s * tr.boost[k], 4); expect(tr.boost[k]).toBeGreaterThanOrEqual(1);
       expect(dot(x, tr.fwd[k]) / L(x)).toBeCloseTo(1, 5);
       expect(col(p, k, 1)[1]).toBeGreaterThan(0);   // level, upright
-      expect(Math.max(p.livery[k * 3], p.livery[k * 3 + 1], p.livery[k * 3 + 2])).toBeLessThanOrEqual(0.86);
+      expect(Math.max(p.livery[k * 3], p.livery[k * 3 + 1], p.livery[k * 3 + 2])).toBeLessThanOrEqual(1.16);
     });
   });
   it('a drifter tumbles: its frame turns with the clock', () => {
     const tr = traffic([Role.Drifter]), a = new Props(), b = new Props();
-    a.addTraffic(tr, v3(), 67, TAN, 5); b.addTraffic(tr, v3(), 67, TAN, 9);
+    add(a, tr, 5); add(b, tr, 9);
     let d = 0; for (let i = 0; i < 9; i++) d += Math.abs(a.rot[i] - b.rot[i]);
     expect(d).toBeGreaterThan(0.3);
   });
   it('far ships are left to the painter\'s speck; twelve ships and the station fit the cap', () => {
-    const far = new Props(); far.addTraffic(traffic([Role.Hauler], 1_000_000), v3(), 67, TAN, 0); expect(far.n).toBe(0);
+    const far = new Props(); add(far, traffic([Role.Hauler], 1_000_000), 0); expect(far.n).toBe(0);
     const tr = traffic(Array.from({ length: 12 }, (_, k) => k % 4)), p = new Props(), st = station(StationType.Depot);
-    p.addStation(st, camAt(st, 5_000), 67, TAN, 0); p.addTraffic(tr, v3(), 67, TAN, 0);
+    p.addStation(st, camAt(st, 5_000), 67, TAN, 0); add(p, tr, 0);
     expect(p.n).toBe(14); expect(p.n).toBeLessThanOrEqual(PROP_CAP);
   });
   it('costs nothing to speak of (12 ships and a station, under 0.05 ms)', () => {
     const tr = traffic(Array.from({ length: 12 }, (_, k) => k % 4)), p = new Props(), st = station(StationType.Depot), cam = camAt(st, 5_000);
-    for (let i = 0; i < 200; i++) { p.clear(); p.addStation(st, cam, 67, TAN, i); p.addTraffic(tr, v3(), 67, TAN, i); }
+    for (let i = 0; i < 200; i++) { p.clear(); p.addStation(st, cam, 67, TAN, i); add(p, tr, i); }
     const t0 = performance.now(), N = 2_000;
-    for (let i = 0; i < N; i++) { p.clear(); p.addStation(st, cam, 67, TAN, i); p.addTraffic(tr, v3(), 67, TAN, i); }
+    for (let i = 0; i < N; i++) { p.clear(); p.addStation(st, cam, 67, TAN, i); add(p, tr, i); }
     expect((performance.now() - t0) / N).toBeLessThan(0.05);
   });
 });

@@ -4,7 +4,8 @@
  *  seed (`variantOf`):
  *  - hauler: a container freighter (bridge at the bow, a spine, stacked containers of many colours, a four-nozzle engine
  *    block) or a tanker (four big tanks with livery bands);
- *  - shuttle: a streamlined shuttle (canopy, swept wings, twin engines) or a tug (stubby, clamp arms, one big engine);
+ *  - shuttle: a streamlined shuttle (canopy, swept wings, twin engines) or a tug (a wedge hull, engine pods on stubby wings,
+ *    clamp prongs; M6 J1);
  *  - patrol: a fighter (needle nose, canopy, swept wings with gun pods, twin fins, twin engines) or a corvette (longer
  *    armoured hull, a bridge, a dorsal turret, short wings with pods, three engines);
  *  - drifter: a battered pod (dented, an askew panel, a bent antenna, a sputtering engine) or a scrap wreck (a broken
@@ -107,22 +108,24 @@ function shuttle(): ShipShape {
   return done('shuttle', k, l);
 }
 function tug(): ShipShape {
+  // a space tug (M6 J1, redrawn to read as a ship from afar): a wedge hull to a pointed cab, stubby wings carrying two big
+  // striped engine pods at their tips, a centre engine, a tail fin and a pair of clamp prongs ahead
   const k = new Kit(), l: Lt = { p: [], k: [] };
-  const Y: C = [0.78, 0.62, 0.18];
-  k.taper(-28, 24, 0, 0, 10, 12, [DARK, GREY, GREY, LIGHT, GREY, LIGHT], 0.85, 0.5);
-  k.taper(24, 34, 0.5, 0, 8.5, 10.2, [GREY, GLASS, LIGHT, GREY, LIGHT, GREY], 0.6, 1);   // the cab, glass ahead
-  k.box([0, 10.6, 0], [20, 0.8, 9], livery(0.9));
+  const Y: C = [0.95, 0.72, 0.15];
+  k.taper(-34, 16, 0, 0, 7, 8, [DARK, GREY, LIGHT, GREY, livery(0.95), GREY], 0.85, 0);
+  k.taper(16, 40, 0, 0, 5.95, 6.8, [GREY, DARK, LIGHT, GREY, LIGHT, GREY], 0.15, -1.5);   // the cab, to a point
+  k.taper(4, 26, 6, 0, 2.4, 4, GLASS, 0.4, -1.5);   // the canopy
+  k.box([-6, 0, 0], [3, 7.3, 8.2], Y);   // a hazard band
   for (const s of [-1, 1]) {
-    k.box([38, 0, s * 9], [12, 2.2, 2.2], Y);   // clamp arms
-    k.box([49, 0, s * 6.5], [1.8, 2.6, 3.0], DARK);
-    k.prism([-20, 8, s * 10], [-20, 8, s * 15], 2.2, 1.6, 6, DARK, null, GREY);   // thruster pods
-    k.prism([10, -8, s * 10], [10, -8, s * 15], 2.2, 1.6, 6, DARK, null, GREY);
-    k.box([0, 0, s * 12.5], [18, 4, 0.6], (s < 0 ? Y : DARK));
-    L(l, 30, 0, s * 13.5, s < 0 ? 0 : 1);
+    wing(k, -28, -2, s * 7, 0, -36, -22, s * 30, 0, 1.2, [GREY, Y, LIGHT, DARK, LIGHT, DARK]);
+    k.prism([-12, 0, s * 32], [-44, 0, s * 32], 5.5, 5, 8, (i: number) => (i % 2 ? Y : DARK), DARK, ENG_S, Math.PI / 8);   // engine pods
+    k.box([46, -2, s * 5], [7, 1.5, 1.5], Y);   // clamp prongs
+    k.box([53, -2, s * 4], [1.5, 2.2, 2.4], DARK);
+    L(l, -20, 0, s * 38, s < 0 ? 0 : 1);
   }
-  k.prism([-28, 0, 0], [-40, 0, 0], 9, 11, 10, DARK, null, ENG_S);
-  k.prism([-30, 0, 0], [-34, 0, 0], 11.5, 11.5, 10, Y, null, null);
-  L(l, 0, 12, 0, 2); L(l, -41, 0, 0, 3);
+  k.prism([-34, 0, 0], [-42, 0, 0], 5, 6, 8, DARK, null, ENG_S);
+  fin(k, -32, -18, 6, 0, -40, -32, 16, 0, 0.8, Y);
+  L(l, -36, 17, 0, 2); L(l, -45, 0, 0, 3);
   return done('tug', k, l);
 }
 
