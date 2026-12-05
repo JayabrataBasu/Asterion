@@ -4,6 +4,7 @@
  *
  *  What a bolt can hit is decided in shatter.ts (rocks) and, from I4 on, by `Weapon.hostile`: stations, traffic, wrecks
  *  and beacons are not hostile and are never tested, so a shot passes through them. */
+import { FLASH_LIFE } from './boltLook';
 import { type Quat, type Vec3, v3 } from './math';
 import { noseOf, rightOf, upOf } from './dogMath';
 import { Lock } from './missile';
@@ -22,7 +23,7 @@ export const GUN = Object.freeze({
   /** The tracer's length as a share of the bolt's speed (seconds), and the trail behind it. */
   tracer: 0.075,
   /** Seconds the muzzle flash and the hit marker last; the warning line stays. */
-  flash: 0.07, marker: 0.18, warn: 1.4,
+  flash: FLASH_LIFE, marker: 0.18, warn: 1.4,
 });
 export const MAX_BOLTS = 48, MAX_SPARKS = 160, MAX_MISSILES = 8, MAX_SMOKE = 128, MAX_BOOMS = 6;
 /** The line for a missile fired with an empty magazine. */
