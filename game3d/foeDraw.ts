@@ -10,9 +10,8 @@ import { type Vec3, v3 } from './math';
 import { FOE_CAP, type Foes, MINES, DEBRIS } from './foes';
 import { FOE_SHAPES } from './foeShapes';
 import { FOES, FoeKind, RELATION_RGB } from './foeTable';
-import { SHIP_MIN_PX, shipBasis } from './props';
+import { SHIP_MIN_PX, foeBoost, shipBasis } from './props';
 import { Role as ShipRole } from './traffic';
-import { sizeBoost } from './trafficLife';
 
 export const FOE_BUDGET = 1_400;
 /** A bracket's least half width (cells) and the reach brackets are drawn within; names within NAME_REACH. */
@@ -62,7 +61,7 @@ export class FoePainter extends HazardPainter {
     for (let i = 0; i < FOE_CAP; i++) {
       if (!fs.live[i]) continue;
       const c = fs.rel[i], k = fs.kind[i], d = FOES[k], dist = Math.hypot(c.x - cam.x, c.y - cam.y, c.z - cam.z);
-      const boost = sizeBoost(d.length, dist, this.rows, this.tanY), L = d.length * boost, px = L * this.rows / (Math.max(dist, 1) * 2 * this.tanY);
+      const boost = foeBoost(fs, i, d.length, dist, this.rows, this.tanY), L = d.length * boost, px = L * this.rows / (Math.max(dist, 1) * 2 * this.tanY);
       const hostile = fs.side[i] === 0;
       if (px < SHIP_MIN_PX) {
         if (proj.project(c, at)) this.put(at.x, at.y, '•', hostile ? RED : ALLY, 2.2, at.depth, Pri.Hull, Role.Flare, CRISP);
@@ -70,7 +69,7 @@ export class FoePainter extends HazardPainter {
       }
       if (k === FoeKind.Patrol) continue;   // the traffic painter's lights are not drawn for a taken patrol; its mesh glows
       const F = this.F, U = this.U, R = this.R, s = FOE_SHAPES[k], kk = L / 100;
-      shipBasis(fs.fwd[i], ShipRole.Patrol, 0, t, F, U, R, this.t1, this.t2, fs.bank[i]);
+      shipBasis(fs.fwd[i], ShipRole.Patrol, 0, t, F, U, R, this.t1, this.t2, fs.bank[i] + fs.roll[i]);
       if (px < 12) {
         const e = s.engine;
         o.x = c.x + (F.x * e[0] + U.x * e[1]) * kk; o.y = c.y + (F.y * e[0] + U.y * e[1]) * kk; o.z = c.z + (F.z * e[0] + U.z * e[1]) * kk;
@@ -136,7 +135,7 @@ export class FoeHud {
       if (!fs.live[i]) continue;
       const c = fs.rel[i], dist = Math.hypot(c.x - cam.x, c.y - cam.y, c.z - cam.z);
       if (dist > BRACKET_REACH || !proj.project(c, at)) continue;
-      const d = FOES[fs.kind[i]], hostile = fs.side[i] === 0, L = d.length * sizeBoost(d.length, dist, rows, proj.tanY);
+      const d = FOES[fs.kind[i]], hostile = fs.side[i] === 0, L = d.length * foeBoost(fs, i, d.length, dist, rows, proj.tanY);
       const half = Math.max(MIN_BRACKET, Math.min(16, Math.round(L * rows / (Math.max(dist, 1) * 2 * proj.tanY) * 0.8))), x = Math.floor(at.x), y = Math.floor(at.y);
       if (x - half < 1 || x + half >= cols - 1 || y < 2 || y >= rows - 2) continue;
       if ((x - half < keepL && y < keepLR) || (x + half > cols - keepR && y < keepRR)) continue;

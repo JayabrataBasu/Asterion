@@ -65,12 +65,12 @@ const fl: Cells = { w: 0, h: 0 }, bx: Cells = { w: 0, h: 0 };
  *  on-screen box is at least the floor at its distance; 1 when it already is (or behind the camera), 0 beyond SHOW_FAR
  *  (the speck). */
 export function silBoost(k: number, length: number, min: readonly number[], max: readonly number[], s: number, F: Readonly<Vec3>, U: Readonly<Vec3>, R: Readonly<Vec3>,
-  rel: Readonly<Vec3>, m: ArrayLike<number>, rows: number, tanY: number): number {
+  rel: Readonly<Vec3>, m: ArrayLike<number>, rows: number, tanY: number, cap = MAX_BOOST): number {
   const dist = Math.hypot(rel.x, rel.y, rel.z);
   if (dist > SHOW_FAR) return 0;
   cellBox(min, max, s, F, U, R, rel, m, rows, tanY, bx);
   if (bx.w <= 0) return 1;
   floorCells(dist, k, fl);
   const need = Math.max(1, fl.w / bx.w, fl.h / bx.h);
-  return Math.max(1, Math.min(need, MAX_BOOST, REACH * 2 * dist / length));
+  return Math.max(1, Math.min(need, cap, REACH * 2 * dist / length));
 }

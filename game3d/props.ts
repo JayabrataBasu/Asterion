@@ -112,11 +112,11 @@ export class Props {
     for (let i = 0; i < FOE_CAP; i++) {
       if (!fs.live[i]) continue;
       const k = fs.kind[i], c = fs.rel[i], length = FOES[k].length, dist = Math.hypot(c.x - cam.x, c.y - cam.y, c.z - cam.z);
-      const boost = sizeBoost(length, dist, rows, tanY);
+      const boost = foeBoost(fs, i, length, dist, rows, tanY);
       if (length * boost * rows / (Math.max(dist, 1) * 2 * tanY) < SHIP_MIN_PX) continue;
       const F = this.a, U = this.b, R = this.c;
       const patrol = k === FoeKind.Patrol, seed = fs.seedOf[i];
-      shipBasis(fs.fwd[i], Role.Patrol, seed, t, F, U, R, this.d, this.e, fs.bank[i]);
+      shipBasis(fs.fwd[i], Role.Patrol, seed, t, F, U, R, this.d, this.e, fs.bank[i] + fs.roll[i]);
       const v = fs.vel[i], sp = Math.hypot(v.x, v.y, v.z), thrust = Math.min(1, 0.3 + sp / Math.max(1, FOES[k].sprint));
       const mesh = patrol ? shipMesh(Role.Patrol, variantOf(seed, Role.Patrol)) : foeMesh(k);
       const built = patrol ? lengthOf(shipShape(Role.Patrol, seed)) : foeLength(FOE_SHAPES[k]);
@@ -158,6 +158,43 @@ export function sizeTraffic(tr: Traffic, cam: Readonly<Vec3>, q: Readonly<Quat>,
     const m = shape.mesh;
     tr.boost[k] = silBoost(ROLE_K[role], length, m.min, m.max, length / lengthOf(shape), sF, sU, sR, sRel, sM, rows, tanY);
   }
+}
+
+/** A hostile's lean toward the camera: this share of the traffic's within FOE_ROLL_NEAR (it is fought there, and still leans a
+ *  little so its wings show), all of it from ROLL_FAR. Its size floor: the traffic's (trafficSize.ts), in full from FOE_FLOOR_FAR,
+ *  none within FOE_TRUE (where it is shot at, the hull is drawn at its true size: the hits are measured on it), eased between. */
+export const FOE_ROLL_NEAR = 0.6, FOE_TRUE = 600, FOE_FLOOR_FAR = 1_500;
+/** The size floor's factor: a dreadnought reads as a hauler does, the rest as a patrol. */
+const FOE_K = 1.15, DREAD_K = 1.7;
+/** The most a hostile is blown up: a drone is 40 long, so reaching the floor at 25 km takes several hundred times. */
+export const FOE_MAX_BOOST = 600;
+
+/** Each live hostile's size and lean for this frame (as sizeTraffic, for the mesh, the lights and the brackets alike): `fs.roll`
+ *  and `fs.boost` (0 beyond SHOW_FAR: the far rule, sizeBoost's, then holds). Camera at `cam` turned by `q`; allocates nothing. */
+export function sizeFoes(fs: Foes, cam: Readonly<Vec3>, q: Readonly<Quat>, rows: number, tanY: number, t: number): void {
+  if (!fs.enabled) return;
+  camAxes(q, sM);
+  for (let i = 0; i < FOE_CAP; i++) {
+    if (!fs.live[i]) continue;
+    const k = fs.kind[i], c = fs.rel[i], length = FOES[k].length, patrol = k === FoeKind.Patrol, seed = fs.seedOf[i];
+    sRel.x = c.x - cam.x; sRel.y = c.y - cam.y; sRel.z = c.z - cam.z;
+    const dist = Math.hypot(sRel.x, sRel.y, sRel.z) || 1;
+    shipBasis(fs.fwd[i], Role.Patrol, seed, t, sF, sU, sR, s1, s2, 0);
+    const cx = -sRel.x / dist, cy = -sRel.y / dist, cz = -sRel.z / dist, a = cx * sU.x + cy * sU.y + cz * sU.z, b = cx * sR.x + cy * sR.y + cz * sR.z;
+    const w = Math.min(1, Math.max(0, (dist - ROLL_NEAR) / (ROLL_FAR - ROLL_NEAR))), lean = FOE_ROLL_NEAR + (1 - FOE_ROLL_NEAR) * w * w * (3 - 2 * w);
+    const roll = Math.max(-SHOW_ROLL, Math.min(SHOW_ROLL, Math.atan2(-b, Math.max(a, 0) + 1e-6) * ROLL_K)) * lean;
+    fs.roll[i] = roll;
+    shipBasis(fs.fwd[i], Role.Patrol, seed, t, sF, sU, sR, s1, s2, fs.bank[i] + roll);
+    const m = patrol ? shipShape(Role.Patrol, seed).mesh : FOE_SHAPES[k].mesh, built = patrol ? lengthOf(shipShape(Role.Patrol, seed)) : foeLength(FOE_SHAPES[k]);
+    const sil = silBoost(patrol ? ROLE_K[Role.Patrol] : k === FoeKind.Dreadnought ? DREAD_K : FOE_K, length, m.min, m.max, length / built, sF, sU, sR, sRel, sM, rows, tanY, FOE_MAX_BOOST);
+    const e = Math.min(1, Math.max(0, (dist - FOE_TRUE) / (FOE_FLOOR_FAR - FOE_TRUE)));
+    fs.boost[i] = sil <= 0 ? 0 : 1 + (sil - 1) * e * e * (3 - 2 * e);
+  }
+}
+
+/** A hostile's drawn size factor at `dist`: the floor sizeFoes set, never under the far rule's (sizeBoost: at least a few rows). */
+export function foeBoost(fs: Foes, i: number, length: number, dist: number, rows: number, tanY: number): number {
+  return Math.max(fs.boost[i], sizeBoost(length, dist, rows, tanY));
 }
 
 /** A ship's frame: ahead `F` along `fwd`, `U` up (level with the system's +y; +x when heading near vertical), `R` to

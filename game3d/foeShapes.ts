@@ -41,23 +41,23 @@ function fin(k: Kit, x0: number, x1: number, y0: number, z0: number, x2: number,
 const shape = (name: string, k: Kit, engine: [number, number, number], nose: [number, number, number]): FoeShape => ({ name, mesh: k.done(), engine, nose });
 
 function drone(): FoeShape {
-  const k = new Kit(), A = accent(0.85, 0.38, 0.1), EYE: C = [2.8, 0.35, 0.15], ENG = pulse(2.6, 1.2, 0.35);
+  const k = new Kit(), A = accent(0.85, 0.38, 0.1), EYE: C = [2.8, 0.35, 0.15], ENG = pulse(2.2, 0.9, 0.3);
   k.prism([-32, 0, 0], [22, 0, 0], 7, 5.5, 6, (i: number) => (i % 2 ? STEEL : DARK), DARK, null, Math.PI / 6);
   k.prism([22, 0, 0], [50, -0.5, 0], 5.5, 0.6, 6, LIGHT, null, null, Math.PI / 6);
   k.prism([36, -3.6, 0], [42, -3.6, 0], 2.4, 2.0, 6, EYE, EYE, EYE);   // the sensor eye under the nose
   k.taper(-4, 16, 4.5, 0, 1.6, 2.6, GLASS, 0.35, -1.6);                  // a slit canopy
   for (const s of [-1, 1]) {
-    wing(k, -22, 2, s * 5, -1, 4, 14, s * 36, 1.5, 0.9, [DARK, A, STEEL, DARK, STEEL, DARK]);   // forward-swept blades
-    wing(k, -16, -4, s * 6, -0.2, -2, 6, s * 28, 2.2, 0.95, livery(0.95));                     // the livery on top
-    k.prism([4, 1.2, s * 37], [16, 1.6, s * 37], 1.2, 0.8, 4, GUN, null, [2.4, 0.9, 0.3]);        // tip guns
+    wing(k, -24, 4, s * 5, -1, 6, 18, s * 44, 2.0, 1.5, [DARK, A, STEEL, DARK, STEEL, DARK]);   // forward-swept blades
+    wing(k, -18, -4, s * 6, 0.2, 0, 10, s * 34, 2.9, 1.4, livery(0.95));                      // the livery on top
+    k.prism([8, 1.8, s * 45], [22, 2.2, s * 45], 1.6, 1.0, 4, GUN, null, [1.8, 0.7, 0.25]);       // tip guns
     fin(k, -32, -22, 4, s * 2, -40, -34, 13, s * 7, 0.7, [STEEL, STEEL, A, DARK, A, DARK]);      // canted tail fins
   }
-  k.prism([-32, 0, 0], [-44, 0, 0], 6.2, 7.2, 8, DARK, null, ENG);
+  k.prism([-32, 0, 0], [-44, 0, 0], 5.0, 4.6, 8, DARK, null, ENG);
   return shape('drone', k, [-45, 0, 0], [50, 0, 0]);
 }
 
 function gunship(): FoeShape {
-  const k = new Kit(), A = accent(0.85, 0.7, 0.12), MUZ: C = [2.6, 2.1, 0.5], ENG = pulse(2.4, 1.6, 0.5), PLATE = tone(STEEL, 0.8);
+  const k = new Kit(), A = accent(0.85, 0.7, 0.12), MUZ: C = [1.7, 1.0, 0.35], ENG = pulse(2.2, 1.0, 0.4), PLATE = tone(STEEL, 0.8);
   k.taper(-40, 26, 0, 0, 8, 10, [DARK, STEEL, LIGHT, STEEL, LIGHT, STEEL], 0.85);
   k.taper(26, 48, 0, 0, 6.8, 8.5, [STEEL, DARK, LIGHT, STEEL, LIGHT, STEEL], 0.2, -2, 0.3);   // the armoured nose
   for (let i = 0; i < 4; i++) k.box([-32 + i * 14, 7.2, 0], [5.8, 0.5, 7.6], i % 2 ? PLATE : STEEL);
@@ -66,16 +66,16 @@ function gunship(): FoeShape {
   k.prism([-14, 7.5, 0], [-14, 12.5, 0], 4.5, 3.8, 8, DARK, null, STEEL);   // the dorsal turret
   for (const s of [-1, 1]) k.prism([-12, 11, s * 1.5], [8, 11, s * 1.5], 0.8, 0.7, 4, GUN, null, MUZ);
   for (const s of [-1, 1]) {
-    wing(k, -26, 8, s * 9, -2, -22, -4, s * 44, -2.5, 1.6, [DARK, STEEL, A, DARK, LIGHT, DARK]);   // broad straight wings
-    wing(k, -20, -10, s * 12, -0.3, -18, -10, s * 40, -0.8, 1.7, A);                             // the yellow band
-    for (const z of [20, 36]) {
-      k.prism([-20, -5, s * z], [14, -5, s * z], 2.8, 2.6, 6, DARK, DARK, DARK);   // the pods under the wing
-      k.prism([14, -5, s * z], [30, -5, s * z], 0.9, 0.8, 4, GUN, null, MUZ);     // barrels
+    wing(k, -28, 10, s * 9, -2, -26, -2, s * 52, 0.5, 2.4, [DARK, LIGHT, STEEL, DARK, LIGHT, DARK]);   // broad wings, a little swept and raised
+    wing(k, -22, -12, s * 12, 0.2, -22, -14, s * 48, 2.6, 2.5, A);                                 // the yellow band
+    for (const z of [22, 40]) {
+      k.prism([-20, -4, s * z], [14, -4, s * z], 3.2, 3.0, 6, DARK, DARK, DARK);   // the pods under the wing
+      k.prism([14, -4, s * z], [32, -4, s * z], 1.1, 0.9, 4, GUN, null, MUZ);     // barrels
     }
-    k.prism([-40, 0, s * 6.5], [-52, 0, s * 6.5], 4.2, 3.6, 8, DARK, null, ENG);
-    fin(k, -40, -28, 7, s * 7, -46, -40, 16, s * 9, 0.8, STEEL);
+    k.prism([-40, 0, s * 6.5], [-50, 0, s * 6.5], 3.4, 2.8, 8, DARK, null, ENG);
+    fin(k, -40, -28, 7, s * 7, -46, -40, 18, s * 11, 1.0, STEEL);
   }
-  return shape('gunship', k, [-53, 0, 0], [48, 0, 0]);
+  return shape('gunship', k, [-51, 0, 0], [48, 0, 0]);
 }
 
 function minelayer(): FoeShape {
@@ -85,9 +85,9 @@ function minelayer(): FoeShape {
   k.taper(6, 26, 4.5, 0, 2.2, 4.5, GLASS, 0.4, -1.5);
   k.box([0, 5.8, 0], [9, 0.5, 9], livery(0.9));
   for (const s of [-1, 1]) {
-    wing(k, -14, 10, s * 15, 0, -16, -4, s * 26, -1, 1.0, [DARK, A, STEEL, DARK, STEEL, DARK]);
+    wing(k, -16, 12, s * 15, 0, -24, -10, s * 36, 1.5, 1.6, [DARK, A, STEEL, DARK, STEEL, DARK]);
     k.prism([-14, 0, s * 15], [-48, 0, s * 15], 3.6, 3.0, 8, (i: number) => (i % 2 ? STEEL : RUST), DARK, null, Math.PI / 8);   // twin tail booms
-    k.prism([-48, 0, s * 15], [-55, 0, s * 15], 3.4, 4.0, 8, DARK, null, ENG);
+    k.prism([-48, 0, s * 15], [-54, 0, s * 15], 3.0, 2.6, 8, DARK, null, ENG);
     fin(k, -46, -36, 3, s * 15, -52, -46, 12, s * 16, 0.6, [STEEL, STEEL, A, DARK, A, DARK]);
   }
   // the mine rack between the booms: two rows of three, each a short drum with a glowing cap
@@ -97,7 +97,7 @@ function minelayer(): FoeShape {
     k.prism([x, -2.3, z], [x, -7.2, z], 3.0, 3.0, 8, RUST, null, MINE);
   }
   k.prism([-8, 5.5, 0], [-12, 16, 0], 0.5, 0.35, 4, DARK, null, [2.6, 0.5, 0.3]);   // a mast with a red tip
-  return shape('minelayer', k, [-56, 0, 15], [46, 0, 0]);
+  return shape('minelayer', k, [-55, 0, 15], [46, 0, 0]);
 }
 
 function sniper(): FoeShape {
@@ -110,11 +110,11 @@ function sniper(): FoeShape {
   k.box([-10, 0, 0], [4, 4.7, 4.7], livery(0.95));
   k.box([-30, 0, 0], [6, 4.4, 4.9], A);
   for (const s of [-1, 1]) {
-    wing(k, -44, -20, s * 4, -0.5, -50, -42, s * 24, -1.5, 0.8, [DARK, STEEL, A, DARK, LIGHT, DARK]);   // small rear deltas
+    wing(k, -44, -16, s * 4, -0.5, -52, -44, s * 22, 1.0, 1.3, [DARK, LIGHT, A, DARK, LIGHT, DARK]);   // swept rear deltas
     wing(k, 0, 8, s * 4, 0, -2, 2, s * 11, 0, 0.6, STEEL);                                             // canards
   }
   fin(k, -44, -30, 4, 0, -52, -44, 15, 0, 0.7, [STEEL, STEEL, A, DARK, A, DARK]);
-  k.prism([-46, 0, 0], [-54, 0, 0], 3.8, 4.4, 8, DARK, null, ENG);
+  k.prism([-46, 0, 0], [-53, 0, 0], 3.6, 3.0, 8, DARK, null, ENG);
   return shape('sniper', k, [-55, 0, 0], [56, 0, 0]);
 }
 
@@ -123,8 +123,8 @@ function splitter(): FoeShape {
   for (const s of [-1, 1]) {
     k.prism([-36, 0, s * 13], [22, 0, s * 13], 6.2, 5.6, 8, (i: number) => (i % 2 ? STEEL : DARK), DARK, null, Math.PI / 8);   // two pod hulls
     k.prism([22, 0, s * 13], [44, -0.5, s * 13], 5.6, 0.7, 8, LIGHT, null, null, Math.PI / 8);
-    k.prism([-36, 0, s * 13], [-46, 0, s * 13], 4.8, 5.6, 8, DARK, null, ENG);
-    wing(k, -28, -6, s * 18, 0, -38, -26, s * 44, -7, 0.8, [DARK, A, STEEL, DARK, STEEL, DARK]);   // outer wings, drooping
+    k.prism([-36, 0, s * 13], [-45, 0, s * 13], 4.4, 3.8, 8, DARK, null, ENG);
+    wing(k, -30, -4, s * 18, 0, -42, -28, s * 48, -5, 1.4, [DARK, A, STEEL, DARK, STEEL, DARK]);   // outer wings, drooping and swept
     k.prism([-10, -5, s * 38], [10, -5, s * 38], 1.2, 1.0, 4, GUN, null, [2.2, 2.6, 0.6]);
     k.box([-10, 5.8, s * 13], [10, 0.5, 2.4], livery(0.95));
     fin(k, -36, -26, 5, s * 13, -42, -36, 13, s * 13, 0.6, STEEL);
@@ -138,21 +138,21 @@ function splitter(): FoeShape {
 }
 
 function rammer(): FoeShape {
-  const k = new Kit(), A = accent(0.85, 0.15, 0.12), WHITE: C = [0.86, 0.86, 0.84], ENG = pulse(2.8, 1.0, 0.4);
+  const k = new Kit(), A = accent(0.85, 0.15, 0.12), WHITE: C = [0.86, 0.86, 0.84], ENG = pulse(2.4, 0.8, 0.35);
   k.taper(-30, 8, 0, 0, 8.5, 11, [DARK, STEEL, STEEL, DARK, STEEL, DARK], 1.0);
   k.taper(8, 46, 0, 0, 8.5, 11, [STEEL, DARK, WHITE, A, WHITE, A], 0.08, -1, 0.06);   // the wedge prow, sharp
   for (const s of [-1, 1]) {
     k.obox([22, 4.2, s * 5.6], [12, 0, 0], [0, 0.5, 0], [0, 0, 1.2], A);   // red chevrons on the prow
     k.prism([30, 0, s * 4], [56, 0, s * 1.5], 1.4, 0.2, 4, LIGHT, null, null);   // ram spikes
     k.obox([-10, 0, s * 11.6], [16, 0, 0], [0, 7, 0], [0, 0, 0.9], [DARK, DARK, STEEL, STEEL, STEEL, STEEL]);   // side armour
-    wing(k, -26, -12, s * 11, -3, -30, -22, s * 17, -7, 0.9, [DARK, STEEL, A, DARK, STEEL, DARK]);   // stubby fins
-    k.prism([-30, -2, s * 6.5], [-46, -2, s * 6.5], 5.8, 6.6, 8, DARK, null, ENG);
+    wing(k, -26, -6, s * 11, -2, -38, -28, s * 26, -5, 1.6, [DARK, A, STEEL, DARK, STEEL, DARK]);   // swept fins
+    k.prism([-30, -2, s * 6.5], [-44, -2, s * 6.5], 4.8, 4.2, 8, DARK, null, ENG);
   }
-  k.prism([-30, 6, 0], [-46, 6, 0], 5.2, 6.0, 8, DARK, null, ENG);   // the third engine, above
+  k.prism([-30, 6, 0], [-44, 6, 0], 4.4, 3.8, 8, DARK, null, ENG);   // the third engine, above
   k.box([-12, 8.8, 0], [10, 0.5, 6], livery(0.95));
   k.taper(-6, 8, 8.5, 0, 1.6, 3.5, GLASS, 0.5, -0.8);   // a vision slit
   for (const s of [-1, 1]) k.box([40, 0.6, s * 1.6], [3, 0.5, 0.6], [2.8, 0.5, 0.3]);   // warning lights on the prow
-  return shape('rammer', k, [-47, 0, 0], [56, 0, 0]);
+  return shape('rammer', k, [-45, 0, 0], [56, 0, 0]);
 }
 
 function tender(): FoeShape {
@@ -169,7 +169,7 @@ function tender(): FoeShape {
     k.prism([8, -3, s * 9], [34, -4, s * 22], 1.6, 1.2, 6, STEEL, null, HALO);   // the emitter arms
     k.prism([34, -4, s * 22], [38, -4, s * 23], 2.4, 1.2, 6, HALO, null, HALO);
     k.prism([-36, -3, s * 5.5], [-48, -3, s * 5.5], 4.6, 4.0, 8, DARK, null, ENG);
-    wing(k, -30, -14, s * 9, -2, -36, -28, s * 18, -4, 0.8, [DARK, STEEL, A, DARK, STEEL, DARK]);
+    wing(k, -30, -8, s * 9, -2, -40, -30, s * 28, -3, 1.4, [DARK, A, STEEL, DARK, STEEL, DARK]);
   }
   return shape('tender', k, [-49, -3, 0], [44, 0, 0]);
 }

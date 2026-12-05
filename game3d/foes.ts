@@ -61,6 +61,9 @@ export class Foes implements HostileHook {
   readonly rel: Vec3[] = Array.from({ length: FOE_CAP }, () => v3());
   readonly hp: Hp[] = Array.from({ length: FOE_CAP }, () => ({ hull: 0, shield: 0 }));
   readonly flash = new Float32Array(FOE_CAP); readonly bank = new Float32Array(FOE_CAP);
+  /** The picture's part, set each frame by props.ts sizeFoes: how much larger the hull is drawn (the size floor; 0 beyond its
+   *  reach, the speck) and how far it is leaned about its heading toward the camera. Nothing in the fight reads them. */
+  readonly boost = new Float32Array(FOE_CAP).fill(1); readonly roll = new Float32Array(FOE_CAP);
   /** 0..1: a sniper's charge glowing before its shot. */
   readonly charge = new Float32Array(FOE_CAP);
   private readonly state = new Uint8Array(FOE_CAP); private readonly timer = new Float32Array(FOE_CAP);

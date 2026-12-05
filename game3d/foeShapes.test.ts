@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest';
 import type { Built } from './hullKit';
 import { FOE_SHAPES, foeLength } from './foeShapes';
 import { FOES, FoeKind } from './foeTable';
+import { Foes } from './foes';
+import { v3 } from './math';
+import { FOE_MAX_BOOST, foeBoost, shipBasis, sizeFoes } from './props';
+import { camAxes, cellBox, floorCells } from './trafficSize';
 
 const size = (m: Built) => [m.max[0] - m.min[0], m.max[1] - m.min[1], m.max[2] - m.min[2]];
 const count = (m: Built, f: (r: number, g: number, b: number) => boolean) => { let n = 0; for (let i = 0; i < m.col.length; i += 9) if (f(m.col[i], m.col[i + 1], m.col[i + 2])) n++; return n; };
@@ -47,5 +51,50 @@ describe('hostile hulls', () => {
       expect(foeLength(s)).toBeGreaterThan(0);
     }
     for (const k of [FoeKind.Drone, FoeKind.Gunship, FoeKind.Sniper, FoeKind.Tender]) expect(count(FOE_SHAPES[k].mesh, (r, g, b) => b > 0.3 && b < 0.5 && r < 0.2 && g < 0.3 && r >= 0 && g >= 0), FOE_SHAPES[k].name).toBeGreaterThan(0);
+  });
+});
+
+describe('K2: hostiles keep the traffic\'s size floor and lean (props.ts sizeFoes)', () => {
+  const ROWS = 62, TAN_Y = Math.tan(Math.PI / 6);
+  const q = { x: 0, y: 0, z: 0, w: 1 };   // camera at the origin looking down -z, level
+  /** One hostile of `kind` at `dist` straight ahead, flying across the view (side on, level: the old flat-bar view). */
+  function one(kind: FoeKind, dist: number): Foes {
+    const fs = new Foes(); fs.enabled = true;
+    const i = fs.spawn(kind, 0, 0, -dist, 1, 0, 0);
+    fs.look(v3());
+    sizeFoes(fs, v3(), q, ROWS, TAN_Y, 0);
+    expect(i).toBe(0);
+    return fs;
+  }
+  it('within 25 km every kind is drawn at least at the floor (a patrol\'s, a hauler\'s for the dreadnought), from 1.5 km out', () => {
+    const F = new Float64Array(9); camAxes(q, F);
+    for (let k = 0; k < 8; k++) for (const dist of [1_500, 3_000, 10_000, 24_000]) {
+      const fs = one(k as FoeKind, dist), sh = FOE_SHAPES[k], s = FOES[k].length / foeLength(sh) * foeBoost(fs, 0, FOES[k].length, dist, ROWS, TAN_Y);
+      const Fv = v3(), U = v3(), R = v3();
+      shipBasis(fs.fwd[0], 2, 0, 0, Fv, U, R, v3(), v3(), fs.bank[0] + fs.roll[0]);
+      const box = cellBox(sh.mesh.min, sh.mesh.max, s, Fv, U, R, v3(0, 0, -dist), F, ROWS, TAN_Y, { w: 0, h: 0 }), fl = floorCells(dist, k === FoeKind.Dreadnought ? 1.7 : 1.15, { w: 0, h: 0 });
+      // the floor is met unless a cap holds it (the hull would reach toward the camera, or the most a hull is blown up)
+      const b = foeBoost(fs, 0, FOES[k].length, dist, ROWS, TAN_Y), capped = b >= Math.min(FOE_MAX_BOOST, 0.4 * 2 * dist / FOES[k].length) - 1e-3;
+      expect(capped, `${sh.name} ${dist}`).toBe(false);
+      if (!capped) expect(Math.max(box.w / fl.w, box.h / fl.h), `${sh.name} ${dist}`).toBeGreaterThanOrEqual(0.999);
+    }
+  });
+  it('drawn at its true size where it is shot at (within 600), and leaned so its wings show seen side on', () => {
+    for (let k = 0; k < 7; k++) {
+      const fs = one(k as FoeKind, 400);
+      expect(fs.boost[0], FOE_SHAPES[k].name).toBe(1);
+      expect(Math.abs(fs.roll[0]), FOE_SHAPES[k].name).toBeGreaterThan(0.3);
+    }
+    const far = one(FoeKind.Gunship, 30_000);
+    expect(far.boost[0]).toBe(0);   // beyond the floor's reach: the far rule (a speck)
+  });
+  it('sizes ten hostiles without making anything', () => {
+    const fs = new Foes(); fs.enabled = true;
+    for (let i = 0; i < 10; i++) fs.spawn((i % 8) as FoeKind, i * 300, 50, -800 - i * 900, 1, 0.1, 0);
+    fs.look(v3());
+    sizeFoes(fs, v3(), q, ROWS, TAN_Y, 0);
+    const t0 = performance.now();
+    for (let n = 0; n < 2000; n++) sizeFoes(fs, v3(), q, ROWS, TAN_Y, n * 0.016);
+    expect((performance.now() - t0) / 2000).toBeLessThan(0.05);
   });
 });

@@ -39,7 +39,7 @@ import { Radio } from './trafficRadio';
 import { FOE_CAP, Foes } from './foes';
 import { FoeHud, FoePainter } from './foeDraw';
 import { TARGET_FIRST, dangerState, nextHostile } from './foeTable';
-import { Props, sizeTraffic } from './props';
+import { Props, sizeFoes, sizeTraffic } from './props';
 import { ApproachHud, forTarget, putDist, readApproach } from './approachHud';
 import { lookOf } from './stationLook';
 import { ScanDisplay } from './scanCard';
@@ -517,6 +517,7 @@ export class Game {
     if (!dog && !this.title && this.station.shown && frame.overlay) this.stationMarks();
     // the ambient ships, also behind a panel (docked)
     if (!dog && !this.title) sizeTraffic(this.traffic, camera.pos, camera.q, renderer.rows, TAN_Y, this.stationClock);
+    if (!dog && !this.title) sizeFoes(this.foes, camera.pos, camera.q, renderer.rows, TAN_Y, this.stationClock);
     if (!dog && !this.title && this.traffic.enabled && frame.overlay) this.trafficMarks();
     // the hostiles' bolts, mines, debris and lights
     if (!dog && !this.title && this.foes.enabled && frame.overlay) {
