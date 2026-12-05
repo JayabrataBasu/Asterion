@@ -31,7 +31,7 @@ import { syncLots } from './lots';
 import { abandonJob, acceptJob, activeLines, boardFor, creditKills, jobDetail, jobProgress, jobTitle, settleJobs, standingLabel, standingLine, whyNot, bucketOf } from './jobs';
 import { addScan, dockRepair, reserveJumpCost, selfRepairLimit } from './economy';
 import { SITE, finishScan } from './scan';
-import { ShipScan, TRAFFIC_CAP, buildPlan, countNear, newShipPose, poseAt } from './traffic';
+import { Role, ShipScan, TRAFFIC_CAP, buildPlan, countNear, newShipPose, poseAt } from './traffic';
 import { beaconKindOf, beaconNeedsSalvage, resolveSite, resolvedKey, siteTag } from './sites';
 import { DETECTED_TEXT, SignalKind, carriesSignals, signalKey } from './surfaceSignals';
 import { ALERT as SALVAGE_ALERT, AMBUSH_FOES, BEACON_SCRAP, CACHE_HEAL, CACHE_SCRAP, DERELICT_SCRAP, ambushAt, cacheKey, hullAxes, salvagedKey, tradeStub } from './salvage';
@@ -622,7 +622,7 @@ function play(): void {
   // ---- the hostiles of the system flown (foes.ts, M6 I4): configured once a visit from its piracy and faction; stepped at the
   // Voyage's clock like the traffic (still behind a panel, off in a fight, Free flight, a jump, the title); the damage they do goes
   // to the Voyage's hull, the standing follows the shots and the kills, and each kill of the pilot's leaves its loot
-  let foesOff = false, foesWere = false, killSeen = 0, penSeen = 0;
+  let foesOff = false, foesFrozen = false, foesWere = false, killSeen = 0, penSeen = 0;
   const foeAt = { x: 0, y: 0, z: 0 }, stationAt = { x: 0, y: 0, z: 0 }, foeLoot = newLoot();
   function foeTick(seconds: number): void {
     const fs = game.foes, v = active;
@@ -635,7 +635,7 @@ function play(): void {
     if (!fs.configured || fs.system !== sid) { fs.configure(g.seed, sid, g.st.sys[sid]?.piracy ?? 0, faction, factionWord(g.factions[faction] ?? '')); killSeen = fs.kills; penSeen = fs.penalties; }
     const rel = relationOf(v.rep[faction] ?? 0, fs.flagged);
     fs.relation = rel; game.nav.view.relation = rel;
-    const frozen = v.docked || game.holding || controls.paused || hyperBusy(hyper) || cover.up;
+    const frozen = foesFrozen || v.docked || game.holding || controls.paused || hyperBusy(hyper) || cover.up;
     const o = game.flight.origin, p = game.session.ship.pos;
     foeAt.x = p.x + o.x; foeAt.y = p.y + o.y; foeAt.z = p.z + o.z;
     const st = game.station.shown ? game.station.rel : null;
@@ -684,18 +684,35 @@ function play(): void {
   Object.assign(window, {
     asterionFoes: () => { const fs = game.foes, v = active, f = fs.faction; return `en ${fs.enabled} conf ${fs.configured} sys ${fs.system} tier ${fs.tier} rel ${fs.relation} flagged ${fs.flagged} hostiles ${fs.hostiles} allies ${fs.allies} nearest ${fs.nearest.toFixed(0)} kills ${fs.kills} bolts ${fs.bc} debris ${fs.debris} turret ${fs.turretShots} hits ${fs.hits} pen ${fs.penalties} ms ${fs.lastMs.toFixed(3)} hull ${v?.hull.hull.toFixed(1)} shield ${v?.hull.shield.toFixed(1)} rep ${v?.rep[f]?.toFixed(3)} scrap ${v?.scrap} ore ${v?.ore} data ${v?.data} relics ${v?.parts} kills ${v?.stats.kills} bosses ${v?.stats.bosses} target ${game.target.index - game.foeIndex} danger ${game.hud.input.danger} feed '${game.foeHud.feed.lines[0]}' clock ${v?.clock.toFixed(1)}`; },
     asterionFoeList: () => { const fs = game.foes, out: string[] = []; for (let i = 0; i < FOE_CAP; i++) if (fs.live[i]) out.push(`${i}:${fs.kind[i]}${fs.side[i] ? 'a' : 'h'}@${fs.dist[i] < 1e9 ? fs.dist[i].toFixed(0) : '-'} hp ${fs.hp[i].hull.toFixed(0)}/${fs.hp[i].shield.toFixed(0)}`); return out.join(' '); },
-    asterionFoeSpawn: (kind: number, dist: number, side = 0, lateral = 0) => {
+    asterionFoeSpawn: (kind: number, dist: number, side = 0, lateral = 0, yaw = 0, up = 0) => {
       const fs = game.foes, ship = game.session.ship, o = game.flight.origin, q = ship.q;
       const nx = 2 * (q.x * q.z + q.w * q.y) * -1, ny = 2 * (q.y * q.z - q.w * q.x) * -1, nz = (1 - 2 * (q.x * q.x + q.y * q.y)) * -1;
       const rx = 1 - 2 * (q.y * q.y + q.z * q.z), ry = 2 * (q.x * q.y + q.w * q.z), rz = 2 * (q.x * q.z - q.w * q.y);
       const x = ship.pos.x + o.x + nx * dist + rx * lateral, y = ship.pos.y + o.y + ny * dist + ry * lateral, z = ship.pos.z + o.z + nz * dist + rz * lateral;
-      const i = fs.spawn(kind as FoeKind, x, y, z, -nx, -ny, -nz, side);
+      const ux = 2 * (q.x * q.y - q.w * q.z), uy = 1 - 2 * (q.x * q.x + q.z * q.z), uz = 2 * (q.y * q.z + q.w * q.x);
+      const c = Math.cos(yaw), sn = Math.sin(yaw), fx = -nx * c + rx * sn, fy = -ny * c + ry * sn, fz = -nz * c + rz * sn;
+      const i = fs.spawn(kind as FoeKind, x + ux * up, y + uy * up, z + uz * up, fx, fy, fz, side);
       if (i >= 0) fs.name[i] = `TEST-${i}`;
       return i;
     },
     asterionRep: (x: number) => { if (active) active.rep[game.foes.faction] = x; return active?.rep[game.foes.faction]; },
     asterionFoesOff: (off: boolean) => { foesOff = off; },
+    asterionFoesFreeze: (on: boolean) => { foesFrozen = on; },
+    asterionHeal: () => { if (active) { active.hull.hull = 100; active.hull.shield = SHIELD_MAX; } },
+    asterionPatrols: () => game.traffic.plan().map((d, i) => d.role === Role.Patrol ? i : -1).filter(i => i >= 0).join(),
+    asterionTurn: () => { const q = game.session.ship.q; const x = q.x, y = q.y, z = q.z, w = q.w; q.x = -z; q.y = w; q.z = x; q.w = -y; Object.assign(game.session.ship.prevQ, q); return 1; },
     asterionFoesClear: () => { game.foes.dispose(); },
+    asterionFace: () => {
+      const fs = game.foes, ship = game.session.ship; let i = game.target.index - game.foeIndex;
+      if (!(i >= 0 && i < FOE_CAP && fs.live[i])) i = fs.nearestSlot;
+      if (i < 0 || !fs.live[i]) return -1;
+      const c = fs.rel[i], f = v3(c.x - ship.pos.x, c.y - ship.pos.y, c.z - ship.pos.z), fl = len(f) || 1;
+      const bk = v3(-f.x / fl, -f.y / fl, -f.z / fl), upw = Math.abs(bk.y) < 0.95 ? v3(0, 1, 0) : v3(1, 0, 0), right = cross(v3(), upw, bk), rl = len(right) || 1;
+      right.x /= rl; right.y /= rl; right.z /= rl;
+      Object.assign(ship.q, qFromBasis(right, cross(v3(), bk, right), bk)); Object.assign(ship.prevQ, ship.q);
+      return i;
+    },
+    asterionHoldAt: (d: number) => { const fs = game.foes, ship = game.session.ship; const i = fs.nearestSlot; if (i < 0) return -1; const c = fs.rel[i], dx = ship.pos.x - c.x, dy = ship.pos.y - c.y, dz = ship.pos.z - c.z, l = Math.hypot(dx, dy, dz) || 1; ship.pos.x = c.x + dx / l * d; ship.pos.y = c.y + dy / l * d; ship.pos.z = c.z + dz / l * d; Object.assign(ship.prevPos, ship.pos); ship.vel.x = ship.vel.y = ship.vel.z = 0; game.session.moved(); return i; },
     asterionPiracy: (x: number) => { if (!active) return -1; const q = active.galaxy.st.sys[game.system.id]; if (q) q.piracy = x; game.foes.reset(); return game.system.id; },
     asterionFoeStep: (s: number) => { const fs = game.foes; fs.arrive(); for (let k = 0; k < Math.round(s * 10); k++) fs.step(0.1, (active?.clock ?? 0) + k * 0.1, fs.player, fs.playerVel, null); return fs.hostiles; },
   });
