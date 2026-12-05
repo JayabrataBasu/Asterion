@@ -14,7 +14,7 @@ export const SHOW_FAR = 25_000;
 /** The floor's points: distance, columns, rows (for a role of factor 1), on the hull's box. The glyphs drawn fill about
  *  0.7-0.8 of the box (thin parts and corners), so the box's floor is above the targets the drawn ship must meet (24x10 at
  *  1.5k, 14x6 at 3k, 7x3 to 25k: measured in the browser, M6 J1). */
-export const FLOOR: readonly (readonly [number, number, number])[] = [[1_500, 26, 11], [3_000, 20, 8], [10_000, 15, 6], [25_000, 12, 5]];
+export const FLOOR: readonly (readonly [number, number, number])[] = [[1_500, 26, 11], [3_000, 22, 9], [10_000, 18, 7], [25_000, 14, 6]];
 /** The floor's factor by role (hauler, shuttle, patrol, drifter): a hauler reads about 1.7x a shuttle. */
 export const ROLE_K: readonly number[] = [1.7, 1, 1.15, 1];
 /** The most a hull is blown up, and the most of the distance its half length may take. */

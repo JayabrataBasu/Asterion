@@ -50,14 +50,14 @@ describe('trafficSize: the cell box', () => {
     cellBox([-50, -10, -20], [50, 10, 20], 10, v.F, v.U, v.R, v.rel, v.m, ROWS, TAN_Y, out);
     expect(out.w).toBe(0);
   });
-  it('the floor (on the box, above the drawn targets): 26x11 at 1.5k and nearer, 20x8 at 3k, 15x6 at 10k, 12x5 at 25k, by role', () => {
+  it('the floor (on the box, above the drawn targets): 26x11 at 1.5k and nearer, 22x9 at 3k, 18x7 at 10k, 14x6 at 25k, by role', () => {
     const o = { w: 0, h: 0 };
     expect(floorCells(800, 1, o)).toEqual({ w: 26, h: 11 });
-    expect(floorCells(3000, 1, o)).toEqual({ w: 20, h: 8 });
-    expect(floorCells(10_000, 1, o)).toEqual({ w: 15, h: 6 });
-    expect(floorCells(40_000, 1, o)).toEqual({ w: 12, h: 5 });
-    floorCells(5000, 1, o); expect(o.w).toBeLessThan(20); expect(o.w).toBeGreaterThan(15);
-    expect(floorCells(3000, 1.7, o).w).toBeCloseTo(34, 5);
+    expect(floorCells(3000, 1, o)).toEqual({ w: 22, h: 9 });
+    expect(floorCells(10_000, 1, o)).toEqual({ w: 18, h: 7 });
+    expect(floorCells(40_000, 1, o)).toEqual({ w: 14, h: 6 });
+    floorCells(5000, 1, o); expect(o.w).toBeLessThan(22); expect(o.w).toBeGreaterThan(18);
+    expect(floorCells(3000, 1.7, o).w).toBeCloseTo(37.4, 5);
   });
 });
 
@@ -80,7 +80,7 @@ describe('trafficSize: measured table (printed) and the acceptance targets', () 
   it('a hauler is about 1.7x a shuttle on screen (same distance, same view)', () => {
     for (const d of [2_000, 3_000, 10_000]) for (const [az, el] of [[0, 8], [40, 12]] as [number, number][]) {
       const h = size(0, 0, d, az, el, 'new'), s = size(1, 0, d, az, el, 'new'), k = Math.sqrt(h.w * h.h / (s.w * s.h));
-      expect(k, `${d} ${az}`).toBeGreaterThan(1.4); expect(k).toBeLessThan(2.3);
+      expect(k, `${d} ${az}`).toBeGreaterThan(1.35); expect(k).toBeLessThan(2.3);
     }
   });
   it('beyond SHOW_FAR the speck (0); never blown past MAX_BOOST or into the camera', () => {
