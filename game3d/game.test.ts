@@ -726,3 +726,18 @@ describe('sites in the flight (M4 D4)', () => {
     expect([r.x, r.y, r.z]).toEqual([p.x - o.x, p.y - o.y, p.z - o.z]);
   });
 });
+
+describe('K2: the harness hooks', () => {
+  it('are put on window only through the ?hooks=1 gate, in every page source', () => {
+    const fs = (globalThis as unknown as { process: { getBuiltinModule(n: string): { readFileSync(p: URL, e: 'utf8'): string; readdirSync(p: URL): string[] } } }).process.getBuiltinModule('node:fs');
+    const dir = new URL('./', import.meta.url);
+    for (const f of fs.readdirSync(dir).filter(n => n.endsWith('.ts') && !n.endsWith('.test.ts'))) {
+      const src = fs.readFileSync(new URL(f, dir), 'utf8');
+      const raw = (src.match(/Object\.assign\(window/g) ?? []).length;
+      if (f === 'gamePage.ts') {
+        expect(raw, f).toBe(1);   // the gate itself
+        expect(src).toContain("const hook = (o: object): void => { if (params.get('hooks') === '1') Object.assign(window, o); };");
+      } else expect(raw, f).toBe(0);
+    }
+  });
+});

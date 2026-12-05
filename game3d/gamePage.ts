@@ -85,6 +85,8 @@ function play(): void {
   const saved = load(params);
   const first = parseDest(saved.dest);
   const titled = params.get('menu') === '1';
+  /** The test harness's hooks (window.asterion*: figures read, the ship moved, stock and standing set) exist only with ?hooks=1. */
+  const hook = (o: object): void => { if (params.get('hooks') === '1') Object.assign(window, o); };
   const system = makeSystem();
   const renderer = makeGameRenderer(canvas, {
     sync: params.get('sync') === '1', timers: intParam('timers', 6, 600, 6),
@@ -152,7 +154,7 @@ function play(): void {
   let hyper: Hyper = HYPER_IDLE;
   let next: LocalSystem | null = null, nextGame: Game | null = null, nextPrepared = false;
   const jumps: JumpStats[] = [];
-  Object.assign(window, { asterionJumps: jumps, asterionHeld: () => renderer.held }); // for the harness
+  hook({ asterionJumps: jumps, asterionHeld: () => renderer.held }); // for the harness
   let measuring: JumpStats | null = null, tunnelFrom = 0;
   const scratchRel: never[] = [];
   let jumpReserve = false;
@@ -569,7 +571,7 @@ function play(): void {
     if (!ambushDone && game.system.id === ambushSys) settleBeacon(ambush, `AMBUSH OVER - SALVAGED +${BEACON_SCRAP} SCRAP`);
     ambush = -1;
   }
-  Object.assign(window, { asterionHurt: (n: number, through = true) => { if (active) hurt(active.hull, n, through); } }); // for the harness
+  hook({ asterionHurt: (n: number, through = true) => { if (active) hurt(active.hull, n, through); } }); // for the harness
   /** Saved at once in its relaunched state (a reload then continues at HELIX); the screen waits for the pilot. */
   function destroy(): void {
     if (!active) return;
@@ -688,7 +690,7 @@ function play(): void {
     game.scanned.showFind(c.name, c.body, c.lines, '◆', fs.side[i] === 0 ? [1.9, 0.3, 0.25] : [0.4, 1.7, 0.55], `SCANNED ${c.name}`);
   }
   // for the harness: the foes' figures, a foe put ahead of the ship, the standing here set, the foes switched off
-  Object.assign(window, {
+  hook({
     asterionFoes: () => { const fs = game.foes, v = active, f = fs.faction; return `en ${fs.enabled} conf ${fs.configured} sys ${fs.system} tier ${fs.tier} rel ${fs.relation} flagged ${fs.flagged} hostiles ${fs.hostiles} allies ${fs.allies} nearest ${fs.nearest.toFixed(0)} kills ${fs.kills} bolts ${fs.bc} debris ${fs.debris} turret ${fs.turretShots} hits ${fs.hits} pen ${fs.penalties} ms ${fs.lastMs.toFixed(3)} hull ${v?.hull.hull.toFixed(1)} shield ${v?.hull.shield.toFixed(1)} rep ${v?.rep[f]?.toFixed(3)} scrap ${v?.scrap} ore ${v?.ore} data ${v?.data} relics ${v?.parts} kills ${v?.stats.kills} bosses ${v?.stats.bosses} target ${game.target.index - game.foeIndex} danger ${game.hud.input.danger} feed '${game.foeHud.feed.lines[0]}' clock ${v?.clock.toFixed(1)}`; },
     asterionFoeList: () => { const fs = game.foes, out: string[] = []; for (let i = 0; i < FOE_CAP; i++) if (fs.live[i]) out.push(`${i}:${fs.kind[i]}${fs.side[i] ? 'a' : 'h'}@${fs.dist[i] < 1e9 ? fs.dist[i].toFixed(0) : '-'} hp ${fs.hp[i].hull.toFixed(0)}/${fs.hp[i].shield.toFixed(0)}`); return out.join(' '); },
     asterionFoeSpawn: (kind: number, dist: number, side = 0, lateral = 0, yaw = 0, up = 0) => {
@@ -815,7 +817,7 @@ function play(): void {
   }
 
   // for the harness: the sites' states, and the ship put `by` units short of site `i` (looking at it)
-  Object.assign(window, {
+  hook({
     asterionSites: () => game.sites.list.map(x => `${x.kind}:${x.state}`).join(' ') + (game.sites.enabled ? '' : ' (off)'),
     // hazard sites: what they do now; a site made a pulsar (the harness's system has no pulsar); the ship by a comet's head
     asterionHazards: () => { const h = game.hazards; return `clock ${game.hazardClock.toFixed(1)} rad ${h.radiation.toFixed(2)} storm ${h.storm.toFixed(2)} contact ${h.contact} scrap ${h.scrap} alert '${h.alert}' hull ${active?.hull.hull.toFixed(1)} shield ${active?.hull.shield.toFixed(1)} sc ${active?.scrap} slowed ${game.scan.slowed} cells ${game.hazardCells}`; },
@@ -1181,7 +1183,7 @@ function play(): void {
     refresh();
     capture();
   }
-  Object.assign(window, { // for the harness
+  hook({ // for the harness
     /** 'list': the jobs and standing as text; 'engage' (arg: system id): start the jump as the chart's ENGAGE does; 'hold' (arg: good, then units); 'hunt': mark hunts done and claim. */
     asterionJobs: (op: string, a = 0, b = 0) => {
       const v = active; if (!v) return 'no voyage';
