@@ -9,11 +9,12 @@ import { type Vec3, v3 } from './math';
 import { shipBasis } from './props';
 import { FACTION_RGB, lengthOf, shipShape } from './shipShapes';
 import { ROLES, TRAFFIC_CAP, type Traffic } from './traffic';
-import { TRAIL_N } from './trafficLife';
 
 export { FACTION_RGB };
 /** The most cells a frame's traffic takes (the scene canvas holds 8192). */
 export const TRAFFIC_BUDGET = 1_600;
+/** A trail is at most this many rows long on screen, drawn only for a ship within TRAIL_RANGE and slower than TRAIL_MAX_SPEED (not cruising in or out). */
+export const TRAIL_CELLS = 6, TRAIL_RANGE = 10_000, TRAIL_MAX_SPEED = 450;
 const ENGINE: readonly Rgb[] = [[3.0, 1.7, 0.6], [0.8, 2.4, 3.1], [1.8, 2.4, 3.4], [1.0, 1.8, 3.4]];
 const RED: Rgb = [3.0, 0.4, 0.35], GREEN: Rgb = [0.4, 2.8, 0.7], WHITE: Rgb = [3.2, 3.2, 3.0];
 const at = { x: 0, y: 0, depth: 0 };
@@ -57,11 +58,12 @@ export class TrafficPainter extends HazardPainter {
     const rx = c.x - F.x * L * 0.58, ry = c.y - F.y * L * 0.58, rz = c.z - F.z * L * 0.58;   // just clear of the hull, so the mesh does not hide it
     if (px < 24) {   // far: a bright point at the stern, always lit (a ship at 10k is still found by its engine)
       o.x = rx; o.y = ry; o.z = rz;
-      if (this.p.project(o, at)) this.put(at.x, at.y, '●', eng, (2.2 + 1.4 * thrust) * burning * (0.85 + 0.15 * Math.sin(t * 17 + slot)), at.depth, Pri.Hull, CellRole.Flare, CRISP);
+      if (this.p.project(o, at)) this.put(at.x, at.y, '●', eng, (2.2 + 1.4 * thrust) * burning, at.depth, Pri.Hull, CellRole.Flare, CRISP);
     }
     // the trail: the places the ship has been, joined, fading with age and stretched with the hull's blow-up
-    if (state === 1 && speed > 3 && px >= 1.2) this.trail(c, rx, ry, rz, boost, eng, thrust, slot, tr, px);
-    if (launch >= 0) this.burst(rx, ry, rz, launch, seed, eng);
+    // only a ship that is moving under its own power (not cruising in or out) and near: short, thin, one colour (M6 J2)
+    if (state === 1 && speed > 3 && speed < TRAIL_MAX_SPEED && dist < TRAIL_RANGE && px >= 1.2) this.trail(c, rx, ry, rz, boost, eng, thrust, slot, tr, 2 * dist * this.tanY / this.rows);
+    if (launch >= 0 && dist < TRAIL_RANGE) this.burst(rx, ry, rz, launch, seed, eng);
     if (px < 2.5) return;   // a few cells: the mesh alone reads better than lights over it
     const Lp = shape.lights, Lk = shape.lightKind;
     for (let i = 0; i < Lk.length; i++) {
@@ -71,31 +73,35 @@ export class TrafficPainter extends HazardPainter {
       if (kind === 3) {
         // the exhaust: a short faint line behind the engine
         if (px >= 6) {
-          const l = (30 + 120 * thrust) * k, bx = o.x - F.x * l, by = o.y - F.y * l, bz = o.z - F.z * l;
+          const l = Math.min((30 + 120 * thrust) * k, TRAIL_CELLS * 2 * (Math.max(1, Math.hypot(o.x - this.p.camPos.x, o.y - this.p.camPos.y, o.z - this.p.camPos.z)) * this.tanY / this.rows)), bx = o.x - F.x * l, by = o.y - F.y * l, bz = o.z - F.z * l;
           this.line(o.x, o.y, o.z, bx, by, bz, '·', ' ', eng, 0.9 * thrust, 0.05, Pri.Trail, CellRole.Trail, CRISP, false);
         }
       } else if (kind === 2) {
         if (strobe) this.put(at.x, at.y, '✦', WHITE, 2.6, at.depth, Pri.Hull, CellRole.Flare, CRISP);
       } else if (px >= 5) {
         // the running lights flicker a little, each out of step
-        const fl = 0.75 + 0.25 * Math.sin(t * 9 + i * 2.1 + slot * 1.7);
+        const fl = 1;   // steady: no flicker
         this.put(at.x, at.y, '•', kind === 0 ? RED : GREEN, 1.7 * fl, at.depth, Pri.Hull, CellRole.Flare, CRISP);
       }
     }
   }
 
-  /** The engine trail of slot `slot`: from the stern (rx, ry, rz) back through the ring's places, brightest at the ship. */
-  private trail(c: Vec3, rx: number, ry: number, rz: number, boost: number, eng: Rgb, thrust: number, slot: number, tr: Traffic, px: number): void {
+  /** The engine trail of slot `slot`: from the stern (rx, ry, rz) back through the ring's places, one colour, fading with
+   *  its length, never longer than TRAIL_CELLS rows on screen (`row` is the units a row spans at the ship). */
+  private trail(c: Vec3, rx: number, ry: number, rz: number, boost: number, eng: Rgb, thrust: number, slot: number, tr: Traffic, row: number): void {
     const T = tr.trails, org = tr.org, n = T.count(slot);
     if (n === 0) return;
-    // a ship on screen as only a few cells gets one straight streak to its oldest place; a bigger one a joined line of every second place
-    const step = px < 6 ? n : 2, bright = 1.5 + 1.8 * thrust;
-    let qx = rx, qy = ry, qz = rz;
-    for (let i = step - 1; i < n; i += step) {
-      const o = T.at(slot, i), x = c.x + (T.pts[o] - org.x - c.x) * boost, y = c.y + (T.pts[o + 1] - org.y - c.y) * boost, z = c.z + (T.pts[o + 2] - org.z - c.z) * boost;
-      const k0 = bright * (1 - (i + 1 - step) / (TRAIL_N * 1.2)), k1 = bright * (1 - (i + 1) / (TRAIL_N * 1.2));
-      this.line(qx, qy, qz, x, y, z, i < 4 ? '=' : '-', i < 7 ? '-' : '·', eng, k0, k1, Pri.Trail, CellRole.Trail, CRISP, false);
-      qx = x; qy = y; qz = z;
+    const cap = TRAIL_CELLS * row, bright = 0.8 + 0.8 * thrust;
+    let qx = rx, qy = ry, qz = rz, run = 0;
+    for (let i = 0; i < n && run < cap; i++) {
+      const o = T.at(slot, i);
+      let x = c.x + (T.pts[o] - org.x - c.x) * boost, y = c.y + (T.pts[o + 1] - org.y - c.y) * boost, z = c.z + (T.pts[o + 2] - org.z - c.z) * boost;
+      const seg = Math.hypot(x - qx, y - qy, z - qz);
+      if (seg < 1e-6) continue;
+      if (run + seg > cap) { const f = (cap - run) / seg; x = qx + (x - qx) * f; y = qy + (y - qy) * f; z = qz + (z - qz) * f; }
+      const l = Math.min(seg, cap - run);
+      this.line(qx, qy, qz, x, y, z, '·', ' ', eng, bright * (1 - run / cap), bright * (1 - (run + l) / cap), Pri.Trail, CellRole.Trail, CRISP, false);
+      qx = x; qy = y; qz = z; run += l;
     }
   }
 

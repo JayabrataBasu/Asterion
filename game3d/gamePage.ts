@@ -736,7 +736,7 @@ function play(): void {
     tr.enabled = here && !game.dog && !trafficOff;
     if (here && !tr.isConfigured) {
       const g = active!.galaxy, sid = game.system.id, q = g.st.sys[sid], info = g.systems[sid];
-      tr.configure(buildPlan(game.system, game.station.def, { wealth: q.wealth, piracy: q.piracy, faction: g.factions[info.faction], factionIndex: info.faction }), game.system.bodies);
+      tr.configure(buildPlan(game.system, game.station.def, { wealth: q.wealth, piracy: q.piracy, faction: g.factions[info.faction], factionIndex: info.faction }), game.system.bodies, game.sites.list);
     }
     const sg = game.signals;
     sg.enabled = here;
@@ -914,7 +914,7 @@ function play(): void {
     asterionTrafficPlan: (wealth: number, piracy: number) => {
       if (!active) return false;
       const g = active.galaxy, sid = game.system.id, info = g.systems[sid];
-      game.traffic.configure(buildPlan(game.system, game.station.def, { wealth, piracy, faction: g.factions[info.faction], factionIndex: info.faction }), game.system.bodies);
+      game.traffic.configure(buildPlan(game.system, game.station.def, { wealth, piracy, faction: g.factions[info.faction], factionIndex: info.faction }), game.system.bodies, game.sites.list);
       return game.traffic.count;
     },
     /** Harness only (M5c G2): the ship `dist` from traffic slot `k` as drawn now (its keep-clear offset included), square to

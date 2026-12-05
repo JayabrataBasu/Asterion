@@ -44,11 +44,11 @@ describe('the ambient ships in cells (the hulls are meshes: props.ts)', () => {
   it('far away a ship is a single blinking light; farther than the screen, nothing', () => {
     const far = one(Role.Hauler, 120_000);
     expect(far.painter.taken).toBe(1);
-    const behind = (() => { const tr = new Traffic(); tr.configure(plan(), []); tr.enabled = true; tr.step(100, 0.016, v3(0, 0, 0)); tr.ship[0] = 0; tr.visible[0] = 1; tr.rel[0].z = 5000; return paint(tr); })();
+    const behind = (() => { const tr = new Traffic(); tr.configure(plan(), []); tr.enabled = true; tr.step(100, 0.016, v3(9e7, 0, 0)); tr.ship[0] = 0; tr.visible[0] = 1; tr.rel[0].z = 5000; return paint(tr); })();
     expect(behind.painter.taken).toBe(0);
   });
   it('a docked (hidden) or disabled ship is not drawn', () => {
-    const tr = new Traffic(); tr.configure(plan(), []); tr.enabled = true; tr.step(100, 0.016, v3(0, 0, 0));
+    const tr = new Traffic(); tr.configure(plan(), []); tr.enabled = true; tr.step(100, 0.016, v3(9e7, 0, 0));
     tr.ship[0] = 0; tr.visible[0] = 0; tr.rel[0].z = -900;
     expect(paint(tr).painter.taken).toBe(0);
     tr.visible[0] = 1; tr.enabled = false; expect(paint(tr).painter.taken).toBe(0);
@@ -76,7 +76,7 @@ describe('the ambient ships in cells (the hulls are meshes: props.ts)', () => {
     };
     const moving = mk(110, -1), still = mk(0, -1), burst = mk(110, 0.5);
     expect(moving.painter.taken).toBeGreaterThan(still.painter.taken + 8);
-    expect(moving.glyphs.has('=') || moving.glyphs.has('-')).toBe(true);
+    expect(moving.glyphs.has('·')).toBe(true);
     expect(burst.painter.taken).toBeGreaterThan(moving.painter.taken + 8);
   });
   it('a far ship keeps a visible size: the hull is blown up (the painter marks its engine) up to 100k, a speck beyond the screen of use', () => {

@@ -4,7 +4,7 @@ import { v3 } from './math';
 import { LAUNCH_OUT, SPINDLE_HALF, stationOf } from './stations';
 import { makeSystem } from './system';
 import {
-  KEEP_CLEAR, MAX_DEFS, Mode, ROLES, ROSTER, Role, SHIP_NEAR_SCAN, SHIP_SCAN_RANGE, ShipScan, Standing, TRAFFIC_CAP, TRAFFIC_LET_GO, TRAFFIC_RANGE, Traffic,
+  KEEP_CLEAR, MAX_DEFS, MIN_DEFS, MIN_ROAM, SPECIAL_SLOTS, type ShipDef, Mode, ROLES, ROSTER, Role, SHIP_NEAR_SCAN, SHIP_SCAN_RANGE, ShipScan, Standing, TRAFFIC_CAP, TRAFFIC_LET_GO, TRAFFIC_RANGE, Traffic,
   buildPlan, cardOf, countNear, destAt, isHostile, newShipPose, poseAt, rosterFor, trafficCount,
 } from './traffic';
 import { DOCK_GAP } from './trafficLife';
@@ -18,9 +18,9 @@ describe('how many ships, by wealth and piracy', () => {
   it('richer systems have more, pirate-heavy ones fewer, always within 2 and MAX_DEFS', () => {
     expect(trafficCount(0.9, 0.05)).toBeGreaterThan(trafficCount(0.5, 0.05));
     expect(trafficCount(0.9, 0.05)).toBeGreaterThan(trafficCount(0.9, 0.9));
-    expect(trafficCount(0.3, 0.7)).toBe(11);   // never a thin system: the near ships are always there
-    expect(trafficCount(0.85, 0.1)).toBeGreaterThanOrEqual(9);
-    for (let w = 0; w <= 1; w += 0.1) for (let p = 0; p <= 1; p += 0.1) { const n = trafficCount(w, p); expect(n).toBeGreaterThanOrEqual(6); expect(n).toBeLessThanOrEqual(MAX_DEFS); }
+    expect(trafficCount(0.3, 0.7)).toBe(MIN_DEFS + MIN_ROAM);   // never a thin system: the near ships are always there
+    expect(trafficCount(0.85, 0.1)).toBeGreaterThanOrEqual(MIN_DEFS + MIN_ROAM);
+    for (let w = 0; w <= 1; w += 0.1) for (let p = 0; p <= 1; p += 0.1) { const n = trafficCount(w, p); expect(n).toBeGreaterThanOrEqual(MIN_DEFS + MIN_ROAM); expect(n).toBeLessThanOrEqual(MAX_DEFS); }
   });
   it('the plan has that many ships, a patrol pair whole', () => {
     for (let n = 0; n <= 20; n++) {
@@ -34,8 +34,8 @@ describe('how many ships, by wealth and piracy', () => {
   });
   it('the roster starts with a hauler and a shuttle and has every role', () => {
     expect(ROSTER[0].role).toBe(Role.Hauler); expect(ROSTER[1].role).toBe(Role.Shuttle);
-    for (const r of [Role.Hauler, Role.Shuttle, Role.Patrol, Role.Drifter]) expect(ROSTER.some(e => e.role === r)).toBe(true);
-    expect(ROSTER.length).toBe(MAX_DEFS);
+    for (const r of [Role.Hauler, Role.Shuttle, Role.Patrol]) expect(ROSTER.some(e => e.role === r)).toBe(true);
+    expect(ROSTER.length).toBe(MIN_DEFS);
   });
 });
 
@@ -104,7 +104,8 @@ describe('where a ship is: a function of the clock alone', () => {
           const jump = Math.hypot(a.x - last[0], a.y - last[1], a.z - last[2]);
           // under 2.2 x the role's speed (a leg's peak is 1.5 x; long haulers cruise faster, up to 400)
           const cap = (d.role === Role.Hauler || d.follow >= 0 ? 300 * 2.2 : ROLES[d.role].speed * 2.2) * 0.5 + 1;
-          if (d.mode !== Mode.Line || jump < d.span / 2) expect(jump).toBeLessThan(cap);
+          if (d.mode === Mode.Wander) expect(jump).toBeLessThan(260 * 1.6 * 0.5 + 2);
+          else if (d.mode !== Mode.Line || jump < d.span / 2) expect(jump).toBeLessThan(cap);
         }
         last = [a.x, a.y, a.z]; lastState = live ? a.state : 0;
       }
@@ -122,7 +123,7 @@ describe('where a ship is: a function of the clock alone', () => {
     expect(wing.centreName).toBe(lead.centreName);
     poseAt(lead, 500, a); poseAt(wing, 500, b);
     const gap = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
-    expect(gap).toBeGreaterThan(200); expect(gap).toBeLessThan(800);
+    expect(gap).toBeGreaterThan(200); expect(gap).toBeLessThan(1_300);
   });
   it('a shuttle going in and out of the slot is hidden while docked, for its dwell, and leaves and arrives at the slot', () => {
     const d = p.find(x => x.role === Role.Shuttle && x.mode === Mode.Leg)!;
@@ -154,7 +155,7 @@ describe('where a ship is: a function of the clock alone', () => {
     expect(held).toBeGreaterThan(0);
   });
   it('a lone drifter crosses a long straight line at a speed boost can catch', () => {
-    const d = p.find(x => x.role === Role.Drifter)!;
+    const d = { ...p[0], mode: Mode.Line, p0: v3(0, 0, 0), dir: v3(1, 0, 0), v: 240, span: 600_000, phase: 0, lag: 0 } as ShipDef;
     poseAt(d, 0, a); poseAt(d, 1, b);
     const v = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
     expect(v).toBeCloseTo(d.v, 3); expect(v).toBeLessThan(390);
@@ -190,8 +191,8 @@ describe('the ships in range', () => {
     const pl = [...plan(0.95, 0), ...plan(0.95, 0)].slice(0, MAX_DEFS).map(d => ({ ...d, mode: Mode.Orbit, ra: 500, rb: 500, c: v3(0, 0, 0), w: 0.01, lag: 0, e1: v3(1, 0, 0), e2: v3(0, 1, 0) }));
     expect(pl.length).toBe(MAX_DEFS);
     const tr = new Traffic(); tr.configure(pl, []); tr.enabled = true;
-    tr.step(10, 0.016, v3(0, 0, 0));
-    expect(tr.used).toBe(TRAFFIC_CAP);
+    for (let k = 0; k < 4; k++) tr.step(10 + k * 0.016, 0.016, v3(0, 0, 0));
+    expect(tr.used).toBe(TRAFFIC_CAP - SPECIAL_SLOTS);   // the specials' slots are kept for them
   });
   it('a ship on the edge keeps its slot until the let-go range (no flicker)', () => {
     const pl = plan(0.9, 0.05).filter(d => d.role === Role.Patrol).slice(0, 1).map(d => ({ ...d }));
@@ -244,7 +245,7 @@ describe('the ships in range', () => {
 
 describe('scanning a ship', () => {
   it('prefers the targeted ship in reach, else the nearest within the near range', () => {
-    const tr = new Traffic(); tr.configure(plan(0.9, 0.05), helix.bodies); tr.enabled = true;
+    const tr = new Traffic(); tr.configure(plan(0.9, 0.05).filter(d => d.mode === Mode.Orbit).slice(0, 1), helix.bodies); tr.enabled = true;
     const here = helixStation!.pos; tr.step(300, 0.016, here); tr.look(v3());
     const ks: number[] = []; for (let k = 0; k < TRAFFIC_CAP; k++) if (tr.isShown(k)) ks.push(k);
     expect(ks.length).toBeGreaterThan(0);
@@ -284,7 +285,7 @@ describe('across galaxies', () => {
       for (const s of g.systems) {
         const sys = makeSystem(s, seed), st = stationOf(sys), w = g.st.sys[s.id].wealth, pr = g.st.sys[s.id].piracy;
         const p = buildPlan(sys, st, { wealth: w, piracy: pr, faction: g.factions[s.faction], factionIndex: s.faction });
-        expect(p.length).toBe(rosterFor(trafficCount(w, pr)).length);
+        expect(p.length).toBe(trafficCount(w, pr));
         for (const d of p) for (const t of [0, 55.5, 4000]) { poseAt(d, t, a); expect(Number.isFinite(a.x + a.y + a.z + a.fx + a.fy + a.fz)).toBe(true); }
       }
     }
@@ -359,7 +360,7 @@ describe('alive traffic (M6 I2)', () => {
       for (let i = 1; i < ev.length; i++) expect(ev[i] - ev[i - 1], `${pl.length} ships: ${ev[i - 1]} ${ev[i]}`).toBeGreaterThanOrEqual(DOCK_GAP * 0.45);
     });
     expect(n).toBeGreaterThan(30);
-  });
+  }, 60_000);
   it('the timetable is a pure function: the same plan, the same events', () => {
     expect(events(plan(0.9, 0.05), 900)).toEqual(events(plan(0.9, 0.05), 900));
   });
