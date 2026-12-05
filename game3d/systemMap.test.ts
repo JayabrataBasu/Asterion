@@ -129,7 +129,7 @@ describe('the map on screen', () => {
         }
       }
     }
-  });
+  }, 30_000);   // 442 layouts, about 4 s alone and more under a loaded full run: the sweep is the point, so it gets the time
 
   it('looks down on the system: the star in the middle, +x right, +z down', () => {
     const l = layoutMap(chart(), 0, 80, 22), at = l.bodies;

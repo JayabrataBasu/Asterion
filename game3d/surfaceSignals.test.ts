@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { Galaxy } from '../src/sim/galaxy';
 import { isDry, surfaceRadius } from './planet';
 import { v3 } from './math';
@@ -16,6 +16,9 @@ const { readFileSync } = (globalThis as unknown as { process: { getBuiltinModule
 const g = new Galaxy(1);
 const systems = [0, 3, 7, 12, 24].map(id => (id === 0 ? makeSystem() : makeSystem(g.systems[id], g.seed)));
 const land = (sys: ReturnType<typeof makeSystem>): number[] => sys.bodies.map((b, i) => (carriesSignals(b) ? i : -1)).filter(i => i >= 0);
+// The worlds are made lazily and making all of them takes about 4 s (more under a loaded full run): done once here, with
+// its own allowance, so no single test pays for it against the 5 s default.
+beforeAll(() => { for (const sys of systems) sys.bodies.forEach((_, i) => sys.world(i)); }, 60_000);
 
 describe('placement', () => {
   it('is deterministic and the same in a new galaxy of the same seed', () => {
