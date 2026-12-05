@@ -411,9 +411,12 @@ export class Foes implements HostileHook {
     const me = this.pos[i], f = this.fwd[i];
     this.fireCd[i] -= dt;
     if (dist > d.range) { if (this.charge[i] > 0) this.charge[i] = Math.max(0, this.charge[i] - dt); return; }
-    // the lead: one pass of the intercept
+    // where it leaves: a capital's four turrets in turn, else ahead of the nose
+    let ox = me.x + f.x * d.radius * 0.6, oy = me.y + f.y * d.radius * 0.6, oz = me.z + f.z * d.radius * 0.6;
+    if (d.style === Style.Capital) { const k = this.burst[i] % 4, al2 = (k < 2 ? 0.3 : -0.25) * d.length, sd = (k % 2 ? 1 : -1) * d.length * 0.09; ox = me.x + f.x * al2 - f.z * sd; oy = me.y + f.y * al2 + d.length * 0.05; oz = me.z + f.z * al2 + f.x * sd; }
+    // the lead: one pass of the intercept, aimed from where the bolt leaves (a big hull's gun is far off its centre)
     const lt = dist / d.boltSpeed;
-    let ax = T.x + TV.x * lt - me.x, ay = T.y + TV.y * lt - me.y, az = T.z + TV.z * lt - me.z;
+    let ax = T.x + TV.x * lt - ox, ay = T.y + TV.y * lt - oy, az = T.z + TV.z * lt - oz;
     const al = Math.hypot(ax, ay, az) || 1; ax /= al; ay /= al; az /= al;
     if (ax * f.x + ay * f.y + az * f.z < Math.cos(d.turret)) return;
     if (this.kind[i] === FoeKind.Sniper && this.burst[i] === 0 && this.fireCd[i] <= 0) {
@@ -429,9 +432,6 @@ export class Foes implements HostileHook {
     if (ul < 1e-6) { ux = 1; uz = 0; } else { ux /= ul; uz /= ul; }
     const wx = ay * uz - az * uy, wy = az * ux - ax * uz, wz = ax * uy - ay * ux, c = Math.cos(th) * e, s = Math.sin(th) * e;
     const dx = ax + ux * c + wx * s, dy = ay + uy * c + wy * s, dz = az + uz * c + wz * s, dl = Math.hypot(dx, dy, dz) || 1;
-    // where it leaves: a capital's four turrets in turn, else ahead of the nose
-    let ox = me.x + f.x * d.radius * 0.6, oy = me.y + f.y * d.radius * 0.6, oz = me.z + f.z * d.radius * 0.6;
-    if (d.style === Style.Capital) { const k = this.burst[i] % 4, al2 = (k < 2 ? 0.3 : -0.25) * d.length, sd = (k % 2 ? 1 : -1) * d.length * 0.09; ox = me.x + f.x * al2 - f.z * sd; oy = me.y + f.y * al2 + d.length * 0.05; oz = me.z + f.z * al2 + f.x * sd; }
     this.bolt(ox, oy, oz, dx / dl * d.boltSpeed + this.vel[i].x * 0.3, dy / dl * d.boltSpeed + this.vel[i].y * 0.3, dz / dl * d.boltSpeed + this.vel[i].z * 0.3,
       (d.range * 1.15) / d.boltSpeed, d.dmg, this.side[i], this.kind[i] === FoeKind.Sniper ? 1 : 0);
     this.burst[i]--;

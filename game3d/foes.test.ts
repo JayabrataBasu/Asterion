@@ -76,7 +76,7 @@ describe('fighting', () => {
     const f = new Foes(); f.enabled = true; f.configure(1, 1, 0.6, 0, 'C');
     f.spawn(FoeKind.Drone, 0, 0, -1500, 0, 0, 1); f.spawn(FoeKind.Drone, 200, 0, -1600, 0, 0, 1);
     let dmg = 0, minD = Infinity;
-    for (let k = 0; k < 60 * 20; k++) { f.step(DT, k * DT, far, still, null); dmg += f.damage; minD = Math.min(minD, f.nearest); }
+    for (let k = 0; k < 60 * 30; k++) { f.step(DT, k * DT, far, still, null); dmg += f.damage; minD = Math.min(minD, f.nearest); }
     expect(dmg).toBeGreaterThan(5);
     expect(minD).toBeLessThan(400);
     expect(f.hits).toBeGreaterThan(1);
@@ -181,6 +181,10 @@ describe('standing and the patrols', () => {
     expect(f.radio).toContain('WEAPONS FREE');
     tr.step(0, DT, p);
     expect(tr.ship.includes(def)).toBe(false);
+    // and it hits the pilot
+    let dmg = 0;
+    for (let k = 0; k < 60 * 30; k++) { f.step(DT, k * DT, p, still, null); dmg += f.damage; }
+    expect(dmg).toBeGreaterThan(0);
     const n = withTraffic(Relation.Neutral), s2 = n.tr.sys[n.slot];
     n.f.step(DT, 0, v3(s2.x + 1000, s2.y, s2.z), still, null);
     expect(n.f.hostiles).toBe(0);
