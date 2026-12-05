@@ -56,6 +56,9 @@ import { FOE_CAP, KILL_RING } from './foes';
 import { applyRep } from '../src/game/contracts';
 import { addBoss } from './economy';
 import { factionWord } from './traffic';
+import { Projector } from './dogCells';
+import { FOV_Y } from './render';
+import { shipShape, variantOf } from './shipShapes';
 import { SHIELD_MAX, afterFight, destroyed, hurt, intake, newSeen, step as stepHull, stormOut, syncSeen } from './voyageHull';
 
 const READOUT_MS = 250;
@@ -925,6 +928,24 @@ function play(): void {
       const ul = Math.hypot(p.up.x, p.up.y, p.up.z) || 1; p.up.x /= ul; p.up.y /= ul; p.up.z /= ul;
       p.speed = 0; game.placeShip(p); return true;
     },
+    /** Harness only (M6 J1): plan ship `i` now: its slot, role, hull variant, distance from the camera and its centre's
+     *  scene cell (x from the left, y from the top), for measuring its drawn size in a screenshot. */
+    asterionShipCell: (i: number) => {
+      const t = game.traffic, k = t.ship.indexOf(i); if (k < 0 || !t.isShown(k)) return 'none';
+      const pr = new Projector(), at = { x: 0, y: 0, depth: 0 }, cam = game.camera;
+      pr.set(cam.pos, cam.q, renderer.cols, renderer.rows, Math.tan(FOV_Y / 2));
+      const c = t.rel[k]; if (!pr.project(c, at)) return `slot ${k} behind`;
+      const d = t.def(k)!;
+      return `slot ${k} role ${t.role[k]} variant ${shipShape(t.role[k], d.seed).name} dist ${Math.round(Math.hypot(c.x - cam.pos.x, c.y - cam.pos.y, c.z - cam.pos.z))} cell ${at.x.toFixed(1)} ${(renderer.rows - at.y).toFixed(1)} boost ${t.boost[k].toFixed(2)} grid ${renderer.cols}x${renderer.rows}`;
+    },
+    /** Harness only (M6 J1): plan ship `i` made into a `role` of hull `variant` (its seed changed to one that picks it), for
+     *  shots of every hull in one system; the slots are let go so it is taken up again as that. */
+    asterionShipAs: (i: number, role: number, variant: number) => {
+      const d = game.traffic.plan()[i] as { role: number; seed: number } | undefined; if (!d) return false;
+      let seed = d.seed; while (variantOf(seed, role) !== variant) seed++;
+      d.role = role; d.seed = seed; game.traffic.dispose(); return shipShape(role, seed).name;
+    },
+    asterionTrafficLights: (on: boolean) => { game.trafficLightsOff = !on; return on; },
     asterionClock: (t: number) => { if (active) { active.clock = t; } return active?.clock; },
     asterionToConvoy: (i: number, by: number) => { const a = game.salvage.ships[i], ship = game.session.ship; if (!a) return false; ship.pos.x = a[0].x; ship.pos.y = a[0].y; ship.pos.z = a[0].z + by; Object.assign(ship.prevPos, ship.pos); ship.vel.x = ship.vel.y = ship.vel.z = 0; game.session.moved(); return true; },
     // large sites: what they do now; the ship put on a megastructure's arc (`up` over its first piece's middle), and
