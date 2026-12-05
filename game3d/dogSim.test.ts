@@ -622,3 +622,13 @@ describe.skipIf(!env?.env.DOG_PERF)('perf', () => {
     expect(kept).toBeLessThan(gc ? 256 * 1024 : 4 * 1024 * 1024);
   });
 });
+
+describe('K2: a held trigger fires on (owner)', () => {
+  it('fires a pair every pairEvery for 20 s held, no pause, no lockout', () => {
+    const r = rig();
+    const before = r.sim.player.shots;
+    run(r, 20, true);
+    const pairs = r.sim.player.shots - before;
+    expect(pairs).toBeGreaterThanOrEqual(Math.floor(20 / DOG.pairEvery) - 2);
+  });
+});

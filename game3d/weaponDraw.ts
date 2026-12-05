@@ -54,9 +54,12 @@ export class WeaponPainter extends SignalPainter {
         if (this.p.project(PT, at)) this.put(at.x, at.y, '•', PELLET, 3.6, at.depth * 0.98, Pri.Blast, Role.Flare, CRISP);
         continue;
       }
-      // the tracer: the bright head and a long body; behind it a short thinner trail
-      this.line(hx, hy, hz, hx - vx * T, hy - vy * T, hz - vz * T, tracerGlyph(0), tracerGlyph(1), TRACER, BOLT_K.tracer0, BOLT_K.tracer1, Pri.Blast, Role.Flare, CRISP, true);
-      this.line(hx - vx * T, hy - vy * T, hz - vz * T, hx - vx * T * 2.6, hy - vy * T * 2.6, hz - vz * T * 2.6, trailGlyph(0), trailGlyph(1), TRAIL, BOLT_K.trail0, BOLT_K.trail1, Pri.Trail, Role.Trail, CRISP, false);
+      // the tracer: the bright head and a long body; behind it a short thinner trail (ends set in place: lineAB)
+      const A = this.a, B = this.b;
+      A.x = hx; A.y = hy; A.z = hz; B.x = hx - vx * T; B.y = hy - vy * T; B.z = hz - vz * T;
+      this.lineAB(tracerGlyph(0), tracerGlyph(1), TRACER, BOLT_K.tracer0, BOLT_K.tracer1, Pri.Blast, Role.Flare, CRISP, true);
+      A.x = hx - vx * T; A.y = hy - vy * T; A.z = hz - vz * T; B.x = hx - vx * T * 2.6; B.y = hy - vy * T * 2.6; B.z = hz - vz * T * 2.6;
+      this.lineAB(trailGlyph(0), trailGlyph(1), TRAIL, BOLT_K.trail0, BOLT_K.trail1, Pri.Trail, Role.Trail, CRISP, false);
       PT.x = hx; PT.y = hy; PT.z = hz;
       if (this.p.project(PT, at)) this.put(at.x, at.y, '●', HEAD, BOLT_K.head, at.depth * 0.98, Pri.Blast, Role.Flare, CRISP);
     }

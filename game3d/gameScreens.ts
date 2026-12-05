@@ -225,7 +225,8 @@ X       hold within 6 km of a station: auto-approach, the nose turns
         to the bay and the ship flies in slowly; any control, or
         letting go, takes it back
 Space / left mouse (hold)   fire the gun (the GUN bar by ALTITUDE is its
-        heat; it locks at HOT until it cools); not near a station; firing
+        heat: the pulse fires as long as you hold, slower when hot; the
+        spread and beam lock at HOT until they cool); not near a station; firing
         ends cruise and the docking assist. Shoot rocks in belts: they break
         into smaller rocks that drop ORE and a little scrap (pick it up by
         flying through it); each system's rocks hold a limited amount

@@ -13,9 +13,11 @@ import { type Loadout, MISSILE, Primary, SPREAD_GUN, loadoutFor, nextPrimary, pe
 export const GUN = Object.freeze({
   /** Bolt speed relative to the ship, and its life: about 1 400 units of reach. */
   speed: 1100, life: 1.25,
-  /** Seconds between shots while held; heat added by a shot (1 is overheated); heat lost a second; the heat a locked gun
-   *  must cool to before it fires again. A held trigger overheats in about 2.5 s and waits about 1.5 s. */
-  every: 0.14, perShot: 0.055, cool: 0.34, resume: 0.45,
+  /** Seconds between shots while held; heat added by a shot (1 is full); heat lost a second; the heat a locked gun (the
+   *  spread's: the pulse never locks, see SOFT) must cool to before it fires again. K2: the pulse fires as long as the trigger
+   *  is held: it heats 0.23 a second against 0.17 of cooling while firing, so it reaches SOFT.from after about 10 s at the full
+   *  rate, then slows and settles near 75% of the rate (heat about 0.67); it never stops. */
+  every: 0.14, perShot: 0.032, cool: 0.34, resume: 0.45,
   /** Damage of a bolt (rock hit points are 10 a size). */
   damage: 10,
   /** Where a bolt starts from the ship's centre: ahead, to alternate sides, below. */
@@ -33,6 +35,9 @@ export const BOOM_T = 0.45, KICK_DECAY = 7;
 /** Station dock range (stations.ts DOCK_RANGE): no firing inside it. */
 export const SAFE_RANGE = 4_000;
 export const WARN_SAFE = 'WEAPONS SAFE NEAR STATION', WARN_HOT = 'GUN OVERHEATED';
+/** The pulse's soft limit (K2, owner: a held trigger fires on): above `from` the time between shots stretches, up to `slow` times
+ *  longer at full heat, instead of a lockout; while it fires it still cools at `heldCool` of the rate. */
+export const SOFT = Object.freeze({ from: 0.6, slow: 2, heldCool: 0.5 });
 
 /** Whether a ship at `distance` from a station's centre is in its safe zone (Infinity: no station). */
 export const inSafeZone = (distance: number): boolean => distance <= SAFE_RANGE;
@@ -42,8 +47,10 @@ export class Gun {
   heat = 0;
   /** The selected weapon's numbers (weapon.ts sets them from the loadout; the plain gun's by default). */
   every: number = GUN.every; perShot: number = GUN.perShot; cool: number = GUN.cool; resume: number = GUN.resume;
-  /** Overheated: no firing until the heat is down to GUN.resume. */
+  /** Overheated: no firing until the heat is down to GUN.resume (never for a soft gun). */
   locked = false;
+  /** The pulse (weapon.ts tune): no lockout; heat slows the fire instead (SOFT). */
+  soft = true;
   private cd = 0;
   /** What the trigger was refused for this step: '' fired or not pulled, else a warning line. */
   refused = '';
@@ -57,14 +64,15 @@ export class Gun {
     else if (held && this.locked) this.refused = WARN_HOT;
     else if (held) {
       while (this.cd <= 0 && shots < 3 && !this.locked) {
-        shots++; this.cd += this.every; this.heat += this.perShot;
-        if (this.heat >= 1) { this.heat = 1; this.locked = true; }
+        shots++; this.cd += this.every * this.stretch(); this.heat += this.perShot;
+        if (this.heat >= 1) { this.heat = 1; if (!this.soft) this.locked = true; }
       }
       if (shots === 0 && this.cd < 0) this.cd = 0;
     }
     if (this.cd < 0) this.cd = 0;
-    // a held trigger that can fire does not cool; anything else does
-    if (!(held && !safe && !this.locked)) { this.heat = Math.max(0, this.heat - this.cool * dt); if (this.locked && this.heat <= this.resume) this.locked = false; }
+    // a held trigger that can fire does not cool (a soft gun cools at SOFT.heldCool); anything else does
+    const firing = held && !safe && !this.locked;
+    if (!firing || this.soft) { this.heat = Math.max(0, this.heat - this.cool * (firing ? SOFT.heldCool : 1) * dt); if (this.locked && this.heat <= this.resume) this.locked = false; }
     return shots;
   }
 
@@ -79,6 +87,9 @@ export class Gun {
     if (!on) { this.heat = Math.max(0, this.heat - this.cool * dt); if (this.locked && this.heat <= this.resume) this.locked = false; }
     return on;
   }
+  /** The soft gun's stretch of the time between shots: 1 up to SOFT.from, SOFT.slow at full heat. */
+  stretch(): number { return this.soft && this.heat > SOFT.from ? 1 + (SOFT.slow - 1) * (this.heat - SOFT.from) / (1 - SOFT.from) : 1; }
+
   reset(): void { this.heat = 0; this.locked = false; this.cd = 0; this.refused = ''; }
 }
 
@@ -159,9 +170,10 @@ export class Weapon {
   /** The gun's heat numbers for the selected weapon. */
   private tune(): void {
     const l = this.loadout, g = this.gun;
-    g.cool = l.cool;
+    g.cool = l.cool; g.soft = this.sel === Primary.Pulse;
     if (this.sel === Primary.Spread) { g.every = l.spread.every; g.perShot = l.spread.heat; }
     else { g.every = l.pulse.every; g.perShot = l.pulse.heat; }
+    if (g.soft) g.locked = false;
   }
 
   private slot(): number {

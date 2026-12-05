@@ -6,7 +6,7 @@ import { oreOf, richnessOf, scrapOf } from './richness';
 import { FRAG_CAP, Shatter } from './shatter';
 import { type Site, Sites } from './sites';
 import { makeSystem } from './system';
-import { GUN, Gun, MAX_BOLTS, SAFE_RANGE, WARN_HOT, WARN_SAFE, Weapon, inSafeZone } from './weapon';
+import { GUN, Gun, MAX_BOLTS, SAFE_RANGE, SOFT, WARN_HOT, WARN_SAFE, Weapon, inSafeZone } from './weapon';
 import { PickKind, Pickups } from './pickups';
 import { Voyage, loadVoyage, newVoyage, parseVoyage, serialiseVoyage, SAVE_KEY, SAVE_VERSION } from './voyage';
 
@@ -30,10 +30,21 @@ describe('the gun', () => {
     const g = new Gun(); let shots = 0;
     for (let i = 0; i < 100; i++) shots += g.step(0.01, true, false);
     expect(shots).toBeGreaterThanOrEqual(6); expect(shots).toBeLessThanOrEqual(8);
-    expect(g.heat).toBeGreaterThan(0.3);
+    expect(g.heat).toBeGreaterThan(0.05);
   });
-  it('overheats, refuses with a warning, and fires again after cooling to the resume level', () => {
-    const g = new Gun(); let t = 0;
+  it('K2: the pulse fires as long as it is held: full rate for 10 s, then slower but never locked or refused', () => {
+    const g = new Gun(); let t = 0, first = 0, late = 0;
+    while (t < 60) {
+      const n = g.step(0.02, true, false); t += 0.02;
+      expect(g.locked).toBe(false); expect(g.refused).toBe('');
+      if (t <= 10) first += n; else if (t > 50) late += n;
+    }
+    expect(first).toBeGreaterThanOrEqual(Math.floor(10 / GUN.every) - 1);   // the full rate for the first 10 s
+    expect(late / 10).toBeGreaterThan(0.6 / GUN.every);                       // still over 60% of it after a minute
+    expect(g.heat).toBeGreaterThan(SOFT.from); expect(g.heat).toBeLessThan(1);
+  });
+  it('the spread (a hard gun) overheats, refuses with a warning, and fires again after cooling to the resume level', () => {
+    const g = new Gun(); g.soft = false; g.perShot = 0.055; let t = 0;
     while (!g.locked && t < 20) { g.step(0.02, true, false); t += 0.02; }
     expect(g.locked).toBe(true); expect(t).toBeGreaterThan(1.5); expect(t).toBeLessThan(4);
     expect(g.step(0.02, true, false)).toBe(0); expect(g.refused).toBe(WARN_HOT);

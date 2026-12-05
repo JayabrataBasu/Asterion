@@ -82,8 +82,16 @@ export class HazardPainter {
    *  every other cell takes `g2`. */
   protected line(ax: number, ay: number, az: number, bx: number, by: number, bz: number, g: string, g2: string, rgb: Rgb, k0: number, k1: number,
     pri: Pri, role: Role, flags: number, thick: boolean): void {
-    const p = this.p, A = this.a, B = this.b;
+    const A = this.a, B = this.b;
     A.x = ax; A.y = ay; A.z = az; B.x = bx; B.y = by; B.z = bz;
+    this.lineAB(g, g2, rgb, k0, k1, pri, role, flags, thick);
+  }
+
+  /** As `line`, from `this.a` to `this.b` set by the caller: a hot painter fills them in place, so no coordinate is passed (V8
+   *  boxes each number argument of a call it does not inline: about 0.07 MB/s with a dozen bolts in flight). */
+  protected lineAB(g: string, g2: string, rgb: Rgb, k0: number, k1: number, pri: Pri, role: Role, flags: number, thick: boolean): void {
+    const p = this.p, A = this.a, B = this.b;
+    const ax = A.x, ay = A.y, az = A.z, bx = B.x, by = B.y, bz = B.z;
     p.project(A, at); const da = at.depth;
     p.project(B, at2); const db = at2.depth;
     if (da < NEAR && db < NEAR) return;

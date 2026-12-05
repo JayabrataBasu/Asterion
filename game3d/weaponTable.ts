@@ -7,7 +7,7 @@
  *  MISSILES level L: unlocks at 1; magazine 3 + L (4 to 8), lock time 1.1 - 0.1 L seconds
  *  Damage types: PULSE and SPREAD kinetic, BEAM thermal, MISSILE 60% kinetic and 40% EM, which ignores shields. */
 /** The plain gun's numbers (weapon.ts GUN repeats them; a test pins both). */
-const BASE = { damage: 10, every: 0.14, perShot: 0.055, cool: 0.34 };
+const BASE = { damage: 10, every: 0.14, perShot: 0.032, cool: 0.34 };   // the pulse: weapon.ts GUN (K2: never locks)
 
 export const CANNONS = 0, SPREAD = 5, MISSILES = 6, REACTOR = 7;
 export const Primary = { Pulse: 0, Spread: 1, Beam: 2 } as const;
