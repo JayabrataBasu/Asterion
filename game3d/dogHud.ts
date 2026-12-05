@@ -3,6 +3,7 @@
  *  arcs round the cross toward whoever is shooting at you (R-R B5; steady, no flashing: D 5 allows no pulse above
  *  3 Hz), the hit marker, shield and hull bars, kills and time alive, and the death text. `full` adds ranges on
  *  every arrow and hull pips on the target. Pure painter over a DogView; no allocation per frame. */
+import { paintHitMarker } from './boltLook';
 import { COLOUR, CRISP, type CellCanvas, DARK, INK, NEVER_HIDDEN, Pri, type Projector, type Rgb, Role } from './dogCells';
 import { DOG } from './dogConfig';
 import { DEG, noseOf } from './dogMath';
@@ -16,7 +17,7 @@ export const HUD = Object.freeze({
   /** The target readout changes at most this often (4 a second). */
   refresh: 0.25,
   /** The hit marker × shows this long after your last hit. */
-  hitFor: 0.15,
+  hitFor: 0.15, killFor: 0.3,
   /** The lead diamond turns solid when the cross is within this many cells of it and the range is under solidRange. */
   solidCells: 1, solidRange: 600,
   /** Closing faster than this shows ▼ (nearer), opening faster ▲; between, no arrow. */
@@ -41,13 +42,13 @@ export interface HudState {
   /** The readout as shown, and when it was last refreshed (target -1: none shown). */
   shownTarget: number; range: number; closing: number; shownAt: number;
   /** Events read so far, the time of the last frame, when the hit marker goes, time alive at death. */
-  cursor: number; lastTime: number; hitUntil: number; aliveFor: number;
+  cursor: number; lastTime: number; hitUntil: number; killUntil: number; aliveFor: number;
   /** Per enemy: when it was last seen shooting at you (-Infinity: never since the last Restart). */
   readonly firedAt: Float64Array;
 }
 export function newHudState(): HudState {
   return {
-    shownTarget: -1, range: 0, closing: 0, shownAt: -Infinity, cursor: 0, lastTime: -Infinity, hitUntil: -Infinity, aliveFor: 0,
+    shownTarget: -1, range: 0, closing: 0, shownAt: -Infinity, cursor: 0, lastTime: -Infinity, hitUntil: -Infinity, killUntil: -Infinity, aliveFor: 0,
     firedAt: new Float64Array(ROOM.enemies).fill(-Infinity),
   };
 }
@@ -120,8 +121,9 @@ export function paintHud(canvas: CellCanvas, proj: Projector, view: DogView, sta
     canvas.put(cx + g, cy, '─', Pri.Hud, Role.Hud, COLOUR.hud, 1, 0, AIM);
     canvas.put(cx, cy + r, '│', Pri.Hud, Role.Hud, COLOUR.hud, 1, 0, AIM);
     canvas.put(cx, cy - r, '│', Pri.Hud, Role.Hud, COLOUR.hud, 1, 0, AIM);
-    if (view.time < state.hitUntil) {
-      for (let k = 0; k < 4; k++) canvas.put(cx + (k & 1 ? 1 : -1), cy + (k & 2 ? 1 : -1), '×', Pri.Hud, Role.Hit, COLOUR.hit, 1, 0, FLAGS);
+    if (view.time < state.hitUntil) { // the Voyage's hit marker (boltLook.ts): four slashes, red and wider for a kill
+      const kill = view.time < state.killUntil;
+      paintHitMarker(canvas, cx, cy, Math.min(1, (kill ? state.killUntil - view.time : state.hitUntil - view.time) / (kill ? HUD.killFor : HUD.hitFor)), kill, FLAGS);
     }
     for (let i = 0; i < view.foes && i < ROOM.enemies; i++) if (underFire(view, state, i)) arc(canvas, proj, view, state, i, cx, cy);
   }
@@ -149,15 +151,18 @@ function aimRange(view: DogView, i: number): number {
 
 function readEvents(view: DogView, state: HudState): void {
   const ev = view.events;
-  if (view.time < state.lastTime) { state.cursor = ev.total; state.hitUntil = -Infinity; state.shownAt = -Infinity; state.firedAt.fill(-Infinity); }
+  if (view.time < state.lastTime) { state.cursor = ev.total; state.hitUntil = state.killUntil = -Infinity; state.shownAt = -Infinity; state.firedAt.fill(-Infinity); }
   state.lastTime = view.time;
   if (ev.total < state.cursor) state.cursor = ev.total;
   if (ev.total - state.cursor > ROOM.events) state.cursor = ev.total - ROOM.events;
   for (; state.cursor < ev.total; state.cursor++) {
     const s = evSlot(state.cursor), k = ev.kind[s];
-    if (k === DogEv.Restart) { state.hitUntil = -Infinity; state.shownAt = -Infinity; state.shownTarget = -1; state.firedAt.fill(-Infinity); }
+    if (k === DogEv.Restart) { state.hitUntil = state.killUntil = -Infinity; state.shownAt = -Infinity; state.shownTarget = -1; state.firedAt.fill(-Infinity); }
     else if (k === DogEv.EnemyShot) shotAtYou(view, state, s);
-    else if ((k === DogEv.EnemyHit || k === DogEv.EnemyKill) && ev.who[s] >= 0) state.hitUntil = Math.max(state.hitUntil, ev.t[s] + HUD.hitFor);
+    else if ((k === DogEv.EnemyHit || k === DogEv.EnemyKill) && ev.who[s] >= 0) {
+      state.hitUntil = Math.max(state.hitUntil, ev.t[s] + (k === DogEv.EnemyKill ? HUD.killFor : HUD.hitFor));
+      if (k === DogEv.EnemyKill) state.killUntil = Math.max(state.killUntil, ev.t[s] + HUD.killFor);
+    }
   }
 }
 

@@ -5,6 +5,7 @@
  *  0.8 s, a ring of 48 samples; in the quiet block round the cross, dogHud QUIET, only a far target's newest 0.2 s). Read from the view's events by cursor under the contract's rules. Deterministic:
  *  everything random is a hash of the seed and the event's number. Nothing allocates per frame. */
 import { DT } from '../src/sim/sim';
+import { PULSE_LOOK, sparkBright, sparkGlyph, sparkRgb } from './boltLook';
 import { COLOUR, CRISP, type CellCanvas, INK, Pri, type Projector, type Rgb, Role } from './dogCells';
 import { DOG } from './dogConfig';
 import { inQuiet, newQuiet, setQuiet } from './dogHud';
@@ -17,9 +18,9 @@ export const FX = Object.freeze({
   /** Effects alive at once; the oldest is dropped. */
   slots: 64,
   /** Spark core (3 frames), thrown sparks, hull burst, explosion: lifetimes. */
-  sparkCore: 3 * DT, sparkLife: 0.25, burstLife: 0.1, blastLife: 0.9,
-  /** Thrown sparks per hit and their speed. */
-  sparks: 3, sparkSpeed: 60,
+  sparkCore: 3 * DT, sparkLife: 0.4, burstLife: 0.1, blastLife: 0.9,
+  /** Thrown sparks per hit and their speed; only the first `sparksQuiet` show inside the quiet block round the cross (dogHud QUIET). */
+  sparks: 9, sparksQuiet: 3, sparkSpeed: 60,
   /** Explosion: world radius growing from blastR0 to blastR1; on screen at least blastMinCols x blastMinRows half
    *  sizes, at most blastMaxCols; white core for blastWhite; debris pieces at debrisMin..debrisMax a second. The wreck
    *  drifts on at blastDrift of the enemy's velocity. */
@@ -57,7 +58,7 @@ function hash(n: number): number {
 }
 
 const pa = { x: 0, y: 0, depth: 0 }, pb = { x: 0, y: 0, depth: 0 };
-const wa = v3();
+const wa = v3(), spk: [number, number, number] = [0, 0, 0];
 /** The block round the cross where engine trails are not drawn, but for a far target's newest (dogHud QUIET). */
 const quiet = newQuiet();
 
@@ -235,7 +236,7 @@ export class DogFx {
     wa.x = px; wa.y = py; wa.z = pz;
     if (proj.project(wa, pa)) {
       const d = pa.depth - (this.who[o] >= 0 ? RAIDER.radius : 0);
-      if (age < FX.sparkCore) canvas.put(pa.x, pa.y, '✦', Pri.Blast, Role.Hit, COLOUR.hit, 1, d, CRISP);
+      if (age < FX.sparkCore) canvas.put(pa.x, pa.y, '✦', Pri.Blast, Role.Hit, PULSE_LOOK.flash, 4.5, d, CRISP);
       if (age < FX.burstLife && this.who[o] >= 0 && !inQuiet(quiet, pa.x, pa.y)) { // the burst stays off the cross
         const k = 1 - age / FX.burstLife;
         canvas.put(pa.x - 1, pa.y, '×', Pri.Blast, Role.Hit, COLOUR.hit, k, d, 0);
@@ -247,12 +248,13 @@ export class DogFx {
     // thrown sparks: back along the bolt, scattered
     const vx = this.vel[o * 3], vy = this.vel[o * 3 + 1], vz = this.vel[o * 3 + 2];
     const vl = Math.sqrt(vx * vx + vy * vy + vz * vz) || 1, k = 1 - age / FX.sparkLife, n = this.num[o];
+    sparkRgb(PULSE_LOOK, k, spk);
     for (let s = 0; s < FX.sparks; s++) {
       const h = this.seed * 7919 + n * 31 + s * 3;
       const sx = -vx / vl + (hash(h) - 0.5) * 1.6, sy = -vy / vl + (hash(h + 1) - 0.5) * 1.6, sz = -vz / vl + (hash(h + 2) - 0.5) * 1.6;
       const sl = Math.sqrt(sx * sx + sy * sy + sz * sz) || 1, r = FX.sparkSpeed * age / sl;
       wa.x = px + sx * r; wa.y = py + sy * r; wa.z = pz + sz * r;
-      if (proj.project(wa, pb)) canvas.put(pb.x, pb.y, '·', Pri.Blast, Role.Hit, COLOUR.hit, k, pb.depth, 0);
+      if (proj.project(wa, pb) && (s < FX.sparksQuiet || !inQuiet(quiet, pb.x, pb.y))) canvas.put(pb.x, pb.y, sparkGlyph(k), Pri.Blast, Role.Hit, spk, sparkBright(k), pb.depth, CRISP);
     }
   }
 

@@ -3,10 +3,10 @@
  *  marker; and the enemy hull meshes near enough to draw, for the renderer's swarm. Pure painters over a DogView:
  *  nothing here changes the view, and nothing allocates per frame (module scratch only). */
 import { DT } from '../src/sim/sim';
+import { BOLT_K, FLASH_LIFE, FOE_LOOK, PULSE_LOOK, paintMuzzleFlash, tracerGlyph, trailGlyph } from './boltLook';
 import type { Swarm } from './combat';
-import { boltGlyph } from './combatDraw';
 import { DOG } from './dogConfig';
-import { COLOUR, CRISP, type CellCanvas, DARK, INK, NOT_BY_SHIP, Pri, type Projector, type Rgb, Role } from './dogCells';
+import { COLOUR, CRISP, type CellCanvas, DARK, INK, NOT_BY_SHIP, Pri, type Projector, Role } from './dogCells';
 import { inQuiet, newQuiet, setQuiet } from './dogHud';
 import { EState, type DogView, ROOM } from './dogTypes';
 import { type Quat, type Vec3, v3 } from './math';
@@ -26,7 +26,7 @@ const HULL = 0, MARKER = 1, UNKNOWN = 2;
 /** Frames (60 Hz) in which a new bolt's streak runs from its muzzle; the player's muzzle flash lasts one, an enemy's
  *  two (they are farther away). */
 export const MARK = Object.freeze({
-  joinAge: DOG.tracerMuzzleFrames * DT, mineFlashAge: DT, enemyFlashAge: 2 * DT,
+  joinAge: DOG.tracerMuzzleFrames * DT, mineFlashAge: FLASH_LIFE, enemyFlashAge: FLASH_LIFE,
   /** Most cells a muzzle join may take. */
   joinMaxCells: 24,
   /** The enemy head turns to ◉ ("coming at you") when its tail would project shorter than this many cells. */
@@ -37,6 +37,8 @@ export const MARK = Object.freeze({
   facingDepth: 8,
   /** In the quiet block round the cross your tracer keeps its first this many cells, head included (D 5's least). */
   quietKeep: DOG.tracerMinCells,
+  /** The trail behind a tracer: a share of its length, at most this many cells. */
+  trailShare: 0.6, trailMax: 6,
 });
 
 /** The span of a raider at this view depth, in columns. */
@@ -80,22 +82,6 @@ function local(o: Vec3, pos: Vec3, q: Quat, x: number, y: number, z: number): Ve
 /** The cell length of the last tracerEnds' 30-unit tail before the 3..12 cell rule (joined bolts: their join). */
 let rawCells = 0;
 
-const BODY: Record<string, string> = { '-': '─', '/': '╱', '|': '│', '\\': '╲' };
-
-/** Cells from (x0, y0) toward (x0 + vx, y0 + vy), `cells` of them counting the first, each one column or row on along
- *  the longer axis; the first is skipped when `from` is 1. Depth and brightness run from d0, k0 to d1, k1. `glyph`
- *  null: line characters along the direction. `every` 2: dotted. Your tracers (Role.Mine) are cut short in the quiet
- *  block round the cross: there only their first MARK.quietKeep cells show. */
-function streak(c: CellCanvas, x0: number, y0: number, vx: number, vy: number, cells: number, from: number,
-  d0: number, d1: number, k0: number, k1: number, glyph: string | null, every: number, pri: Pri, role: Role, rgb: Rgb, flags: number): void {
-  const g = glyph ?? BODY[boltGlyph(vx, vy * 2)];
-  const last = Math.max(1, cells - 1), hush = role === Role.Mine;
-  for (let j = from; j < cells; j += every) {
-    const s = j / last;
-    if (hush && j >= MARK.quietKeep && inQuiet(quiet, x0 + vx * s, y0 + vy * s)) continue;
-    c.put(x0 + vx * s, y0 + vy * s, g, pri, role, rgb, k0 + (k1 - k0) * s, d0 + (d1 - d0) * s, flags);
-  }
-}
 
 /** The screen ends of bolt i's tracer (D 5): head into `head`, and the cell vector from the head to the tail end into
  *  `tail` (x, y; its longer axis is the cell count less one; depth is the tail's). Returns the cell count, 0 when the
@@ -153,20 +139,47 @@ export function paintMarks(canvas: CellCanvas, proj: Projector, view: DogView, s
   paintEnemies(canvas, proj, view, state);
 }
 
+/** The cell run of a bolt from its head: the tracer's body in blocks (a thin cell above each one for the player's) running to
+ *  the tail, then the short trail past it, as the Voyage's bolt (boltLook.ts). `cells` counts the head; the body is cells 1 on.
+ *  Your cells are cut in the quiet block round the cross as before (MARK.quietKeep). */
+function tracer(c: CellCanvas, x0: number, y0: number, vx: number, vy: number, cells: number, d0: number, d1: number, mine: boolean,
+  withTrail: boolean): void {
+  const last = Math.max(1, cells - 1), look = mine ? PULSE_LOOK : FOE_LOOK, pri = mine ? Pri.MineTracer : Pri.EnemyTracer, role = mine ? Role.Mine : Role.EnemyFire;
+  const flags = mine ? NOT_BY_SHIP | CRISP : CRISP, k0 = mine ? BOLT_K.tracer0 : 3.0, k1 = mine ? BOLT_K.tracer1 : 1.6;
+  for (let j = 1; j < cells; j++) {
+    const s = j / last, x = x0 + vx * s, y = y0 + vy * s;
+    if (mine && j >= MARK.quietKeep && inQuiet(quiet, x, y)) continue;
+    const k = k0 + (k1 - k0) * s, d = d0 + (d1 - d0) * s;
+    c.put(x, y, tracerGlyph(j - 1), pri, role, look.tracer, k, d, flags);
+    if (mine) { // the body is two cells thick: a thin cell beside each, above a flatter run and to the right of a steeper one
+      const tx = Math.abs(vx) >= Math.abs(vy) ? x : x + 1, ty = Math.abs(vx) >= Math.abs(vy) ? y + 1 : y;
+      if (!inQuiet(quiet, tx, ty)) c.put(tx, ty, '·', Pri.Trail, Role.Trail, look.tracer, k * 0.5, d, flags);   // under the body's own cells
+    }
+  }
+  if (!withTrail) return;
+  const n = Math.min(MARK.trailMax, Math.ceil(last * MARK.trailShare));
+  for (let m = 1; m <= n; m++) {
+    const s = (last + m) / last, x = x0 + vx * s, y = y0 + vy * s, u = m / n;
+    if (mine && inQuiet(quiet, x, y)) continue;
+    c.put(x, y, trailGlyph(m), mine ? Pri.Trail : Pri.EnemyTracer, mine ? Role.Trail : Role.EnemyFire, look.trail,
+      BOLT_K.trail0 + (BOLT_K.trail1 - BOLT_K.trail0) * u, d0 + (d1 - d0) * s, flags);
+  }
+}
+
 function paintBolts(canvas: CellCanvas, proj: Projector, view: DogView): void {
   for (let i = 0; i < view.boltCount; i++) {
     const cells = tracerEnds(proj, view, i, ph, pt);
     if (cells === 0) continue;
     const age = view.boltAge[i];
     if (view.boltMine[i] === 1) {
-      const flags = NOT_BY_SHIP;
-      if (age < MARK.joinAge) {
-        if (cells > 1) streak(canvas, ph.x, ph.y, pt.x, pt.y, cells, 1, ph.depth, pt.depth, 1, 0.6, null, 1, Pri.MineTracer, Role.Mine, COLOUR.mine, flags | INK);
-        if (age < MARK.mineFlashAge && cells > 1) canvas.put(ph.x + pt.x, ph.y + pt.y, '✦', Pri.MineHead, Role.Mine, COLOUR.muzzle, 1, pt.depth, flags | CRISP);
-      } else {
-        streak(canvas, ph.x, ph.y, pt.x, pt.y, cells, 1, ph.depth, pt.depth, 1, MARK.tailK, null, 1, Pri.MineTracer, Role.Mine, COLOUR.mine, flags | INK);
+      const joined = age < MARK.joinAge;
+      if (cells > 1) tracer(canvas, ph.x, ph.y, pt.x, pt.y, cells, ph.depth, pt.depth, true, !joined);
+      if (age < MARK.mineFlashAge) { // the flash at the gun, over the cannon's place on the ship now
+        const cn = CANNONS[view.boltOwner[i] & 3];
+        local(wb, view.shipPos, view.shipQ, cn[0], cn[1], cn[2]);
+        if (proj.project(wb, pn)) paintMuzzleFlash(canvas, pn.x, pn.y, pn.depth, 1 - age / MARK.mineFlashAge, PULSE_LOOK, Pri.MineHead, Role.Mine, NOT_BY_SHIP | CRISP);
       }
-      canvas.put(ph.x, ph.y, '●', Pri.MineHead, Role.Mine, COLOUR.mineHead, 1, ph.depth, flags | CRISP | DARK);
+      canvas.put(ph.x, ph.y, '●', Pri.MineHead, Role.Mine, PULSE_LOOK.head, BOLT_K.head, ph.depth, NOT_BY_SHIP | CRISP | DARK);
     } else {
       // incoming: its own tail would be under MARK.incomingCells long and it is getting nearer
       const bv = view.boltVel, cam = proj.camPos;
@@ -174,13 +187,13 @@ function paintBolts(canvas: CellCanvas, proj: Projector, view: DogView): void {
         + (cam.y - view.boltHead[i * 3 + 1]) * (bv[i * 3 + 1] - view.shipVel.y)
         + (cam.z - view.boltHead[i * 3 + 2]) * (bv[i * 3 + 2] - view.shipVel.z);
       const short = rawCells < MARK.incomingCells;
-      streak(canvas, ph.x, ph.y, pt.x, pt.y, cells, 2, ph.depth, pt.depth, 0.8, MARK.tailK, '·', 2, Pri.EnemyTracer, Role.EnemyFire, COLOUR.enemyFire, INK);
-      canvas.put(ph.x, ph.y, short && toCam > 0 ? '◉' : 'o', Pri.EnemyHead, Role.EnemyFire, COLOUR.enemyFire, 1, ph.depth, CRISP | DARK);
+      tracer(canvas, ph.x, ph.y, pt.x, pt.y, cells, ph.depth, pt.depth, false, true);
+      canvas.put(ph.x, ph.y, short && toCam > 0 ? '◉' : '●', Pri.EnemyHead, Role.EnemyFire, FOE_LOOK.head, BOLT_K.head, ph.depth, CRISP | DARK);
       const who = view.boltOwner[i];
       if (age < MARK.enemyFlashAge && who >= 0 && who < ROOM.enemies) {
         const e = view.enemies[who];
         local(wb, e.pos, e.q, RAIDER.nose[0], RAIDER.nose[1], RAIDER.nose[2]);
-        if (proj.project(wb, pn)) canvas.put(pn.x, pn.y, '✦', Pri.EnemyHead, Role.EnemyFire, COLOUR.enemyMuzzle, 1, pn.depth - RAIDER.radius, CRISP);
+        if (proj.project(wb, pn)) paintMuzzleFlash(canvas, pn.x, pn.y, pn.depth - RAIDER.radius, 1 - age / MARK.enemyFlashAge, FOE_LOOK, Pri.EnemyHead, Role.EnemyFire, CRISP);
       }
     }
   }

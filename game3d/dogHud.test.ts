@@ -277,25 +277,25 @@ describe('status', () => {
     expect(c.at(p.x - 2, p.y)).toBeNull(); // no cross while dead
   });
 
-  it('hit marker × for 0.15 s after a hit; Restart and time going back clear it', () => {
+  it('hit marker (four slashes, the Voyage’s) for 0.15 s after a hit; Restart and time going back clear it', () => {
     const v = handView(), proj = chase(new Projector(), v.shipPos, v.shipQ), st = newHudState(), p = P();
     crossCell(proj, v, p);
     paint(v, proj, st);
     addEvent(v, DogEv.EnemyHit, 10, 0);
     v.time = 10.05;
-    expect(paint(v, proj, st).at(p.x + 1, p.y + 1)?.glyph).toBe('×');
+    expect(paint(v, proj, st).at(p.x + 2, p.y + 1)?.glyph).toBe('╱');
     v.time = 10.2;
-    expect(paint(v, proj, st).at(p.x + 1, p.y + 1)).toBeNull();
+    expect(paint(v, proj, st).at(p.x + 2, p.y + 1)).toBeNull();
     addEvent(v, DogEv.EnemyKill, 10.2, 1); addEvent(v, DogEv.Restart, 10.2, -1);
-    expect(paint(v, proj, st).at(p.x + 1, p.y + 1)).toBeNull();
+    expect(paint(v, proj, st).at(p.x + 2, p.y + 1)).toBeNull();
     addEvent(v, DogEv.EnemyHit, 10.2, 1);
-    expect(paint(v, proj, st).at(p.x - 1, p.y - 1)?.glyph).toBe('×');
+    expect(paint(v, proj, st).at(p.x - 2, p.y - 1)?.glyph).toBe('╱');
     v.time = 3; // time went back: nothing stale
-    expect(paint(v, proj, st).at(p.x - 1, p.y - 1)).toBeNull();
+    expect(paint(v, proj, st).at(p.x - 2, p.y - 1)).toBeNull();
     // lapped: many events at once do not throw and the newest counts
     v.time = 20;
     for (let k = 0; k < ROOM.events * 3; k++) addEvent(v, DogEv.EnemyHit, 19.99, 0);
-    expect(paint(v, proj, st).at(p.x - 1, p.y + 1)?.glyph).toBe('×');
+    expect(paint(v, proj, st).at(p.x - 2, p.y + 1)?.glyph).toBe('╲');
   });
 
   it('stays in range at 80x25 and through resizes in a live fight', () => {
@@ -483,7 +483,7 @@ describe('crowding round the cross (T13)', () => {
         const cell = c.at(x, y);
         if (!cell) continue;
         const arm = cell.role === Role.Hud && ((y === cross.y && Math.abs(x - cross.x) === DOG.crossGapCols) || (x === cross.x && Math.abs(y - cross.y) === DOG.crossGapRows));
-        const marker = Math.abs(x - cross.x) === 1 && Math.abs(y - cross.y) === 1 && cell.glyph === '×' && cell.pri === Pri.Hud;
+        const marker = cell.role === Role.Hit && cell.pri === Pri.Hud;   // the hit marker (boltLook.ts paintHitMarker) is the interface's
         if (arm || marker) continue;
         a++; if (cell.role === Role.Blast) b++;
       }

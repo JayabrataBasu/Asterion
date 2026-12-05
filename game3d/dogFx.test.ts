@@ -162,7 +162,7 @@ describe('fight visuals (T12)', () => {
       fillSwarm(swarm, flash, v, proj, marks);
       fx.paint(c, proj, v); paintMarks(c, proj, v, marks); paintHud(c, proj, v, hud, 'min');
       crossCell(proj, v, cross);
-      const marker = c.at(cross.x + 1, cross.y + 1)?.glyph === '×';
+      const marker = c.at(cross.x + 2, cross.y + 1)?.glyph === '╱';
       if (hitAt < 0) {
         for (let k = total; k < v.events.total; k++) {
           const s = evSlot(k);

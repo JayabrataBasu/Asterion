@@ -84,6 +84,13 @@ describe('raiderMesh', () => {
   });
 });
 
+/** Cells of the canvas whose winner satisfies `f`. */
+function countWhere(c: CellCanvas, f: (ch: { glyph: string; pri: Pri; role: Role; flags: number }) => boolean): number {
+  let n = 0;
+  for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) { const a = c.at(x, y); if (a && f(a)) n++; }
+  return n;
+}
+
 describe('your shots', () => {
   it('a bolt shows at its muzzle in its first frame', () => {
     for (const alpha of [0, 0.3, 0.7, 0.999]) {
@@ -152,7 +159,7 @@ describe('your shots', () => {
         proj.set(cam.pos, cam.q, COLS, ROWS, TAN);
         for (let i = 0; i < v.boltCount; i++) {
           const cells = tracerEnds(proj, v, i, head, tail);
-          if (cells === 0 || v.boltAge[i] < MARK.joinAge) continue;
+          if (cells === 0 || v.boltAge[i] < Math.max(MARK.joinAge, MARK.mineFlashAge)) continue;   // the muzzle flash sits on the tail end
           expect(cells).toBeGreaterThanOrEqual(3); expect(cells).toBeLessThanOrEqual(12);
           // the true relative path: where the head was 3 steps ago, relative to where the ship was then
           const k = 3, then = past[past.length - 1 - k];
@@ -184,7 +191,7 @@ describe('your shots', () => {
             }
             if (want < cells) shortened++;
             expect(want).toBeGreaterThanOrEqual(DOG.tracerMinCells);
-            expect(c.count(Role.Mine)).toBe(want);
+            expect(countWhere(c, ch => ch.role === Role.Mine && '●█▓'.includes(ch.glyph))).toBe(want);   // head and body blocks (the thin side cells, flash and trail are extra)
             expect(c.at(head.x, head.y)?.glyph).toBe('●');
           }
         }
@@ -218,12 +225,12 @@ describe('priorities and enemy shots', () => {
     proj.project(v3(-6, 0, -200), p);
     expect(c.at(p.x, p.y)).toMatchObject({ glyph: '●', pri: Pri.MineHead });
     proj.project(v3(-12, 0, -200), p);
-    expect(c.at(p.x, p.y)).toMatchObject({ glyph: 'o', pri: Pri.EnemyHead, role: Role.EnemyFire });
+    expect(c.at(p.x, p.y)).toMatchObject({ glyph: '●', pri: Pri.EnemyHead, role: Role.EnemyFire });
     proj.project(v3(-3, 0, -200), p);
-    expect(c.at(p.x, p.y)).toMatchObject({ pri: Pri.MineTracer, glyph: '─' });
+    expect(c.at(p.x, p.y)).toMatchObject({ pri: Pri.MineTracer, glyph: '▓' });
   });
 
-  it('an enemy bolt coming straight at you is ◉; a crossing one is o with a dotted tail', () => {
+  it('an enemy bolt coming straight at you is ◉; a crossing one is ● with a block tail and a dotted trail', () => {
     const v = handView(), c = new CellCanvas(), proj = chase(new Projector(), v.shipPos, v.shipQ), p = P();
     addBolt(v, v3(0, 10, -300), v3(0, 0, 400), false);
     addBolt(v, v3(60, 0, -300), v3(-400, 0, 0), false);
@@ -232,11 +239,11 @@ describe('priorities and enemy shots', () => {
     proj.project(v3(0, 10, -300), p);
     expect(c.at(p.x, p.y)?.glyph).toBe('◉');
     proj.project(v3(60, 0, -300), p);
-    expect(c.at(p.x, p.y)?.glyph).toBe('o');
-    expect(c.at(p.x + 2, p.y)).toMatchObject({ glyph: '·', pri: Pri.EnemyTracer });
-    expect(c.at(p.x + 1, p.y)).toBeNull(); // dotted
+    expect(c.at(p.x, p.y)?.glyph).toBe('●');
+    expect(c.at(p.x + 1, p.y)).toMatchObject({ glyph: '█', pri: Pri.EnemyTracer });
+    expect(c.at(p.x + 2, p.y)).toMatchObject({ glyph: '▓', pri: Pri.EnemyTracer });
     proj.project(v3(-60, 0, -300), p);
-    expect(c.at(p.x, p.y)?.glyph).toBe('o');
+    expect(c.at(p.x, p.y)?.glyph).toBe('●');
   });
 
   it("an enemy's fresh bolt flashes at its nose", () => {
@@ -366,7 +373,7 @@ describe('the quiet block round the cross (T13, fix 2)', () => {
     proj.project(v3(0, 0, -200), p);
     expect(q.at(p.x, p.y)?.glyph).toBe('●');
     // the body cells kept are the ones next to the head, so the stream's direction reads at the cross
-    for (let j = 1; j < MARK.quietKeep; j++) expect(q.at(p.x - j, p.y)).toMatchObject({ role: Role.Mine, glyph: '─' });
+    for (let j = 1; j < MARK.quietKeep; j++) expect(q.at(p.x - j, p.y)).toMatchObject({ role: Role.Mine, glyph: j & 1 ? '█' : '▓' });
   });
 
   it('a far target on the cross: every bolt of your stream there shows at least 3 cells', () => {
