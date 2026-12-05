@@ -34,4 +34,9 @@ npm run dev
 
 Build: `npm run build` (output in `dist/`). Tests: `npm test` (Node 22+). Screenshots: `npm run golden` / `npm run golden:update` / `npm run shots` (uses an installed Chrome, Edge or Chromium).
 
+## 3D game
+
+A 3D version drawn in ASCII cells lives in `game3d/` (not part of the published page). Run it with `npm run play`.
+What it is, its controls, state and next steps: `game3d/HANDOFF.md`.
+
 Docs: `DESIGN.md` (decisions), `TUNING.md` (every ship stat and its safe range), `CHANGELOG.md`, `docs/VERTICALITY.md` (experiment report).

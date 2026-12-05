@@ -1,0 +1,102 @@
+# ASTERION 3D: hand-off
+
+A 3D version of Asterion drawn entirely in ASCII cells over WebGL2: one star system after another, flown seamlessly from
+orbit to valley floor, with stations, trade, scanning, discovery and combat. It lives in `game3d/` and imports pure
+modules of the 2D game from `src/` (galaxy, ships, unlocks, contracts) without ever editing them. It is not part of the
+GitHub Pages build: `vite build` only builds the 2D game's `index.html`.
+
+## Run it
+- `npm install`, then `npm run play` (opens `/game3d/play.html`, which forwards to `game.html?menu=1`: the title).
+- `npm run dev` and open `http://localhost:5173/game3d/play.html` by hand; `npm run preview` serves a build (2D only).
+- Tests: `npm test` (whole suite, 2D and 3D, about 2-3 min); type checks: `npm run typecheck` (2D) and
+  `npx tsc --noEmit -p game3d/tsconfig.json` (3D). The local `suite.sh` (not in git) runs these three under a memory lock:
+  `npx vitest run --maxWorkers=2 && npx tsc --noEmit && npx tsc --noEmit -p game3d/tsconfig.json`.
+- Other pages: `game3d/index.html?scene=dogfight` (standalone dogfight), `?scene=gas|moon|ring|combat` (look and load
+  tests), `game.html?profile=1` (graphics time per pass). Needs a WebGL2 browser with hardware acceleration.
+
+## Controls
+Mouse steers (move the + away from centre). W/S thrust/brake, A/D roll, Z/C strafe left/right, R/G strafe up/down,
+Shift boost, Y cruise, L level horizon, H hide HUD, P figures, 1 2 3 stability mode, Esc pause and free the mouse.
+Space or left mouse fire (pulse fires as long as held; spread and beam lock when hot), U next weapon, O launch a missile.
+T target (bodies; hostiles within 8 km first), Q hold to scan (body, site, surface finds low over a world, a picked ship
+or hostile), E dock, X hold to auto-approach a station, M galaxy chart (1-4 filters, N/P systems, R route, G go, Home),
+Tab system map (+ - zoom, I J K L pan, C centre, 0 whole system, arrows, Enter set course), N codex, J cancel a jump
+charge, [ ] radar range, V radar legend, F start/end a dogfight here, K next start place, B back to the start place.
+In a fight: T or middle click next target, M sound, B twice restart.
+
+## Modes
+- **Voyage** (the game): starts docked at HELIX; saved; galaxy of generated systems, fuel, stations, economy, combat.
+- **Free flight** (practice): any visited body, every weapon free, never writes the save.
+- **Dogfight**: F anywhere (a fight against raiders where you are), or the standalone `?scene=dogfight` page.
+
+## What is built
+- M0 close-out: valley dogfight, ready time, tooling.  M1: character-style title, pause, options, controls panels.
+- M2: the six-body HELIX system flown continuously; system map; ice, desert, lava worlds.
+- M3: generated galaxy, chart, fuel and scoop, hyperspace jumps, the Voyage save.  M3b: HUD and radar redesign.
+- M4: Voyage hull and death, scanning, codex and naming, 11 kinds of site, logs, wormholes, surface finds.
+- M5: stations (three types), docking, ten modules, trade (hold 20), contracts and standing, pickups.
+- M5b: faster travel, UI SIZE, radar legend and scale, Coriolis-style depot, ambient traffic, chart and map upgrades.
+- M6: guns in Voyage (pulse, spread, beam, homing missiles, module levels), shootable belt rocks for ORE with a finite
+  pool per system, living traffic that roams each system, eight hostile kinds plus faction patrols, standing-based
+  hostility, station turrets, kill loot; the dogfight uses the Voyage bolt look (K1); K2 review, fixes and this file.
+
+## Not built / known gaps
+- Capital ships beyond the single pirate dreadnought; faction wars (deferred); living galaxy (M8: no ticks, prices and
+  supply never recover); home base (M7b); Sortie mode and more hulls (M7); online rooms (M11).
+- Firefox untested; real speakers untested; damage and economy numbers untuned; hostile hulls are modest at ASCII
+  resolution (they read as winged ships, not detailed ones), and far ones are drawn above true size (size floor).
+- Allocation is not zero: older paths (cull, hypot, render, traffic poses) churn about 3 MB/s; the heap stays flat.
+- Decided: no black market. The 2D game's third station type (x1.35, rare goods) was removed by the owner (2026-12-05);
+  stations are Depots (x1.0) and Armories (x0.8, modules). RELICS (the design's PARTS) come from wrecks, derelicts,
+  surface finds and dreadnoughts, are never bought or sold, and pay for module levels 4-5; SCRAP is the money.
+- Six resources (progression design section 8: scrap, data, ore, volatiles, relics, crystals, plus fuel): scrap, data,
+  ore and relics exist; volatiles, crystals, the materials bay and station vaults are not built. Ore richness per system
+  is finite and does not yet refill (the design's slow refill waits for the M8 galaxy tick).
+
+## Architecture
+- Pages: `game.html` + `gamePage.ts` (the joined game: modes, saves, wiring), `index.html` + `main.ts`/`page.ts` (scenes).
+- Flight and camera: `flight.ts`, `flying.ts`, `systemFlight.ts`, `camera.ts`, `controls.ts`, `gameInput.ts`, `game.ts`.
+- Worlds and drawing: `render.ts`, `gameRenderer.ts`, `planet.ts`, `terrain/`, `tiles.ts`, `farLayer.ts`, `sky*`,
+  `ring*.ts`, `gas.ts`, `moon*.ts`, shaders in `*Shaders.ts`; cells via `dogCells.ts`.
+- Galaxy and travel: `system.ts`, `chart*.ts`, `hyperdrive.ts`, `hyperspace.ts`, `mapView.ts`, `systemMap.ts`.
+- Discovery: `scan.ts`, `sites.ts`, `largeSites.ts`, `hazards.ts`, `surfaceSignals.ts`, `codex.ts`, `salvage.ts`.
+- Stations and economy: `stations.ts`, `station*.ts`, `economy.ts`, `trade.ts`, `modules.ts`, `jobs.ts`, `pickups.ts`.
+- Weapons: `weapon.ts`, `weaponTable.ts`, `missile.ts`, `shatter.ts`, `richness.ts`, `weaponDraw.ts`, `boltLook.ts`.
+- Hostiles: `foeTable.ts` (kinds, packs, loot), `foes.ts` (sim), `foeShapes.ts`, `foeDraw.ts`; sizing in `props.ts`.
+- Traffic: `traffic.ts`, `trafficRoam*.ts`, `trafficPass.ts`, `trafficLife.ts`, `trafficSize.ts`, `trafficDraw.ts`.
+- Dogfight: `dog*.ts`. HUD and menus: `flightHud.ts`, `navHud.ts`, `hudExtras.ts`, `uiPanel.ts`, `gameScreens.ts`.
+
+## Save format
+`localStorage['asterion3d.voyage.v1']`, JSON, version 12 (`voyage.ts` SAVE_VERSION; migrations 1 to 12 one step at a time).
+Options in `asterion3d.game`. Rule: a save that cannot be read (corrupt or from a newer game) is copied to
+`asterion3d.voyage.v1.bak.N` and never overwritten without that copy; an older version is copied before the first write.
+Free flight never writes. The 2D game's save is never touched.
+
+## Budgets
+60 fps; processor 6 ms and graphics 8 ms p95 at 1920x1080 (Iris Xe class); ready under 2 s; no per-frame allocation in
+new code (fixed pools, scratch at module level); deterministic from seeds; no new dependencies or downloaded art.
+
+## Test hooks
+`game.html?menu=1&hooks=1` puts the harness's `window.asterion*` functions on the page (figures, teleports, stock and
+standing setters, spawns). Without `hooks=1` none exist. `?profile=1` adds graphics timing.
+
+## Owner's standing rules
+No AI attribution in commits, docs or PRs. Reports, plans and screenshots live in the local, git-ignored `artifacts/`,
+never in git. Never edit `src/`. Never push or merge without the owner. Commit prefix `game3d: ` (`docs: ` for docs).
+
+## Next, in order
+1. M6 I5 review and final check: closed by K2.
+2. **M7 Ships and Sortie**: 7 hulls flying differently, hangar, achievements plus scrap to unlock Voyage hulls
+   (decided), Sortie as a run inside the same game, death rules.
+3. **M7b Home base**: a mobile base that jumps with you when docked to it, vault, workshop.
+4. **M8 Living galaxy and story**: galaxy ticks (supply recovery, events, news), factions, acts, finale (wake-or-sleep
+   choice still open); M8b living worlds (storms, volcanoes); M8c faction wars deferred.
+5. **M9 Shell**: sound and music, rebinding, gamepad, accessibility, tutorial, HUD colour pass (per faction and state).
+6. M10 release (owner decides whether the 3D game is published on the Pages site), then **M11 online rooms**
+   (peer to peer with a free signalling service, invite codes, 4-8 players).
+
+The full plans are in `artifacts/docs/specs/` (the master blueprint `2026-12-01-asterion-3d-blueprint.md` with its
+decision log, and `2026-12-03-asterion-progression-design.md`), which are local and NOT in git. Key decisions kept
+there: Voyage is the game and Free flight practice; death relaunches at HELIX losing unsold data and cargo but keeping
+scrap, modules and discoveries; docking repairs are free; hulls by achievement plus scrap; salvage parts are RELICS;
+hazards apply in dogfights with moderate effect; capital ships and wars are later pieces; online rooms come last.
