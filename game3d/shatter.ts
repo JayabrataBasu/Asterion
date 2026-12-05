@@ -165,8 +165,9 @@ export class Shatter {
     const hostile = w.hostile;
     for (let b = w.count - 1; b >= 0; b--) {
       const ax = w.px[b], ay = w.py[b], az = w.pz[b], bx = w.x[b], by = w.y[b], bz = w.z[b], dmg = w.dmg[b];
-      if (hostile && hostile.strike(ax, ay, az, bx, by, bz, dmg, Dmg.Kinetic)) { w.remove(b); continue; }
-      const g = this.sg; g[0] = ax; g[1] = ay; g[2] = az; g[3] = bx; g[4] = by; g[5] = bz; g[6] = 0;
+      const g = this.sg; g[0] = ax; g[1] = ay; g[2] = az; g[3] = bx; g[4] = by; g[5] = bz; g[6] = dmg;
+      if (hostile && (hostile.strikeSeg ? hostile.strikeSeg(g, Dmg.Kinetic) : hostile.strike(ax, ay, az, bx, by, bz, dmg, Dmg.Kinetic))) { w.remove(b); continue; }
+      g[6] = 0;
       if (!this.probe(hz)) continue;
       // the surface point: back from the nearest approach along the bolt by the half chord
       const dx = bx - ax, dy = by - ay, dz = bz - az, l = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1;

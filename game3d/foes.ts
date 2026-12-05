@@ -633,6 +633,14 @@ export class Foes implements HostileHook {
   /** A bolt's step from a to b (active body's coordinates): the nearest hostile (or a mine, or a ship not at war: standing
    *  lost, the faction's patrols turn) it touches takes the damage, with sparks and the marker; true: the bolt ends. */
   strike(ax: number, ay: number, az: number, bx: number, by: number, bz: number, damage: number, kind = 0): boolean {
+    const g = this.seg; g[0] = ax; g[1] = ay; g[2] = az; g[3] = bx; g[4] = by; g[5] = bz; g[6] = damage;
+    return this.strikeSeg(g, kind);
+  }
+  private readonly seg = new Float64Array(7);
+  /** As `strike`, the segment and the damage in `g` (ax ay az bx by bz damage): the hot callers fill it in place, so no number
+   *  is passed (and boxed) per bolt and step. */
+  strikeSeg(g: Float64Array, kind = 0): boolean {
+    const ax = g[0], ay = g[1], az = g[2], bx = g[3], by = g[4], bz = g[5], damage = g[6];
     if (!this.enabled) return false;
     const o = this.org, Ax = ax + o.x, Ay = ay + o.y, Az = az + o.z, Bx = bx + o.x, By = by + o.y, Bz = bz + o.z;
     const dx = Bx - Ax, dy = By - Ay, dz = Bz - Az, l2 = dx * dx + dy * dy + dz * dz;

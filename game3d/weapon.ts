@@ -358,6 +358,8 @@ export class Weapon {
  *  hit, applies `damage` and returns true (the bolt ends). Nothing implements it in I1. */
 export interface HostileHook {
   strike(ax: number, ay: number, az: number, bx: number, by: number, bz: number, damage: number, kind?: number): boolean;
+  /** As strike, from `g` = ax ay az bx by bz damage (filled in place by the hot caller). Optional. */
+  strikeSeg?(g: Float64Array, kind?: number): boolean;
   /** A missile's blast (I3): radius, kinetic and EM damage at the centre; EM and kinetic ignore shields. Optional. */
   blast?(x: number, y: number, z: number, radius: number, kinetic: number, em: number): boolean;
   /** I4: where the last strike that returned true hit (the beam ends there). */
