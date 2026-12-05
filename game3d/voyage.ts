@@ -70,6 +70,8 @@ export class Voyage {
   missiles = 0;
   /** Per system, the ore its rocks have given so far (richness.ts); never lowered, so re-entering does not refill it. */
   readonly rich = new Map<number, number>();
+  /** The epoch each system last sent a pirate pack in (foes.ts spent); not saved: only for this page's life. */
+  readonly packs = new Map<number, number>();
   /** The ship's hull and shield (voyageHull.ts). */
   readonly hull: Hull = newHull();
   /** The names the pilot gave discoveries, by `nameId(system, scan key)`; a catalogue name stays where there is none. */

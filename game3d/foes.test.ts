@@ -71,6 +71,40 @@ describe('spawning in Voyage', () => {
   });
 });
 
+describe('K2: no pack twice, no state from the last voyage', () => {
+  it('a pack spawned and killed in an epoch is not sent again when the system is entered again (jump back, Continue, relaunch)', () => {
+    const { seed, system, epoch } = pirateSeed();
+    const spent = new Map<number, number>();
+    const f = new Foes(); f.enabled = true; f.spent = spent; f.configure(seed, system, 0.6, 0, 'CONCORD');
+    const t = run(f, SPAWN.grace + 1, epoch * SPAWN.epoch);
+    expect(f.hostiles).toBeGreaterThan(0);
+    expect(spent.get(system)).toBe(epoch);
+    // the visit is left and made again in the same epoch: the same pack does not come back
+    f.dispose(); f.configure(seed, system, 0.6, 0, 'CONCORD');
+    run(f, SPAWN.grace + 2, t);
+    expect(f.hostiles).toBe(0);
+    // without the record (a page reload), it would: the record is what stops it
+    const g = new Foes(); g.enabled = true; g.configure(seed, system, 0.6, 0, 'CONCORD');
+    run(g, SPAWN.grace + 2, t);
+    expect(g.hostiles).toBeGreaterThan(0);
+  });
+  it('reset forgets the visit: a new voyage in the same system starts unflagged and configures again', () => {
+    const f = new Foes(); f.enabled = true; f.configure(1, 4, 0.6, 0, 'CONCORD');
+    f.flagged = true;
+    f.reset();
+    expect(f.flagged).toBe(false); expect(f.configured).toBe(false); expect(f.hostiles).toBe(0);
+  });
+  it('the page resets the hostiles when a voyage starts or continues, after a relaunch and at the title', () => {
+    const { readFileSync } = (globalThis as unknown as { process: { getBuiltinModule(n: string): { readFileSync(p: URL, e: 'utf8'): string } } }).process.getBuiltinModule('node:fs');
+    const src = readFileSync(new URL('./gamePage.ts', import.meta.url), 'utf8');
+    for (const c of ["case 'voyage'", "case 'relaunch'", "case 'title'"]) {
+      const at = src.indexOf(c), body = src.slice(at, src.indexOf('case \'', at + c.length));
+      expect(body, c).toContain('game.foes.reset()');
+    }
+    expect(src).toContain('fs.spent = v.packs');
+  });
+});
+
 describe('fighting', () => {
   it('drones close in and their bolts hurt the pilot, from the side they come', () => {
     const f = new Foes(); f.enabled = true; f.configure(1, 1, 0.6, 0, 'C');

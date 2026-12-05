@@ -639,7 +639,7 @@ function play(): void {
     foesWere = fs.enabled;
     if (!fs.enabled || !v) { fs.step(0, 0, foeAt, foeAt, null); game.nav.view.relation = 0; return; }
     const g = v.galaxy, sid = game.system.id, info = g.systems[sid], faction = info?.faction ?? 0;
-    if (!fs.configured || fs.system !== sid) { fs.configure(g.seed, sid, g.st.sys[sid]?.piracy ?? 0, faction, factionWord(g.factions[faction] ?? '')); killSeen = fs.kills; penSeen = fs.penalties; }
+    if (!fs.configured || fs.system !== sid) { fs.spent = v.packs; fs.configure(g.seed, sid, g.st.sys[sid]?.piracy ?? 0, faction, factionWord(g.factions[faction] ?? '')); killSeen = fs.kills; penSeen = fs.penalties; }
     const rel = relationOf(v.rep[faction] ?? 0, fs.flagged);
     fs.relation = rel; game.nav.view.relation = rel;
     const frozen = foesFrozen || v.docked || game.holding || controls.paused || hyperBusy(hyper) || cover.up;
@@ -1368,7 +1368,7 @@ function play(): void {
         if (command.mode === 'new' && store) eraseVoyage(store);
         active = v; setMods(modsFor(v.levels));
         charge = IDLE; crushSeen = 0;
-        dead = false; fought.on = false; seenFor = null; ambush = -1; menu.forget(); game.approach.reset(); game.salvage.reset(); game.traffic.reset(); shipScan.reset(); game.pickups.clear(); game.signals.reset(); game.hazards.dispose(); game.large.reset();
+        dead = false; fought.on = false; seenFor = null; ambush = -1; menu.forget(); game.foes.reset(); game.approach.reset(); game.salvage.reset(); game.traffic.reset(); shipScan.reset(); game.pickups.clear(); game.signals.reset(); game.hazards.dispose(); game.large.reset();
         voyageNote = null; docking = null; launching = null; repairedNow = false;
         pendingDock = v.docked;   // a new voyage, or one saved docked: opens docked at the station
         game.title = false;
@@ -1385,7 +1385,7 @@ function play(): void {
       case 'relaunch': {
         // after a destruction (already saved as relaunched): HELIX's orbit; the flight starts again as a Voyage's does
         if (!active) break;
-        dead = false; fought.on = false; seenFor = null; charge = IDLE; ambush = -1; game.salvage.reset(); game.traffic.reset(); shipScan.reset(); game.pickups.clear(); game.signals.reset(); game.large.reset();
+        dead = false; fought.on = false; seenFor = null; charge = IDLE; ambush = -1; game.foes.reset(); game.salvage.reset(); game.traffic.reset(); shipScan.reset(); game.pickups.clear(); game.signals.reset(); game.large.reset();
         docking = null; launching = null; repairedNow = false; pendingDock = active.docked;   // docked at HELIX's station (voyage.ts onDestroyed)
         menu.open('pause', performance.now());
         refresh();
@@ -1432,7 +1432,7 @@ function play(): void {
         active = null; setMods(null); charge = IDLE; dead = false; fought.on = false; docking = null; launching = null; pendingDock = false;
         readSave();
         if (failed) voyageNote = 'The voyage could not be saved.';
-        game.endFight();
+        game.endFight(); game.foes.reset();
         game.title = true;
         refused = false;
         menu.open('title', performance.now());

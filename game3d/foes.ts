@@ -105,6 +105,9 @@ export class Foes implements HostileHook {
   hostiles = 0; allies = 0; nearest = Infinity; nearestSlot = -1; lastMs = 0;
   /** Seconds this visit has run, since the last pack was cleared, the epoch last rolled; shots of the station's turrets. */
   private since = 0; private cleared = 1e9; private lastEpoch = -1; private turretCd = 0; turretShots = 0;
+  /** The last epoch each system sent its pack in, kept by the Voyage (voyage.ts packs) across visits, Continue and relaunch, so
+   *  leaving and coming back in the same epoch does not send the same pack again. Null: none kept (tests, Free flight). */
+  spent: Map<number, number> | null = null;
   private readonly pack = newPack();
   private rng = 0x2545f491;
   readonly org = v3();
@@ -124,7 +127,7 @@ export class Foes implements HostileHook {
   configure(seed: number, system: number, piracy: number, faction: number, factionWord: string): void {
     this.dispose();
     this.seed = seed; this.system = system; this.tier = dangerTier(piracy); this.faction = faction; this.factionWord = factionWord;
-    this.configured = true; this.flagged = false; this.since = 0; this.cleared = 1e9; this.lastEpoch = -1;
+    this.configured = true; this.flagged = false; this.since = 0; this.cleared = 1e9; this.lastEpoch = this.spent?.get(system) ?? -1;
     this.rng = (Math.imul(seed ^ 0x9e3779b9, 31) + system * 7919) >>> 0 || 1;
   }
 
@@ -216,7 +219,7 @@ export class Foes implements HostileHook {
     let pirates = 0;
     for (let i = 0; i < FOE_CAP; i++) if (this.live[i] && this.side[i] === 0 && this.def[i] < 0) pirates++;
     if (!maySpawn(this.since, this.cleared, pirates, sd, e, this.lastEpoch)) return;
-    this.lastEpoch = e;
+    this.lastEpoch = e; this.spent?.set(this.system, e);
     const pk = this.pack;
     if (!packAt(this.seed, this.system, e, this.tier, pk)) return;
     // where: a bearing from the epoch, mostly ahead of the pilot's way, never toward the station
