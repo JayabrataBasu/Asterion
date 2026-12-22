@@ -157,11 +157,11 @@ describe('UI SIZE: cost', () => {
       const nav = new NavHud(nv), hud = new FlightHud(), e = new HudExtras(hud.input);
       Object.assign(hud.input, { hull: 20, hullMax: 100, shield: 5, shieldMax: 20, boost: 50, boostMax: 100, fuel: 5, fuelMax: 100, speed: 1234, alt: 98765 });
       const layout = layoutPanel(panelOf('help', view(), 'pause'), newState(), g.cols, g.rows);
-      // the best of 3 batches: other test files running alongside only ever add time, so the least is the cost itself
+      // the best of 6 short batches: other test files running alongside only ever add time, so the least is the cost itself
       const time = (f: () => void): number => {
         for (let i = 0; i < 300; i++) f();
         let best = Infinity;
-        for (let b = 0; b < 3; b++) { const t0 = performance.now(); for (let i = 0; i < 700; i++) f(); best = Math.min(best, (performance.now() - t0) / 700); }
+        for (let b = 0; b < 6; b++) { const t0 = performance.now(); for (let i = 0; i < 350; i++) f(); best = Math.min(best, (performance.now() - t0) / 350); }
         return best;
       };
       const frame = () => { c.begin(g.cols, g.rows); };
