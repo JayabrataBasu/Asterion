@@ -38,7 +38,7 @@ describe('placement', () => {
       expect(l.some(s => s.kind === SignalKind.Wreck)).toBe(true);
     });
     expect(worlds).toBeGreaterThan(5);
-  });
+  }, 30_000);   // places the finds on every world of five systems: about 4 s alone, more than 5 under a loaded run
   it('puts each on the true ground, off the water, in the lower land, spread apart', () => {
     for (const sys of systems) for (const i of land(sys)) {
       const p = sys.world(i).planet, l = placeSignals(sys, i, p);
