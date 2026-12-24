@@ -454,9 +454,7 @@ export class Game {
     if (this.target.index >= fb) { if (!this.usable(this.target.index)) this.target.index = this.target.first = -1; }
     else if (ti >= 0 && !(ti < this.sites.count ? this.sites.shown(ti) : ti === this.sites.count ? this.station.shown : this.traffic.isShown(ti - this.sites.count - 1))) this.target.index = this.target.first = -1;
     const passed = session.time - this.drawnTime;
-    camera.pos.x -= this.shk.x; camera.pos.y -= this.shk.y; camera.pos.z -= this.shk.z; this.shk.x = this.shk.y = this.shk.z = 0;
     camera.update(session.pos, session.q, planet, passed, moon?.body, ring);
-    this.shake();
     easeFlare(this.flare, session.ship.burn, passed);
     stepSwish(this.swish, session.q, passed);
     this.drawnTime = frame.time = session.time;
@@ -560,17 +558,6 @@ export class Game {
     renderer.render(frame);
   }
 
-  /** Recoil: the view shaken by the weapon's kick (a few units, random each frame, taken off again before the camera's next update). */
-  private readonly shk = v3(); private shkSeed = 0x9e3779b1;
-  private shkRnd(): number { let s = this.shkSeed; s ^= s << 13; s ^= s >>> 17; s ^= s << 5; this.shkSeed = s >>> 0 || 1; return (this.shkSeed / 4294967296) * 2 - 1; }
-  private shake(): void {
-    const k = this.weapon.kick;
-    if (!(k > 0.01) || this.title || this.dog || this.controls.paused) return;
-    const a = 7 * k;
-    this.shk.x = this.shkRnd() * a; this.shk.y = this.shkRnd() * a; this.shk.z = this.shkRnd() * a;
-    const c = this.camera.pos; c.x += this.shk.x; c.y += this.shk.y; c.z += this.shk.z;
-  }
-
   /** The gun for this frame (M6 I1): the trigger, the heat, the bolts and what they hit. Voyage and Free flight; a fight has its own
    *  guns, the title, a menu, a jump and a docking glide have none. Firing ends a cruise and the docking assist. Refused inside
    *  a station's range, with a line on the warnings. */
@@ -590,7 +577,7 @@ export class Game {
     if (w.free && !this.freeLoaded) { this.freeLoaded = true; w.ammo = w.loadout.missile.cap; }
     const nose = noseOf(this.gunNose, ship.q);
     sh.seek(dt, w, this.hazards, ship.pos.x, ship.pos.y, ship.pos.z, nose.x, nose.y, nose.z, armed && !safe);
-    const shots = w.step(dt, ship.pos, ship.q, ship.vel, this.controls.fire, armed, safe);
+    const shots = w.step(dt, this.session.pos, this.session.q, ship.vel, this.controls.fire, armed, safe);   // from the ship as drawn. Firing moves neither the ship nor the view (L1: no recoil)
     if (shots > 0) { ship.cruising = false; this.approach.cancel(); }
     sh.step(dt, w, this.hazards);
     for (let d = 0; d < sh.dropN; d++) {

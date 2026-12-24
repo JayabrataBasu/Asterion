@@ -30,8 +30,8 @@ export const GUN = Object.freeze({
 export const MAX_BOLTS = 48, MAX_SPARKS = 160, MAX_MISSILES = 8, MAX_SMOKE = 128, MAX_BOOMS = 6;
 /** The line for a missile fired with an empty magazine. */
 export const WARN_DRY = 'NO MISSILES';
-/** Seconds a boom's flash lasts; the recoil's decay a second. */
-export const BOOM_T = 0.45, KICK_DECAY = 7;
+/** Seconds a boom's flash lasts. */
+export const BOOM_T = 0.45;
 /** Station dock range (stations.ts DOCK_RANGE): no firing inside it. */
 export const SAFE_RANGE = 4_000;
 export const WARN_SAFE = 'WEAPONS SAFE NEAR STATION', WARN_HOT = 'GUN OVERHEATED';
@@ -125,8 +125,6 @@ export class Weapon {
   readonly lock = new Lock();
   /** The missile key was pressed (the page sets it; a step takes it). */
   wantMissile = false;
-  /** Recoil 0 to 1 (the view shakes by it), decaying. */
-  kick = 0;
   /** Sparks: position, velocity, life left (0 free), heat colour 0 to 1. */
   readonly sx = new Float64Array(MAX_SPARKS); readonly sy = new Float64Array(MAX_SPARKS); readonly sz = new Float64Array(MAX_SPARKS);
   private readonly svx = new Float32Array(MAX_SPARKS); private readonly svy = new Float32Array(MAX_SPARKS); private readonly svz = new Float32Array(MAX_SPARKS);
@@ -184,9 +182,14 @@ export class Weapon {
 
   /** Where shots leave the ship: ahead, to alternate sides, below (into `muzzle`); the nose, right and up are kept. */
   private origin(pos: Readonly<Vec3>, q: Readonly<Quat>, alternate: boolean): void {
-    const n = noseOf(this.nose, q), r = rightOf(this.right, q), u = upOf(this.up, q);
     if (alternate) this.side = -this.side;
-    const sd = alternate ? this.side : 0;
+    this.gunSide = alternate ? this.side : 0;
+    this.atGun(pos, q);
+  }
+  /** The muzzle now, on the side the last shot left by. */
+  private gunSide = 0;
+  private atGun(pos: Readonly<Vec3>, q: Readonly<Quat>): void {
+    const n = noseOf(this.nose, q), r = rightOf(this.right, q), u = upOf(this.up, q), sd = this.gunSide;
     this.muzzle.x = pos.x + n.x * GUN.ahead + r.x * GUN.side * sd - u.x * GUN.down;
     this.muzzle.y = pos.y + n.y * GUN.ahead + r.y * GUN.side * sd - u.y * GUN.down;
     this.muzzle.z = pos.z + n.z * GUN.ahead + r.z * GUN.side * sd - u.z * GUN.down;
@@ -200,7 +203,7 @@ export class Weapon {
     this.x[i] = this.px[i] = m.x; this.y[i] = this.py[i] = m.y; this.z[i] = this.pz[i] = m.z;
     this.vx[i] = vel.x + n.x * GUN.speed; this.vy[i] = vel.y + n.y * GUN.speed; this.vz[i] = vel.z + n.z * GUN.speed; this.age[i] = 0;
     this.dmg[i] = this.loadout.pulse.dmg; this.life[i] = GUN.life; this.kind[i] = 0;
-    this.flashT = GUN.flash; this.flashKind = 0; this.shots++; this.kick = Math.max(this.kick, 0.18);
+    this.flashT = GUN.flash; this.flashKind = 0; this.shots++;
   }
 
   /** Fires the spread gun: the pellets in their cone, all from the middle. */
@@ -216,7 +219,7 @@ export class Weapon {
       this.vx[i] = vel.x + dx * SPREAD_GUN.speed; this.vy[i] = vel.y + dy * SPREAD_GUN.speed; this.vz[i] = vel.z + dz * SPREAD_GUN.speed;
       this.age[i] = 0; this.dmg[i] = pel.dmg; this.life[i] = SPREAD_GUN.life; this.kind[i] = 1;
     }
-    this.flashT = GUN.flash * 1.5; this.flashKind = 1; this.shots++; this.spreads++; this.kick = Math.max(this.kick, 0.7);
+    this.flashT = GUN.flash * 1.5; this.flashKind = 1; this.shots++; this.spreads++;
   }
 
   /** Launches a missile from the ship, on the rock the lock holds (none: straight ahead). */
@@ -229,7 +232,7 @@ export class Weapon {
     this.mage[i] = 0; this.mpuff[i] = 0;
     const l = this.lock;
     this.msite[i] = l.state === 2 ? l.site : -1; this.mrock[i] = l.state === 2 ? l.rock : -1;
-    this.ammo--; this.launches++; this.flashT = GUN.flash * 2; this.flashKind = 2; this.kick = Math.max(this.kick, 0.85);
+    this.ammo--; this.launches++; this.flashT = GUN.flash * 2; this.flashKind = 2;
     if (this.ammo <= 0) this.lock.reset();
   }
 
@@ -254,7 +257,6 @@ export class Weapon {
       this.beamOn = on;
       if (on) {
         this.origin(pos, q, false);
-        this.kick = Math.max(this.kick, 0.14);
         this.beamAcc += dt; if (this.beamAcc >= 0.12) { this.beamAcc = 0; this.beamTicks++; }
       }
     } else {
@@ -262,6 +264,7 @@ export class Weapon {
       shots = this.gun.step(dt, armed && held, safe);
       for (let s = 0; s < shots; s++) { if (this.sel === Primary.Spread) this.fireSpread(pos, q, vel); else this.fire(pos, q, vel); }
     }
+    if (shots === 0 && this.flashT > 0) this.atGun(pos, q);   // the flash goes with the ship: left where the shot was made, it fell back through it
     refused = this.gun.refused;
     if (this.wantMissile) {
       this.wantMissile = false;
@@ -303,7 +306,7 @@ export class Weapon {
   boom(x: number, y: number, z: number, r: number, hit: boolean, kill: boolean): void {
     const i = this.boomAt; this.boomAt = (i + 1) % MAX_BOOMS;
     this.bx[i] = x; this.by[i] = y; this.bz[i] = z; this.br[i] = r; this.bt[i] = BOOM_T;
-    this.booms++; this.kick = Math.max(this.kick, 0.6);
+    this.booms++;
     if (hit) { this.hits++; if (kill) this.kills++; this.markT = GUN.marker * (kill ? 1.8 : 1); this.markKill = kill; }
     this.impact(x, y, z, 0, 0, 0, true, 30, false);
   }
@@ -331,7 +334,6 @@ export class Weapon {
     if (this.flashT > 0) this.flashT -= dt;
     if (this.markT > 0) this.markT -= dt;
     if (this.warnT > 0) { this.warnT -= dt; if (this.warnT <= 0) this.warning = ''; }
-    if (this.kick > 0) this.kick = Math.max(0, this.kick - KICK_DECAY * dt * Math.max(0.3, this.kick));
     if (this.beamT > 0) this.beamT -= dt;
     for (let i = 0; i < MAX_BOOMS; i++) if (this.bt[i] > 0) this.bt[i] -= dt;
     for (let i = 0; i < MAX_SMOKE; i++) if (this.smt[i] > 0) this.smt[i] -= dt;
@@ -350,7 +352,7 @@ export class Weapon {
   /** Everything out is let go (a change of body: the coordinates change with it; a new flight). The gun cools. */
   clear(): void {
     this.count = 0; this.mc = 0; this.slife.fill(0); this.smt.fill(0); this.bt.fill(0); this.sparks = 0; this.flashT = 0; this.markT = 0; this.warning = ''; this.warnT = 0;
-    this.beamOn = false; this.kick = 0; this.wantMissile = false; this.lock.reset(); this.gun.reset();
+    this.beamOn = false; this.wantMissile = false; this.lock.reset(); this.gun.reset();
   }
 }
 
