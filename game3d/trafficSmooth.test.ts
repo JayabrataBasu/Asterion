@@ -69,6 +69,7 @@ describe('ambient ships are continuous over minutes of the Voyage clock (L1)', (
     expect(w.turn * 57.3, 'heading step ' + w.who.turn).toBeLessThan(1.5);
     expect(w.up * 57.3, 'roll step ' + w.who.up).toBeLessThan(2.5);
     expect(w.rows, 'size step ' + w.who.rows).toBeLessThan(0.35);
+    expect(w.slide * 57.3, 'slide ' + w.who.slide).toBeLessThan(30);   // pushed aside it drifts a little across its nose
     expect(w.pop, 'popped in ' + w.who.pop).toBe(0); expect(w.gone, 'popped out ' + w.who.gone).toBe(0);
   }, 60_000);
 });
