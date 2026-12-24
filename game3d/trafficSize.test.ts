@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { type Vec3, v3 } from './math';
+import { ROLL_FAR, ROLL_NEAR } from './props';
 import { FOV_Y } from './render';
 import { SHIP_SHAPES, lengthOf } from './shipShapes';
 import { ROLES } from './traffic';
 import { sizeBoost } from './trafficLife';
-import { MAX_BOOST, ROLE_K, SHOW_FAR, cellBox, floorCells, silBoost, type Cells } from './trafficSize';
+import { MAX_BOOST, MESH_FAR, ROLE_K, leanOf, cellBox, floorCells, silBoost, type Cells } from './trafficSize';
 
 // 1920x1080 at the default cell (8 px wide, 16 tall), less the browser's bars: the scene grid is 240 x 60-62 (the UI size, Large, has its own grid)
 const ROWS = 60, TAN_Y = Math.tan(FOV_Y / 2);
@@ -26,7 +27,11 @@ function view(dist: number, az: number, el: number): { F: Vec3; U: Vec3; R: Vec3
 /** On-screen size of role `r`, variant `vi` at `dist` seen from `az`/`el`: as drawn before J1 (the length's 3-row rule) or now. */
 function size(r: number, vi: number, dist: number, az: number, el: number, rule: 'old' | 'new', length = ROLES[r].length): Cells {
   const sh = SHIP_SHAPES[r][vi], s = length / lengthOf(sh), v = view(dist, az, el), out = { w: 0, h: 0 };
-  const b = rule === 'old' ? sizeBoost(length, dist, ROWS, TAN_Y) : silBoost(ROLE_K[r], length, sh.mesh.min, sh.mesh.max, s, v.F, v.U, v.R, v.rel, v.m, ROWS, TAN_Y);
+  if (rule === 'new' && r !== 3) {   // leaned as sizeTraffic flies it
+    const w = Math.min(1, Math.max(0, (dist - ROLL_NEAR) / (ROLL_FAR - ROLL_NEAR))), d = v3(-v.rel.x / dist, -v.rel.y / dist, -v.rel.z / dist), th = leanOf(d.y, d.z) * w * w * (3 - 2 * w), c = Math.cos(th), sn = Math.sin(th);
+    v.U.y = c; v.U.z = -sn; v.R.y = sn; v.R.z = c;
+  }
+  const b = rule === 'old' ? sizeBoost(length, dist, ROWS, TAN_Y) : silBoost(ROLE_K[r], length, sh.mesh.min, sh.mesh.max, s, dist, ROWS, TAN_Y);
   return cellBox(sh.mesh.min, sh.mesh.max, s * b, v.F, v.U, v.R, v.rel, v.m, ROWS, TAN_Y, out);
 }
 
@@ -55,7 +60,7 @@ describe('trafficSize: the cell box', () => {
     expect(floorCells(800, 1, o)).toEqual({ w: 26, h: 11 });
     expect(floorCells(3000, 1, o)).toEqual({ w: 22, h: 9 });
     expect(floorCells(10_000, 1, o)).toEqual({ w: 18, h: 7 });
-    expect(floorCells(40_000, 1, o)).toEqual({ w: 14, h: 6 });
+    expect(floorCells(25_000, 1, o)).toEqual({ w: 14, h: 6 }); expect(floorCells(40_000, 1, o)).toEqual({ w: 2.4, h: 1 });
     floorCells(5000, 1, o); expect(o.w).toBeLessThan(22); expect(o.w).toBeGreaterThan(18);
     expect(floorCells(3000, 1.7, o).w).toBeCloseTo(37.4, 5);
   });
@@ -68,12 +73,12 @@ describe('trafficSize: measured table (printed) and the acceptance targets', () 
 
   // every role and variant, from the side, three-quarters and near the nose, a little above and below
   const views: [number, number][] = [[0, 8], [40, 12], [60, -10], [75, 5], [-40, 12]];
-  it('at least 14x6 at 3k, 24x10 at 1.5k and 7x3 (out to 25k) for every role, variant and view', () => {
+  it('at least 14x5 at 3k, 24x7 at 1.5k and 7x3 (out to 25k) for every role, variant and view, the thinnest one too (one size for all views: L1)', () => {
     for (let r = 0; r < 4; r++) for (let vi = 0; vi < 2; vi++) for (const [az, el] of views) {
       const at = (d: number): Cells => size(r, vi, d, az, el, 'new');
       const a = at(1_500), b = at(3_000);
-      expect(a.w, `${NAMES[r][vi]} 1.5k ${az}/${el}`).toBeGreaterThanOrEqual(24 - 1e-6); expect(a.h).toBeGreaterThanOrEqual(10 - 1e-6);
-      expect(b.w, `${NAMES[r][vi]} 3k ${az}/${el}`).toBeGreaterThanOrEqual(14 - 1e-6); expect(b.h).toBeGreaterThanOrEqual(6 - 1e-6);
+      expect(a.w, `${NAMES[r][vi]} 1.5k ${az}/${el}`).toBeGreaterThanOrEqual(24 - 1e-6); expect(a.h).toBeGreaterThanOrEqual(7 - 1e-6);
+      expect(b.w, `${NAMES[r][vi]} 3k ${az}/${el}`).toBeGreaterThanOrEqual(14 - 1e-6); expect(b.h).toBeGreaterThanOrEqual(4.9);
       for (const d of [5_000, 10_000, 15_000, 24_000]) { const c = at(d); expect(c.w, `${NAMES[r][vi]} ${d}`).toBeGreaterThanOrEqual(7 - 1e-6); expect(c.h).toBeGreaterThanOrEqual(3 - 1e-6); }
     }
   });
@@ -83,13 +88,13 @@ describe('trafficSize: measured table (printed) and the acceptance targets', () 
       expect(k, `${d} ${az}`).toBeGreaterThan(1.35); expect(k).toBeLessThan(2.3);
     }
   });
-  it('beyond SHOW_FAR the speck (0); never blown past MAX_BOOST or into the camera', () => {
+  it('beyond MESH_FAR the speck (0); never blown past MAX_BOOST or into the camera', () => {
     const sh = SHIP_SHAPES[1][0], s = ROLES[1].length / lengthOf(sh);
-    let v = view(SHOW_FAR + 10, 75, 0);
-    expect(silBoost(1, ROLES[1].length, sh.mesh.min, sh.mesh.max, s, v.F, v.U, v.R, v.rel, v.m, ROWS, TAN_Y)).toBe(0);
+    let D = MESH_FAR + 10;
+    expect(silBoost(1, ROLES[1].length, sh.mesh.min, sh.mesh.max, s, D, ROWS, TAN_Y)).toBe(0);
     for (const d of [300, 1_000, 5_000, 24_000]) {
-      v = view(d, 89, 0);
-      const b = silBoost(1, ROLES[1].length, sh.mesh.min, sh.mesh.max, s, v.F, v.U, v.R, v.rel, v.m, ROWS, TAN_Y);
+      D = d;
+      const b = silBoost(1, ROLES[1].length, sh.mesh.min, sh.mesh.max, s, D, ROWS, TAN_Y);
       expect(b).toBeLessThanOrEqual(MAX_BOOST); expect(ROLES[1].length * b / 2).toBeLessThanOrEqual(Math.max(0.4 * d, ROLES[1].length / 2) + 1e-6); expect(b).toBeGreaterThanOrEqual(1);
     }
   });

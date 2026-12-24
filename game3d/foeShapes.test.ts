@@ -61,7 +61,7 @@ describe('K2: hostiles keep the traffic\'s size floor and lean (props.ts sizeFoe
   function one(kind: FoeKind, dist: number): Foes {
     const fs = new Foes(); fs.enabled = true;
     const i = fs.spawn(kind, 0, 0, -dist, 1, 0, 0);
-    fs.look(v3());
+    fs.look(v3()); fs.fade.fill(1);   // grown (a new one grows from nothing: L1)
     sizeFoes(fs, v3(), q, ROWS, TAN_Y, 0);
     expect(i).toBe(0);
     return fs;
@@ -71,7 +71,7 @@ describe('K2: hostiles keep the traffic\'s size floor and lean (props.ts sizeFoe
     for (let k = 0; k < 8; k++) for (const dist of [1_500, 3_000, 10_000, 24_000]) {
       const fs = one(k as FoeKind, dist), sh = FOE_SHAPES[k], s = FOES[k].length / foeLength(sh) * foeBoost(fs, 0, FOES[k].length, dist, ROWS, TAN_Y);
       const Fv = v3(), U = v3(), R = v3();
-      shipBasis(fs.fwd[0], 2, 0, 0, Fv, U, R, v3(), v3(), fs.bank[0] + fs.roll[0]);
+      shipBasis(fs.fwd[0], 2, 0, 0, Fv, U, R, v3(), v3(), fs.bank[0] + fs.roll[0], fs.upv[0]);
       const box = cellBox(sh.mesh.min, sh.mesh.max, s, Fv, U, R, v3(0, 0, -dist), F, ROWS, TAN_Y, { w: 0, h: 0 }), fl = floorCells(dist, k === FoeKind.Dreadnought ? 1.7 : 1.15, { w: 0, h: 0 });
       // the floor is met unless a cap holds it (the hull would reach toward the camera, or the most a hull is blown up)
       const b = foeBoost(fs, 0, FOES[k].length, dist, ROWS, TAN_Y), capped = b >= Math.min(FOE_MAX_BOOST, 0.4 * 2 * dist / FOES[k].length) - 1e-3;
@@ -85,7 +85,7 @@ describe('K2: hostiles keep the traffic\'s size floor and lean (props.ts sizeFoe
       expect(fs.boost[0], FOE_SHAPES[k].name).toBe(1);
       expect(Math.abs(fs.roll[0]), FOE_SHAPES[k].name).toBeGreaterThan(0.3);
     }
-    const far = one(FoeKind.Gunship, 30_000);
+    const far = one(FoeKind.Gunship, 40_000);
     expect(far.boost[0]).toBe(0);   // beyond the floor's reach: the far rule (a speck)
   });
   it('sizes ten hostiles without making anything', () => {

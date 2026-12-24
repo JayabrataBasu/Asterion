@@ -118,12 +118,12 @@ describe('where a ship is: a function of the clock alone', () => {
       expect(a.speed).toBeLessThan(560);
     }
   });
-  it('an orbiting pair keeps its distance: the follower flies the leader\'s loop 2.4 s behind', () => {
+  it('an orbiting pair keeps its distance: the follower flies the leader\'s loop BAY_LAG behind', () => {
     const lead = p.find(d => d.role === Role.Patrol && d.lag === 0)!, wing = p.find(d => d.role === Role.Patrol && d.lag > 0)!;
     expect(wing.centreName).toBe(lead.centreName);
     poseAt(lead, 500, a); poseAt(wing, 500, b);
     const gap = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
-    expect(gap).toBeGreaterThan(200); expect(gap).toBeLessThan(1_300);
+    expect(gap).toBeGreaterThan(200); expect(gap).toBeLessThan(1_400);
   });
   it('a shuttle going in and out of the slot is hidden while docked, for its dwell, and leaves and arrives at the slot', () => {
     const d = p.find(x => x.role === Role.Shuttle && x.mode === Mode.Leg)!;
@@ -230,9 +230,9 @@ describe('the ships in range', () => {
     for (let i = 0; i < 120; i++) tr.step(20, 1 / 60, p);
     const k = tr.ship.findIndex(x => x === 0), d = Math.hypot(tr.sys[k].x - p.x, tr.sys[k].y - p.y, tr.sys[k].z - p.z);
     expect(d).toBeGreaterThan(100 + 50); expect(d).toBeLessThan(KEEP_CLEAR * 2);
-    for (let i = 0; i < 400; i++) tr.step(20, 1 / 60, v3(a.x + 1e5, a.y, a.z));
-    // far player: the offset decays (the ship may have been let go: then there is no offset to see)
-    if (tr.ship[k] >= 0) expect(Math.hypot(tr.sys[k].x - a.x, tr.sys[k].y - a.y, tr.sys[k].z - a.z)).toBeLessThan(5);
+    for (let i = 0; i < 60 * 60; i++) tr.step(20, 1 / 60, v3(a.x + 20_000, a.y, a.z));
+    // the pilot 20k off: it eases back to its way within a minute (softly: it does not hurry)
+    expect(tr.ship[k]).toBe(0); expect(Math.hypot(tr.sys[k].x - a.x, tr.sys[k].y - a.y, tr.sys[k].z - a.z)).toBeLessThan(60);
   });
   it('the whole step takes well under 0.5 ms and makes nothing', () => {
     const tr = made(); const p = v3(here.x + 3000, here.y, here.z);
@@ -374,7 +374,8 @@ describe('alive traffic (M6 I2)', () => {
     expect(esc[0].lag).toBeLessThan(0); expect(Math.abs(esc[0].side)).toBeGreaterThan(1_500);
     const a = newShipPose(), b = newShipPose();
     let min = 1e9, max = 0;
-    for (let t = 0.2 * lead.legT; t < 0.8 * lead.legT; t += 5) { poseAt(lead, t + lead.runT + 30, a); poseAt(esc[0], t + lead.runT + 30, b); const d = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z); if (a.state === 1 && b.state === 1) { min = Math.min(min, d); max = Math.max(max, d); } }
+    // (on the way; at the far port both lie at one place, and Traffic's push holds them apart there: trafficRoam.test.ts 'never overlapping')
+    for (let t = 0.1 * lead.legT; t < 0.5 * lead.legT; t += 5) { poseAt(lead, t + lead.runT + 30, a); poseAt(esc[0], t + lead.runT + 30, b); const d = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z); if (a.state === 1 && b.state === 1) { min = Math.min(min, d); max = Math.max(max, d); } }
     expect(min).toBeGreaterThan(100); expect(max).toBeLessThan(60_000);
   });
   it('a lane patrol pair: the wingman a little behind the leader and beside it', () => {

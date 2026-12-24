@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { CHARSET } from '../src/gfx/atlas';
 import { CellCanvas, Projector } from './dogCells';
 import { qIdentity, v3 } from './math';
+import { sizeTraffic } from './props';
 import { stationOf } from './stations';
 import { makeSystem } from './system';
 import { ROLES, Role, Traffic, buildPlan } from './traffic';
@@ -21,6 +22,7 @@ function one(role: Role, dist: number, cols = 240, rows = 67, state = 1) {
 function paint(tr: Traffic, cols = 240, rows = 67) {
   const proj = new Projector(); proj.set(v3(0, 0, 0), qIdentity(), cols, rows, Math.tan(Math.PI / 6));
   const canvas = new CellCanvas(); canvas.begin(cols, rows);
+  sizeTraffic(tr, v3(), qIdentity(), rows, Math.tan(Math.PI / 6), 12.3); tr.boost.forEach((b, k) => { if (b > 0) tr.boost[k] = b / Math.max(0.02, tr.fade[k]); });   // grown
   const painter = new TrafficPainter(); painter.paintTraffic(canvas, proj, tr, 12.3);
   canvas.finish();
   const glyphs = new Set<string>();
@@ -70,8 +72,8 @@ describe('the ambient ships in cells (the hulls are meshes: props.ts)', () => {
   it('a moving ship leaves a trail of fading cells behind it, a stopped one none; a launch makes a burst', () => {
     const mk = (speed: number, launch: number) => {
       const tr = new Traffic(); tr.configure(plan().filter(d => d.role === Role.Hauler).slice(0, 1), []); tr.enabled = true; tr.step(100, 0.016, v3(0, 0, 0));
-      tr.ship[0] = 0; tr.visible[0] = 1; tr.role[0] = Role.Hauler; tr.rel[0].x = 0; tr.rel[0].y = 0; tr.rel[0].z = -9_000; tr.fwd[0].x = 1; tr.speed[0] = speed; tr.state[0] = speed > 0 ? 1 : 2; tr.launch[0] = launch;
-      for (let i = 0; i < 12; i++) tr.trails.push(0, i * 0.7, -i * 80, 0, -9_000);
+      tr.ship[0] = 0; tr.visible[0] = 1; tr.role[0] = Role.Hauler; tr.rel[0].x = 0; tr.rel[0].y = 0; tr.rel[0].z = -9_000; tr.fwd[0].x = 1; tr.fwd[0].y = 0; tr.fwd[0].z = 0; tr.speed[0] = speed; tr.state[0] = speed > 0 ? 1 : 2; tr.launch[0] = launch;
+      for (let i = 0; i < 12; i++) tr.trails.push(0, i * 1.4, -(11 - i) * 300, 0, -9_000);
       return paint(tr);
     };
     const moving = mk(110, -1), still = mk(0, -1), burst = mk(110, 0.5);
@@ -79,8 +81,8 @@ describe('the ambient ships in cells (the hulls are meshes: props.ts)', () => {
     expect(moving.glyphs.has('·')).toBe(true);
     expect(burst.painter.taken).toBeGreaterThan(moving.painter.taken + 8);
   });
-  it('a far ship keeps a visible size: the hull is blown up (the painter marks its engine) up to 100k, a speck beyond the screen of use', () => {
-    const near = one(Role.Hauler, 60_000); expect(near.glyphs.has('●')).toBe(true);
+  it('a far ship keeps a visible size: the hull is blown up (the painter marks its engine) out to MESH_FAR, a speck beyond it', () => {
+    const near = one(Role.Hauler, 30_000); expect(near.glyphs.has('●')).toBe(true);
     expect(one(Role.Hauler, 1_000_000).painter.taken).toBe(1);
   });
   it('the trails and the bank are kept per slot and never grow: a thousand steps allocate nothing in the arrays', () => {
