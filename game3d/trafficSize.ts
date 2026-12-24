@@ -5,16 +5,18 @@
  *    flat at the ship's depth. A cell is twice as tall as wide.
  *  - `floorCells`: the least box a ship must have at a distance (FLOOR, log-interpolated between its points), times the
  *    role's factor (a hauler 1.7x a shuttle). Beyond SHOW_FAR the ship is the painter's speck.
- *  - `silBoost`: the factor by which the hull is drawn larger (the whole ship, keeping its shape) so that its box is at
- *    least the floor; capped so the hull never reaches the camera. The mesh and the painter's lights use the same. */
+ *  - `silBoost`: the factor by which the hull is drawn larger (the whole ship, keeping its shape); capped so the hull never
+ *    reaches the camera. The mesh and the painter's lights use the same. It depends on the distance alone (L1): the box it
+ *    holds to the floor is the hull's typical one (`refBox`: the mean over the bearings it is seen from), not the box in this
+ *    frame's view. A factor that followed the view made a ship swell and shrink as the camera turned or it did. */
 import type { Vec3 } from './math';
 
-/** Within this a ship is always its mesh, never a speck. */
-export const SHOW_FAR = 25_000;
+/** Within this a ship keeps the floor's size; from here to MESH_FAR it shrinks to a speck little by little (L1: it is never swapped for one at once). */
+export const SHOW_FAR = 25_000, MESH_FAR = 34_000;
 /** The floor's points: distance, columns, rows (for a role of factor 1), on the hull's box. The glyphs drawn fill about
  *  0.7-0.8 of the box (thin parts and corners), so the box's floor is above the targets the drawn ship must meet (24x10 at
  *  1.5k, 14x6 at 3k, 7x3 to 25k: measured in the browser, M6 J1). */
-export const FLOOR: readonly (readonly [number, number, number])[] = [[1_500, 26, 11], [3_000, 22, 9], [10_000, 18, 7], [25_000, 14, 6]];
+export const FLOOR: readonly (readonly [number, number, number])[] = [[1_500, 26, 11], [3_000, 22, 9], [10_000, 18, 7], [25_000, 14, 6], [MESH_FAR, 2.4, 1]];
 /** The floor's factor by role (hauler, shuttle, patrol, drifter): a hauler reads about 1.7x a shuttle. */
 export const ROLE_K: readonly number[] = [1.7, 1, 1.15, 1];
 /** The most a hull is blown up, and the most of the distance its half length may take. */
@@ -60,17 +62,42 @@ export function cellBox(min: readonly number[], max: readonly number[], s: numbe
   return out;
 }
 
-const fl: Cells = { w: 0, h: 0 }, bx: Cells = { w: 0, h: 0 };
-/** The blow-up of a hull of role factor `k` and `length` (its built box `min`..`max` scaled by `s` to that length) so its
- *  on-screen box is at least the floor at its distance; 1 when it already is (or behind the camera), 0 beyond SHOW_FAR
- *  (the speck). */
-export function silBoost(k: number, length: number, min: readonly number[], max: readonly number[], s: number, F: Readonly<Vec3>, U: Readonly<Vec3>, R: Readonly<Vec3>,
-  rel: Readonly<Vec3>, m: ArrayLike<number>, rows: number, tanY: number, cap = MAX_BOOST): number {
-  const dist = Math.hypot(rel.x, rel.y, rel.z);
-  if (dist > SHOW_FAR) return 0;
-  cellBox(min, max, s, F, U, R, rel, m, rows, tanY, bx);
-  if (bx.w <= 0) return 1;
+/** The most a far ship is leaned toward the camera (radians). */
+export const SHOW_ROLL = 0.95;
+/** The lean of a ship seen from the unit way (a along its level up, b to its starboard, the rest along its nose): its top turned toward the
+ *  camera; smooth all round the ship (L1): nothing from ahead or astern, and from below, where its belly shows its width, it fades away. */
+export function leanOf(a: number, b: number): number {
+  const u = Math.min(1, Math.max(0, 1 + a / 0.7));
+  return -SHOW_ROLL * b * u * u * (3 - 2 * u);
+}
+
+const refs = new WeakMap<object, Cells>();
+/** The typical on-screen width and height (world units, square to the view) of a hull's box at scale 1: the mean over bearings all round and
+ *  a little above and below it, leaned as it is flown. Worked out once a hull and kept. */
+export function refBox(min: readonly number[], max: readonly number[]): Cells {
+  let r = refs.get(min);
+  if (r) return r;
+  const hx = (max[0] - min[0]) / 2, hy = (max[1] - min[1]) / 2, hz = (max[2] - min[2]) / 2;
+  let w = 0, h = 0, n = 0;
+  for (let i = 0; i < 24; i++) for (const el of [-0.35, -0.1, 0.1, 0.35]) {
+    // the camera's way d (x ahead, y up, z starboard), its right (level) and up; the hull rolled about x by the lean
+    const az = i / 24 * 2 * Math.PI, ce = Math.cos(el), dx = Math.cos(az) * ce, dy = Math.sin(el), dz = Math.sin(az) * ce, l = Math.hypot(dx, dz);
+    const rx = dz / l, rz = -dx / l, ux = -dy * dx / l, uy = l, uz = -dy * dz / l, th = leanOf(dy, dz), c = Math.cos(th), s = Math.sin(th);
+    // U = up cos - starboard sin, R = starboard cos + up sin (props.ts shipBasis)
+    w += 2 * (Math.abs(rx) * hx + Math.abs(rz * s) * hy + Math.abs(rz * c) * hz);
+    h += 2 * (Math.abs(ux) * hx + Math.abs(uy * c - uz * s) * hy + Math.abs(uz * c + uy * s) * hz); n++;
+  }
+  r = { w: w / n, h: h / n };
+  refs.set(min, r);
+  return r;
+}
+
+const fl: Cells = { w: 0, h: 0 };
+/** The blow-up of a hull of role factor `k` and `length` (its built box `min`..`max` scaled by `s` to that length) at `dist` from the camera, on a
+ *  grid of `rows` rows with half-angle tangent `tanY`: its typical box is at least the floor; 1 when it already is, 0 beyond MESH_FAR (the speck). */
+export function silBoost(k: number, length: number, min: readonly number[], max: readonly number[], s: number, dist: number, rows: number, tanY: number, cap = MAX_BOOST): number {
+  if (dist > MESH_FAR) return 0;
+  const box = refBox(min, max), row = 2 * dist * tanY / rows;   // world units a row; a column is half
   floorCells(dist, k, fl);
-  const need = Math.max(1, fl.w / bx.w, fl.h / bx.h);
-  return Math.max(1, Math.min(need, cap, REACH * 2 * dist / length));
+  return Math.max(1, Math.min(Math.max(fl.w * row * 0.5 / (box.w * s), fl.h * row / (box.h * s)), cap, REACH * 2 * dist / length));
 }

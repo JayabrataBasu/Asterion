@@ -14,6 +14,31 @@ export const MAXW = 40;
 /** A visit's length (s), how many are out together, the cruise-in/out time and the distance it starts and ends from. */
 export const LOCAL_LIFE = 120, LOCAL_SLOTS = 2, LOCAL_WARP = 14, LOCAL_GAP = 32_000;
 
+/** A ship that must go back the way it came flies round a drop-shaped loop (never about on the spot, L1): out along `-dir`, round, and back
+ *  over the point it left with its nose along `dir`. Length of the loop for a radius of 1. */
+export const LOOP_LEN = 8.32;
+const LX = [0, 1, 3.6, 3.6], LY = [0, 0, -1.6, 0];
+/** The place and heading at share `u` (0..1, eased from rest to rest) of the loop of radius `r` at `P`, which leaves along the unit `dir`; returns
+ *  the way flown per unit of `u`. */
+export function turnLoop(px: number, py: number, pz: number, dx: number, dy: number, dz: number, r: number, u: number, out: PoseLike): number {
+  const S = 2 * u * u * (3 - 2 * u), back = S > 1, s = back ? 2 - S : S, q = 1 - s;   // the second half is the first one's mirror image, flown the other way
+  const c1 = 3 * q * q * s, c2 = 3 * q * s * s, c3 = s * s * s, d0 = 3 * q * q, d1 = 6 * q * s, d2 = 3 * s * s;
+  const x = c1 * LX[1] + c2 * LX[2] + c3 * LX[3], y = (c1 * LY[1] + c2 * LY[2]) * (back ? -1 : 1);
+  let tx = d0 * LX[1] + d1 * (LX[2] - LX[1]) + d2 * (LX[3] - LX[2]), ty = d1 * (LY[2] - LY[1]) + d2 * (LY[3] - LY[2]);
+  if (back) tx = -tx;
+  const l = Math.hypot(tx, ty) || 1; tx /= l; ty /= l;
+  let sx = dz, sz = -dx; const sl = Math.hypot(sx, sz);
+  if (sl < 1e-6) { sx = 1; sz = 0; } else { sx /= sl; sz /= sl; }
+  out.x = px + (-dx * x + sx * y) * r; out.y = py - dy * x * r; out.z = pz + (-dz * x + sz * y) * r;
+  out.fx = -dx * tx + sx * ty; out.fy = -dy * tx; out.fz = -dz * tx + sz * ty;
+  return l * r * 12 * u * (1 - u);
+}
+
+/** The share of its size a ship is drawn at `left` seconds from the end (or the start) of its time in the open: it shrinks to nothing (or grows)
+ *  over FADE_S, so it is never gone at once. */
+export const FADE_S = 3;
+export const fadeOf = (left: number): number => { const u = left >= FADE_S ? 1 : left <= 0 ? 0 : left / FADE_S; return u * u * (3 - 2 * u); };
+
 export interface Wander {
   /** Waypoints in use. */
   n: number;
@@ -24,6 +49,8 @@ export interface Wander {
   readonly L: Float64Array; readonly T: Float64Array; readonly spd: Float64Array;
   /** A circuit (closed): the last waypoint leads back to the first, and the ship waits `dw[i]` s at waypoint i before each leg. */
   readonly dw: Float64Array; closed: boolean;
+  /** The speed at each waypoint, the same for the leg before it and the leg after it (0 where the ship stops), and the radius it turns round with. */
+  readonly vj: Float64Array; turn: number;
   /** Loops: waits at the two ends (s) and whether the ship is out of the system (hidden) during it; the clock offset. */
   pauseA: number; pauseB: number; hidA: boolean; hidB: boolean; phase: number; period: number;
   /** Visits: the route is flown once from t0 for life seconds; `id` the window that set it (-1e9 none), `on` it is set. */
@@ -31,7 +58,7 @@ export interface Wander {
 }
 
 export const newWander = (): Wander => ({
-  n: 0, p: new Float64Array(3 * MAXW), tg: new Float64Array(3 * MAXW), L: new Float64Array(MAXW), T: new Float64Array(MAXW), spd: new Float64Array(MAXW), dw: new Float64Array(MAXW), closed: false,
+  n: 0, p: new Float64Array(3 * MAXW), tg: new Float64Array(3 * MAXW), L: new Float64Array(MAXW), T: new Float64Array(MAXW), spd: new Float64Array(MAXW), dw: new Float64Array(MAXW), closed: false, vj: new Float64Array(MAXW), turn: 500,
   pauseA: 0, pauseB: 0, hidA: false, hidB: false, phase: 0, period: 1, once: false, t0: 0, life: LOCAL_LIFE, id: -1e9, on: false,
 });
 
@@ -48,12 +75,24 @@ function shape(w: Wander): void {
   }
 }
 
+/** The speeds at the waypoints once the legs' times are set: between the two legs' mean speeds, so the ship eases from one to the other and
+ *  never changes speed at once; 0 where it stops in the open; the leg's own at a free end (in from, or out to, cruise). */
+function joints(w: Wander, stopA: boolean, stopB: boolean): void {
+  const n = w.n, nl = w.closed ? n : n - 1;
+  for (let i = 0; i < n; i++) {
+    if (w.closed ? w.dw[i] > 0 : (i === 0 && stopA) || (i === n - 1 && stopB)) { w.vj[i] = 0; continue; }
+    const a = w.closed ? (i + n - 1) % n : i - 1, b = i, va = a >= 0 ? w.L[a] / w.T[a] : -1, vb = b < nl ? w.L[b] / w.T[b] : -1;
+    w.vj[i] = va < 0 ? vb : vb < 0 ? va : Math.min((va + vb) / 2, 2 * Math.min(va, vb));
+  }
+}
+
 /** A loop's timing from its speeds: each leg takes (its length x 1.1 for the curve) / its speed; the whole round. */
 export function finishLoop(w: Wander): void {
   w.closed = false; shape(w);
   let s = 0;
   for (let i = 0; i < w.n - 1; i++) { w.T[i] = Math.max(8, w.L[i] * 1.1 / Math.max(10, w.spd[i])); s += w.T[i]; }
   w.period = 2 * s + w.pauseA + w.pauseB; w.once = false; w.on = true;
+  joints(w, w.pauseA > 0 && !w.hidA, w.pauseB > 0 && !w.hidB);
 }
 
 /** A circuit's timing: legs as a loop's, the waits `dw` at each waypoint added to the round. */
@@ -62,6 +101,7 @@ export function finishCircuit(w: Wander): void {
   let s = 0;
   for (let i = 0; i < w.n; i++) { w.T[i] = Math.max(6, w.L[i] * 1.05 / Math.max(10, w.spd[i])); s += w.T[i] + w.dw[i]; }
   w.period = s; w.once = false; w.on = true; w.pauseA = w.pauseB = 0;
+  joints(w, false, false);
 }
 
 /** A visit's timing: the legs share `life` seconds in proportion to length / speed factor `spd[i]` (relative speeds). */
@@ -71,13 +111,13 @@ export function finishVisit(w: Wander, t0: number): void {
   for (let i = 0; i < w.n - 1; i++) s += w.L[i] / w.spd[i];
   for (let i = 0; i < w.n - 1; i++) w.T[i] = w.life * (w.L[i] / w.spd[i]) / s;
   w.once = true; w.t0 = t0; w.on = true; w.pauseA = w.pauseB = 0;
+  joints(w, false, false);
 }
 
-const ease = (u: number, ein: boolean, eout: boolean, o: { s: number; ds: number }): void => {
-  if (ein && eout) { o.s = u * u * (3 - 2 * u); o.ds = 6 * u * (1 - u); }
-  else if (ein) { o.s = u * u * (2 - u); o.ds = u * (4 - 3 * u); }
-  else if (eout) { const v = 1 - u; o.s = 1 - v * v * (2 - v); o.ds = v * (4 - 3 * v); }
-  else { o.s = u; o.ds = 1; }
+/** The share of a leg flown at share `u` of its time, starting with slope `a` and ending with slope `b` (1: its mean speed). */
+export const ease = (u: number, a: number, b: number, o: { s: number; ds: number }): void => {
+  const k2 = 3 - 2 * a - b, k3 = a + b - 2;
+  o.s = u * (a + u * (k2 + u * k3)); o.ds = a + u * (2 * k2 + 3 * k3 * u);
 };
 const E = { s: 0, ds: 1 };
 /** Point and (unnormalised) derivative of leg `i` at s, into `q` (x y z dx dy dz). */
@@ -92,31 +132,41 @@ function leg(w: Wander, i: number, s: number): void {
   Q[3] = d0 * (x1 - p[a]) + d1 * (x2 - x1) + d2 * (p[b] - x2); Q[4] = d0 * (y1 - p[a + 1]) + d1 * (y2 - y1) + d2 * (p[b + 1] - y2); Q[5] = d0 * (z1 - p[a + 2]) + d1 * (z2 - z1) + d2 * (p[b + 2] - z2);
 }
 
-export interface PoseLike { x: number; y: number; z: number; fx: number; fy: number; fz: number; speed: number; state: 0 | 1 | 2; launch: number }
+export interface PoseLike { x: number; y: number; z: number; fx: number; fy: number; fz: number; speed: number; state: 0 | 1 | 2; launch: number; /** The share of its size it is drawn at (1, but for the seconds in which it comes or goes). */ fade: number }
 
 /** Flies leg `i` at fraction `u` of its time, forwards or back, eased; into `out` (place, heading, speed). */
-function fly(w: Wander, i: number, u: number, back: boolean, ein: boolean, eout: boolean, out: PoseLike): void {
-  ease(Math.max(0, Math.min(1, u)), ein, eout, E);
+function fly(w: Wander, i: number, u: number, back: boolean, out: PoseLike): void {
+  const j = (i + 1) % w.n, k = w.T[i] / w.L[i], a = w.vj[back ? j : i] * k, b = w.vj[back ? i : j] * k;
+  ease(Math.max(0, Math.min(1, u)), a, b, E);
   leg(w, i, back ? 1 - E.s : E.s);
   const l = Math.hypot(Q[3], Q[4], Q[5]) || 1, sg = back ? -1 : 1;
   out.x = Q[0]; out.y = Q[1]; out.z = Q[2]; out.fx = sg * Q[3] / l; out.fy = sg * Q[4] / l; out.fz = sg * Q[5] / l;
   out.speed = l * E.ds / w.T[i]; out.state = 1;
 }
 
-/** Waiting at waypoint `at` (0 the first, else the last): hidden, or turning round on the spot from the arrival heading to the departure. */
-function stop(w: Wander, at: number, frac: number, hidden: boolean, out: PoseLike): 0 | 1 | 2 {
+/** Waiting at waypoint `at` (0 the first, else the last) `t` seconds into a pause of `T`: hidden, or at rest and then once round a loop (turnLoop)
+ *  to leave the way it came. */
+function stop(w: Wander, at: number, t: number, T: number, hidden: boolean, out: PoseLike): 0 | 1 | 2 {
   const k = 3 * at, sg = at === 0 ? 1 : -1;
   const dx = sg * w.tg[k], dy = sg * w.tg[k + 1], dz = sg * w.tg[k + 2];   // the way it leaves
   out.x = w.p[k]; out.y = w.p[k + 1]; out.z = w.p[k + 2]; out.speed = 0;
   if (hidden) { out.fx = dx; out.fy = dy; out.fz = dz; out.state = 0; return 0; }
-  const sx = dz, sz = -dx, sl = Math.hypot(sx, sz) || 1, th = Math.max(0, Math.min(1, frac)), a = th * th * (3 - 2 * th) * Math.PI, c = Math.cos(a), s = Math.sin(a);
-  out.fx = -dx * c + (sx / sl) * s; out.fy = -dy * c; out.fz = -dz * c + (sz / sl) * s; out.state = 2;
-  return 2;
+  const v = 0.6 * Math.max(40, w.spd[at === 0 ? 0 : w.n - 2]);
+  about(out, dx, dy, dz, w.turn, v, t, T);
+  return out.state;
+}
+
+/** At rest where `out` is, nose along -d, and in the last part of the wait (`t` of `T` seconds) once round a loop of radius `r` at about `v`
+ *  units a second (a smaller one when the wait is short), to leave along d. */
+export function about(out: PoseLike, dx: number, dy: number, dz: number, r: number, v: number, t: number, T: number): void {
+  const need = LOOP_LEN * r / v, Tl = Math.min(need, T), u = Tl > 0 ? (t - (T - Tl)) / Tl : 1;
+  if (u <= 0) { out.fx = -dx; out.fy = -dy; out.fz = -dz; out.speed = 0; out.state = 2; return; }
+  out.speed = turnLoop(out.x, out.y, out.z, dx, dy, dz, r * Tl / need, Math.min(1, u), out) / Tl; out.state = 1;
 }
 
 /** A route's place at clock `t`: false when the ship is out of the system or its visit is not on. Allocates nothing. */
 export function wanderPose(w: Wander, t: number, out: PoseLike): boolean {
-  out.launch = -1;
+  out.launch = -1; out.fade = 1;
   if (!w.on) { out.state = 0; return false; }
   const nl = w.n - 1;
   if (w.once) {
@@ -124,15 +174,16 @@ export function wanderPose(w: Wander, t: number, out: PoseLike): boolean {
     if (tau < 0 || tau > w.life) { out.state = 0; return false; }
     let u = tau, i = 0;
     while (i < nl - 1 && u > w.T[i]) { u -= w.T[i]; i++; }
-    fly(w, i, u / w.T[i], false, false, false, out);
+    fly(w, i, u / w.T[i], false, out);
+    out.fade = fadeOf(Math.min(tau, w.life - tau));
     // out of cruise at the start and back into it at the end, along the route's own line
     const W = LOCAL_WARP;
     if (tau < W) {
       const g = 1 - tau / W, k = LOCAL_GAP * g * g * g;
-      out.x -= w.tg[0] * k; out.y -= w.tg[1] * k; out.z -= w.tg[2] * k; out.speed += 3 * LOCAL_GAP * g * g / W;
+      out.x -= w.tg[0] * k; out.y -= w.tg[1] * k; out.z -= w.tg[2] * k; along(out, w.tg[0], w.tg[1], w.tg[2], 3 * LOCAL_GAP * g * g / W);
     } else if (tau > w.life - W) {
       const g = (tau - (w.life - W)) / W, k = LOCAL_GAP * g * g * g, e = 3 * (nl + 0);
-      out.x += w.tg[e] * k; out.y += w.tg[e + 1] * k; out.z += w.tg[e + 2] * k; out.speed += 3 * LOCAL_GAP * g * g / W;
+      out.x += w.tg[e] * k; out.y += w.tg[e + 1] * k; out.z += w.tg[e + 2] * k; along(out, w.tg[e], w.tg[e + 1], w.tg[e + 2], 3 * LOCAL_GAP * g * g / W);
     }
     if (tau >= W && tau < W + 3) out.launch = tau - W;
     return true;
@@ -143,7 +194,7 @@ export function wanderPose(w: Wander, t: number, out: PoseLike): boolean {
       const d = w.dw[i], prev = (i + w.n - 1) % w.n;
       if (u < d) { const k = 3 * i; out.x = w.p[k]; out.y = w.p[k + 1]; out.z = w.p[k + 2]; out.fx = w.tg[k]; out.fy = w.tg[k + 1]; out.fz = w.tg[k + 2]; out.speed = 0; out.state = 2; return true; }
       u -= d;
-      if (u < w.T[i]) { fly(w, i, u / w.T[i], false, d > 0, w.dw[(i + 1) % w.n] > 0, out); if (d > 0 && u < 4) out.launch = u; return true; }
+      if (u < w.T[i]) { fly(w, i, u / w.T[i], false, out); if (d > 0 && u < 4) out.launch = u; return true; }
       u -= w.T[i]; void prev;
     }
     return true;
@@ -151,21 +202,30 @@ export function wanderPose(w: Wander, t: number, out: PoseLike): boolean {
   let u = (((t + w.phase) % w.period) + w.period) % w.period, sum = 0;
   for (let i = 0; i < nl; i++) sum += w.T[i];
   const pA = w.pauseA, pB = w.pauseB;
-  if (u < pA) return stop(w, 0, u / (pA || 1), w.hidA, out) !== 0;
+  if (u < pA) return stop(w, 0, u, pA, w.hidA, out) !== 0;
   u -= pA;
   if (u < sum) {
+    if (w.hidA) out.fade = fadeOf(u); if (w.hidB) out.fade = Math.min(out.fade, fadeOf(sum - u));
     let i = 0; while (i < nl - 1 && u > w.T[i]) { u -= w.T[i]; i++; }
-    fly(w, i, u / w.T[i], false, i === 0 && pA > 0, i === nl - 1 && pB > 0, out);
+    fly(w, i, u / w.T[i], false, out);
     if (i === 0 && u < 4 && pA > 0) out.launch = u;
     return true;
   }
   u -= sum;
-  if (u < pB) return stop(w, nl, u / (pB || 1), w.hidB, out) !== 0;
+  if (u < pB) return stop(w, nl, u, pB, w.hidB, out) !== 0;
   u -= pB;
+  if (w.hidB) out.fade = fadeOf(u); if (w.hidA) out.fade = Math.min(out.fade, fadeOf(sum - u));
   let i = nl - 1; while (i > 0 && u > w.T[i]) { u -= w.T[i]; i--; }
-  fly(w, i, u / w.T[i], true, i === nl - 1 && pB > 0, i === 0 && pA > 0, out);
+  fly(w, i, u / w.T[i], true, out);
   if (i === nl - 1 && u < 4 && pB > 0) out.launch = u;
   return true;
+}
+
+/** Adds a speed `v` along the unit (x, y, z) to a pose's own: the nose then points the way it goes. */
+function along(out: PoseLike, x: number, y: number, z: number, v: number): void {
+  const a = out.fx * out.speed + x * v, b = out.fy * out.speed + y * v, c = out.fz * out.speed + z * v, l = Math.hypot(a, b, c);
+  if (l < 1e-6) return;
+  out.fx = a / l; out.fy = b / l; out.fz = c / l; out.speed = l;
 }
 
 // ------------------------------------------------------------------ visits round the pilot

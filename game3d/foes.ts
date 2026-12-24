@@ -17,10 +17,11 @@
  *  a step allocates nothing (names are made at a spawn, a rare event). */
 import { type Vec3, v3 } from './math';
 import { blastDamage, coneScore, steer } from './missile';
+import { carryUp, levelUp } from './shipMotion';
 import {
   FOES, FoeKind, type Hp, PACK_MAX, Relation, SPAWN, Style, applyDamage, dangerTier, epochOf, hash4, maySpawn, newPack, packAt,
 } from './foeTable';
-import { Role, TRAFFIC_CAP, ROLES, type Traffic, newShipPose, poseAt } from './traffic';
+import { GROW_S, Role, TRAFFIC_CAP, ROLES, type Traffic, newShipPose, poseAt } from './traffic';
 import type { HostileHook, Weapon } from './weapon';
 import { SAFE_RANGE } from './weapon';
 import { Dmg } from './weaponTable';
@@ -64,6 +65,10 @@ export class Foes implements HostileHook {
   /** The picture's part, set each frame by props.ts sizeFoes: how much larger the hull is drawn (the size floor; 0 beyond its
    *  reach, the speck) and how far it is leaned about its heading toward the camera. Nothing in the fight reads them. */
   readonly boost = new Float32Array(FOE_CAP).fill(1); readonly roll = new Float32Array(FOE_CAP);
+  /** The hull's up, carried along with the nose (shipMotion.ts: no flip in a steep pass); the share of its size it is drawn at (one that comes in
+   *  sight grows, L1); its turn rate now (radians a second: it winds into a turn and out of it). */
+  readonly upv: Vec3[] = Array.from({ length: FOE_CAP }, () => v3(0, 1, 0)); readonly fade = new Float32Array(FOE_CAP).fill(1);
+  private readonly grow = new Float32Array(FOE_CAP).fill(1); private readonly rate = new Float32Array(FOE_CAP);
   /** 0..1: a sniper's charge glowing before its shot. */
   readonly charge = new Float32Array(FOE_CAP);
   private readonly state = new Uint8Array(FOE_CAP); private readonly timer = new Float32Array(FOE_CAP);
@@ -163,6 +168,7 @@ export class Foes implements HostileHook {
     this.fwd[i].x = fx / l; this.fwd[i].y = fy / l; this.fwd[i].z = fz / l;
     this.vel[i].x = this.fwd[i].x * d.speed; this.vel[i].y = this.fwd[i].y * d.speed; this.vel[i].z = this.fwd[i].z * d.speed;
     this.hp[i].hull = d.hull; this.hp[i].shield = d.shield;
+    levelUp(this.upv[i], this.fwd[i]); this.grow[i] = 0; this.fade[i] = 0.02; this.rate[i] = 0;
     this.flash[i] = 0; this.bank[i] = 0; this.charge[i] = 0; this.state[i] = St.Approach; this.timer[i] = 0;
     this.fireCd[i] = 1 + this.rnd() * 1.5; this.burst[i] = 0; this.ramCd[i] = 0; this.mineCd[i] = 1; this.away[i] = 0; this.hitCd[i] = 0;
     return i;
@@ -277,6 +283,10 @@ export class Foes implements HostileHook {
       const i = this.spawn(FoeKind.Patrol, s.x, s.y, s.z, f.x, f.y, f.z, side, def, dd.faction, dd.seed);
       if (i < 0) return;
       this.name[i] = dd.name; tr.taken[def] = 1;
+      // it goes on as the traffic flew it: its speed, its up, its lean, its size
+      const tv = tr.vel[k], sp = Math.max(20, Math.min(FOES[FoeKind.Patrol].sprint, Math.hypot(tv.x, tv.y, tv.z)));
+      this.vel[i].x = this.fwd[i].x * sp; this.vel[i].y = this.fwd[i].y * sp; this.vel[i].z = this.fwd[i].z * sp;
+      this.upv[i].x = tr.upv[k].x; this.upv[i].y = tr.upv[k].y; this.upv[i].z = tr.upv[k].z; this.bank[i] = tr.bank[k]; this.grow[i] = 1; this.fade[i] = tr.fade[k];
       this.radio = side ? `PATROL ${dd.name}: WE SEE THEM, PILOT. ENGAGING.` : `PATROL ${dd.name}: YOU ARE NOT WELCOME HERE. WEAPONS FREE.`;
       if (side) { this.allies++; if (this.allies >= ALLY.most) return; }
       else this.hostiles++;
@@ -313,6 +323,8 @@ export class Foes implements HostileHook {
 
   private fly(i: number, dt: number): void {
     const d = FOES[this.kind[i]], me = this.pos[i], f = this.fwd[i], want = this.t3;
+    if (this.grow[i] < 1) this.grow[i] = Math.min(1, this.grow[i] + dt / GROW_S);
+    { const g = this.grow[i]; this.fade[i] = Math.max(0.02, g * g * (3 - 2 * g)); }
     if (this.flash[i] > 0) this.flash[i] = Math.max(0, this.flash[i] - 6 * dt);
     if (this.ramCd[i] > 0) this.ramCd[i] -= dt;
     if (this.hitCd[i] > 0) this.hitCd[i] -= dt;
@@ -376,6 +388,8 @@ export class Foes implements HostileHook {
         if (d.style === Style.Capital) this.launch(i, dt);
       }
     }
+    // the way wanted, as a unit: what follows leans it, whatever the distance it was measured over (an approach is a long vector and drowned the rest)
+    { const l = Math.hypot(want.x, want.y, want.z); if (l > 1e-6) { want.x /= l; want.y /= l; want.z /= l; } }
     // keep out of the station's safe zone
     const s = this.station;
     if (s && this.side[i] === 0) {
@@ -401,10 +415,15 @@ export class Foes implements HostileHook {
     const cur = Math.hypot(v.x, v.y, v.z) || 1, sp = cur + Math.max(-RUN.accel * dt, Math.min(RUN.accel * dt, speed - cur));
     if (Math.hypot(want.x, want.y, want.z) < 1e-6) { want.x = f.x; want.y = f.y; want.z = f.z; }
     const ox = f.x, oz = f.z;
-    steer(v, want, d.turn * dt, sp, v);
+    // the turn rate winds up and eases off as the nose comes round (L1: full rate or none, step by step, made a nervous, twitching ship)
+    const wl = Math.hypot(want.x, want.y, want.z), ang = Math.acos(Math.max(-1, Math.min(1, (want.x * v.x + want.y * v.y + want.z * v.z) / (wl * cur))));
+    const aim = Math.min(d.turn, ang * 4), wind = d.turn * 5 * dt;
+    this.rate[i] += Math.max(-wind * 2, Math.min(wind, aim - this.rate[i]));
+    steer(v, want, Math.min(this.rate[i] * dt, ang), sp, v);
     const l = Math.hypot(v.x, v.y, v.z) || 1;
     f.x = v.x / l; f.y = v.y / l; f.z = v.z / l;
     me.x += v.x * dt; me.y += v.y * dt; me.z += v.z * dt;
+    carryUp(this.upv[i], f, 1.5, dt);
     const rate = (oz * f.x - ox * f.z) / Math.max(dt, 1e-3), tgt = Math.max(-1.1, Math.min(1.1, rate * 1.4));
     this.bank[i] += (tgt - this.bank[i]) * (1 - Math.exp(-4 * dt));
   }
@@ -615,9 +634,9 @@ export class Foes implements HostileHook {
     }
   }
 
-  /** Gives a patrol back to the traffic (it flies its route again from where the clock puts it). */
+  /** Gives a patrol back to the traffic (it eases onto its route from where it is: traffic.ts handBack). */
   private letGo(i: number): void {
-    if (this.def[i] >= 0 && this.traffic) this.traffic.taken[this.def[i]] = 0;
+    if (this.def[i] >= 0 && this.traffic) { const s = this.pos[i]; this.traffic.handBack(this.def[i], s.x, s.y, s.z, this.fwd[i], this.upv[i]); }
     this.live[i] = 0; this.def[i] = -1; this.dist[i] = Infinity;
   }
 

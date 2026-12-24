@@ -69,11 +69,12 @@ export class FoePainter extends HazardPainter {
       }
       if (k === FoeKind.Patrol) continue;   // the traffic painter's lights are not drawn for a taken patrol; its mesh glows
       const F = this.F, U = this.U, R = this.R, s = FOE_SHAPES[k], kk = L / 100;
-      shipBasis(fs.fwd[i], ShipRole.Patrol, 0, t, F, U, R, this.t1, this.t2, fs.bank[i] + fs.roll[i]);
-      if (px < 12) {
+      shipBasis(fs.fwd[i], ShipRole.Patrol, 0, t, F, U, R, this.t1, this.t2, fs.bank[i] + fs.roll[i], fs.upv[i]);
+      const dot = Math.min(1, Math.max(0, (16 - px) / 5));   // the engine's light: steady (it throbbed three times a second), gone little by little as the hull grows
+      if (dot > 0.05) {
         const e = s.engine;
         o.x = c.x + (F.x * e[0] + U.x * e[1]) * kk; o.y = c.y + (F.y * e[0] + U.y * e[1]) * kk; o.z = c.z + (F.z * e[0] + U.z * e[1]) * kk;
-        if (proj.project(o, at)) this.put(at.x, at.y, '●', d.rgb as Rgb, 1.8 + 0.6 * Math.sin(t * 19 + i), at.depth, Pri.Hull, Role.Flare, CRISP);
+        if (proj.project(o, at)) this.put(at.x, at.y, '●', d.rgb as Rgb, 2.1 * dot, at.depth, Pri.Hull, Role.Flare, CRISP);
       }
       const ch = fs.charge[i];
       if (ch > 0) {

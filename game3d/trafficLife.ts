@@ -16,6 +16,8 @@ export function sizeBoost(length: number, dist: number, rows: number, tanY: numb
 export const DOCK_GAP = 24;
 /** A patrol wingman flies this many seconds behind its leader (about 1.2 hull lengths at a patrol's speed). */
 export const WING_LAG = 7.5;
+/** On the bay's loop, flown slower at its ends, the wingman keeps farther back. */
+export const BAY_LAG = 12;
 
 export interface Form { lag: number; side: number; lift: number }
 /** Where a convoy's ship holds, in time behind the leader and to the side and above its lane (units). `n` 0 is the

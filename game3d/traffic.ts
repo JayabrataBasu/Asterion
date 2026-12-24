@@ -17,12 +17,13 @@ import { type Vec3, cross, v3 } from './math';
 import { Neutrals } from './radarKinds';
 import { type Body, type LocalSystem } from './system';
 import { type Site, keepOut, extentOf, placeSites } from './sites';
-import { type Wander, LOCAL_SLOTS, hash, latchLocal, localStart, localWindow, newWander, wanderPose } from './trafficRoam';
+import { type Wander, LOCAL_SLOTS, about, ease, fadeOf, hash, latchLocal, localStart, localWindow, newWander, wanderPose } from './trafficRoam';
 import { roamers } from './trafficRoamPlan';
 import { LAUNCH_OUT, type StationDef, SPINDLE_HALF } from './stations';
-import { SHOW_FAR } from './trafficSize';
+import { MESH_FAR, SHOW_FAR } from './trafficSize';
+import { PUSH, carryUp, levelUp, pushAside, turnTo } from './shipMotion';
 import { PASS_SLOTS, type Pass, hp, latchPass, newPass, passPose, passRole, passWindow } from './trafficPass';
-import { DOCK_GAP, WING_LAG, type Form, TRAFFIC_BANK, Trails, convoyForm, escortForm, placeDocks, wingForm } from './trafficLife';
+import { BAY_LAG, DOCK_GAP, WING_LAG, type Form, TRAFFIC_BANK, Trails, convoyForm, escortForm, placeDocks, wingForm } from './trafficLife';
 
 // ------------------------------------------------------------------ tables
 
@@ -42,13 +43,16 @@ export const TRAFFIC_RANGE = 150_000, TRAFFIC_LET_GO = 180_000;
 /** The keep-clear bubble round the player: a ship inside it steers aside, a little more the nearer it is (no collision). */
 /** The longest lane a station's ships fly before they go out of sight into it, and the lane patrol's length (units). */
 export const LANE_MAX = 26_000, SWEEP_LEN = 36_000;
-export const KEEP_CLEAR = 1_400, KEEP_PUSH = 3_000;
+export const KEEP_CLEAR = 1_400;
+/** Under this the bubble is hard: a ship the pilot flies right at is carried along at its edge. */
+export const KEEP_HARD = KEEP_CLEAR * 0.76, KEEP_SOFT = KEEP_CLEAR * 0.95;
+/** Seconds in which a ship taken up in plain sight grows from nothing to its size (it is never there at once), and the pilot's speed over which
+ *  (cruising) no ship minds them. */
+export const GROW_S = 1.5, MIND_SPEED = 600;
 /** Two ships stand at least this many times their mean hull length apart (M6 J2). */
 export const SEP_K = 1.2;
 /** At most this many of the plan's ships have a slot within 25k of the pilot. */
 export const PLAN_NEAR = 3;
-/** A ship starts to move aside this far off (ahead of time, so it is already aside as it passes). */
-export const KEEP_AHEAD = KEEP_CLEAR * 1.8;
 /** Scanning a ship: seconds at scan rate 1, the reach for the targeted ship and for the nearest one. */
 export const SHIP_SCAN_TIME = 1.5, SHIP_SCAN_RANGE = 3_500, SHIP_NEAR_SCAN = 1_500;
 
@@ -228,7 +232,7 @@ export function buildPlan(system: PlanSystem, station: StationDef | null, climat
       const len = Math.hypot(d.B.x - d.A.x, d.B.y - d.A.y, d.B.z - d.A.z);
       d.kA = Math.min(len * 0.45, 3_000); d.kB = len * 0.3;
       d.legT = len * 1.2 / info.speed;
-      d.dwellA = pick(r, info.dwell[0], info.dwell[1]); d.dwellB = pick(r, 4, 14);
+      d.dwellA = pick(r, info.dwell[0], info.dwell[1]); d.dwellB = pick(r, 45, 60);   // it waits, then flies round a loop to come back (trafficRoam.ts about)
       d.phase = r.next() * (2 * d.legT + d.dwellA + d.dwellB);
     } else if (e.role === Role.Shuttle && station) {
       // holds in front of the bay (M6 J1): a loop across the way out, so a pilot just launched sees it
@@ -253,14 +257,14 @@ export function buildPlan(system: PlanSystem, station: StationDef | null, climat
       d.nameA = station.name; d.nameB = bodyName(patrolBody); d.centreName = 'THE ' + bodyName(patrolBody) + ' LANE';
       const len = Math.hypot(d.B.x - d.A.x, d.B.y - d.A.y, d.B.z - d.A.z);
       d.kA = d.kB = Math.min(len * 0.3, 8_000); d.legT = Math.max(60, len * 1.25 / info.speed);
-      d.dwellA = d.dwellB = 6; d.phase = ph * 2 * (d.legT + 6);
+      d.dwellA = d.dwellB = 50; d.phase = ph * 2 * (d.legT + 50);   // each turn is a wide loop
       const f: Form = { lag: 0, side: 0, lift: 0 };
       if (e.v === 1) { wingForm(f); d.lag = f.lag; d.side = off + sg * f.side; } else d.side = off;
     } else if (e.role === Role.Patrol && e.pair === 0 && station) {
       // the station's patrol pair guards the approach (M6 J1): a wide loop across the way out of the bay, the wingman behind
       def = blankDef(i, e.role, Mode.Orbit, num, name, faction, climate.faction, 'NONE - PATROL CRAFT');
       bayLoop(def, station, rngOf(seed, sid, 100, 0x7a5d), BAY_PATROL, 1, info.speed);
-      if (e.v === 1) def.lag = WING_LAG;
+      if (e.v === 1) def.lag = BAY_LAG;
     } else if (e.role === Role.Patrol) {
       def = blankDef(i, e.role, Mode.Orbit, num, name, faction, climate.faction, 'NONE - PATROL CRAFT');
       const pairR = rngOf(seed, sid, (e.pair ?? 0) + 100, 0x7a5d);   // both of a pair fly the same loop
@@ -322,14 +326,17 @@ export function scheduleDocks(defs: ShipDef[]): void {
 }
 
 /** The loops in front of a station's bay (M6 J1): how far out past the launch point their centre is, their half widths
- *  across (level) and up. From the launch point, facing out, they stay 2-5k away and inside the view. */
-export const BAY_PATROL = { out: 3_500, across: 2_300, up: 1_000 }, BAY_SHUTTLE = { out: 4_500, across: 1_500, up: 700 };
-function bayLoop(d: ShipDef, st: StationDef, r: Rng, L: { out: number; across: number; up: number }, sg: number, speed: number): void {
+ *  across (level) and deep, and how high they stand. From the launch point, facing out, they stay 2-5k away and inside the view. */
+export const BAY_PATROL = { out: 3_400, across: 2_300, deep: 1_200, lift: -350 }, BAY_SHUTTLE = { out: 3_700, across: 1_700, deep: 900, lift: 1_000 };
+/** The loops lie nearly level, tilted up by this (radians) away from the bay, so the ships never climb straight up (L1). */
+export const BAY_TILT = 0.3;
+function bayLoop(d: ShipDef, st: StationDef, r: Rng, L: { out: number; across: number; deep: number; lift: number }, sg: number, speed: number): void {
   const a = st.axis, u = st.up, at = LAUNCH_OUT + L.out;
-  d.c.x = st.pos.x + a.x * at; d.c.y = st.pos.y + a.y * at; d.c.z = st.pos.z + a.z * at;
+  d.c.x = st.pos.x + a.x * at + u.x * L.lift; d.c.y = st.pos.y + a.y * at + u.y * L.lift; d.c.z = st.pos.z + a.z * at + u.z * L.lift;
   cross(d.e1, a, u); unit(d.e1, d.e1.x, d.e1.y, d.e1.z);
-  d.e2.x = u.x; d.e2.y = u.y; d.e2.z = u.z;
-  d.ra = L.across; d.rb = L.up; d.w = sg * speed / L.across; d.a0 = r.next() * Math.PI * 2; d.centreName = st.name + ' APPROACH';
+  const ct = Math.cos(BAY_TILT), sn = Math.sin(BAY_TILT);
+  d.e2.x = a.x * ct + u.x * sn; d.e2.y = a.y * ct + u.y * sn; d.e2.z = a.z * ct + u.z * sn;
+  d.ra = L.across; d.rb = L.deep; d.w = sg * speed / L.across; d.a0 = r.next() * Math.PI * 2; d.centreName = st.name + ' APPROACH';
 }
 
 /** Sets an orbit: a tilted ellipse about `c`, going round at `speed`. */
@@ -344,18 +351,18 @@ function orbit(d: ShipDef, r: Rng, c: Readonly<Vec3>, R: number, flat: number, s
 // ------------------------------------------------------------------ where a ship is
 
 /** A ship's place and heading at an instant (system coordinates). `state`: 0 gone (inside the station), 1 under way, 2 holding
- *  (or waiting its turn at the queue point). `launch`: seconds since it left the slot while that is under 4, else -1. */
-export interface Pose { x: number; y: number; z: number; fx: number; fy: number; fz: number; speed: number; state: 0 | 1 | 2; launch: number }
-export const newShipPose = (): Pose => ({ x: 0, y: 0, z: 0, fx: 1, fy: 0, fz: 0, speed: 0, state: 1, launch: -1 });
+ *  (or waiting its turn at the queue point). `launch`: seconds since it left the slot while that is under 4, else -1. `fade`: the
+ *  share of its size it is drawn at (1, but for the seconds in which it comes or goes); `lane`: 0, up to 1 at the slot on the run in or out. */
+export interface Pose { x: number; y: number; z: number; fx: number; fy: number; fz: number; speed: number; state: 0 | 1 | 2; launch: number; fade: number; lane: number }
+export const newShipPose = (): Pose => ({ x: 0, y: 0, z: 0, fx: 1, fy: 0, fz: 0, speed: 0, state: 1, launch: -1, fade: 1, lane: 0 });
 
 const smooth = (u: number): number => u * u * (3 - 2 * u);
 const dsmooth = (u: number): number => 6 * u * (1 - u);
-const T = v3();
 
 /** The place of a ship at clock `t`: a pure function of the definition and the clock. False when it is inside the station
  *  (docked), where `out` is left at the slot. Allocates nothing. */
 export function poseAt(d: ShipDef, clock: number, out: Pose): boolean {
-  out.state = 1; out.launch = -1;
+  out.state = 1; out.launch = -1; out.fade = 1; out.lane = 0;
   if (d.mode === Mode.Pass) { const on = !!d.pass && passPose(d.pass, clock, out); if (!on) out.state = 0; return on; }
   if (d.mode === Mode.Wander) { const on = !!d.roam && wanderPose(d.roam, clock - d.lag, out); if (!on) out.state = 0; return on; }
   const t = clock - d.lag;
@@ -383,13 +390,13 @@ export function poseAt(d: ShipDef, clock: number, out: Pose): boolean {
     if (u < R) {   // out of the slot along the lane
       const w = u / R, s = smooth(w);
       out.x = sx + ax * qd * s; out.y = sy + ay * qd * s; out.z = sz + az * qd * s; out.fx = ax; out.fy = ay; out.fz = az;
-      out.speed = qd * dsmooth(w) / R; out.launch = u < 4 ? u : -1;
+      out.speed = qd * dsmooth(w) / R; out.launch = u < 4 ? u : -1; out.fade = fadeOf(u); out.lane = 1 - s;
       return true;
     }
     u -= R;
     if (u < d.legT) { bezier(d, true, u / d.legT, out); return true; }
     u -= d.legT;
-    if (u < d.dwellB) return hold(d, d.B, d.dB, d.dockB, d.dwellB > 0 ? u / d.dwellB : 1, out);
+    if (u < d.dwellB) return hold(d, d.B, d.dB, d.dockB, u, d.dwellB, out);
     u -= d.dwellB;
     if (u < d.legT) { bezier(d, false, u / d.legT, out); return true; }
     u -= d.legT;
@@ -397,14 +404,14 @@ export function poseAt(d: ShipDef, clock: number, out: Pose): boolean {
     u -= d.qwait;
     const w = Math.min(1, u / R), s = smooth(w);
     out.x = sx + ax * qd * (1 - s); out.y = sy + ay * qd * (1 - s); out.z = sz + az * qd * (1 - s); out.fx = -ax; out.fy = -ay; out.fz = -az;
-    out.speed = qd * dsmooth(w) / R;
+    out.speed = qd * dsmooth(w) / R; out.fade = fadeOf(R - u); out.lane = s;
     return true;
   }
-  if (u < d.dwellA) return hold(d, d.A, d.dA, d.dockA, d.dwellA > 0 ? u / d.dwellA : 1, out);
+  if (u < d.dwellA) return hold(d, d.A, d.dA, d.dockA, u, d.dwellA, out);
   u -= d.dwellA;
   if (u < d.legT) { bezier(d, true, u / d.legT, out); return true; }
   u -= d.legT;
-  if (u < d.dwellB) return hold(d, d.B, d.dB, d.dockB, d.dwellB > 0 ? u / d.dwellB : 1, out);
+  if (u < d.dwellB) return hold(d, d.B, d.dB, d.dockB, u, d.dwellB, out);
   u -= d.dwellB;
   bezier(d, false, u / d.legT, out);
   return true;
@@ -413,7 +420,10 @@ export function poseAt(d: ShipDef, clock: number, out: Pose): boolean {
 /** A point of a leg A to B (or back): the cubic out of the port's direction, eased; heading and speed from its derivative; the
  *  lane offset (a convoy's or patrol's side and lift) swelling and fading along the leg. */
 function bezier(d: ShipDef, fromA: boolean, v: number, out: Pose): void {
-  const s = smooth(v), P0 = fromA ? d.A : d.B, P3 = fromA ? d.B : d.A, D0 = fromA ? d.dA : d.dB, D3 = fromA ? d.dB : d.dA, k0 = fromA ? d.kA : d.kB, k3 = fromA ? d.kB : d.kA;
+  // a far end where it goes out of sight (dockB) is met and left at speed; it fades out and in there
+  ease(v, d.dockB && !fromA ? 1 : 0, d.dockB && fromA ? 1 : 0, EZ);
+  if (d.dockB) out.fade = fadeOf((fromA ? 1 - v : v) * d.legT);
+  const s = EZ.s, P0 = fromA ? d.A : d.B, P3 = fromA ? d.B : d.A, D0 = fromA ? d.dA : d.dB, D3 = fromA ? d.dB : d.dA, k0 = fromA ? d.kA : d.kB, k3 = fromA ? d.kB : d.kA;
   const x1 = P0.x + D0.x * k0, y1 = P0.y + D0.y * k0, z1 = P0.z + D0.z * k0, x2 = P3.x + D3.x * k3, y2 = P3.y + D3.y * k3, z2 = P3.z + D3.z * k3;
   const q = 1 - s, a = q * q * q, b = 3 * q * q * s, c = 3 * q * s * s, e = s * s * s;
   out.x = a * P0.x + b * x1 + c * x2 + e * P3.x; out.y = a * P0.y + b * y1 + c * y2 + e * P3.y; out.z = a * P0.z + b * z1 + c * z2 + e * P3.z;
@@ -421,24 +431,26 @@ function bezier(d: ShipDef, fromA: boolean, v: number, out: Pose): void {
   const p = 3 * q * q, r2 = 6 * q * s, w = 3 * s * s;
   const tx = p * (x1 - P0.x) + r2 * (x2 - x1) + w * (P3.x - x2), ty = p * (y1 - P0.y) + r2 * (y2 - y1) + w * (P3.y - y2), tz = p * (z1 - P0.z) + r2 * (z2 - z1) + w * (P3.z - z2);
   const l = Math.hypot(tx, ty, tz) || 1;
-  out.fx = tx / l; out.fy = ty / l; out.fz = tz / l; out.speed = l * dsmooth(v) / d.legT;
+  out.fx = tx / l; out.fy = ty / l; out.fz = tz / l; out.speed = l * EZ.ds / d.legT;
   if (d.side !== 0 || d.lift !== 0) {
-    // to the starboard of the heading (level), and up; zero at both ends so the ships meet at the port
-    const k = Math.sin(Math.PI * v), sl = Math.hypot(out.fz, out.fx) || 1;
-    out.x += (out.fz / sl) * d.side * k * -1; out.z += (out.fx / sl) * d.side * k; out.y += d.lift * k;
+    // to the starboard of the heading (level), and up: swelling with the way flown (not with the time: a ship at rest does not slide) and flat at
+    // both ends, so the ships meet at the port; the sidestep's own rate, and the turn of the way it is square to, go into the heading
+    const sn = Math.sin(Math.PI * s), k = sn * sn, dk = 2 * Math.PI * sn * Math.cos(Math.PI * s), sl = Math.hypot(tx, tz) || 1, nx = -tz / sl, nz = tx / sl;
+    const p2 = 6 * q, r3 = 6 * s, ax = p2 * (x2 - 2 * x1 + P0.x) + r3 * (P3.x - 2 * x2 + x1), az = p2 * (z2 - 2 * z1 + P0.z) + r3 * (P3.z - 2 * z2 + z1);
+    const w1 = (tx * az - tz * ax) / (sl * sl);   // the way's turn a unit of s
+    out.x += nx * d.side * k; out.z += nz * d.side * k; out.y += d.lift * k;
+    const ux = tx + d.side * (nx * dk - nz * w1 * k), uy = ty + d.lift * dk, uz = tz + d.side * (nz * dk + nx * w1 * k), ul = Math.hypot(ux, uy, uz) || 1;
+    out.fx = ux / ul; out.fy = uy / ul; out.fz = uz / ul; out.speed = ul * EZ.ds / d.legT;
   }
 }
+const EZ = { s: 0, ds: 1 };
 
-/** At a port: hidden inside a station, else turning round on the spot (from the arrival heading, -dir, to the departure,
- *  dir) over the wait. */
-function hold(_d: ShipDef, P: Readonly<Vec3>, dir: Readonly<Vec3>, docked: boolean, w: number, out: Pose): boolean {
+/** At a port, `t` of `T` seconds into the wait: hidden inside a station, else at rest as it came in (nose along -dir) and then once round a wide
+ *  loop to leave along dir (never about on the spot, L1). */
+function hold(d: ShipDef, P: Readonly<Vec3>, dir: Readonly<Vec3>, docked: boolean, t: number, T: number, out: Pose): boolean {
   out.x = P.x; out.y = P.y; out.z = P.z; out.speed = 0;
   if (docked) { out.fx = dir.x; out.fy = dir.y; out.fz = dir.z; out.state = 0; return false; }
-  out.state = 2;
-  // a side vector square to dir
-  const sx = dir.z, sy = 0, sz = -dir.x, sl = Math.hypot(sx, sz) || 1, th = smooth(Math.max(0, Math.min(1, w))) * Math.PI, c = Math.cos(th), s = Math.sin(th);
-  T.x = sx / sl; T.y = sy; T.z = sz / sl;
-  out.fx = -dir.x * c + T.x * s; out.fy = -dir.y * c + T.y * s; out.fz = -dir.z * c + T.z * s;
+  about(out, dir.x, dir.y, dir.z, 0.7 * ROLES[d.role].length, 0.7 * ROLES[d.role].speed, t, T);
   return true;
 }
 
@@ -490,6 +502,17 @@ export class Traffic {
   /** Each slot's last places in system coordinates (the engine trail), and the active body's origin `look` last saw. */
   readonly trails = new Trails(TRAFFIC_CAP);
   readonly org: Vec3 = v3();
+  /** Per slot: the hull's up, carried along with the nose (shipMotion.ts: it never flips), and how much of its size a ship is drawn at (it grows
+   *  when taken up in sight and shrinks where it goes out of it). */
+  readonly upv: Vec3[] = Array.from({ length: TRAFFIC_CAP }, () => v3(0, 1, 0));
+  readonly fade = new Float32Array(TRAFFIC_CAP).fill(1);
+  private readonly grow = new Float32Array(TRAFFIC_CAP).fill(1);
+  /** Per slot: its velocity as it moves (its way's and its sidestep's). */
+  readonly vel: Vec3[] = Array.from({ length: TRAFFIC_CAP }, () => v3());
+  private readonly offV: Vec3[] = Array.from({ length: TRAFFIC_CAP }, () => v3()); private readonly push: Vec3[] = Array.from({ length: TRAFFIC_CAP }, () => v3());
+  private readonly want = v3();
+  /** The next step is the first of a visit, or the pilot has been put somewhere else: the ships are there, they do not grow. */
+  private fresh = true; private readonly lastP = v3();
   private readonly prevF: Vec3[] = Array.from({ length: TRAFFIC_CAP }, () => v3());
   readonly name: string[] = Array.from({ length: TRAFFIC_CAP }, () => '');
   /** Per slot: centre in the system's coordinates and in the active body's (`look`), heading, and the steering offset. */
@@ -549,7 +572,7 @@ export class Traffic {
 
   /** Lets go of every ship (a jump, a new voyage). */
   dispose(): void {
-    this.crowded = false;
+    this.crowded = false; this.fresh = true;
     this.ship.fill(-1); this.defSlot.fill(-1); this.visible.fill(0); this.used = this.shown = 0; this.neutrals.clear(); this.trails.resetAll(); this.bank.fill(0); this.launch.fill(-1);
     for (let k = 0; k < TRAFFIC_CAP; k++) { this.name[k] = ''; this.off[k].x = this.off[k].y = this.off[k].z = 0; }
   }
@@ -565,6 +588,9 @@ export class Traffic {
     const t0 = performance.now(), pose = this.pose, near = TRAFFIC_RANGE * TRAFFIC_RANGE, far = TRAFFIC_LET_GO * TRAFFIC_LET_GO;
     if (pilot) { this.latchPasses(t, p, pilot.vel, pilot.nose, pilot.up); this.latchLocals(t, p, pilot.vel); }
     this.used = 0; this.shown = 0;
+    const pv = pilot ? pilot.vel : ZERO, mind = Math.hypot(pv.x, pv.y, pv.z) <= MIND_SPEED;
+    if (Math.hypot(p.x - this.lastP.x, p.y - this.lastP.y, p.z - this.lastP.z) > 3_000 && mind) this.fresh = true;
+    this.lastP.x = p.x; this.lastP.y = p.y; this.lastP.z = p.z;
     this.givePlanSlots(t, p, near);
     // a crowd round the pilot (a station's lanes: 4 or more of the plan's ships within 25k) is enough: the visits step back until it thins
     let planNear = 0;
@@ -575,7 +601,7 @@ export class Traffic {
     for (let q = 0; q < n; q++) {
       const i = q < P ? this.passFirst + q : q - P, d = this.defs[i];
       if (this.taken[i]) { const s0 = this.defSlot[i]; if (s0 >= 0) { this.defSlot[i] = -1; this.ship[s0] = -1; this.visible[s0] = 0; this.name[s0] = ''; this.trails.reset(s0); } continue; }
-      if (i >= this.localFirst && this.crowded) { const s0 = this.defSlot[i]; if (s0 >= 0) this.release(s0); continue; }
+      if (i >= this.localFirst && this.crowded && (this.defSlot[i] < 0 || this.slotD2[this.defSlot[i]] > MESH_FAR * MESH_FAR)) { const s0 = this.defSlot[i]; if (s0 >= 0) this.release(s0); continue; }   // one in sight flies on
       const live = poseAt(d, t, pose), dx = pose.x - p.x, dy = pose.y - p.y, dz = pose.z - p.z, d2 = dx * dx + dy * dy + dz * dz;
       let k = this.defSlot[i];
       if (k < 0) {
@@ -585,79 +611,102 @@ export class Traffic {
         this.take(i, k, pose);
       } else if (d2 > far) { this.defSlot[i] = -1; this.ship[k] = -1; this.visible[k] = 0; this.name[k] = ''; this.trails.reset(k); continue; }
       this.used++; this.slotD2[k] = d2;
-      const o = this.off[k], sys = this.sys[k];
-      // the keep-clear bubble: steer aside, softly
-      let tx = 0, ty = 0, tz = 0;
-      const dist = Math.sqrt(d2);
-      if (dist < KEEP_AHEAD) {
-        // aside, square to its heading, on the side it is already on (so one flying straight at the pilot keeps to one side; M6 J1)
-        // the side: the way it is already pushed (kept, whatever it or the pilot does, until it is clear), else square to its
-        // heading the way it lies off the pilot
-        const ol = Math.hypot(o.x, o.y, o.z);
-        let px = 0, py = 0, pz = 0, pl: number, kept = false;
-        if (ol > 50) {
-          px = o.x / ol; py = o.y / ol; pz = o.z / ol;
-          const sd = dx * px + dy * py + dz * pz;
-          kept = sd + KEEP_PUSH >= KEEP_CLEAR;   // let go when the way pushed can no longer hold it clear (it lies far the other way)
-        }
-        if (!kept) {
-          const pa = dx * pose.fx + dy * pose.fy + dz * pose.fz; px = dx - pose.fx * pa; py = dy - pose.fy * pa; pz = dz - pose.fz * pa; pl = Math.hypot(px, py, pz);
-          if (pl < 1) { px = pose.fz; py = 0; pz = -pose.fx; pl = Math.hypot(px, pz); if (pl < 1e-6) { px = 1; pl = 1; } }
-          px /= pl; py /= pl; pz /= pl;
-        }
-        // just far enough that way that it passes on the bubble's edge (at most KEEP_PUSH)
-        const side = dx * px + dy * py + dz * pz, al = Math.hypot(dx - px * side, dy - py * side, dz - pz * side);
-        const want = Math.min(KEEP_CLEAR, Math.sqrt(Math.max(0, KEEP_AHEAD * KEEP_AHEAD - al * al)));
-        const push = Math.min(KEEP_PUSH, Math.max(0, want - side));
-        tx = px * push; ty = py * push; tz = pz * push;
-      }
-      // ships keep clear of each other: the one in the higher slot stands off to SEP_K x the mean hull length from any in a lower one
-      if (live) {
-        const bx = tx, by = ty, bz = tz, Lk = ROLES[d.role].length;
-        for (let s2 = 0; s2 < k; s2++) {
-          if (this.ship[s2] < 0 || !this.visible[s2]) continue;
-          const q = this.sys[s2], ex = pose.x - q.x, ey = pose.y - q.y, ez = pose.z - q.z, sep = SEP_K * (Lk + ROLES[this.role[s2]].length) / 2;
-          if (Math.abs(ex) > sep || Math.abs(ey) > sep || Math.abs(ez) > sep) continue;
-          const e = Math.hypot(ex, ey, ez);
-          if (e >= sep) continue;
-          if (e < 1) { tx += pose.fz * sep; tz -= pose.fx * sep; continue; }
-          tx += ex / e * (sep - e); ty += ey / e * (sep - e); tz += ez / e * (sep - e);
-        }
-        // the pilot's bubble comes first: a sidestep from a ship that would put this one inside it is dropped
-        if (Math.hypot(pose.x + tx - p.x, pose.y + ty - p.y, pose.z + tz - p.z) < KEEP_CLEAR * 0.85) { tx = bx; ty = by; tz = bz; }
-      }
-      const f = 1 - Math.exp(-6 * Math.min(dt, 0.25));
-      o.x += (tx - o.x) * f; o.y += (ty - o.y) * f; o.z += (tz - o.z) * f;
+      const o = this.off[k], sys = this.sys[k], ov = this.offV[k], v = this.vel[k];
+      this.aside(k, pose, live, p, pv, mind, dt);
       sys.x = pose.x + o.x; sys.y = pose.y + o.y; sys.z = pose.z + o.z;
-      // whatever the sidesteps, no ship is ever inside the pilot's bubble (a hard floor under the soft push)
-      {
-        const rx = sys.x - p.x, ry = sys.y - p.y, rz = sys.z - p.z, rl = Math.hypot(rx, ry, rz), floor = KEEP_CLEAR * 0.76;
-        if (rl < floor && rl > 1e-6) { const k2 = floor / rl; sys.x = p.x + rx * k2; sys.y = p.y + ry * k2; sys.z = p.z + rz * k2; o.x = sys.x - pose.x; o.y = sys.y - pose.y; o.z = sys.z - pose.z; }
+      // whatever the sidesteps, no ship is ever well inside the pilot's bubble: one flown right at is carried along at its edge
+      if (mind && pose.speed < MIND_SPEED) {
+        const rx = sys.x - p.x, ry = sys.y - p.y, rz = sys.z - p.z, rl = Math.hypot(rx, ry, rz);
+        if (rl < KEEP_HARD && rl > 1e-6) {
+          const nx = rx / rl, ny = ry / rl, nz = rz / rl, more = KEEP_HARD - rl;
+          sys.x += nx * more; sys.y += ny * more; sys.z += nz * more; set(o, sys.x - pose.x, sys.y - pose.y, sys.z - pose.z);
+          const g = (pv.x - pose.fx * pose.speed - ov.x) * nx + (pv.y - pose.fy * pose.speed - ov.y) * ny + (pv.z - pose.fz * pose.speed - ov.z) * nz;
+          if (g > 0) { ov.x += nx * g; ov.y += ny * g; ov.z += nz * g; }
+        }
       }
-      const fw = this.fwd[k]; fw.x = pose.fx; fw.y = pose.fy; fw.z = pose.fz;
+      set(v, pose.fx * pose.speed + ov.x, pose.fy * pose.speed + ov.y, pose.fz * pose.speed + ov.z);
+      // the nose along the way it really goes (a slow one keeps its own and slides on its thrusters), turned at a limited rate
+      const fw = this.fwd[k], own = Math.max(pose.speed, 60), step = Math.min(dt, 0.25);
+      { const hx = pose.fx * own + ov.x, hy = pose.fy * own + ov.y, hz = pose.fz * own + ov.z, hl = Math.hypot(hx, hy, hz); if (hl > 1) turnTo(fw, hx / hl, hy / hl, hz / hl, 6, 0.8, step); }
+      carryUp(this.upv[k], fw, 1.2, step);
       this.speed[k] = pose.speed; this.state[k] = pose.state; this.launch[k] = pose.launch;
-      // the lean into a turn: the heading's turn rate about the system's up, smoothed
+      if (this.grow[k] < 1) this.grow[k] = Math.min(1, this.grow[k] + dt / GROW_S);
+      { const g = this.grow[k]; this.fade[k] = pose.fade * g * g * (3 - 2 * g); }
+      // the lean into a turn: the nose's turn rate about the system's up, smoothed
       const pf = this.prevF[k];
       if (dt > 1e-4) {
-        const rate = (pf.z * pose.fx - pf.x * pose.fz) / Math.min(dt, 0.25), tgt = Math.max(-TRAFFIC_BANK, Math.min(TRAFFIC_BANK, rate * 14));
-        this.bank[k] += (tgt - this.bank[k]) * (1 - Math.exp(-3 * Math.min(dt, 0.25)));
-        pf.x = pose.fx; pf.y = pose.fy; pf.z = pose.fz;
+        const rate = (pf.z * fw.x - pf.x * fw.z) / step, tgt = Math.max(-TRAFFIC_BANK, Math.min(TRAFFIC_BANK, rate * 9));
+        this.bank[k] += (tgt - this.bank[k]) * (1 - Math.exp(-1.5 * step));
+        set(pf, fw.x, fw.y, fw.z);
       }
       let vis = live ? 1 : 0;
-      if (vis) for (let h = 0; h < this.hide.length; h++) { const b = this.hide[h]; if (Math.hypot(sys.x - b.pos.x, sys.y - b.pos.y, sys.z - b.pos.z) < b.r) { vis = 0; break; } }
+      if (vis) for (let h = 0; h < this.hide.length; h++) {
+        const b = this.hide[h], over = Math.hypot(sys.x - b.pos.x, sys.y - b.pos.y, sys.z - b.pos.z) - b.r;
+        if (over < 0) { vis = 0; break; }
+        if (over < 900) { const g = over / 900; this.fade[k] *= g * g * (3 - 2 * g); }   // it dwindles as it goes in, and grows as it comes out
+      }
       this.visible[k] = vis; this.shown += vis;
       if (vis) this.trails.push(k, t, sys.x, sys.y, sys.z); else this.trails.reset(k);
     }
-    // slots whose ship was let go are free; the rest stay as they were
+    this.fresh = false;
     this.lastMs = performance.now() - t0;
+  }
+
+  /** Steers slot `k` aside from the pilot and from the ships in lower slots (L1): a push that grows and fades softly, a pull back to its way, a
+   *  drag; the sidestep is a speed that changes little by little, so a ship never jumps or jerks aside. */
+  private aside(k: number, pose: Pose, live: boolean, p: Readonly<Vec3>, pv: Readonly<Vec3>, mind: boolean, dt: number): void {
+    const o = this.off[k], ov = this.offV[k], a = this.push[k], w = this.want, n = Math.max(1, Math.ceil(Math.min(dt, 1) / 0.034)), h = Math.min(dt, 1) / n;
+    // the side it takes when it would meet something head on: its own starboard, level
+    const sl = Math.hypot(pose.fx, pose.fz), sx = sl > 1e-3 ? -pose.fz / sl : 1, sz = sl > 1e-3 ? pose.fx / sl : 0, own = ROLES[this.role[k]].length;
+    for (let q = 0; q < n; q++) {
+      const x = pose.x + o.x, y = pose.y + o.y, z = pose.z + o.z, u = pose.fx * pose.speed + ov.x, v = pose.fy * pose.speed + ov.y, e = pose.fz * pose.speed + ov.z;
+      set(w, 0, 0, 0);
+      if (live) {
+        for (let s = 0; s < k; s++) {
+          if (this.ship[s] < 0 || !this.visible[s]) continue;
+          const b = this.sys[s], c = this.vel[s];
+          pushAside(x - b.x, y - b.y, z - b.z, u - c.x, v - c.y, e - c.z, SEP_K * (own + ROLES[this.role[s]].length) / 2, sx, 0, sz, w);
+        }
+        const free = 1 - pose.lane, m = Math.hypot(w.x, w.y, w.z), cut = free * (m > PUSH.most / 2 ? PUSH.most / 2 / m : 1);
+        w.x *= cut; w.y *= cut; w.z *= cut;   // in the slot's lane it keeps to the line
+        if (mind) pushAside(x - p.x, y - p.y, z - p.z, u - pv.x, v - pv.y, e - pv.z, KEEP_CLEAR, sx, 0, sz, w);
+      }
+      const m = Math.hypot(w.x, w.y, w.z), cut = m > PUSH.most ? PUSH.most / m : 1, f = 1 - Math.exp(-PUSH.ease * h);
+      a.x += (w.x * cut - a.x) * f; a.y += (w.y * cut - a.y) * f; a.z += (w.z * cut - a.z) * f;
+      const pull = PUSH.pull + 0.12 * pose.lane, drag = PUSH.drag + 0.4 * pose.lane;
+      ov.x += (a.x - pull * o.x - drag * ov.x) * h; ov.y += (a.y - pull * o.y - drag * ov.y) * h; ov.z += (a.z - pull * o.z - drag * ov.z) * h;
+      if (live && mind && pose.speed < MIND_SPEED) {   // the bubble's own spring, for what the push could not hold off
+        const rx = x - p.x, ry = y - p.y, rz = z - p.z, r = Math.hypot(rx, ry, rz) || 1, deep = KEEP_SOFT - r;
+        if (deep > 0) {
+          const inward = -((u - pv.x) * rx + (v - pv.y) * ry + (e - pv.z) * rz) / r, g = (1.5 * deep + (inward > 0 ? 3 * inward * Math.min(1, deep / 80) : 0)) * h / r;
+          ov.x += rx * g; ov.y += ry * g; ov.z += rz * g;
+        }
+      }
+      o.x += ov.x * h; o.y += ov.y * h; o.z += ov.z * h;
+    }
   }
 
   private take(i: number, k: number, pose: Pose): void {
     const d = this.defs[i];
     this.defSlot[i] = k; this.ship[k] = i; this.name[k] = d.name; this.role[k] = d.role;
-    this.off[k].x = this.off[k].y = this.off[k].z = 0; this.trails.reset(k); this.bank[k] = 0;
-    this.prevF[k].x = pose.fx; this.prevF[k].y = pose.fy; this.prevF[k].z = pose.fz;
+    set(this.off[k], 0, 0, 0); set(this.offV[k], 0, 0, 0); set(this.push[k], 0, 0, 0); this.trails.reset(k); this.bank[k] = 0;
+    set(this.prevF[k], pose.fx, pose.fy, pose.fz); set(this.fwd[k], pose.fx, pose.fy, pose.fz); levelUp(this.upv[k], this.fwd[k]);
+    this.grow[k] = this.fresh ? 1 : 0; this.fade[k] = 0;
   }
+  /** A ship of the plan that flew elsewhere (foes.ts: a patrol that fought) comes back at (x, y, z) with its nose along `f`: it is taken up there
+   *  and eases onto its route from where it is. False when it cannot be (no slot, or its route is too far off). */
+  handBack(i: number, x: number, y: number, z: number, f: Readonly<Vec3>, up: Readonly<Vec3>): boolean {
+    this.taken[i] = 0;
+    const d = this.defs[i], pose = this.pose2;
+    if (!d || !this.enabled || this.defSlot[i] >= 0 || !poseAt(d, this.clock, pose) || Math.hypot(x - pose.x, y - pose.y, z - pose.z) > 3_000) return false;
+    let k = -1; for (let s = 0; s < TRAFFIC_CAP; s++) if (this.ship[s] < 0) { k = s; break; }
+    if (k < 0) return false;
+    this.take(i, k, pose);
+    set(this.off[k], x - pose.x, y - pose.y, z - pose.z); set(this.fwd[k], f.x, f.y, f.z); set(this.prevF[k], f.x, f.y, f.z); set(this.upv[k], up.x, up.y, up.z);
+    this.grow[k] = 1; this.slotD2[k] = (x - this.lastP.x) ** 2 + (y - this.lastP.y) ** 2 + (z - this.lastP.z) ** 2;
+    return true;
+  }
+
   private release(k: number): void {
     const i = this.ship[k]; if (i >= 0) this.defSlot[i] = -1;
     this.ship[k] = -1; this.visible[k] = 0; this.name[k] = ''; this.trails.reset(k);
@@ -682,7 +731,7 @@ export class Traffic {
       if (bd < SHOW_FAR * SHOW_FAR) { let nh = 0; for (let s = 0; s < TRAFFIC_CAP; s++) if (this.ship[s] >= 0 && this.ship[s] < this.passFirst && this.slotD2[s] < SHOW_FAR * SHOW_FAR) nh++; if (nh >= PLAN_NEAR) return; }
       let k = -1;
       if (held < room) { for (let s = 0; s < TRAFFIC_CAP; s++) if (this.ship[s] < 0) { k = s; break; } }
-      else if (far >= 0 && fd > SHOW_FAR * SHOW_FAR && bd * 2.25 < fd) { k = far; this.release(far); }
+      else if (far >= 0 && fd > MESH_FAR * MESH_FAR && bd * 2.25 < fd) { k = far; this.release(far); }
       if (k < 0) return;
       poseAt(this.defs[best], t, pose);
       this.take(best, k, pose); this.slotD2[k] = bd;
@@ -787,6 +836,9 @@ export class Traffic {
   /** The card of a slot's ship now (a cold path). */
   card(k: number): ShipCard | null { const d = this.def(k); return d ? cardOf(d, this.clock, this.speed[k]) : null; }
 }
+
+const ZERO: Readonly<Vec3> = { x: 0, y: 0, z: 0 };
+const set = (o: Vec3, x: number, y: number, z: number): void => { o.x = x; o.y = y; o.z = z; };
 
 /** A scan of a ship: held on one ship it fills in SHIP_SCAN_TIME / rate seconds, and falls back at 2 a second when let go
  *  (the body scan's rules, scan.ts). */

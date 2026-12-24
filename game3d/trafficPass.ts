@@ -7,10 +7,11 @@
  *    other way at a slant and passes beside the pilot's path where the pilot will be; standing, it crosses in front of
  *    the nose. Cruising (over PASS_CRUISE) there is no fly-by that window.
  *  - How: along a straight line, out of cruise and back in: s(tau) = v tau + a tau^3, slow (the role's speed) at the pass,
- *    PASS_FAR away at either end of its life (beyond trafficSize.ts SHOW_FAR: a speck), so it never pops in near. */
+ *    PASS_FAR away at either end of its life (beyond trafficSize.ts MESH_FAR: a speck), so it never pops in near. */
 import type { Vec3 } from './math';
+import { fadeOf } from './trafficRoam';
 
-export const PASS_EVERY = 36, PASS_HALF = 32, PASS_FAR = 26_000, PASS_CRUISE = 600, PASS_SLOTS = 2;
+export const PASS_EVERY = 36, PASS_HALF = 32, PASS_FAR = 36_000, PASS_CRUISE = 600, PASS_SLOTS = 2;
 /** The nearest a fly-by comes (units): beside a flying pilot's path, or ahead of a standing pilot's nose. */
 export const PASS_NEAR: readonly [number, number] = [1_350, 2_200];
 
@@ -75,11 +76,12 @@ export function latchPass(n: number, seed: number, t: number, P: Readonly<Vec3>,
 }
 
 /** The fly-by's place, heading and speed at clock `t`: false outside its life (or a window without one). */
-export function passPose(p: Pass, t: number, out: { x: number; y: number; z: number; fx: number; fy: number; fz: number; speed: number }): boolean {
+export function passPose(p: Pass, t: number, out: { x: number; y: number; z: number; fx: number; fy: number; fz: number; speed: number; fade?: number }): boolean {
   const tau = t - p.tMid;
   if (!p.on || p.n < 0 || Math.abs(tau) > PASS_HALF) return false;
   const s = p.v * tau + p.a * tau * tau * tau;
   out.x = p.c.x + p.dir.x * s; out.y = p.c.y + p.dir.y * s; out.z = p.c.z + p.dir.z * s;
+  out.fade = fadeOf(PASS_HALF - Math.abs(tau));
   out.fx = p.dir.x; out.fy = p.dir.y; out.fz = p.dir.z; out.speed = p.v + 3 * p.a * tau * tau;
   return true;
 }

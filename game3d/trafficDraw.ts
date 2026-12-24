@@ -6,7 +6,7 @@
 import { CRISP, type CellCanvas, Pri, type Projector, Role as CellRole, type Rgb } from './dogCells';
 import { HazardPainter } from './hazardDraw';
 import { type Vec3, v3 } from './math';
-import { shipBasis } from './props';
+import { burnOf, shipBasis, thrustOf } from './props';
 import { FACTION_RGB, lengthOf, shipShape } from './shipShapes';
 import { ROLES, TRAFFIC_CAP, type Traffic } from './traffic';
 
@@ -42,7 +42,7 @@ export class TrafficPainter extends HazardPainter {
   }
 
   private ship(c: Vec3, f: Vec3, dist: number, role: number, length: number, speed: number, state: number, t: number, seed: number, slot: number, tr: Traffic): void {
-    const boost = tr.boost[slot], L = length * Math.max(boost, 1), px = boost > 0 ? L * this.rows / (Math.max(dist, 1) * 2 * this.tanY) : 0, eng = ENGINE[role];
+    const boost = tr.boost[slot], L = length * boost, px = boost > 0 ? L * this.rows / (Math.max(dist, 1) * 2 * this.tanY) : 0, eng = ENGINE[role];
     // a strobe's blink: a short flash every 1.4 s, each ship out of step
     const ph = ((t + (seed % 97) * 0.0151 + slot * 0.37) % 1.4) / 1.4, strobe = ph < 0.1 ? 1 : 0;
     // a speck: a blinking light only
@@ -52,17 +52,18 @@ export class TrafficPainter extends HazardPainter {
       return;
     }
     const F = this.F, U = this.U, R = this.R, o = this.o, shape = shipShape(role, seed), k = L / lengthOf(shape);
-    shipBasis(f, role, seed, t, F, U, R, this.t1, this.t2, tr.bank[slot] + tr.roll[slot]);
-    const thrust = state === 2 ? 0.25 : Math.min(1, 0.35 + speed / 160), launch = tr.launch[slot], burning = launch >= 0 ? 1.6 : 1;
+    shipBasis(f, role, seed, t, F, U, R, this.t1, this.t2, tr.bank[slot] + tr.roll[slot], tr.upv[slot]);
+    const thrust = thrustOf(speed), launch = tr.launch[slot], burning = 1 + 0.6 * burnOf(launch);
     // the engine's light: a bright point just behind the stern, on every ship that is big enough to see (the mesh has the rest)
     const rx = c.x - F.x * L * 0.58, ry = c.y - F.y * L * 0.58, rz = c.z - F.z * L * 0.58;   // just clear of the hull, so the mesh does not hide it
-    if (px < 24) {   // far: a bright point at the stern, always lit (a ship at 10k is still found by its engine)
+    const dot = Math.min(1, Math.max(0, (28 - px) / 6)) * Math.min(1, px / 4);   // it comes and goes with the size, never at once
+    if (dot > 0.05) {   // far: a bright point at the stern, always lit (a ship at 10k is still found by its engine)
       o.x = rx; o.y = ry; o.z = rz;
-      if (this.p.project(o, at)) this.put(at.x, at.y, '●', eng, (2.2 + 1.4 * thrust) * burning, at.depth, Pri.Hull, CellRole.Flare, CRISP);
+      if (this.p.project(o, at)) this.put(at.x, at.y, '●', eng, (2.2 + 1.4 * thrust) * burning * dot, at.depth, Pri.Hull, CellRole.Flare, CRISP);
     }
     // the trail: the places the ship has been, joined, fading with age and stretched with the hull's blow-up
     // only a ship that is moving under its own power (not cruising in or out) and near: short, thin, one colour (M6 J2)
-    if (state === 1 && speed > 3 && speed < TRAIL_MAX_SPEED && dist < TRAIL_RANGE && px >= 1.2) this.trail(c, rx, ry, rz, boost, eng, thrust, slot, tr, 2 * dist * this.tanY / this.rows);
+    if (state === 1 && speed > 3 && speed < TRAIL_MAX_SPEED && dist < TRAIL_RANGE && px >= 1.2) this.trail(c, F, rx, ry, rz, boost, eng, thrust, Math.min(1, speed / 30, (TRAIL_MAX_SPEED - speed) / 120, (TRAIL_RANGE - dist) / 1_500), slot, tr, 2 * dist * this.tanY / this.rows);
     if (launch >= 0 && dist < TRAIL_RANGE) this.burst(rx, ry, rz, launch, seed, eng);
     if (px < 2.5) return;   // a few cells: the mesh alone reads better than lights over it
     const Lp = shape.lights, Lk = shape.lightKind;
@@ -88,14 +89,15 @@ export class TrafficPainter extends HazardPainter {
 
   /** The engine trail of slot `slot`: from the stern (rx, ry, rz) back through the ring's places, one colour, fading with
    *  its length, never longer than TRAIL_CELLS rows on screen (`row` is the units a row spans at the ship). */
-  private trail(c: Vec3, rx: number, ry: number, rz: number, boost: number, eng: Rgb, thrust: number, slot: number, tr: Traffic, row: number): void {
+  private trail(c: Vec3, F: Vec3, rx: number, ry: number, rz: number, boost: number, eng: Rgb, thrust: number, show: number, slot: number, tr: Traffic, row: number): void {
     const T = tr.trails, org = tr.org, n = T.count(slot);
     if (n === 0) return;
-    const cap = TRAIL_CELLS * row, bright = 0.8 + 0.8 * thrust;
+    const cap = TRAIL_CELLS * row, bright = (0.8 + 0.8 * thrust) * show;   // it fades in and out at the edges of when it is shown
     let qx = rx, qy = ry, qz = rz, run = 0;
     for (let i = 0; i < n && run < cap; i++) {
       const o = T.at(slot, i);
       let x = c.x + (T.pts[o] - org.x - c.x) * boost, y = c.y + (T.pts[o + 1] - org.y - c.y) * boost, z = c.z + (T.pts[o + 2] - org.z - c.z) * boost;
+      if ((x - rx) * F.x + (y - ry) * F.y + (z - rz) * F.z > 0) continue;   // still inside the hull: joined, the line ran forward and back and blinked with each new place
       const seg = Math.hypot(x - qx, y - qy, z - qz);
       if (seg < 1e-6) continue;
       if (run + seg > cap) { const f = (cap - run) / seg; x = qx + (x - qx) * f; y = qy + (y - qy) * f; z = qz + (z - qz) * f; }

@@ -18,7 +18,7 @@ import { SHAPES, shapeOf } from './stationShape';
 import type { Station } from './stations';
 import { ROLES, Role, TRAFFIC_CAP, type Traffic } from './traffic';
 import { sizeBoost } from './trafficLife';
-import { ROLE_K, camAxes, silBoost } from './trafficSize';
+import { ROLE_K, leanOf, silBoost } from './trafficSize';
 import type { Quat } from './math';
 import { FOE_CAP, type Foes } from './foes';
 import { FOE_SHAPES, PIRATE_RGB, foeLength } from './foeShapes';
@@ -97,10 +97,10 @@ export class Props {
       if (boost <= 0) continue;   // the painter's speck
       const c = tr.rel[k], role = tr.role[k], length = ROLES[role].length, def = tr.def(k), seed = def?.seed ?? k;
       const F = this.a, U = this.b, R = this.c;
-      shipBasis(tr.fwd[k], role, seed, t, F, U, R, this.d, this.e, tr.bank[k] + tr.roll[k]);
-      const state = tr.state[k], thrust = state === 2 ? 0.25 : Math.min(1, 0.35 + tr.speed[k] / 160);
+      shipBasis(tr.fwd[k], role, seed, t, F, U, R, this.d, this.e, tr.bank[k] + tr.roll[k], tr.upv[k]);
+      const thrust = thrustOf(tr.speed[k]);
       const faction = def?.faction ?? 0;
-      this.put(shipMesh(role, variantOf(seed, role)), c, F, U, R, boost * length / lengthOf(shipShape(role, seed)), FACTION_RGB[faction % FACTION_RGB.length], 1.1 + 1.1 * thrust + (tr.launch[k] >= 0 ? 1.4 : 0), 1, 1.15);
+      this.put(shipMesh(role, variantOf(seed, role)), c, F, U, R, boost * length / lengthOf(shipShape(role, seed)), FACTION_RGB[faction % FACTION_RGB.length], 1.1 + 1.1 * thrust + 1.4 * burnOf(tr.launch[k]), 1, 1.15);
     }
   }
 
@@ -116,7 +116,7 @@ export class Props {
       if (length * boost * rows / (Math.max(dist, 1) * 2 * tanY) < SHIP_MIN_PX) continue;
       const F = this.a, U = this.b, R = this.c;
       const patrol = k === FoeKind.Patrol, seed = fs.seedOf[i];
-      shipBasis(fs.fwd[i], Role.Patrol, seed, t, F, U, R, this.d, this.e, fs.bank[i] + fs.roll[i]);
+      shipBasis(fs.fwd[i], Role.Patrol, seed, t, F, U, R, this.d, this.e, fs.bank[i] + fs.roll[i], fs.upv[i]);
       const v = fs.vel[i], sp = Math.hypot(v.x, v.y, v.z), thrust = Math.min(1, 0.3 + sp / Math.max(1, FOES[k].sprint));
       const mesh = patrol ? shipMesh(Role.Patrol, variantOf(seed, Role.Patrol)) : foeMesh(k);
       const built = patrol ? lengthOf(shipShape(Role.Patrol, seed)) : foeLength(FOE_SHAPES[k]);
@@ -129,34 +129,35 @@ export class Props {
 }
 
 const sF = { x: 0, y: 0, z: 0 }, sU = { x: 0, y: 0, z: 0 }, sR = { x: 0, y: 0, z: 0 }, s1 = { x: 0, y: 0, z: 0 }, s2 = { x: 0, y: 0, z: 0 }, sRel = { x: 0, y: 0, z: 0 };
-const sM = new Float64Array(9);
-/** The most a far ship is leaned toward the camera (radians), the share of the full lean it takes, and the distances over
- *  which the lean comes in (nearer it flies as it is). */
-export const SHOW_ROLL = 0.95, ROLL_K = 0.7, ROLL_NEAR = 1_500, ROLL_FAR = 3_500;
+/** The engines' level from the speed (the same formula at rest and under way: it does not jump when a ship sets off), and the extra burn of a launch
+ *  `age` seconds old (-1: none): up in half a second, then away. */
+export const thrustOf = (speed: number): number => Math.min(1, 0.25 + speed / 150);
+export const burnOf = (age: number): number => age < 0 || age >= 4 ? 0 : Math.min(1, age / 0.5) * (1 - age / 4);
+/** The distances over which the lean toward the camera (trafficSize.ts leanOf) comes in (nearer a ship flies as it is). */
+export const ROLL_NEAR = 1_500, ROLL_FAR = 3_500;
 
 /** Each shown ship's size and lean for this frame (M6 J1), for the painter and the props alike: `tr.roll` leans a far ship
  *  about its heading so its top (wings, deck, containers) turns toward the camera; `tr.boost` blows it up (shape kept) so its
- *  box is at least trafficSize.ts's floor (0 beyond SHOW_FAR: the speck). Camera at `cam` turned by `q`; allocates nothing. */
-export function sizeTraffic(tr: Traffic, cam: Readonly<Vec3>, q: Readonly<Quat>, rows: number, tanY: number, t: number): void {
+ *  typical box is at least trafficSize.ts's floor (0 beyond MESH_FAR: the speck), less while it comes or goes (`tr.fade`). Both follow the camera's
+ *  place (`cam`) only, never the way it is turned (`_q`): aiming at a ship must not change it (L1). Allocates nothing. */
+export function sizeTraffic(tr: Traffic, cam: Readonly<Vec3>, _q: Readonly<Quat>, rows: number, tanY: number, t: number): void {
   if (!tr.enabled) return;
-  camAxes(q, sM);
   for (let k = 0; k < TRAFFIC_CAP; k++) {
     if (!tr.isShown(k)) continue;
     const c = tr.rel[k], role = tr.role[k], length = ROLES[role].length, seed = tr.def(k)?.seed ?? k, shape = shipShape(role, seed);
     sRel.x = c.x - cam.x; sRel.y = c.y - cam.y; sRel.z = c.z - cam.z;
     const dist = Math.hypot(sRel.x, sRel.y, sRel.z) || 1;
     // the lean: the direction to the camera, square to the heading, measured from the ship's level up toward its port side
-    shipBasis(tr.fwd[k], role, seed, t, sF, sU, sR, s1, s2, 0);
+    shipBasis(tr.fwd[k], role, seed, t, sF, sU, sR, s1, s2, 0, tr.upv[k]);
     let roll = 0;
     if (role !== Role.Drifter && dist > ROLL_NEAR) {
       const cx = -sRel.x / dist, cy = -sRel.y / dist, cz = -sRel.z / dist, a = cx * sU.x + cy * sU.y + cz * sU.z, b = cx * sR.x + cy * sR.y + cz * sR.z;
-      const w = Math.min(1, (dist - ROLL_NEAR) / (ROLL_FAR - ROLL_NEAR)), th = Math.atan2(-b, Math.max(a, 0) + 1e-6);
-      roll = Math.max(-SHOW_ROLL, Math.min(SHOW_ROLL, th * ROLL_K)) * w * w * (3 - 2 * w);
+      const w = Math.min(1, (dist - ROLL_NEAR) / (ROLL_FAR - ROLL_NEAR));
+      roll = leanOf(a, b) * w * w * (3 - 2 * w);
     }
     tr.roll[k] = roll;
-    shipBasis(tr.fwd[k], role, seed, t, sF, sU, sR, s1, s2, tr.bank[k] + roll);
     const m = shape.mesh;
-    tr.boost[k] = silBoost(ROLE_K[role], length, m.min, m.max, length / lengthOf(shape), sF, sU, sR, sRel, sM, rows, tanY);
+    tr.boost[k] = silBoost(ROLE_K[role], length, m.min, m.max, length / lengthOf(shape), dist, rows, tanY) * Math.max(0.02, tr.fade[k]);
   }
 }
 
@@ -170,23 +171,20 @@ const FOE_K = 1.15, DREAD_K = 1.7;
 export const FOE_MAX_BOOST = 600;
 
 /** Each live hostile's size and lean for this frame (as sizeTraffic, for the mesh, the lights and the brackets alike): `fs.roll`
- *  and `fs.boost` (0 beyond SHOW_FAR: the far rule, sizeBoost's, then holds). Camera at `cam` turned by `q`; allocates nothing. */
-export function sizeFoes(fs: Foes, cam: Readonly<Vec3>, q: Readonly<Quat>, rows: number, tanY: number, t: number): void {
+ *  and `fs.boost` (0 beyond MESH_FAR: the far rule, sizeBoost's, then holds). Camera at `cam`, whichever way it is turned; allocates nothing. */
+export function sizeFoes(fs: Foes, cam: Readonly<Vec3>, _q: Readonly<Quat>, rows: number, tanY: number, t: number): void {
   if (!fs.enabled) return;
-  camAxes(q, sM);
   for (let i = 0; i < FOE_CAP; i++) {
     if (!fs.live[i]) continue;
     const k = fs.kind[i], c = fs.rel[i], length = FOES[k].length, patrol = k === FoeKind.Patrol, seed = fs.seedOf[i];
     sRel.x = c.x - cam.x; sRel.y = c.y - cam.y; sRel.z = c.z - cam.z;
     const dist = Math.hypot(sRel.x, sRel.y, sRel.z) || 1;
-    shipBasis(fs.fwd[i], Role.Patrol, seed, t, sF, sU, sR, s1, s2, 0);
+    shipBasis(fs.fwd[i], Role.Patrol, seed, t, sF, sU, sR, s1, s2, 0, fs.upv[i]);
     const cx = -sRel.x / dist, cy = -sRel.y / dist, cz = -sRel.z / dist, a = cx * sU.x + cy * sU.y + cz * sU.z, b = cx * sR.x + cy * sR.y + cz * sR.z;
     const w = Math.min(1, Math.max(0, (dist - ROLL_NEAR) / (ROLL_FAR - ROLL_NEAR))), lean = FOE_ROLL_NEAR + (1 - FOE_ROLL_NEAR) * w * w * (3 - 2 * w);
-    const roll = Math.max(-SHOW_ROLL, Math.min(SHOW_ROLL, Math.atan2(-b, Math.max(a, 0) + 1e-6) * ROLL_K)) * lean;
-    fs.roll[i] = roll;
-    shipBasis(fs.fwd[i], Role.Patrol, seed, t, sF, sU, sR, s1, s2, fs.bank[i] + roll);
+    fs.roll[i] = leanOf(a, b) * lean;
     const m = patrol ? shipShape(Role.Patrol, seed).mesh : FOE_SHAPES[k].mesh, built = patrol ? lengthOf(shipShape(Role.Patrol, seed)) : foeLength(FOE_SHAPES[k]);
-    const sil = silBoost(patrol ? ROLE_K[Role.Patrol] : k === FoeKind.Dreadnought ? DREAD_K : FOE_K, length, m.min, m.max, length / built, sF, sU, sR, sRel, sM, rows, tanY, FOE_MAX_BOOST);
+    const sil = silBoost(patrol ? ROLE_K[Role.Patrol] : k === FoeKind.Dreadnought ? DREAD_K : FOE_K, length, m.min, m.max, length / built, dist, rows, tanY, FOE_MAX_BOOST);
     const e = Math.min(1, Math.max(0, (dist - FOE_TRUE) / (FOE_FLOOR_FAR - FOE_TRUE)));
     fs.boost[i] = sil <= 0 ? 0 : 1 + (sil - 1) * e * e * (3 - 2 * e);
   }
@@ -194,15 +192,16 @@ export function sizeFoes(fs: Foes, cam: Readonly<Vec3>, q: Readonly<Quat>, rows:
 
 /** A hostile's drawn size factor at `dist`: the floor sizeFoes set, never under the far rule's (sizeBoost: at least a few rows). */
 export function foeBoost(fs: Foes, i: number, length: number, dist: number, rows: number, tanY: number): number {
-  return Math.max(fs.boost[i], sizeBoost(length, dist, rows, tanY));
+  return Math.max(fs.boost[i], sizeBoost(length, dist, rows, tanY)) * fs.fade[i];
 }
 
 /** A ship's frame: ahead `F` along `fwd`, `U` up (level with the system's +y; +x when heading near vertical), `R` to
- *  starboard (F x U); a drifter's turned about a seeded axis by its tumble at clock `t`. `t1`, `t2`: scratch. */
-export function shipBasis(fwd: Readonly<Vec3>, role: number, seed: number, t: number, F: Vec3, U: Vec3, R: Vec3, t1: Vec3, t2: Vec3, bank = 0): void {
+ *  starboard (F x U); with `up` (a ship's own, carried along with its nose: shipMotion.ts carryUp) that instead; a drifter's turned about a seeded axis by its tumble at clock `t`. `t1`, `t2`: scratch. */
+export function shipBasis(fwd: Readonly<Vec3>, role: number, seed: number, t: number, F: Vec3, U: Vec3, R: Vec3, t1: Vec3, t2: Vec3, bank = 0, up: Readonly<Vec3> | null = null): void {
   const fl = Math.hypot(fwd.x, fwd.y, fwd.z) || 1;
   F.x = fwd.x / fl; F.y = fwd.y / fl; F.z = fwd.z / fl;
-  if (Math.abs(F.y) < 0.96) { R.x = -F.z; R.y = 0; R.z = F.x; } else { R.x = 1; R.y = 0; R.z = 0; }
+  if (up) { R.x = F.y * up.z - F.z * up.y; R.y = F.z * up.x - F.x * up.z; R.z = F.x * up.y - F.y * up.x; }
+  if (up && R.x * R.x + R.y * R.y + R.z * R.z > 1e-4) { /* its own */ } else if (Math.abs(F.y) < 0.96) { R.x = -F.z; R.y = 0; R.z = F.x; } else { R.x = 1; R.y = 0; R.z = 0; }
   const rl = Math.hypot(R.x, R.y, R.z) || 1; R.x /= rl; R.y /= rl; R.z /= rl;
   U.x = R.y * F.z - R.z * F.y; U.y = R.z * F.x - R.x * F.z; U.z = R.x * F.y - R.y * F.x;
   if (role !== Role.Drifter) {

@@ -95,14 +95,14 @@ function build(cls: K, i: number, num: number, tag: string, r: Rng, ctx: RoamCtx
         const a = dir + q * 0.9 * (q % 2 ? 1 : -1) + pick(r, -0.5, 0.5), d = pick(r, 3_000, 13_000);
         add(s.pos.x + Math.cos(a) * d, s.pos.y + pick(r, -2_500, 2_500), s.pos.z + Math.sin(a) * d, 0, pick(r, 28, 58));
       }
-      pauseA = pick(r, 15, 90); pauseB = pick(r, 15, 90);
+      pauseA = pick(r, 70, 150); pauseB = pick(r, 70, 150);
       role = Role.Drifter; cargo = r.next() < 0.5 ? 'EMPTY' : 'ORE SAMPLES'; words = 'PROSPECTING THE ORE BELT';
       break;
     }
     case K.Weave: {   // a patrol sweeping between worlds
       kind = 'loop'; const a = anyBody(), b = otherThan(a), s = r.next() < 0.5 ? -1 : 1;
       addV(port(a, b.pos), 0, pick(r, 140, 190)); addV(mid(a.pos, b.pos, s * pick(r, 20_000, 60_000)), 0, pick(r, 140, 190)); addV(port(b, a.pos), 0, pick(r, 140, 190));
-      pauseA = pick(r, 6, 25); pauseB = pick(r, 6, 25); role = Role.Patrol; cargo = 'NONE - PATROL CRAFT'; words = `SWEEP: ${pointWords(a)} - ${pointWords(b)}`;
+      pauseA = pick(r, 45, 65); pauseB = pick(r, 45, 65); role = Role.Patrol; cargo = 'NONE - PATROL CRAFT'; words = `SWEEP: ${pointWords(a)} - ${pointWords(b)}`;
       break;
     }
     case K.Loop: case K.Orbit: {   // slow loops round a world at a steady altitude
@@ -158,7 +158,7 @@ function build(cls: K, i: number, num: number, tag: string, r: Rng, ctx: RoamCtx
       else { const m = pl.moons[Math.floor(r.next() * pl.moons.length)]; target = port(m, anywhere()); name = pointWords(m); }
       const start = anywhere();
       addV(start, 0, pick(r, 100, 170)); addV(mid(start, target, pick(r, -45_000, 45_000)), 0, pick(r, 100, 170)); addV(target, 0, 0);
-      pauseA = pick(r, 8, 40); pauseB = pick(r, 90, 300); role = [Role.Shuttle, Role.Patrol, Role.Drifter, Role.Hauler][Math.floor(r.next() * 4)];
+      pauseA = pick(r, 45, 80); pauseB = pick(r, 90, 300); role = [Role.Shuttle, Role.Patrol, Role.Drifter, Role.Hauler][Math.floor(r.next() * 4)];
       cargo = role === Role.Patrol ? 'NONE - PATROL CRAFT' : role === Role.Hauler ? good() : role === Role.Shuttle ? 'CREW AND MAIL' : 'EMPTY'; words = `STOPPED AT ${name}`;
     }
   }
@@ -166,7 +166,7 @@ function build(cls: K, i: number, num: number, tag: string, r: Rng, ctx: RoamCtx
   const d = blankDef(i, role, kind === 'orbit' ? Mode.Orbit : Mode.Wander, num, name, climate.factionIndex, climate.faction, cargo);
   d.centreName = words;
   if (kind === 'orbit') { orbitDef(d, r, orbitOf!.pos, keepOut(orbitOf!) + pick(r, 3_500, 48_000), pick(r, 0.4, 1), pick(r, 65, 150), words); return d; }
-  w.n = n;
+  w.n = n; w.turn = 0.7 * info.length;
   if (kind === 'loop') { w.pauseA = pauseA; w.pauseB = pauseB; w.hidA = hidA; w.hidB = hidB; for (let q = 0; q < n - 1; q++) if (w.spd[q] === 0) w.spd[q] = w.spd[Math.max(0, q - 1)] || 150; finishLoop(w); }
   else finishCircuit(w);
   w.phase = r.next() * w.period;
