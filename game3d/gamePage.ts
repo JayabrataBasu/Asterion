@@ -21,7 +21,7 @@ import { makeGameRenderer } from './gameRenderer';
 import { type Command, type FarPick, Menu, type MenuView, type Place, type SystemPlaces, placesOf, visitedPlaces } from './gameScreens';
 import { guardedFrame, noStartText } from './lost';
 import { HudExtras } from './hudExtras';
-import { cross, len, qFromBasis, qRotate, qSlerp, v3 } from './math';
+import { type Vec3, cross, len, qAxisAngle, qFromBasis, qIdentity, qMul, qRotate, qSlerp, v3 } from './math';
 import { noseOf } from './dogMath';
 import { DOCK_SIT, DOCK_TIME, LAUNCH_SPEED, type StationDef, dockedPose, launchPose, newPose, poseQ } from './stations';
 import { slotOut } from './stationShape';
@@ -32,7 +32,7 @@ import { syncLots } from './lots';
 import { abandonJob, acceptJob, activeLines, boardFor, creditKills, jobDetail, jobProgress, jobTitle, settleJobs, standingLabel, standingLine, whyNot, bucketOf } from './jobs';
 import { addScan, dockRepair, reserveJumpCost, selfRepairLimit } from './economy';
 import { SITE, finishScan } from './scan';
-import { Role, ShipScan, TRAFFIC_CAP, buildPlan, countNear, newShipPose, poseAt } from './traffic';
+import { ROLES, Role, ShipScan, TRAFFIC_CAP, buildPlan, countNear, newShipPose, poseAt } from './traffic';
 import { beaconKindOf, beaconNeedsSalvage, resolveSite, resolvedKey, siteTag } from './sites';
 import { DETECTED_TEXT, SignalKind, carriesSignals, signalKey } from './surfaceSignals';
 import { ALERT as SALVAGE_ALERT, AMBUSH_FOES, BEACON_SCRAP, CACHE_HEAL, CACHE_SCRAP, DERELICT_SCRAP, ambushAt, cacheKey, hullAxes, salvagedKey, tradeStub } from './salvage';
@@ -52,7 +52,7 @@ import { GOODS, HOLD_CAP, doBuy, doSellGood, goodRows, holdUsed, nomadTrade, GOO
 import { doBuyModule, modsFor, moduleRows, partsReward } from './modules';
 import { loadoutFor, missilePrice, rearmQuote } from './weaponTable';
 import { stationFactor } from './economy';
-import { DREAD_GAIN, FoeKind, KILL_GAIN, SHOT_COST, foeCard, hash4, killLine, lootOf, newLoot, relationOf } from './foeTable';
+import { DREAD_GAIN, FOES, FoeKind, KILL_GAIN, SHOT_COST, foeCard, hash4, killLine, lootOf, newLoot, relationOf } from './foeTable';
 import { FOE_CAP, KILL_RING } from './foes';
 import { applyRep } from '../src/game/contracts';
 import { addBoss } from './economy';
@@ -841,7 +841,7 @@ function play(): void {
       active.levels[0] = c; active.levels[5] = sp; active.levels[6] = m; active.levels[7] = r; setMods(modsFor(active.levels)); active.missiles = ammo;
       return `levels ${active.levels.join("")} ammo ${ammo} mods ${MODS.weap.join("")}`;
     },
-    asterionWeap: () => { const w = game.weapon, l = w.lock; return `sel ${w.sel} ammo ${w.ammo} mc ${w.mc} lock ${l.state}/${l.progress.toFixed(2)} launches ${w.launches} booms ${w.booms} spreads ${w.spreads} beam ${w.beamOn}/${w.beamTicks} dry ${w.dry} kick ${w.kick.toFixed(2)} smoke ${w.smt.reduce((n, t) => n + (t > 0 ? 1 : 0), 0)} has ${w.loadout.has.join()} m ${w.loadout.missiles} voy ${active?.missiles ?? '-'} levels ${active?.levels.join('') ?? '-'}`; },
+    asterionWeap: () => { const w = game.weapon, l = w.lock; return `sel ${w.sel} ammo ${w.ammo} mc ${w.mc} lock ${l.state}/${l.progress.toFixed(2)} launches ${w.launches} booms ${w.booms} spreads ${w.spreads} beam ${w.beamOn}/${w.beamTicks} dry ${w.dry} smoke ${w.smt.reduce((n, t) => n + (t > 0 ? 1 : 0), 0)} has ${w.loadout.has.join()} m ${w.loadout.missiles} voy ${active?.missiles ?? '-'} levels ${active?.levels.join('') ?? '-'}`; },
     asterionAim: (i: number, k: number, dist: number) => {
       const a = game.hazards.rocks[i], r = game.sites.rel[i], ship = game.session.ship;
       if (!a) return false;
@@ -954,6 +954,27 @@ function play(): void {
       const d = game.traffic.plan()[i] as { role: number; seed: number } | undefined; if (!d) return false;
       let seed = d.seed; while (variantOf(seed, role) !== variant) seed++;
       d.role = role; d.seed = seed; game.traffic.dispose(); return shipShape(role, seed).name;
+    },
+    /** Harness only (L1): this frame's ship and camera (place, turn), and every shown ambient ship and hostile: its slot, distance from the
+     *  camera, size on the scene grid in rows, centre's cell, lean, heading and place in the system's coordinates. */
+    asterionFrame: () => {
+      const s = game.session, cam = game.camera, pr = new Projector(), at = { x: 0, y: 0, depth: 0 }, T = Math.tan(FOV_Y / 2), ships: number[][] = [];
+      pr.set(cam.pos, cam.q, renderer.cols, renderer.rows, T);
+      const add = (id: number, c: Readonly<Vec3>, p: Readonly<Vec3>, f: Readonly<Vec3>, length: number, boost: number, lean: number): void => {
+        const on = pr.project(c, at), d = Math.hypot(c.x - cam.pos.x, c.y - cam.pos.y, c.z - cam.pos.z);
+        ships.push([id, d, length * boost * renderer.rows / (d * 2 * T), on ? at.x : -1, on ? renderer.rows - at.y : -1, lean, f.x, f.y, f.z, p.x, p.y, p.z]);
+      };
+      const t = game.traffic, fs = game.foes;
+      for (let k = 0; k < TRAFFIC_CAP; k++) if (t.isShown(k)) add(k, t.rel[k], t.sys[k], t.fwd[k], ROLES[t.role[k]].length, t.boost[k], t.bank[k] + t.roll[k]);
+      if (fs.enabled) for (let i = 0; i < FOE_CAP; i++) if (fs.live[i]) add(100 + i, fs.rel[i], fs.pos[i], fs.fwd[i], FOES[fs.kind[i]].length, fs.boost[i], fs.bank[i] + fs.roll[i]);
+      return { t: s.time, clock: active?.clock ?? 0, shots: game.dog ? game.dog.sim.player.shots : game.weapon.shots, cols: renderer.cols, rows: renderer.rows,
+        ship: [s.pos.x, s.pos.y, s.pos.z, s.q.x, s.q.y, s.q.z, s.q.w], vel: [s.ship.vel.x, s.ship.vel.y, s.ship.vel.z], cam: [cam.pos.x, cam.pos.y, cam.pos.z, cam.q.x, cam.q.y, cam.q.z, cam.q.w], ships };
+    },
+    /** Harness only (L1): the ship turned by these angles (radians) about its own up, right and nose, as a steady hand would. */
+    asterionSwing: (yaw: number, pitch: number, roll = 0) => {
+      const q = game.session.ship.q, d = qIdentity();
+      Object.assign(game.session.ship.prevQ, q);
+      qMul(q, q, qAxisAngle(d, v3(0, 1, 0), yaw)); qMul(q, q, qAxisAngle(d, v3(1, 0, 0), pitch)); qMul(q, q, qAxisAngle(d, v3(0, 0, 1), roll));
     },
     asterionTrafficLights: (on: boolean) => { game.trafficLightsOff = !on; return on; },
     asterionClock: (t: number) => { if (active) { active.clock = t; } return active?.clock; },
