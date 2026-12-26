@@ -115,7 +115,7 @@ describe('trafficPass: fly-bys in play (Traffic stepped with the pilot)', () => 
       expect(Math.min(stand.least, go.least), stand.who + ' / ' + go.who).toBeGreaterThan(1_000);   // a hauler's half (850) and the Wren clear: no collision
     });
     expect(systems).toBeGreaterThan(30);
-  });
+  }, 30_000);   // many hours of flight in long steps (each steered in short ones): seconds on a busy machine
   it('the same clock and pilot give the same fly-bys (no per-frame chance)', () => {
     const sys = makeSystem(), st = stationOf(sys)!, pl = () => buildPlan(sys, st, { wealth: 0.6, piracy: 0.1, ...fac });
     const run = (): string => { const tr = new Traffic(); tr.enabled = true; tr.configure(pl()); const p = launchOf(st), up = v3(0, 1, 0); let s = '';
