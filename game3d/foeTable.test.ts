@@ -89,7 +89,7 @@ describe('standing transitions', () => {
 
 describe('spawn rules', () => {
   it('danger tiers by piracy', () => {
-    expect([0, 0.19, 0.2, 0.44, 0.45, 0.69, 0.7, 1].map(dangerTier)).toEqual([0, 0, 1, 1, 2, 2, 3, 3]);
+    expect([0, 0.19, 0.2, 0.44, 0.45, 0.57, 0.575, 1].map(dangerTier)).toEqual([0, 0, 1, 1, 2, 2, 3, 3]);
   });
   it('the same seed, system and epoch give the same pack (a reload agrees)', () => {
     const a = newPack(), b = newPack();

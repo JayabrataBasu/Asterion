@@ -134,7 +134,9 @@ export const SHOT_COST = 0.06, KILL_GAIN = 0.015, DREAD_GAIN = 0.1;
 
 // ------------------------------------------------------------------ danger and packs
 /** A system's danger tier from its piracy (0..1): 0 safe, 1 raided, 2 pirate, 3 lawless. */
-export function dangerTier(piracy: number): number { return piracy < 0.2 ? 0 : piracy < 0.45 ? 1 : piracy < 0.7 ? 2 : 3; }
+/** The galaxy's piracy runs 0.1 to 0.6 (never the 0.7 this once asked): the top ~4% of systems are lawless. */
+export const LAWLESS_AT = 0.575;
+export function dangerTier(piracy: number): number { return piracy < 0.2 ? 0 : piracy < 0.45 ? 1 : piracy < LAWLESS_AT ? 2 : 3; }
 export const TIER_WORD = ['SAFE', 'RAIDED', 'PIRATE SPACE', 'LAWLESS'] as const;
 
 export const SPAWN = Object.freeze({
