@@ -166,7 +166,7 @@ describe('nomad fleets', () => {
   it('want one good by seed, deterministic', () => { expect(nomadGood(0.37)).toBe(nomadGood(0.37)); const set = new Set<number>(); for (let i = 1; i < 60; i++) set.add(nomadGood(i / 61)); expect(set.size).toBeGreaterThan(3); });
   it('buy up to 5 at a premium over the sell price, once per site, saved', () => {
     const v = newVoyage(1), seed = 0.37, com = nomadGood(seed), sys = v.galaxy.st.current;
-    v.cargo[com] = 8; v.paid[com] = 80; const sell = sellPrice(v.galaxy, com), s0 = sup(v, com);
+    v.scrap = 0;     v.cargo[com] = 8; v.paid[com] = 80; const sell = sellPrice(v.galaxy, com), s0 = sup(v, com);
     const r = nomadTrade(v, sys, 2, seed)!;
     expect(r.n).toBe(5); expect(r.each).toBeGreaterThan(sell); expect(r.each).toBeLessThanOrEqual(Math.ceil(sell * 1.3)); expect(v.scrap).toBe(r.scrap); expect(v.cargo[com]).toBe(3);
     expect(sup(v, com)).toBe(s0);

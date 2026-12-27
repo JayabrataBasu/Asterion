@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { WREN } from '../src/sim/ships';
 import {
   BACKUP_PREFIX, SAVE_KEY, SAVE_VERSION, type VoyageStorage, Voyage, WREN_FUEL, eraseVoyage, loadVoyage,
-  newVoyage, onArrive, onDestroyed, onJump, onLeave, onPause, onScan, parseVoyage, saveVoyage, serialiseVoyage,
+  START_SCRAP, newVoyage, onArrive, onDestroyed, onJump, onLeave, onPause, onScan, parseVoyage, saveVoyage, serialiseVoyage,
 } from './voyage';
 import { bodyKey } from './scan';
 import { SCALE } from './scale';
@@ -205,7 +205,7 @@ describe('a copy that cannot be made', () => {
 describe('data, scrap, hull and shield (M4 D1)', () => {
   it('start at nothing and a whole ship', () => {
     const v = newVoyage(1);
-    expect(v.data).toBe(0); expect(v.scrap).toBe(0);
+    expect(v.data).toBe(0); expect(v.scrap).toBe(START_SCRAP);
     expect(v.hull.hull).toBe(WREN.hullMax); expect(v.hull.shield).toBe(WREN.shieldMax);
   });
 
@@ -402,7 +402,7 @@ describe('lifetime stats (save v6)', () => {
   });
   it('collect adds scrap and counts it as collected; selling does not count', () => {
     const v = newVoyage(1);
-    v.collect(30); v.collect(-5); v.collect(NaN);
+    v.scrap = 0; v.collect(30); v.collect(-5); v.collect(NaN);
     expect(v.scrap).toBe(30); expect(v.stats.scrap).toBe(30);
   });
   it('a jump counts a jump, and a new system counts once', () => {

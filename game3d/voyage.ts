@@ -187,7 +187,9 @@ export class Voyage {
 }
 
 /** A new voyage begins docked at HELIX's station (blueprint A4). */
-export function newVoyage(seed = DEFAULT_SEED): Voyage { const v = new Voyage(seed); v.dock(); return v; }
+/** Scrap a new voyage starts with (enough for fuel and a first cargo; a save keeps its own). */
+export const START_SCRAP = 60;
+export function newVoyage(seed = DEFAULT_SEED): Voyage { const v = new Voyage(seed); v.scrap = START_SCRAP; v.dock(); return v; }
 
 export function serialiseVoyage(v: Voyage): string {
   return JSON.stringify({ v: SAVE_VERSION, seed: v.galaxy.seed, galaxy: v.galaxy.state(), fuel: v.fuel, ship: v.ship, clock: v.clock,

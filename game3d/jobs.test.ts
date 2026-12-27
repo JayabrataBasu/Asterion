@@ -119,6 +119,7 @@ describe('accepting and abandoning', () => {
 describe('deliveries', () => {
   const setup = (): { v: Voyage; j: Job } => {
     const v = at(1, 0), j = boardFor(v).find(x => x.kind === JOB_DELIVER) ?? (() => { throw new Error('no deliver'); })();
+    v.done.push("7:0:0", "7:0:1");   // past the consigned first jobs
     expect(acceptJob(v, j.key)).toBe('');
     return { v, j };
   };
@@ -396,5 +397,28 @@ describe('hunts are offered only where kills can be had (M5-T)', () => {
     expect(ambushSources(g, 0)).toBe(0); expect(huntCapacity(g, 0)).toBe(0);
     for (let b = 0; b < 12; b++) { v.clock = b * BUCKET_S; expect(boardFor(v).some(j => j.kind === JOB_HUNT)).toBe(false); }
     g.st.sys[0].piracy = 0.6; expect(huntCapacity(g, 0)).toBe(Infinity);
+  });
+});
+
+describe('consignment (P1)', () => {
+  it('a new voyage has 60 scrap, and the first delivery issues its goods free', () => {
+    let tested = false;
+    for (let seed = 1; seed < 40 && !tested; seed++) {
+      const v = newVoyage(seed);
+      expect(v.scrap).toBe(60);
+      const j = boardFor(v).find(o => o.kind === JOB_DELIVER);
+      if (!j) continue;
+      expect(jobDetail(v, j).join(' ')).toContain('consignment');
+      expect(acceptJob(v, j.key)).toBe('');
+      expect(v.cargo[j.com]).toBe(j.units); expect(v.scrap).toBe(60); expect(v.paid[j.com]).toBe(0);
+      expect(foreignUnits(v.lots, v.cargo, j.com, j.to)).toBe(j.units);
+      tested = true;
+    }
+    expect(tested).toBe(true);
+  });
+  it('after two jobs done the goods are not issued', () => {
+    const v = newVoyage(1); v.done.push('9:0:0', '9:0:1');
+    const j = boardFor(v).find(o => o.kind === JOB_DELIVER);
+    if (j) { acceptJob(v, j.key); expect(v.cargo[j.com]).toBe(0); }
   });
 });

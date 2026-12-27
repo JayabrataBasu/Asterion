@@ -13,14 +13,14 @@ import { Galaxy, COMMODITIES, Poi } from '../src/sim/galaxy';
 import { hash2 } from '../src/core/util';
 import { WREN } from '../src/sim/ships';
 import { addDelivered } from './economy';
-import { foreignUnits, removeForeign } from './lots';
+import { UNKNOWN, addLot, foreignUnits, removeForeign } from './lots';
 import { DONE_MAX, JOB_DELIVER, JOB_HUNT, JOB_SURVEY, MAX_JOBS, type Job } from './jobSave';
 import { bodyKey } from './scan';
 import { AMBUSH_FOES, ambushAt, salvagedKey } from './salvage';
 import { SCALE } from './scale';
 import { HOME_SYSTEM, type LocalSystem, makeSystem } from './system';
 import { hasStation, nameOf, stationTypeOf } from './stations';
-import type { Voyage } from './voyage';
+import { HOLD_CAP, type Voyage } from './voyage';
 
 export { MAX_JOBS, JOB_DELIVER, JOB_HUNT, JOB_SURVEY };
 /** The board refreshes every this many seconds of the Voyage clock. */
@@ -167,6 +167,11 @@ export function whyNot(v: Voyage, j: Job): string {
   return '';
 }
 
+/** The jobs finished or turned away before a delivery's goods stop being issued free. */
+export const CONSIGN_JOBS = 2;
+/** Whether a delivery offer is issued on consignment: one of a voyage's first two jobs, and the hold has room. */
+export const consigns = (v: Voyage, j: Job): boolean => j.kind === JOB_DELIVER && v.done.length < CONSIGN_JOBS && v.cargo.reduce((a, b) => a + b, 0) + j.units <= HOLD_CAP;
+
 /** Takes an offer of the current board. Returns the reason it was refused, or '' (kept). */
 export function acceptJob(v: Voyage, key: string): string {
   const j = boardFor(v).find(o => o.key === key);
@@ -174,6 +179,8 @@ export function acceptJob(v: Voyage, key: string): string {
   const why = whyNot(v, j);
   if (why) return why;
   v.jobs.push({ ...j });
+  // the first two jobs of a voyage: a delivery's goods are issued on consignment (free, into the hold) so a new pilot is not stuck for scrap
+  if (consigns(v, j)) { v.cargo[j.com] += j.units; addLot(v.lots, j.com, UNKNOWN, j.units); }
   return '';
 }
 
@@ -267,6 +274,7 @@ export function jobDetail(v: Voyage, j: Job): string[] {
   if (j.kind === JOB_DELIVER) {
     const d = destOf(v, j.to);
     out.push(`Carry ${j.units} ${COMMODITIES[j.com]} from elsewhere to ${d?.name ?? '?'}, ${d?.system ?? '?'}.`);
+    if (v.jobs.every(a => a.key !== j.key) && consigns(v, j)) out.push('The goods are issued to you on consignment: they go into your hold when you accept.');
     if (d) out.push(`Jump ${d.distance.toFixed(1)} LY, fuel ${d.fuel}. Paid on docking there with the goods held (goods bought there do not count).`);
   } else if (j.kind === JOB_HUNT) {
     out.push(`Destroy ${j.kills} hostiles in ${g.systems[j.from]?.name ?? '?'}. ${huntWhere(g, j.from)}`);
