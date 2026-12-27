@@ -150,6 +150,8 @@ export class ScanDisplay {
     this.toastText = toast; this.toastAge = 0;
   }
   announce(text: string): void { this.newsText = text; this.newsAge = 0; }
+  /** The news line goes now (a fight started: "LAUNCHED FROM ..." and the like are stale). */
+  dismissNews(): void { this.newsAge = NEWS_S; }
   /** A ship's radio line (trafficRadio.ts): a third, dim line under the toast and the news, for RADIO_S seconds. */
   radio(text: string): void { this.radioText = text; this.radioAge = 0; }
   get radioLine(): string { return this.radioAge < RADIO_S ? this.radioText : ''; }

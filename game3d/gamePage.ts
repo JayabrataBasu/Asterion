@@ -651,6 +651,7 @@ function play(): void {
     if (st) { stationAt.x = st.x + o.x; stationAt.y = st.y + o.y; stationAt.z = st.z + o.z; }
     fs.step(frozen ? 0 : Math.min(seconds, 0.1), v.clock, foeAt, game.session.ship.vel, st ? stationAt : null);
     if (fs.damage > 0 && !destroyed(v.hull)) hurt(v.hull, fs.damage);
+    if (fs.damage > 0 || fs.kills > killSeen) game.scanned.dismissNews();   // a fight clears the travel messages (B6)
     if (fs.news) { game.scanned.announce(fs.news); fs.news = ''; }
     if (fs.radio) { game.scanned.radio(fs.radio); fs.radio = ''; }
     let changed = false;
