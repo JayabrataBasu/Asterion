@@ -306,7 +306,7 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
   const far = farOf(view), farBody = far ? view.visited?.find(v => v.id === far.system)?.bodies[far.dest] : undefined;
   switch (screen) {
     case 'title': return {
-      title: 'ASTERION',
+      title: 'ASTERION', side: 'left',
       rows: [
         ...(view.refused ? [text(REFUSED), BLANK] : []),
         text('VOYAGE'),

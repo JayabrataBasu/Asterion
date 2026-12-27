@@ -7,6 +7,7 @@
  *  painting alone makes nothing, so it can run every frame. */
 import { CRISP, type CellCanvas, DARK, NEVER_HIDDEN, Pri, type Rgb, Role, SOLID } from './dogCells';
 import { ROOM } from './dogTypes';
+import { logoRows, paintLogo } from './logo';
 
 export type { Rgb };
 
@@ -22,7 +23,8 @@ export type Row =
       /** [value, what is shown] */ readonly values: readonly (readonly [string, string])[] }
   | { readonly kind: 'toggle'; readonly id: string; readonly label: string; readonly on: boolean };
 
-export interface Panel { readonly title: string; readonly rows: readonly Row[]; readonly footer?: string }
+export interface Panel { readonly title: string; readonly rows: readonly Row[]; readonly footer?: string;
+  /** 'left': at the left edge, below `top` rows (the title's logo), instead of centred (the title shows a ship and a planet behind). */ readonly side?: 'left' }
 
 /** What a panel remembers between layouts. `sel`: the selected row's id. `top`: the first body line shown. `free`:
  *  the view stays where it is, even with the selected row outside it (after scrolling by hand). */
@@ -43,7 +45,8 @@ export interface Hit extends Box { readonly id: string; readonly part: 'row' | '
 export interface Run { readonly x: number; readonly y: number; readonly text: string; readonly rgb: Rgb }
 
 /** What `paintPanel` draws: a box and the strings in it. The system map (systemMap.ts) is one too. */
-export interface Painted { readonly box: Box; readonly runs: readonly Run[] }
+export interface Painted { readonly box: Box; readonly runs: readonly Run[];
+  /** The title's logo is painted from this row (counted from the top) at column 3, when set. */ readonly logo?: number }
 
 export interface Layout extends Painted {
   readonly panel: Panel;
@@ -170,7 +173,8 @@ export function layoutPanel(panel: Panel, state: PanelState, cols: number, rows:
   const chrome = bodyAt + (descH ? descH + (roomy ? 1 : 0) : 0) + (foot.length ? foot.length + (roomy ? 1 : 0) : 0) + 1;
   const view = clamp(maxH - chrome, 0, n);
   const h = Math.min(maxH, chrome + view);
-  const box: Box = { x: (cols - w) >> 1, y: (rows - h) >> 1, w, h };
+  const left = panel.side === 'left', clear = left ? Math.min(logoRows(cols, rows), Math.max(0, rows - h)) : 0;
+  const box: Box = left ? { x: Math.min(3, Math.max(0, cols - w)), y: Math.max(clear, Math.min(clear + 1, rows - h)), w, h } : { x: (cols - w) >> 1, y: (rows - h) >> 1, w, h };
 
   const spans: { id: string; from: number; to: number }[] = [];
   body.forEach((line, i) => {
@@ -241,7 +245,7 @@ export function layoutPanel(panel: Panel, state: PanelState, cols: number, rows:
     wrap(d, width).slice(0, descH).forEach((t, i) => { if (at0 + i > 1) put(textAt, at0 + i, t, DESC); });
   }
 
-  return { panel, cols, rows, box, state: { sel, top, free }, lines: n, view, spans, runs, hits };
+  return { panel, cols, rows, box, state: { sel, top, free }, lines: n, view, spans, runs, hits, logo: left && clear > 0 ? 2 : undefined };
 }
 
 // ------------------------------------------------------------------ painting
@@ -252,6 +256,7 @@ const FLAGS = NEVER_HIDDEN | CRISP | DARK | SOLID;
  *  cell everywhere else in the box. Makes nothing. */
 export function paintPanel(canvas: CellCanvas, layout: Painted): void {
   const { runs, box } = layout, up = canvas.rows - 1;
+  if (layout.logo !== undefined) paintLogo(canvas, 3, layout.logo);
   for (let i = 0; i < runs.length; i++) {
     const r = runs[i];
     canvas.text(r.x, up - r.y, r.text, Pri.Panel, Role.Panel, r.rgb, 1, FLAGS);
