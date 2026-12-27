@@ -20,12 +20,15 @@ describe('range', () => {
     expect([1, 27600, 31000, 440000, 5, 0, -3, 70001].map(niceRange)).toEqual([1, 30000, 40000, 500000, 5, 1, 1, 100000]);
   });
   it('is local near the active body, the system the far side of it, and follows a target', () => {
-    const r = 6900, local = niceRange(5 * r);
+    const r = 6900, local = niceRange(5 * r), r2 = 100;
     expect(rangeFor(r * 1.5, r, 400000, -1)).toBe(local);
     expect(rangeFor(r * 1.5, r, 400000, 300000)).toBe(local);              // near the body, local even with a target
     expect(rangeFor(r * 20, r, 400000, -1)).toBe(500000);                   // cruise, no target: the whole system
     expect(rangeFor(r * 20, r, 400000, 100000)).toBe(150000);               // target: it closes in with the target
     expect(rangeFor(r * 20, r, 400000, 2000)).toBe(local);                  // never under the local range
+    expect(rangeFor(r2 * 20, r2, 400000, -1, 3000)).toBe(5000);               // a fight, no target: a combat radar
+    expect(rangeFor(r2 * 20, r2, 400000, -1, 100)).toBe(3000);
+    expect(rangeFor(r2 * 20, r2, 400000, 100000, 3000)).toBe(150000);         // a target still decides
   });
 });
 

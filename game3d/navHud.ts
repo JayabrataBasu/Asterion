@@ -43,12 +43,16 @@ export function niceRange(x: number): number {
 export const LOCAL_RADII = 5, LOCAL_AT = 6;
 /** A target's range leaves this much room round the target. */
 const TARGET_ROOM = 1.2, SYSTEM_ROOM = 1.1;
+/** A fight's radar leaves this much room round the nearest hostile, and is never under FOE_MIN. */
+const FOE_ROOM = 1.6, FOE_MIN = 2500;
 
 /** The range wanted now. `toActive`: ship to the active body's centre, `radius` its radius; `farthest`: the farthest
  *  body's centre; `toTarget`: to the target's centre (-1: no target). Never less than the local range. */
-export function rangeFor(toActive: number, radius: number, farthest: number, toTarget: number): number {
+export function rangeFor(toActive: number, radius: number, farthest: number, toTarget: number, toFoe = -1): number {
   const local = niceRange(LOCAL_RADII * radius);
   if (toActive < LOCAL_AT * radius) return local;
+  // in open space with hostiles about and no target: the radar is a combat radar, sized to the nearest hostile (P1, B6), not the whole system
+  if (toTarget < 0 && toFoe >= 0) return Math.max(local, Math.min(niceRange(SYSTEM_ROOM * farthest), niceRange(Math.max(FOE_MIN, FOE_ROOM * toFoe))));
   const far = toTarget >= 0 ? TARGET_ROOM * toTarget : SYSTEM_ROOM * farthest;
   return Math.max(local, niceRange(far));
 }
@@ -222,7 +226,14 @@ export class NavHud {
       const ship = shipSlot(v, t);
       if (ship >= 0 && v.traffic) { const tr = v.traffic, f = tr.fwd[ship], sp = tr.speed[ship], d = Math.hypot(dx, dy, dz) || 1; this.closeSpeed -= sp * (f.x * dx + f.y * dy + f.z * dz) / d; }
     } else { this.toTarget = -1; this.toTargetEdge = 0; this.closeSpeed = 0; }
-    this.auto = rangeFor(this.toActive, v.radii[v.active] ?? 1, far, this.toTarget);
+    let foe = -1;
+    const fs = v.foes;
+    if (fs && fs.enabled) for (let i = 0; i < FOE_CAP; i++) {
+      if (!fs.live[i] || fs.side[i] !== 0) continue;
+      const c = fs.rel[i], d = Math.hypot(c.x - p.x, c.y - p.y, c.z - p.z);
+      if (foe < 0 || d < foe) foe = d;
+    }
+    this.auto = rangeFor(this.toActive, v.radii[v.active] ?? 1, far, this.toTarget, foe);
     this.goal = zoomed(this.auto, v.zoom ?? 0, niceRange);
     if (!(this.range > 0) || !(dt > 0) || dt > 1) this.range = this.goal;
     else {
@@ -406,8 +417,8 @@ export class NavHud {
     if (s.big) {
       for (let i = 0; i < s.half.dx.length; i++) canvas.put(cx + s.half.dx[i], cy + s.half.dy[i], '·', P, R, HALF_RGB, 1, D_RIM, FLAGS);
       // the ring scale: what each ring is, on its bottom, behind the ship
-      this.ringLabel(canvas, cx, cy - ry, range);
-      this.ringLabel(canvas, cx, cy - (ry >> 1), range / 2);
+      this.ringLabel(canvas, cx, cy - ry, this.goal || range);   // the header's figure, not the easing one (B9)
+      this.ringLabel(canvas, cx, cy - (ry >> 1), (this.goal || range) / 2);
     }
     // the forward cone: the edges of what is ahead
     for (let i = 0; i < s.cone.dx.length; i++) canvas.put(cx + s.cone.dx[i], cy + s.cone.dy[i], s.cone.left[i] ? '╲' : '╱', P, R, CONE_RGB, 0.7, D_CONE, FLAGS);
