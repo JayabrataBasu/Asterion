@@ -544,6 +544,7 @@ export class Game {
     if (!dog && st.shown && st.def) readApproach(ap.input, session.ship.pos, session.ship.vel, session.ship.q, st);
     ap.model.update(ap.input, !dog && !this.title && !this.holding && !covered && hudOn && st.shown && forTarget(this.target.index, this.stationIndex), st.canDock, session.ship.cruising);
     if (!dog && shown && hudOn) ap.paint(ui, st, this.approach.state, this.hud.cols, this.hud.rows, this.nav.cols, this.nav.rows);
+    this.tagW = 0;
     if (!dog && shown && hudOn && st.shown && !this.holding && this.target.index !== this.stationIndex) this.stationTag();
     if (!dog && shown && hudOn && !this.holding && this.traffic.enabled) this.trafficTags();
     this.foeHud.update(this.holding || this.controls.paused ? 0 : seconds, this.foes);
@@ -662,6 +663,8 @@ export class Game {
 
   /** The station's name tag in the interface grid, under it while it is ahead and not the target (the target marker says
    *  it then): its glyph, name and distance in its type's colour. Allocates nothing. */
+  /** Where this frame's station tag was painted (row, first column, width; 0 wide: none), so a ship's tag keeps clear of it (B10). */
+  private tagX = 0; private tagY = -9; private tagW = 0;
   private stationTag(): void {
     const { proj, camera, renderer, station } = this, ui = this.uiCells;
     if (station.distance < 6_000 || station.distance > 2_000_000) return;
@@ -674,6 +677,7 @@ export class Game {
     if (x0 + w > cols - (this.clear.rcols ?? 0) && y < (this.clear.rrows ?? 0)) return;
     const b = this.approachHud.box;
     if (b.w > 0 && x0 < b.x + b.w && x0 + w > b.x && y >= b.y - 1 && y < b.y + b.h) return;   // not over the approach panel
+    this.tagX = x0; this.tagY = y; this.tagW = w;
     ui.put(x0, y, look.glyph, Pri.Hud, Role.Hud, look.tag, 1.2, 0, TAG_FLAGS);
     for (let i = 0; i < name.length; i++) if (name[i] !== ' ') ui.put(x0 + 2 + i, y, name[i], Pri.Hud, Role.Hud, look.tag, 0.95, 0, TAG_FLAGS);
     putDist(ui, x0 + 3 + name.length, y, station.distance, look.edge, 0.8);
@@ -700,6 +704,7 @@ export class Game {
       if (!near) continue;
       const def = traffic.def(k), name = def ? def.name : '', word = ROLES[role].name, w = name.length + 1 + word.length, x0 = x - (w >> 1), ty = y - 1 - Math.round(half / 3);
       if (x0 < 1 || x0 + w >= cols - 1 || ty < 1) continue;
+      if (this.tagW > 0 && Math.abs(ty - this.tagY) <= 1 && x0 < this.tagX + this.tagW + 1 && x0 + w > this.tagX - 1) continue;   // not over the station's name (B10)
       for (let i = 0; i < name.length; i++) ui.put(x0 + i, ty, name[i], Pri.Hud, Role.Hud, TAG_GREY, 0.85, 0, TAG_FLAGS);
       for (let i = 0; i < word.length; i++) ui.put(x0 + name.length + 1 + i, ty, word[i], Pri.Hud, Role.Hud, TAG_DIM, 0.7, 0, TAG_FLAGS);
     }
