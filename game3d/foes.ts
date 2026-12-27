@@ -39,7 +39,9 @@ export const ALLY = Object.freeze({ call: 10_000, threat: 4_000, most: 2, calm: 
 /** A hostile-standing patrol engages within this. */
 export const ENGAGE = 7_000;
 const RUN = Object.freeze({ passNear: 160, extend: 1.5, lead: 380, offset: 90, accel: 140, sep: 60 });
-const enum St { Approach = 0, Extend = 1, Return = 2 }
+const enum St { Approach = 0, Extend = 1, Return = 2, Wind = 3, Lock = 4 }
+/** A rammer's attack: wind-up distance, the wind-up (it slows, turns to the pilot and glows), the locked run's length in seconds. */
+export const RAM = Object.freeze({ windAt: 700, wind: 0.9, run: 2.0 });
 const CALLSIGNS = ['RAZOR', 'JACKAL', 'VIPER', 'HYENA', 'CROW', 'SKULL', 'MAKO', 'WASP', 'GHOUL', 'RUST'] as const;
 
 export class Foes implements HostileHook {
@@ -71,6 +73,8 @@ export class Foes implements HostileHook {
   private readonly grow = new Float32Array(FOE_CAP).fill(1); private readonly rate = new Float32Array(FOE_CAP);
   /** 0..1: a sniper's charge glowing before its shot. */
   readonly charge = new Float32Array(FOE_CAP);
+  /** A rammer's locked run: the way fixed at the end of its wind-up. */
+  private readonly lockx = new Float32Array(FOE_CAP); private readonly locky = new Float32Array(FOE_CAP); private readonly lockz = new Float32Array(FOE_CAP);
   private readonly state = new Uint8Array(FOE_CAP); private readonly timer = new Float32Array(FOE_CAP);
   private readonly fireCd = new Float32Array(FOE_CAP); private readonly burst = new Uint8Array(FOE_CAP);
   private readonly ramCd = new Float32Array(FOE_CAP); private readonly mineCd = new Float32Array(FOE_CAP);
@@ -169,7 +173,7 @@ export class Foes implements HostileHook {
     this.vel[i].x = this.fwd[i].x * d.speed; this.vel[i].y = this.fwd[i].y * d.speed; this.vel[i].z = this.fwd[i].z * d.speed;
     this.hp[i].hull = d.hull; this.hp[i].shield = d.shield;
     levelUp(this.upv[i], this.fwd[i]); this.grow[i] = 0; this.fade[i] = 0.02; this.rate[i] = 0;
-    this.flash[i] = 0; this.bank[i] = 0; this.charge[i] = 0; this.state[i] = St.Approach; this.timer[i] = 0;
+    this.flash[i] = 0; this.bank[i] = 0; this.charge[i] = 0; this.state[i] = St.Approach; this.timer[i] = 0; this.lockx[i] = 0; this.locky[i] = 0; this.lockz[i] = 0;
     this.fireCd[i] = 1 + this.rnd() * 1.5; this.burst[i] = 0; this.ramCd[i] = 0; this.mineCd[i] = 1; this.away[i] = 0; this.hitCd[i] = 0;
     return i;
   }
@@ -351,13 +355,29 @@ export class Foes implements HostileHook {
       case Style.Runs: case Style.Ram: case Style.Layer: {
         const ram = d.style === Style.Ram, layer = d.style === Style.Layer;
         const pass = ram ? d.radius + PLAYER_R : RUN.passNear + d.radius * 0.6;
-        if (this.state[i] === St.Approach) {
+        if (ram && this.state[i] === St.Wind) {
+          // wind-up: nearly stops, turns its nose square to the pilot, glows (the charge) so the run is seen coming
+          const lt = dist / d.sprint;
+          want.x = tx + TV.x * lt; want.y = ty + TV.y * lt; want.z = tz + TV.z * lt;
+          speed = 40; this.timer[i] -= dt; this.charge[i] = Math.min(1, 1 - this.timer[i] / RAM.wind);
+          if (this.timer[i] <= 0) {
+            const l = Math.hypot(want.x, want.y, want.z) || 1;
+            this.lockx[i] = want.x / l; this.locky[i] = want.y / l; this.lockz[i] = want.z / l;
+            this.state[i] = St.Lock; this.timer[i] = RAM.run; this.charge[i] = 0;
+          }
+        } else if (ram && this.state[i] === St.Lock) {
+          // the run: along the way fixed at the end of the wind-up, whatever the pilot does after
+          want.x = this.lockx[i]; want.y = this.locky[i]; want.z = this.lockz[i];
+          speed = d.sprint; this.timer[i] -= dt;
+          if (this.timer[i] <= 0 || dist > 2200) { this.state[i] = St.Extend; this.timer[i] = RUN.extend + 0.6 + this.rnd() * 0.8; }
+        } else if (this.state[i] === St.Approach) {
           const lt = layer ? 2.6 : dist / (ram ? d.sprint : RUN.lead);
           // the pass offset: to one side by the slot (a pack does not fly one line); a ram aims dead on
           const side = ram ? 0 : (i % 2 ? 1 : -1) * (RUN.offset + d.radius);
           want.x = tx + TV.x * lt + f.z * side; want.y = ty + TV.y * lt; want.z = tz + TV.z * lt - f.x * side;
           speed = dist > 1500 || ram ? d.sprint : d.speed;
-          if (dist < pass || (layer && dist < 260)) { this.state[i] = St.Extend; this.timer[i] = RUN.extend + this.rnd() * 0.8; }
+          if (ram && dist < RAM.windAt) { this.state[i] = St.Wind; this.timer[i] = RAM.wind; }
+          else if (!ram && (dist < pass || (layer && dist < 260))) { this.state[i] = St.Extend; this.timer[i] = RUN.extend + this.rnd() * 0.8; }
         } else {
           // extend: on away from the target, then turn back
           want.x = f.x * 2 - tx / dist; want.y = f.y * 2 - ty / dist + 0.3 * (i % 3 - 1); want.z = f.z * 2 - tz / dist;
@@ -369,6 +389,7 @@ export class Foes implements HostileHook {
           this.ramCd[i] = 1.5; this.hurtPlayer(RAM_DAMAGE, -tx / dist, -ty / dist, -tz / dist);
           this.damageFoe(i, RAM_SELF, Dmg.Kinetic, false);
           if (!this.live[i]) return;
+          this.state[i] = St.Extend; this.timer[i] = RUN.extend + 0.6 + this.rnd() * 0.8;   // recovery: on away, then round again
         }
         break;
       }

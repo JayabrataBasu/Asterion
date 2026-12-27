@@ -27,3 +27,33 @@ describe('hostile gunfire at 900 (B1)', () => {
     expect(s).toBeGreaterThan(4); expect(s).toBeLessThan(20);
   });
 });
+
+describe('the rammer (B8)', () => {
+  function ramRun(): { hits: number; winds: number } {
+    const f = new Foes(); f.enabled = true; f.configure(7, 1, 0.9, 0, 'C');
+    const p = v3(0, 0, 0), pv = v3(0, 0, 0), i = f.spawn(FoeKind.Rammer, 900, 0, 0, -1, 0, 0);
+    let t = 1000, winding = false, winds = 0;
+    for (let k = 0; k < 40 / DT; k++) {
+      f.step(DT, t, p, pv, null); f.look(v3()); t += DT;
+      if (f.charge[i] > 0.5) winding = true;
+      if (winding && f.charge[i] === 0) { winds++; winding = false; }
+    }
+    return { hits: f.hits, winds };
+  }
+  it('winds up with a glow, then runs a locked line: a pilot who stands still is rammed', () => {
+    const r = ramRun();
+    expect(r.winds).toBeGreaterThan(0); expect(r.hits).toBeGreaterThan(0);
+  });
+  it('a pilot who sidesteps at the end of the wind-up is not hit by that run', () => {
+    const f = new Foes(); f.enabled = true; f.configure(7, 1, 0.9, 0, 'C');
+    const p = v3(0, 0, 0), pv = v3(0, 0, 0), i = f.spawn(FoeKind.Rammer, 900, 0, 0, -1, 0, 0);
+    let t = 1000, winding = false, dodged = -1, hitsAt = 0;
+    for (let k = 0; k < 40 / DT && (dodged < 0 || t - dodged < 3); k++) {
+      f.step(DT, t, p, pv, null); f.look(v3()); t += DT;
+      if (f.charge[i] > 0.5) winding = true;
+      if (winding && dodged < 0 && f.charge[i] === 0) { p.y += 200; dodged = t; hitsAt = f.hits; }
+    }
+    expect(dodged).toBeGreaterThan(0);
+    expect(f.hits - hitsAt).toBe(0);
+  });
+});

@@ -61,7 +61,7 @@ export const FOES: readonly FoeDef[] = [
     threat: 2, hint: 'BREAKS INTO TWO DRONES - SPREAD FINISHES BOTH', rgb: [0.6, 1.7, 0.3] },
   { kind: FoeKind.Rammer, name: 'RAMMER', src: 'rammer', style: Style.Ram, length: 50, radius: 21, hull: 25, shield: 0, resist: R(0.5, 0, 0),
     speed: 240, sprint: 430, turn: 2.0, dmg: 0, boltSpeed: 0, range: 0, burst: 0, gap: 0, rest: 0, err: 0, turret: 0, hold: 0,
-    threat: 2, hint: 'ARMOURED RAM - SIDESTEP ITS RUN; THE BEAM CUTS IT', rgb: [1.8, 0.35, 0.3] },
+    threat: 2, hint: 'ARMOURED RAM - IT GLOWS, THEN RUNS STRAIGHT: SIDESTEP; THE BEAM CUTS IT', rgb: [1.8, 0.35, 0.3] },
   { kind: FoeKind.Tender, name: 'TENDER', src: 'tender', style: Style.Heal, length: 110, radius: 40, hull: 80, shield: 30, resist: R(0, -0.25, 0),
     speed: 150, sprint: 210, turn: 1.1, dmg: 2, boltSpeed: 650, range: 650, burst: 3, gap: 0.2, rest: 2.4, err: 0.07, turret: 1.9, hold: 520,
     threat: 2, hint: 'REPAIRS ITS PACK - KILL IT FIRST; WEAK TO THE BEAM', rgb: [0.4, 1.5, 1.3] },
