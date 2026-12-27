@@ -66,7 +66,7 @@ describe('the ground (B3)', () => {
       const p = v3(0, -600, 0), pv = v3(0, 0, 0), i = f.spawn(k, 1200, 300, 0, -1, 0, 0);
       let lowest = Infinity, t = 1000;
       for (let n = 0; n < 40 / DT; n++) { f.step(DT, t, p, pv, null); f.look(v3()); t += DT; if (f.live[i]) lowest = Math.min(lowest, f.pos[i].y); }
-      expect(lowest, FoeKind[k]).toBeGreaterThanOrEqual(79);
+      expect(lowest, String(k)).toBeGreaterThanOrEqual(79);
     }
   });
 });
