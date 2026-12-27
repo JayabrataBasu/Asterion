@@ -104,7 +104,7 @@ export class Foes implements HostileHook {
   /** By the pilot's weapons (a station turret's or an ally's kill is not). */
   readonly killMine = new Uint8Array(KILL_RING);
   // ---- what happened to the pilot this step (the page takes `damage`): from where (unit, toward the shooter), a counter
-  damage = 0; hits = 0; readonly hitFrom = v3(0, 0, -1);
+  damage = 0; hits = 0; /** Bolts fired by hostiles and allies (a rising counter, for tests). */ fired = 0; readonly hitFrom = v3(0, 0, -1);
   /** Standing hits the pilot made on ships not at war (the page lowers the standing by them): a rising counter. */
   penalties = 0;
   /** Lines for the page to show once: a pack's arrival, a dreadnought's warning, a patrol's radio. */
@@ -384,6 +384,11 @@ export class Foes implements HostileHook {
         const k = Math.max(-1.5, Math.min(1.5, (hold - dist) / Math.max(200, hold * 0.5)));
         want.x = gx + rx * k; want.y = gy + ry * k; want.z = gz + rz * k;
         speed = dist > hold * 1.8 ? d.sprint : d.speed;
+        // a sniper stands off and turns its nose to the pilot to take the shot (the orbit's tangent never pointed the gun)
+        if (d.style === Style.Stand && dist < d.range * 0.95) {
+          if (dist < hold * 0.5) { want.x = rx; want.y = ry; want.z = rz; speed = d.sprint; }   // too close: back off
+          else { want.x = tx / dist; want.y = ty / dist; want.z = tz / dist; speed = dist > hold ? d.speed * 0.6 : 20; }   // else hang and aim
+        }
         if (d.style === Style.Heal) this.heal(i, dt);
         if (d.style === Style.Capital) this.launch(i, dt);
       }
@@ -466,6 +471,7 @@ export class Foes implements HostileHook {
   private bolt(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, dmg: number, side: number, heavy: number): void {
     let i = this.bc;
     if (i >= FOE_BOLTS) { i = 0; for (let k = 1; k < FOE_BOLTS; k++) if (this.bage[k] > this.bage[i]) i = k; } else this.bc++;
+    this.fired++;
     this.bx[i] = x; this.by[i] = y; this.bz[i] = z; this.bvx[i] = vx; this.bvy[i] = vy; this.bvz[i] = vz;
     this.bage[i] = 0; this.blife[i] = life; this.bdmg[i] = dmg; this.bside[i] = side; this.bheavy[i] = heavy;
   }
