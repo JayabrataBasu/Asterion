@@ -57,3 +57,16 @@ describe('the rammer (B8)', () => {
     expect(f.hits - hitsAt).toBe(0);
   });
 });
+
+describe('the ground (B3)', () => {
+  it('hostiles chasing a pilot under the floor stay above it, whatever the kind', () => {
+    for (const k of [FoeKind.Drone, FoeKind.Gunship, FoeKind.Rammer, FoeKind.Sniper]) {
+      const f = new Foes(); f.enabled = true; f.configure(7, 1, 0.9, 0, 'C');
+      f.ground = (_x, y, _z, up) => { up.x = 0; up.y = 1; up.z = 0; return y; };   // the floor is y = 0
+      const p = v3(0, -600, 0), pv = v3(0, 0, 0), i = f.spawn(k, 1200, 300, 0, -1, 0, 0);
+      let lowest = Infinity, t = 1000;
+      for (let n = 0; n < 40 / DT; n++) { f.step(DT, t, p, pv, null); f.look(v3()); t += DT; if (f.live[i]) lowest = Math.min(lowest, f.pos[i].y); }
+      expect(lowest, FoeKind[k]).toBeGreaterThanOrEqual(79);
+    }
+  });
+});

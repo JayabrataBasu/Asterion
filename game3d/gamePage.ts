@@ -21,6 +21,7 @@ import { makeGameRenderer } from './gameRenderer';
 import { type Command, type FarPick, Menu, type MenuView, type Place, type SystemPlaces, placesOf, visitedPlaces } from './gameScreens';
 import { guardedFrame, noStartText } from './lost';
 import { HudExtras } from './hudExtras';
+import { altitude } from './planet';
 import { type Vec3, cross, len, qAxisAngle, qFromBasis, qIdentity, qMul, qRotate, qSlerp, v3 } from './math';
 import { noseOf } from './dogMath';
 import { DOCK_SIT, DOCK_TIME, LAUNCH_SPEED, type StationDef, dockedPose, launchPose, newPose, poseQ } from './stations';
@@ -648,8 +649,19 @@ function play(): void {
   // to the Voyage's hull, the standing follows the shots and the kills, and each kill of the pilot's leaves its loot
   let foesOff = false, foesFrozen = false, foesWere = false, killSeen = 0, penSeen = 0;
   const foeAt = { x: 0, y: 0, z: 0 }, stationAt = { x: 0, y: 0, z: 0 }, foeLoot = newLoot();
+  /** The height of a system point over the active world's ground or sea, for the hostiles' floor (foes.ts `ground`, B3). */
+  const gpos = v3();
+  const foeGround = (x: number, y: number, z: number, up: Vec3): number => {
+    const pl = game.flight.world.planet, o = game.foes.org, c = pl.center;
+    gpos.x = x - o.x; gpos.y = y - o.y; gpos.z = z - o.z;
+    const dx = gpos.x - c.x, dy = gpos.y - c.y, dz = gpos.z - c.z, d = Math.hypot(dx, dy, dz) || 1;
+    if (pl.kind === 'gas' || d > pl.radius + pl.relief * 1.5 + 400) return Infinity;
+    up.x = dx / d; up.y = dy / d; up.z = dz / d;
+    return altitude(pl, gpos);
+  };
   function foeTick(seconds: number): void {
     const fs = game.foes, v = active;
+    fs.ground = foeGround;
     const here = !!v && !dead && game.system.id === v.galaxy.st.current;
     fs.enabled = here && !game.dog && !game.title && !foesOff;
     if (fs.enabled && !foesWere) fs.arrive();

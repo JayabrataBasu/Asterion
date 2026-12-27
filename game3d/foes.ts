@@ -32,6 +32,8 @@ export const PLAYER_R = 16, MINE_TRIGGER = 90, MINE_DAMAGE = 14, MINE_LIFE = 50,
 /** The station's turrets: reach past the safe zone, seconds between shots, damage, bolt speed. */
 export const TURRET = Object.freeze({ reach: SAFE_RANGE + 1_500, every: 0.45, dmg: 14, speed: 1_500 });
 /** Hostiles keep out of this distance from the station (they turn away); a ram's damage to the pilot and itself. */
+/** A hostile keeps this far above the ground (plus its own radius), and looks this many seconds ahead for a hill (B3). */
+export const GROUND = Object.freeze({ clear: 80, look: 1.2 });
 export const STATION_KEEP = 6_500, RAM_DAMAGE = 16, RAM_SELF = 8;
 /** Allies: how far a friendly patrol comes from to help, how near pirates must be to the pilot, how many at once, how long
  *  with no pirate near before it goes back, and the reach it is given back to its route at. */
@@ -124,6 +126,9 @@ export class Foes implements HostileHook {
   private rng = 0x2545f491;
   readonly org = v3();
   /** The pilot (system coordinates) and velocity, and the station's centre (null: none) as of the last step. */
+  /** The height of a system point over the active world's ground or sea (Infinity far from it) and, in `up`, the unit way up there; null: no ground (Free flight's dogfight, tests). */
+  ground: ((x: number, y: number, z: number, up: Vec3) => number) | null = null;
+  private readonly gu = v3();
   readonly player = v3(); readonly playerVel = v3(); private station: Vec3 | null = null; private readonly st = v3();
   /** Set by the game: the weapon the sparks and markers go to, and the traffic patrols are taken from. */
   weapon: Weapon | null = null;
@@ -441,6 +446,15 @@ export class Foes implements HostileHook {
     const cur = Math.hypot(v.x, v.y, v.z) || 1, sp = cur + Math.max(-RUN.accel * dt, Math.min(RUN.accel * dt, speed - cur));
     if (Math.hypot(want.x, want.y, want.z) < 1e-6) { want.x = f.x; want.y = f.y; want.z = f.z; }
     const ox = f.x, oz = f.z;
+    const gnd = this.ground, gu = this.gu, keep = GROUND.clear + d.radius;
+    // a hill or the sea ahead: the wanted way leans up in good time (B3)
+    if (gnd) {
+      const ahead = gnd(me.x + v.x * GROUND.look, me.y + v.y * GROUND.look, me.z + v.z * GROUND.look, gu);
+      if (ahead < keep * 3) {
+        const k = Math.min(2, (keep * 3 - ahead) / (keep * 1.5)), wl0 = Math.hypot(want.x, want.y, want.z) || 1;
+        want.x = want.x / wl0 + gu.x * k; want.y = want.y / wl0 + gu.y * k; want.z = want.z / wl0 + gu.z * k;
+      }
+    }
     // the turn rate winds up and eases off as the nose comes round (L1: full rate or none, step by step, made a nervous, twitching ship)
     const wl = Math.hypot(want.x, want.y, want.z), ang = Math.acos(Math.max(-1, Math.min(1, (want.x * v.x + want.y * v.y + want.z * v.z) / (wl * cur))));
     const aim = Math.min(d.turn, ang * 4), wind = d.turn * 5 * dt;
@@ -449,6 +463,14 @@ export class Foes implements HostileHook {
     const l = Math.hypot(v.x, v.y, v.z) || 1;
     f.x = v.x / l; f.y = v.y / l; f.z = v.z / l;
     me.x += v.x * dt; me.y += v.y * dt; me.z += v.z * dt;
+    if (gnd) {   // never under the ground or the sea: lifted to the clearance, its way down taken out
+      const alt = gnd(me.x, me.y, me.z, gu);
+      if (alt < keep) {
+        me.x += gu.x * (keep - alt); me.y += gu.y * (keep - alt); me.z += gu.z * (keep - alt);
+        const vd = v.x * gu.x + v.y * gu.y + v.z * gu.z;
+        if (vd < 0) { v.x -= gu.x * vd; v.y -= gu.y * vd; v.z -= gu.z * vd; }
+      }
+    }
     carryUp(this.upv[i], f, 1.5, dt);
     const rate = (oz * f.x - ox * f.z) / Math.max(dt, 1e-3), tgt = Math.max(-1.1, Math.min(1.1, rate * 1.4));
     this.bank[i] += (tgt - this.bank[i]) * (1 - Math.exp(-4 * dt));
