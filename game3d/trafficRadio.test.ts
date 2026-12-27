@@ -39,4 +39,10 @@ describe('ship radio', () => {
     expect(lineOf(tr, 0, 10)).toContain('REQUESTING SLOT');
     expect(lineOf(tr, 0, 10)).toContain(st!.name);
   });
+  it('never says an empty station name (B5)', () => {
+    const tr = world(); put(tr, [0], 2_000); tr.state[0] = 2;
+    (tr.def(0) as { nameA: string }).nameA = '';
+    expect(lineOf(tr, 0, 10)).toContain('PORT, REQUESTING');
+    expect(lineOf(tr, 0, 10)).not.toMatch(/: ,|:  /);
+  });
 });

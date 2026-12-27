@@ -17,7 +17,7 @@ describe('the approach assist', () => {
   it('does nothing until X is held, and nothing beyond 6 km', () => {
     const a = new Approach(), i = idle();
     expect(a.step(false, false, shipAt(5000), REL, AXIS, i)).toBe(false); expect(a.state).toBe('off'); expect(a.line).toBe('');
-    expect(a.step(true, false, shipAt(ASSIST_RANGE + 100), REL, AXIS, i)).toBe(false); expect(a.state).toBe('far'); expect(a.line).toMatch(/TOO FAR/);
+    expect(a.step(true, false, shipAt(ASSIST_RANGE + 100), REL, AXIS, i)).toBe(false); expect(a.state).toBe('far'); expect(a.line).toMatch(/WORKS WITHIN 6 KM/);
     expect(i.thrust).toBe(false);
   });
   it('turns first, then thrusts once the nose is on the course, and flies at no more than the safe speed', () => {

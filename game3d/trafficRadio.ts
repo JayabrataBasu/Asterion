@@ -36,9 +36,10 @@ export class Radio {
 export function lineOf(tr: Traffic, k: number, t: number): string {
   const d = tr.def(k); if (!d) return '';
   const who = `${ROLES[d.role].name} ${d.name}`, queued = tr.state[k] === 2 && d.runT > 0, pick = (a: readonly string[]): string => a[Math.floor(t / 7 + k) % a.length];
+  const port = d.nameA || 'PORT';   // a plan made before the station was named (after a jump) has none: never an empty name (B5)
   let s: string;
-  if (d.role === Role.Hauler) s = queued ? `${who}: ${d.nameA}, REQUESTING SLOT` : tr.launch[k] >= 0 ? `${who}: CLEAR OF ${d.nameA}, THANK YOU` : pick([`${who}: ${d.cargo.split(' UNITS ')[0]} UNITS FOR ${destAt(d, t)}`, `${who}: ${factionWord(d.factionName)} LANE, ALL STEADY`, `${who}: HOLDING MY LINE`]);
-  else if (d.role === Role.Shuttle) s = queued ? `${who}: ${d.nameA}, REQUESTING SLOT` : pick([`${who}: ${d.nameA} CONTROL, STANDING BY`, `${who}: ${d.cargo}, NO DELAYS`]);
+  if (d.role === Role.Hauler) s = queued ? `${who}: ${port}, REQUESTING SLOT` : tr.launch[k] >= 0 ? `${who}: CLEAR OF ${port}, THANK YOU` : pick([`${who}: ${d.cargo.split(' UNITS ')[0]} UNITS FOR ${destAt(d, t)}`, `${who}: ${factionWord(d.factionName)} LANE, ALL STEADY`, `${who}: HOLDING MY LINE`]);
+  else if (d.role === Role.Shuttle) s = queued ? `${who}: ${port}, REQUESTING SLOT` : pick([`${who}: ${port} CONTROL, STANDING BY`, `${who}: ${d.cargo}, NO DELAYS`]);
   else if (d.role === Role.Patrol) s = pick([`PATROL ${d.name}: ALL CLEAR IN THE BELT`, `PATROL ${d.name}: NO CONTACTS, SWEEPING ON`, `PATROL ${d.name}: ${d.mode === 0 ? 'ESCORT HOLDING STATION' : 'LANE CLEAR'}`]);
   else s = pick([`${d.name}: OUTBOUND, NO PORT OF CALL`, `${d.name}: DRIFTING, DO NOT HAIL`]);
   return s.length > RADIO_MAX ? s.slice(0, RADIO_MAX) : s;
