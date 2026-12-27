@@ -305,10 +305,10 @@ float nebGlyph(float g, float other, ivec2 cell){
     }
   }
   oState = vec4(float(FAM_SKY) / 255.0, float(t) / 255.0, float(fc) / 255.0, float(gc + 200) / 255.0);   // a: 200 + grain class, apart from the terrain's slope slots
-  if (fc != 1) return fc == 3 ? G_KNOT : fc == 2 ? G_AMP : G_RIM;
+  if (fc != 1) return fc == 3 ? G_SEMI : fc == 2 ? G_COLON : G_VEIL;   // light marks only (P1): no @ & % # in the nebula, so a ship in front stands out
   // the grain breaks wide even tiers into patches of neighbouring characters, so no area is one character
-  return t == 0 ? 0.0 : t == 1 ? 1.0 : t == 2 ? (gc == 0 ? 1.0 : G_TILDE)
-    : t == 3 ? (gc == 2 ? G_TILDE : gc == 0 ? G_EQ : G_VEIL) : (gc == 2 ? G_VEIL : G_PCT);   // the grain's class held as the tier
+  return t == 0 ? 0.0 : t == 1 ? 1.0 : t == 2 ? (gc == 0 ? 1.0 : G_DOT)
+    : t == 3 ? (gc == 2 ? G_TILDE : gc == 0 ? G_DOT : G_VEIL) : (gc == 2 ? G_COLON : gc == 0 ? G_TILDE : G_VEIL);   // the grain's class held as the tier
 }
 
 float skyGlow;   // the galaxy's and nebulae's luminance from the last sky()
@@ -391,6 +391,7 @@ void main(){
     rgb = rgb * hide + air * uTint;
     float sl = dot(stars, vec3(0.2126, 0.7152, 0.0722));
     float glyph = nebGlyph(skyGlow * hide, dot(rgb, vec3(0.2126, 0.7152, 0.0722)) - skyGlow * hide, cell);   // Milky Way, nebulae
+    if (glyph > 1.0) rgb *= 0.45;   // a nebula's characters at under half the light (P1)
     if (sunWash) { glyph = 1.0; rgb *= 1.7; }   // explicit blank; 1.7: as bright as on a terrain (BG_TERRAIN / BG_EXPLICIT)
     // stars and flare arms: 1 + character marks a point of light, whose backdrop FS_ASCII3 takes from beside it
     if (starShown(sl, cell)) { glyph = 1.0 + starHeld(sl, cell); rgb += stars * 1.5; }
@@ -1199,6 +1200,7 @@ void main(){
     rgb = rgb * hide + (air + vec3(1.0, 0.9, 0.7) * disc * (1.0 - hideL)) * uTint;
     float sl = dot(stars, vec3(0.2126, 0.7152, 0.0722));
     float glyph = nebGlyph(skyGlow * hide, dot(rgb, vec3(0.2126, 0.7152, 0.0722)) - skyGlow * hide, cell);   // Milky Way, nebulae
+    if (glyph > 1.0) rgb *= 0.45;   // a nebula's characters at under half the light (P1)
     if (sunWash) glyph = 1.0;                                  // explicit blank: backdrop only
     // stars and flare arms: 1 + character marks a point of light, whose backdrop FS_ASCII3 takes from beside it
     if (starShown(sl, cell)) { glyph = 1.0 + starHeld(sl, cell); rgb += stars * 1.5; }
