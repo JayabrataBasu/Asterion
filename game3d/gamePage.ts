@@ -44,6 +44,7 @@ import { NEED_HUD, UI_K, type UiLevel, levelFor, shrunkNote } from './uiSize';
 import {
   type Voyage, type VoyageStorage, eraseVoyage, loadVoyage, newVoyage, parseSeed, randomSeed, onArrive, onDestroyed, onJump, onLeave, onPause, onScan,
 } from './voyage';
+import { BLASTS, DEATH_S, dueBlasts } from './deathSeq';
 import { PickKind, PickupToast, killRepair, killScrap, mend, newDrops, WRECK_REPAIR, WRECK_REPAIR_BELOW } from './pickups';
 import { FightHazards } from './dogHazards';
 import { STORM_BOOST_K, STORM_LEVEL, cometOffset } from './hazards';
@@ -339,10 +340,24 @@ function play(): void {
   function settleFight(): void {
     if (active && game.dog) { const p = game.dog.sim.player; afterFight(active.hull, p.hull, p.shield); }
   }
+  /** The pilot's death throes (deathSeq.ts): seconds since the hull went, -1 when not dying. */
+  let dying = -1; const dueNow: number[] = [];
+  function dyingTick(seconds: number): void {
+    const from = dying, p = game.session.ship.pos, o = game.flight.origin;
+    dying += seconds;
+    const n = dueBlasts(from, dying, dueNow);
+    for (let k = 0; k < n; k++) {
+      const b = BLASTS[dueNow[k]];
+      game.weapon.boom(p.x + b.dx, p.y + b.dy, p.z + b.dz, b.r, false, false);
+      game.foes.wreckBlast(p.x + o.x + b.dx, p.y + o.y + b.dy, p.z + o.z + b.dz, b.debris, 160);
+    }
+    if (dying >= DEATH_S) { dying = -1; game.hideShip = false; destroy(); }
+  }
   function hullTick(seconds: number): void {
     if (active && !dead && !controls.paused && (cover.up || hyperBusy(hyper) || docking || active.docked) && game.pickups.count > 0) bankPickups();
     if (!active || dead || game.title || controls.paused || cover.up || hyperBusy(hyper) || docking || launching || active.docked) { game.pickups.idle(); game.hazards.idle(); game.salvage.idle(); game.large.idle(); return; }
     const ship = game.session.ship;
+    if (dying >= 0) { dyingTick(seconds); return; }
     if (game.dog) {
       game.salvage.idle(); game.large.idle(); game.pickups.idle();
       // the hazard sites act on every ship of the fight (dogHazards.ts); a belt's rocks are the fight's rocks
@@ -361,7 +376,7 @@ function play(): void {
     intake(active.hull, ship, seen);
     hazardTick(seconds, ship);
     stepHull(active.hull, seconds, selfRepairLimit(MODS.hullMax, true));   // a station exists in every Voyage: the hull mends to 25% only, the station does the rest
-    if (destroyed(active.hull)) destroy();
+    if (destroyed(active.hull)) { dying = 0; game.hideShip = true; game.scanned.dismissNews(); dyingTick(0); }   // the hull is hidden at once; the screen comes after the blasts
   }
   // ---- the hazard sites (hazards.ts): the sky is a function of the Voyage's clock, which runs with the frames here
   let boostSeen = NaN;
@@ -1396,7 +1411,7 @@ function play(): void {
         if (command.mode === 'new' && store) eraseVoyage(store);
         active = v; setMods(modsFor(v.levels));
         charge = IDLE; crushSeen = 0;
-        dead = false; fought.on = false; seenFor = null; ambush = -1; menu.forget(); game.foes.reset(); game.approach.reset(); game.salvage.reset(); game.traffic.reset(); shipScan.reset(); game.pickups.clear(); game.signals.reset(); game.hazards.dispose(); game.large.reset();
+        dead = false; dying = -1; game.hideShip = false; fought.on = false; seenFor = null; ambush = -1; menu.forget(); game.foes.reset(); game.approach.reset(); game.salvage.reset(); game.traffic.reset(); shipScan.reset(); game.pickups.clear(); game.signals.reset(); game.hazards.dispose(); game.large.reset();
         voyageNote = null; docking = null; launching = null; repairedNow = false;
         pendingDock = v.docked;   // a new voyage, or one saved docked: opens docked at the station
         game.title = false;
@@ -1413,7 +1428,7 @@ function play(): void {
       case 'relaunch': {
         // after a destruction (already saved as relaunched): HELIX's orbit; the flight starts again as a Voyage's does
         if (!active) break;
-        dead = false; fought.on = false; seenFor = null; charge = IDLE; ambush = -1; game.foes.reset(); game.salvage.reset(); game.traffic.reset(); shipScan.reset(); game.pickups.clear(); game.signals.reset(); game.large.reset();
+        dead = false; dying = -1; game.hideShip = false; fought.on = false; seenFor = null; charge = IDLE; ambush = -1; game.foes.reset(); game.salvage.reset(); game.traffic.reset(); shipScan.reset(); game.pickups.clear(); game.signals.reset(); game.large.reset();
         docking = null; launching = null; repairedNow = false; pendingDock = active.docked;   // docked at HELIX's station (voyage.ts onDestroyed)
         menu.open('pause', performance.now());
         refresh();
@@ -1429,7 +1444,7 @@ function play(): void {
       case 'trade': tradeGood(command.com, command.buy, command.qty); break;
       case 'job': jobCommand(command.op, command.key); break;
       case 'launch':
-        active = null; setMods(null); charge = IDLE; dead = false; ambush = -1; docking = null; launching = null; pendingDock = false; // Free flight: nothing is saved, no module applies
+        active = null; setMods(null); charge = IDLE; dead = false; dying = -1; game.hideShip = false; ambush = -1; docking = null; launching = null; pendingDock = false; // Free flight: nothing is saved, no module applies
         game.title = false;
         menu.open('pause', performance.now());
         refresh();
@@ -1457,7 +1472,7 @@ function play(): void {
       case 'savequit': case 'title': {
         settleFight();
         const failed = !!active && (!store || !counted(onLeave));
-        active = null; setMods(null); charge = IDLE; dead = false; fought.on = false; docking = null; launching = null; pendingDock = false;
+        active = null; setMods(null); charge = IDLE; dead = false; dying = -1; game.hideShip = false; fought.on = false; docking = null; launching = null; pendingDock = false;
         readSave();
         if (failed) voyageNote = 'The voyage could not be saved.';
         game.endFight(); game.foes.reset();

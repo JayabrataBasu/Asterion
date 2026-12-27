@@ -592,6 +592,8 @@ export class Foes implements HostileHook {
       this.dx[i] += this.dvx[i] * dt; this.dy[i] += this.dvy[i] * dt; this.dz[i] += this.dvz[i] * dt;
     }
   }
+  /** A blast of `n` pieces at a point of the system (the pilot's own ship coming apart). */
+  wreckBlast(x: number, y: number, z: number, n: number, speed: number): void { this.burstDebris(x, y, z, n, speed, FoeKind.Gunship); }
   private burstDebris(x: number, y: number, z: number, n: number, speed: number, kind: number): void {
     for (let k = 0; k < n; k++) {
       let j = -1;
