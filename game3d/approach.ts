@@ -23,7 +23,7 @@ export type AssistState = 'off' | 'far' | 'swing' | 'turn' | 'fly' | 'ready' | '
 
 /** The one-line state for the warnings area. */
 export const ASSIST_LINES: Readonly<Record<AssistState, string>> = {
-  off: '', far: 'AUTO-APPROACH WORKS WITHIN 6 KM: FLY CLOSER FIRST', swing: 'AUTO-APPROACH: SWINGING ROUND THE STATION',
+  off: '', far: 'APPROACH NEEDS 6 KM: GET CLOSER', swing: 'AUTO-APPROACH: SWINGING ROUND THE STATION',
   turn: 'AUTO-APPROACH: TURNING TO THE BAY', fly: 'AUTO-APPROACH: ON THE LANE', ready: 'AUTO-APPROACH: DONE, E TO DOCK',
   cancelled: 'AUTO-APPROACH CANCELLED: LET GO OF X',
 };
