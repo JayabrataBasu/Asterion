@@ -42,7 +42,7 @@ import { HOME_SYSTEM, type LocalSystem, bodyName, bodyStartLabel, makeSystem } f
 import { cellAt } from './uiPanel';
 import { NEED_HUD, UI_K, type UiLevel, levelFor, shrunkNote } from './uiSize';
 import {
-  type Voyage, type VoyageStorage, eraseVoyage, loadVoyage, newVoyage, onArrive, onDestroyed, onJump, onLeave, onPause, onScan,
+  type Voyage, type VoyageStorage, eraseVoyage, loadVoyage, newVoyage, parseSeed, randomSeed, onArrive, onDestroyed, onJump, onLeave, onPause, onScan,
 } from './voyage';
 import { PickKind, PickupToast, killRepair, killScrap, mend, newDrops, WRECK_REPAIR, WRECK_REPAIR_BELOW } from './pickups';
 import { FightHazards } from './dogHazards';
@@ -1278,11 +1278,13 @@ function play(): void {
   let refused = false;
   /** The title's choice when it is a body of a visited system (not remembered; the save is only read). */
   let far: FarPick | null = null;
+  /** The galaxy seed of the next new voyage: random each time (a typed seed replaces it); shown on the title. */
+  let nextSeed = parseSeed(new URLSearchParams(location.search).get('seed') ?? '') ?? randomSeed();   // ?seed= fixes it (harness, shared galaxies)
   const menu = new Menu(() => ({
     debug: debugOn, hints: extras.showHints, radio: radioOn, ui: uiChosen, here: game.flight.body.dest ? { dest: game.flight.body.dest, start: game.start } : pick, pick, options, fighting: !!game.dog, refused,
     system: placesOf(game.system, game.flight.active, game.start), voyaging: !!active, charging: charge.kind === 'charging', visited: visitedNow(), far,
     lost: dead ? { data: lostData } : undefined, jobLines: active ? activeLines(active) : undefined, docked: active?.docked ? dockedView() : undefined,
-    chart: () => game.chart(), galaxy: () => (active ? galaxyChartOf(active) : null), codex: () => (active ? codexOf(active, systemsOf()) : null), voyage: { saved: !!kept, note: voyageNote, aside: asideSave, uncopied },
+    chart: () => game.chart(), galaxy: () => (active ? galaxyChartOf(active) : null), codex: () => (active ? codexOf(active, systemsOf()) : null), voyage: { saved: !!kept, note: voyageNote, aside: asideSave, uncopied, seed: kept?.galaxy.seed, next: nextSeed },
   }), titled ? 'title' : 'pause', performance.now());
 
   const cover = new Cover<Jump>();
@@ -1380,6 +1382,7 @@ function play(): void {
 
   function run(command: Command): void {
     switch (command.type) {
+      case 'seed': { const n = parseSeed(command.text); if (n) { nextSeed = n; menu.invalidate(); } break; }
       case 'resume': capture(); break;
       case 'pick': far = null; pick = { dest: command.dest, start: command.start }; remember(pick); break;
       case 'pickFar': far = { system: command.system, dest: command.dest, start: command.start }; break;
@@ -1387,7 +1390,8 @@ function play(): void {
         // a new voyage starts at the home orbit; one continued where it was saved: at HELIX's home orbit, or in deep
         // space at the first body of another system (made ready under the cover as a jump's is), its fuel and fog
         // as saved
-        const v = command.mode === 'new' ? newVoyage() : kept ?? newVoyage();
+        const v = command.mode === 'new' ? newVoyage(nextSeed) : kept ?? newVoyage();
+        if (command.mode === 'new') nextSeed = randomSeed();
         if (command.mode === 'new' && store) eraseVoyage(store);
         active = v; setMods(modsFor(v.levels));
         charge = IDLE; crushSeen = 0;

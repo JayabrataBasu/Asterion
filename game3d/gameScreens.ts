@@ -71,7 +71,7 @@ export interface MenuView {
   /** The Voyage save (voyage.ts): `saved` a usable one exists; `note` says what became of one that could not be used. */
   /** The hyperdrive is charging (a second ENGAGE is refused, J cancels). */
   charging?: boolean;
-  voyage?: { saved: boolean; note: string | null; aside?: boolean; uncopied?: boolean };
+  voyage?: { saved: boolean; note: string | null; aside?: boolean; uncopied?: boolean; /** The saved voyage's galaxy seed, and the seed a new voyage will have. */ seed?: number; next?: number };
   /** A system other than HELIX (a voyage's after a jump, or one flown to in Free flight): `here` is ignored. In a
    *  Voyage its bodies are the places. */
   system?: SystemPlaces;
@@ -117,6 +117,8 @@ export type Command =
   | { type: 'launch'; dest: DestId | number; start: StartId; fight: boolean; system?: number }
   /** From the title: the Voyage, carried on from its save or begun anew (erasing the save, which was asked about). */
   | { type: 'voyage'; mode: 'continue' | 'new' }
+  /** The title's: the pilot typed a seed (text as typed) for the next new voyage. */
+  | { type: 'seed'; text: string }
   /** The title's choice changed. */
   | { type: 'pick'; dest: DestId; start: StartId }
   /** The title's choice is a body of a visited system (Free flight there, nothing written). */
@@ -311,6 +313,7 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
         ...(view.voyage?.note ? [text(view.voyage.note)] : []),
         ...(saved ? [action('continue', 'Continue')] : []),
         action('new', saved ? 'New voyage (replaces the saved one)' : 'New voyage'),
+        ...(view.voyage?.next !== undefined ? [text(`   galaxy seed ${view.voyage.next}${saved && view.voyage.seed !== undefined ? `   (saved voyage: ${view.voyage.seed})` : ''}`), action('seed', '   Enter a seed for the new voyage')] : []),
         BLANK,
         text('FREE FLIGHT (nothing is saved)'),
         action('fly', 'Fly'),
@@ -421,6 +424,18 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
       };
     }
     case 'naming': {
+      if (arg === 'seed') return {
+        title: 'GALAXY SEED',
+        rows: [
+          text('A number or a word: the same seed always makes the same galaxy.'),
+          BLANK,
+          text(`SEED  ${buf}_   ${buf.length}/${NAME_MAX}`),
+          BLANK,
+          action('confirm', 'Use this seed'),
+          action('back', 'Keep the random seed'),
+        ],
+        footer: 'Type A-Z 0-9 space -   Enter confirm   Esc keep',
+      };
       const c = view.codex?.() ?? null, e = c ? findEntry(c, arg) : null;
       return {
         title: 'NAME THIS WORLD',
@@ -912,6 +927,7 @@ export class Menu {
   private confirmName(): Command | null {
     const top = this.top, name = (top.buf ?? '').trim(), id = top.arg ?? '';
     this.stack.pop(); this.invalidate();
+    if (id === 'seed') return name ? { type: 'seed', text: name } : null;
     const [system, key] = id.split(':').map(Number);
     return name && Number.isInteger(system) && Number.isInteger(key) ? { type: 'name', system, key, name } : null;
   }
@@ -1033,6 +1049,7 @@ export class Menu {
     }
     switch (id) {
       case 'continue': return { type: 'voyage', mode: 'continue' };
+      case 'seed': this.stack.push({ screen: 'naming', state: newState('confirm'), arg: 'seed', buf: '' }); this.invalidate(); return null;
       case 'new':
         if (!view.voyage?.saved && !view.voyage?.aside) return { type: 'voyage', mode: 'new' };
         this.stack.push({ screen: 'erase', state: newState('back') });

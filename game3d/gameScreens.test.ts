@@ -65,6 +65,18 @@ describe('the title screen', () => {
     expect(t.words()).toContain('FREE FLIGHT (nothing is saved)');
   });
 
+  it('shows the seed of the next voyage and takes a typed one (B4)', () => {
+    const t = setup();
+    t.view.voyage = { saved: true, note: null, seed: 1, next: 482913 }; t.menu.open('title', 0);
+    expect(t.words()).toContain('galaxy seed 482913');
+    expect(t.words()).toContain('saved voyage: 1');
+    expect(t.enter('seed')).toBeNull();
+    expect(t.menu.typing).toBe('');
+    for (const c of ['Digit4', 'Digit2']) t.key(c);
+    expect(t.key('Enter')).toEqual({ type: 'seed', text: '42' });
+    expect(t.menu.screen).toBe('title');
+  });
+
   it('begins a voyage at once when there is no save', () => {
     const t = setup();
     expect(t.enter('new')).toEqual({ type: 'voyage', mode: 'new' });

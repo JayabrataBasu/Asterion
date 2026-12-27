@@ -44,6 +44,18 @@ export const CLOCK_STRETCH = 120;
 /** The galaxy a new voyage has unless the page asks for another. */
 export const DEFAULT_SEED = 1;
 
+/** A fresh galaxy seed (1 to 999999: short enough to read out and type). `rnd`: a number in [0, 1). */
+export function randomSeed(rnd: number = Math.random()): number { return 1 + Math.min(999_998, Math.floor(rnd * 999_999)); }
+/** The seed a typed text stands for: digits are the number itself (1 to 2^31-1), anything else is hashed (FNV-1a); none for empty text. */
+export function parseSeed(text: string): number | null {
+  const t = text.trim().toUpperCase();
+  if (!t) return null;
+  if (/^\d{1,9}$/.test(t)) { const n = Number(t); return n >= 1 && n <= 2_147_483_647 ? n : null; }
+  let h = 2166136261;
+  for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 1) || 1;
+}
+
 /** The lifetime stats of a Voyage (economy.ts) and the jumps made. */
 export type VoyageStats = LifeStats & { jumps: number };
 const pos0 = (n: unknown): number => (typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.min(1e9, Math.floor(n)) : 0);

@@ -455,3 +455,21 @@ describe('lifetime stats (save v6)', () => {
     expect(p.voyage.fuel).toBe(WREN_FUEL);
   });
 });
+
+import { parseSeed, randomSeed } from './voyage';
+describe('seeds for new voyages (B4)', () => {
+  it('random seeds differ and stay short; typed ones parse', () => {
+    expect(randomSeed(0)).toBe(1); expect(randomSeed(0.999999)).toBe(999_999);
+    expect(new Set([0.1, 0.5, 0.9].map(randomSeed)).size).toBe(3);
+    expect(parseSeed('482913')).toBe(482913); expect(parseSeed(' 7 ')).toBe(7);
+    expect(parseSeed('0')).toBeNull(); expect(parseSeed('')).toBeNull();
+    const w = parseSeed('helix'); expect(w).toBeGreaterThan(0); expect(parseSeed('HELIX')).toBe(w);
+  });
+  it('a new voyage on any seed starts docked at HELIX with its seed kept in the save', () => {
+    for (const seed of [2, 77, 482913, parseSeed('PIRATE')!]) {
+      const v = newVoyage(seed);
+      expect(v.galaxy.st.current).toBe(0);
+      expect(JSON.parse(serialiseVoyage(v)).seed).toBe(seed);
+    }
+  });
+});
