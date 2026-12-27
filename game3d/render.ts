@@ -1482,7 +1482,7 @@ export class Renderer3 {
       const sp = len(this.motion) / dt;
       this.speed += (sp - this.speed) * 0.2;
       const m = qRotate(this.view, this.invQ, this.motion), k = (f.ship?.flare?.boost ? smoothstep(STREAK_SPEED[0], STREAK_SPEED[1], this.speed)
-        : smoothstep(STREAK_CRUISE[0], STREAK_CRUISE[1], this.speed)) * (fight ? 0.6 : 1) * air * (p.kind ? 0 : 1);   // in the air: wind
+        : smoothstep(STREAK_CRUISE[0], STREAK_CRUISE[1], this.speed)) * (fight ? 0.6 : 1) * (p.kind ? 0 : 1);   // air or vacuum alike: wind in the air, dust and speed lines in space (P1)
       if (m.z < -1e-6 && k > 0) gl.uniform4f(u.uStreak, m.x / -m.z / (tanY * aspect), m.y / -m.z / tanY, k, f.time);
       else gl.uniform4f(u.uStreak, 0, 0, 0, 0);
     } else { if (dt !== 0) this.speed = 0; gl.uniform4f(u.uStreak, 0, 0, 0, 0); }

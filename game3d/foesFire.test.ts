@@ -1,4 +1,3 @@
-import { writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { FoeKind } from './foeTable';
 import { Foes } from './foes';
@@ -17,12 +16,11 @@ function perMinute(kind: FoeKind, seconds = 120, dist = 900): { shots: number; d
 
 describe('hostile gunfire at 900 (B1)', () => {
   it('every armed kind fires at a pilot sitting still', () => {
-    const out: Record<string, { shots: number; dmg: number }> = {};
-    for (const k of [FoeKind.Drone, FoeKind.Gunship, FoeKind.Sniper, FoeKind.Tender, FoeKind.Minelayer, FoeKind.Splitter]) {
-      out[FoeKind[k]] = perMinute(k);
-      expect(out[FoeKind[k]].shots, FoeKind[k]).toBeGreaterThan(3);
-    }
-    writeFileSync(process.env.FIRE_OUT ?? '/dev/null', JSON.stringify(out));
+    const bands: [FoeKind, string, number][] = [[FoeKind.Drone, 'drone', 3], [FoeKind.Gunship, 'gunship', 40], [FoeKind.Sniper, 'sniper', 4],
+      [FoeKind.Tender, 'tender', 20], [FoeKind.Minelayer, 'minelayer', 10], [FoeKind.Splitter, 'splitter', 3]];
+    for (const [k, name, least] of bands) expect(perMinute(k).shots, name).toBeGreaterThan(least);
+    // and none is a firehose: a gunship stays under 150 bolts a minute
+    expect(perMinute(FoeKind.Gunship).shots).toBeLessThan(150);
   });
   it('a sniper fires slowly but surely: 4 to 20 shots a minute', () => {
     const s = perMinute(FoeKind.Sniper).shots;
