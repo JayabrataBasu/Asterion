@@ -136,7 +136,7 @@ describe('ships around the pilot wherever they are (M6 J2)', () => {
           tot++; sum += n; if (n >= 2) ok++;
           let worst = Infinity;
           for (let a = 0; a < TRAFFIC_CAP; a++) for (let b = a + 1; b < TRAFFIC_CAP; b++) {
-            if (!tr.isShown(a) || !tr.isShown(b)) continue;
+            if (!tr.isShown(a) || !tr.isShown(b) || (tr.def(a)!.route && tr.def(a)!.route === tr.def(b)!.route)) continue;   // (a formation keeps its own places)
             const d = Math.hypot(tr.sys[a].x - tr.sys[b].x, tr.sys[a].y - tr.sys[b].y, tr.sys[a].z - tr.sys[b].z), s = sepOf(tr.len[a], tr.len[b]);
             minSep = Math.min(minSep, d / s); worst = Math.min(worst, d / s);
           }

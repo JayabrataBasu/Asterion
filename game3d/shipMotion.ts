@@ -8,13 +8,14 @@ import type { Vec3 } from './math';
 export const PUSH = Object.freeze({ most: 170, ease: 5, ahead: 12, pull: 0.03, drag: 0.55 });
 
 /** Adds to `out` the push (units a second squared) that keeps a ship `keep` away from another: (x, y, z) from the other to the ship, (u, v, w)
- *  the ship's speed less the other's; (sx, sy, sz) the side it takes when it would go straight through it. Smooth in all of them. */
-export function pushAside(x: number, y: number, z: number, u: number, v: number, w: number, keep: number, sx: number, sy: number, sz: number, out: Vec3): void {
+ *  the ship's speed less the other's; (sx, sy, sz) the side it takes when it would go straight through it. Smooth in all of them. `gain`: how much harder
+ *  (the pilot, who does not steer by the same rules, is given way to in better time). */
+export function pushAside(x: number, y: number, z: number, u: number, v: number, w: number, keep: number, sx: number, sy: number, sz: number, out: Vec3, gain = 1): void {
   const s2 = u * u + v * v + w * w, tau = Math.min(PUSH.ahead, Math.max(0, -(x * u + y * v + z * w) / (s2 + 25)));
   // too near already, and where it will lie from the other when they are nearest (it sets in little by little as the meeting comes near)
   one(x, y, z, keep, 0.3, sx, sy, sz, out);
-  const near = Math.max(tau, 2.2);
-  if (tau > 0) one(x + u * tau, y + v * tau, z + w * tau, keep, (1 - (tau / PUSH.ahead) ** 4) * 2.2 / (near * near) * Math.min(1, tau), sx, sy, sz, out);
+  const near = Math.max(tau, 2.2 / gain);
+  if (tau > 0) one(x + u * tau, y + v * tau, z + w * tau, keep, (1 - (tau / PUSH.ahead) ** 4) * 2.2 * gain / (near * near) * Math.min(1, tau), sx, sy, sz, out);
 }
 /** A push along (x, y, z) (and a little to the side taken) for what its length lacks of `keep`. */
 function one(x: number, y: number, z: number, keep: number, k: number, sx: number, sy: number, sz: number, out: Vec3): void {

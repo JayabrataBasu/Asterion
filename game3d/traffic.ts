@@ -20,6 +20,7 @@ import { type Visit, LOCAL_SLOTS, hash, latchLocal, localStart, localWindow, new
 import { roamers } from './trafficRoamPlan';
 import { type DockTurn, at, beatRoute, berthRoute, dockRoute, frameOf, scheduleSlot, stackRoute, sweepRoute } from './trafficStation';
 import { type StationDef, SPINDLE_HALF } from './stations';
+import { REACT, fearOf, flee, keepOf, spring } from './npcSteer';
 import { MESH_FAR, SHOW_FAR } from './trafficSize';
 import { PUSH, carryUp, levelUp, pushAside, turnTo } from './shipMotion';
 import { variantOf } from './shipShapes';
@@ -41,10 +42,14 @@ export const MIN_DEFS = 14, MIN_ROAM = 22, MAX_ROAM = 30;
 export const TRAFFIC_RANGE = 150_000, TRAFFIC_LET_GO = 180_000;
 /** The lane patrol's length (units). */
 export const SWEEP_LEN = 24_000;
-/** The keep-clear bubble round the player: a ship inside it steers aside, a little more the nearer it is (no collision). */
-export const KEEP_CLEAR = 800;
-/** Under this the bubble is hard: a ship the pilot flies right at is carried along at its edge. */
-export const KEEP_HARD = KEEP_CLEAR * 0.76, KEEP_SOFT = KEEP_CLEAR * 0.95;
+/** The widest keep-clear bubble round the player (a hauler's; npcSteer.ts keepOf by length): a ship that would come inside steers aside in good time. */
+export const KEEP_CLEAR = keepOf(420);
+/** Under this share of it the bubble is hard (a ship the pilot flies right at is carried along at its edge), under the second it springs. */
+export const KEEP_HARD = 0.76, KEEP_SOFT = 0.95;
+/** Fights are fled within this; a patrol comes to have a look at a pilot within PEEK (it does so for PEEK_S of every PEEK_EVERY seconds), as near as PEEK_AT. */
+export const FEAR_REACH = 6_000, PEEK = 4_500, PEEK_S = 24, PEEK_EVERY = 70, PEEK_AT = 750;
+/** At most this many dangers are minded. */
+export const DANGERS = 14;
 /** Seconds in which a ship taken up in plain sight grows from nothing to its size (it is never there at once), and the pilot's speed over which
  *  (cruising) no ship minds them. */
 export const GROW_S = 1.5, MIND_SPEED = 600;
@@ -277,6 +282,12 @@ export class Traffic {
   readonly vel: Vec3[] = Array.from({ length: TRAFFIC_CAP }, () => v3());
   private readonly offV: Vec3[] = Array.from({ length: TRAFFIC_CAP }, () => v3()); private readonly push: Vec3[] = Array.from({ length: TRAFFIC_CAP }, () => v3());
   private readonly want = v3();
+  /** Dangers to the ships (a fight's hostiles: foes.ts sets them each step), system coordinates, and seconds a slot's ship still flees the pilot who shot it. */
+  readonly dangers = new Float64Array(3 * DANGERS); dangerN = 0;
+  readonly shot = new Float32Array(TRAFFIC_CAP);
+  /** Per slot: 0..1, giving way to the pilot or fleeing (its lights flash); and what drives them, eased: fear, and a patrol's interest. */
+  readonly alert = new Float32Array(TRAFFIC_CAP); private readonly fear = new Float32Array(TRAFFIC_CAP); private readonly peek = new Float32Array(TRAFFIC_CAP);
+  private readonly goal = v3(); private readonly goalV = v3();
   /** Per slot: the sidestep's push to starboard, eased (the lean follows it). */
   private readonly lean = new Float32Array(TRAFFIC_CAP);
   /** The next step is the first of a visit, or the pilot has been put somewhere else: the ships are there, they do not grow. */
@@ -382,10 +393,10 @@ export class Traffic {
       this.aside(k, pose, live, p, pv, mind, dt);
       sys.x = pose.x + o.x; sys.y = pose.y + o.y; sys.z = pose.z + o.z;
       // whatever the sidesteps, no ship is ever well inside the pilot's bubble: one flown right at is carried along at its edge
-      if (mind && pose.speed < MIND_SPEED) {
-        const rx = sys.x - p.x, ry = sys.y - p.y, rz = sys.z - p.z, rl = Math.hypot(rx, ry, rz);
-        if (rl < KEEP_HARD && rl > 1e-6) {
-          const nx = rx / rl, ny = ry / rl, nz = rz / rl, more = KEEP_HARD - rl;
+      if (mind && !d.bulk) {
+        const hard = KEEP_HARD * keepOf(this.len[k]), rx = sys.x - p.x, ry = sys.y - p.y, rz = sys.z - p.z, rl = Math.hypot(rx, ry, rz);
+        if (rl < hard && rl > 1e-6) {
+          const nx = rx / rl, ny = ry / rl, nz = rz / rl, more = hard - rl;
           sys.x += nx * more; sys.y += ny * more; sys.z += nz * more; set(o, sys.x - pose.x, sys.y - pose.y, sys.z - pose.z);
           const g = (pv.x - pose.fx * pose.speed - ov.x) * nx + (pv.y - pose.fy * pose.speed - ov.y) * ny + (pv.z - pose.fz * pose.speed - ov.z) * nz;
           if (g > 0) { ov.x += nx * g; ov.y += ny * g; ov.z += nz * g; }
@@ -416,44 +427,81 @@ export class Traffic {
     this.lastMs = performance.now() - t0;
   }
 
-  /** Steers slot `k` aside from the pilot and from the ships in lower slots (L1): a push that grows and fades softly, a pull back to its way, a
-   *  drag; the sidestep is a speed that changes little by little, so a ship never jumps or jerks aside. */
+  /** The reaction layer (P2; npcSteer.ts): steers slot `k` off its way and back. It gives way to the pilot and to the ships in lower slots by a push
+   *  that begins well before they meet; flees a fight (a patrol goes toward it instead) and a pilot who shot it; a patrol now and then comes over for a
+   *  look at the pilot; a formation's ships follow their leader's sidestep. The sidestep is a velocity that changes little by little, never more than
+   *  the kind can do, and a spring brings the ship back onto its way. */
   private aside(k: number, pose: Pose, live: boolean, p: Readonly<Vec3>, pv: Readonly<Vec3>, mind: boolean, dt: number): void {
-    const o = this.off[k], ov = this.offV[k], a = this.push[k], w = this.want, n = Math.max(1, Math.ceil(Math.min(dt, 1) / 0.034)), h = Math.min(dt, 1) / n;
+    const d = this.defs[this.ship[k]], react = REACT[d.kin];
+    if (react === 0) return;   // a bulk freighter holds its course; the rest keep out of its way
+    const o = this.off[k], ov = this.offV[k], a = this.push[k], w = this.want, G = this.goal, GV = this.goalV, span = Math.min(dt, 1), n = Math.max(1, Math.ceil(span / 0.034)), h = span / n;
     // the side it takes when it would meet something head on: its own starboard, level
-    const sl = Math.hypot(pose.fx, pose.fz), sx = sl > 1e-3 ? -pose.fz / sl : 1, sz = sl > 1e-3 ? pose.fx / sl : 0, own = this.len[k];
+    const sl = Math.hypot(pose.fx, pose.fz), sx = sl > 1e-3 ? -pose.fz / sl : 1, sz = sl > 1e-3 ? pose.fx / sl : 0, own = this.len[k], keep = keepOf(own), free = 1 - pose.lane;
+    // the nearest danger, and how much it minds it
+    const patrol = d.role === Role.Patrol;
+    let dx = 0, dy = 0, dz = 0, dd = Infinity;
+    if (live) {
+      for (let q = 0; q < this.dangerN; q++) { const x = pose.x + o.x - this.dangers[3 * q], y = pose.y + o.y - this.dangers[3 * q + 1], z = pose.z + o.z - this.dangers[3 * q + 2], r = Math.sqrt(x * x + y * y + z * z); if (r < dd) { dd = r; dx = x; dy = y; dz = z; } }
+      if (this.shot[k] > 0) { this.shot[k] -= dt; dx = pose.x + o.x - p.x; dy = pose.y + o.y - p.y; dz = pose.z + o.z - p.z; dd = Math.min(1_500, Math.sqrt(dx * dx + dy * dy + dz * dz)); }
+    }
+    const scare = dd < FEAR_REACH ? fearOf(dd, FEAR_REACH) * free : 0; this.fear[k] += (scare - this.fear[k]) * (1 - Math.exp(-1.2 * span));
+    // where the spring brings it: its way; for a formation's ship its leader's sidestep; for a patrol with an eye on somebody, over toward them
+    set(G, 0, 0, 0); set(GV, 0, 0, 0);
+    const ls = d.follow >= 0 ? this.defSlot[d.follow] : -1, led = ls >= 0 && this.visible[ls] === 1;
+    let kp = 0.09, kd = 0.6, most = 1.5 * react;
+    if (led) { const lo = this.off[ls], lv = this.offV[ls]; set(G, lo.x, lo.y, lo.z); set(GV, lv.x, lv.y, lv.z); kp = 0.64; kd = 1.6; most = 1.4 * react; }
+    else if (patrol && live) {
+      const px = p.x - pose.x, py = p.y - pose.y, pz = p.z - pose.z, pd = Math.hypot(px, py, pz) || 1, fight = scare > 0;
+      const on = fight || (mind && pd < PEEK && (this.clock + (d.seed % 97) * 0.72) % PEEK_EVERY < PEEK_S) ? 1 : 0;
+      this.peek[k] += (on - this.peek[k]) * (1 - Math.exp(-0.5 * span));
+      if (this.peek[k] > 0.01) {
+        const x = fight ? -dx : px, y = fight ? -dy : py, z = fight ? -dz : pz, r = Math.hypot(x, y, z) || 1, go = Math.min(1_600, Math.max(0, r - PEEK_AT)) * this.peek[k] / r;
+        set(G, x * go, y * go, z * go); most = 0.45 * react;
+      }
+    }
+    let give = 0;
     for (let q = 0; q < n; q++) {
       const x = pose.x + o.x, y = pose.y + o.y, z = pose.z + o.z, u = pose.fx * pose.speed + ov.x, v = pose.fy * pose.speed + ov.y, e = pose.fz * pose.speed + ov.z;
       set(w, 0, 0, 0);
       if (live) {
         for (let s = 0; s < k; s++) {
-          if (this.ship[s] < 0 || !this.visible[s]) continue;
+          const j = this.ship[s];
+          if (j < 0 || !this.visible[s] || (d.route !== undefined && this.defs[j].route === d.route)) continue;   // (its own formation keeps its places)
           const b = this.sys[s], c = this.vel[s];
           pushAside(x - b.x, y - b.y, z - b.z, u - c.x, v - c.y, e - c.z, sepOf(own, this.len[s]), sx, 0, sz, w);
         }
-        const free = 1 - pose.lane, m = Math.hypot(w.x, w.y, w.z), cut = free * (m > PUSH.most / 2 ? PUSH.most / 2 / m : 1);
+        const m = Math.hypot(w.x, w.y, w.z), cut = free * (m > react / 2 ? react / 2 / m : 1);
         w.x *= cut; w.y *= cut; w.z *= cut;   // in the slot's lane it keeps to the line
-        if (mind) pushAside(x - p.x, y - p.y, z - p.z, u - pv.x, v - pv.y, e - pv.z, KEEP_CLEAR, sx, 0, sz, w);
+        if (mind) {
+          const m0 = Math.hypot(w.x, w.y, w.z);
+          pushAside(x - p.x, y - p.y, z - p.z, u - pv.x, v - pv.y, e - pv.z, keep, sx, 0, sz, w, 1.8);
+          give = Math.max(give, Math.min(1, (Math.hypot(w.x, w.y, w.z) - m0) / (0.25 * react)));
+        }
+        if (!patrol && this.fear[k] > 0.01) flee(dx, dy, dz, Math.hypot(dx, dy, dz), 0.7 * react * this.fear[k], w);
       }
-      const m = Math.hypot(w.x, w.y, w.z), cut = m > PUSH.most ? PUSH.most / m : 1, f = 1 - Math.exp(-PUSH.ease * h);
+      const m = Math.hypot(w.x, w.y, w.z), cut = m > react ? react / m : 1, f = 1 - Math.exp(-PUSH.ease * h);
       a.x += (w.x * cut - a.x) * f; a.y += (w.y * cut - a.y) * f; a.z += (w.z * cut - a.z) * f;
-      const pull = PUSH.pull + 0.12 * pose.lane, drag = PUSH.drag + 0.4 * pose.lane;
-      ov.x += (a.x - pull * o.x - drag * ov.x) * h; ov.y += (a.y - pull * o.y - drag * ov.y) * h; ov.z += (a.z - pull * o.z - drag * ov.z) * h;
-      if (live && mind && pose.speed < MIND_SPEED) {   // the bubble's own spring, for what the push could not hold off
-        const rx = x - p.x, ry = y - p.y, rz = z - p.z, r = Math.hypot(rx, ry, rz) || 1, deep = KEEP_SOFT - r;
+      // the spring back lets go while it flees or gives way
+      set(w, a.x, a.y, a.z);
+      spring(o.x - G.x, o.y - G.y, o.z - G.z, ov.x - GV.x, ov.y - GV.y, ov.z - GV.z, (kp + 0.12 * pose.lane) * (1 - 0.85 * Math.max(patrol ? 0 : this.fear[k], this.alert[k])), kd * (led ? 1 : 1 - 0.6 * this.alert[k]) + 0.4 * pose.lane, most, w);
+      ov.x += w.x * h; ov.y += w.y * h; ov.z += w.z * h;
+      if (live && mind) {   // the bubble's own spring, for what the push could not hold off
+        const rx = x - p.x, ry = y - p.y, rz = z - p.z, r = Math.hypot(rx, ry, rz) || 1, deep = KEEP_SOFT * keep - r;
         if (deep > 0) {
           const inward = -((u - pv.x) * rx + (v - pv.y) * ry + (e - pv.z) * rz) / r, g = (1.5 * deep + (inward > 0 ? 3 * inward * Math.min(1, deep / 80) : 0)) * h / r;
-          ov.x += rx * g; ov.y += ry * g; ov.z += rz * g;
+          ov.x += rx * g; ov.y += ry * g; ov.z += rz * g; give = 1;
         }
       }
       o.x += ov.x * h; o.y += ov.y * h; o.z += ov.z * h;
     }
+    const want = Math.max(give, patrol ? 0 : Math.min(1, 2 * this.fear[k]));
+    this.alert[k] += (want - this.alert[k]) * (1 - Math.exp(-(want > this.alert[k] ? 4 : 0.8) * span));
   }
 
   private take(i: number, k: number, pose: Pose): void {
     const d = this.defs[i];
     this.defSlot[i] = k; this.ship[k] = i; this.name[k] = d.name; this.role[k] = d.role; this.len[k] = hullOf(d);
-    set(this.off[k], 0, 0, 0); set(this.offV[k], 0, 0, 0); set(this.push[k], 0, 0, 0); this.trails.reset(k); this.bank[k] = this.lean[k] = 0;
+    set(this.off[k], 0, 0, 0); set(this.offV[k], 0, 0, 0); set(this.push[k], 0, 0, 0); this.trails.reset(k); this.bank[k] = this.lean[k] = 0; this.alert[k] = this.fear[k] = this.peek[k] = this.shot[k] = 0;
     set(this.fwd[k], pose.fx, pose.fy, pose.fz); levelUp(this.upv[k], this.fwd[k]);
     this.grow[k] = this.fresh ? 1 : 0; this.fade[k] = 0;
   }

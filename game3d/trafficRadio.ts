@@ -39,6 +39,7 @@ export function lineOf(tr: Traffic, k: number, t: number): string {
   const who = `${ROLES[d.role].name} ${d.name}`, queued = tr.act[k] === Act.Hold && d.docks, pick = (a: readonly string[]): string => a[Math.floor(t / 7 + k) % a.length];
   const port = d.port || 'PORT';   // a plan made before the station was named (after a jump) has none: never an empty name (B5)
   let s: string;
+  if (tr.alert[k] > 0.5) s = tr.dangerN > 0 || tr.shot[k] > 0 ? `${who}: UNDER THREAT, BREAKING AWAY` : `${who}: GIVING WAY, PILOT`; else
   if (d.role === Role.Hauler) s = queued ? `${who}: ${port}, REQUESTING SLOT` : tr.launch[k] >= 0 ? `${who}: CLEAR OF ${port}, THANK YOU` : pick([`${who}: ${d.cargo.split(' UNITS ')[0]} UNITS, ${destAt(d, t)}`, `${who}: ${factionWord(d.factionName)} LANE, ALL STEADY`, `${who}: HOLDING MY LINE`]);
   else if (d.role === Role.Shuttle) s = queued ? `${who}: ${port}, REQUESTING SLOT` : pick([`${who}: ${port} CONTROL, STANDING BY`, `${who}: ${d.cargo}, NO DELAYS`]);
   else if (d.role === Role.Patrol) s = pick([`PATROL ${d.name}: ALL CLEAR IN THE BELT`, `PATROL ${d.name}: NO CONTACTS, SWEEPING ON`, `PATROL ${d.name}: ${d.follow >= 0 ? 'ESCORT HOLDING STATION' : 'LANE CLEAR'}`]);

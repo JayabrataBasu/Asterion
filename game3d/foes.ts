@@ -21,7 +21,7 @@ import { carryUp, levelUp } from './shipMotion';
 import {
   FOES, FoeKind, type Hp, PACK_MAX, Relation, SPAWN, Style, applyDamage, dangerTier, epochOf, hash4, maySpawn, newPack, packAt,
 } from './foeTable';
-import { GROW_S, Role, TRAFFIC_CAP, type Traffic, newShipPose, poseAt } from './traffic';
+import { DANGERS, GROW_S, Role, TRAFFIC_CAP, type Traffic, newShipPose, poseAt } from './traffic';
 import type { HostileHook, Weapon } from './weapon';
 import { SAFE_RANGE } from './weapon';
 import { Dmg } from './weaponTable';
@@ -153,6 +153,7 @@ export class Foes implements HostileHook {
     const tr = this.traffic;
     for (let i = 0; i < FOE_CAP; i++) { if (this.live[i] && this.def[i] >= 0 && tr) tr.taken[this.def[i]] = 0; this.live[i] = 0; this.def[i] = -1; this.dist[i] = Infinity; }
     this.bc = 0; this.mt.fill(0); this.dlife.fill(0); this.debris = 0; this.damage = 0;
+    if (tr) tr.dangerN = 0;
     this.hostiles = this.allies = 0; this.nearest = Infinity; this.nearestSlot = -1; this.news = ''; this.radio = '';
   }
   reset(): void { this.dispose(); this.configured = false; this.flagged = false; }
@@ -228,6 +229,9 @@ export class Foes implements HostileHook {
       if (this.side[i] === 0) { h++; this.dist[i] = d; if (d < near) { near = d; ns = i; } } else { a++; this.dist[i] = Infinity; }
     }
     this.hostiles = h; this.allies = a; this.nearest = near; this.nearestSlot = ns;
+    // the traffic flees them
+    const tr = this.traffic;
+    if (tr) { let n = 0; for (let i = 0; i < FOE_CAP && n < DANGERS; i++) if (this.live[i] && this.side[i] === 0) { const s = this.pos[i], q = 3 * n++; tr.dangers[q] = s.x; tr.dangers[q + 1] = s.y; tr.dangers[q + 2] = s.z; } tr.dangerN = n; }
   }
 
   // ------------------------------------------------------------------ spawning
@@ -741,7 +745,7 @@ export class Foes implements HostileHook {
     if (what === 2) { this.mineBoom(bi); if (w) w.impact(hx, hy, hz, dx, dy, dz, true, 6); return true; }
     if (what === 3) {   // a ship not at war: sparks, standing lost (once a second a ship), the faction's patrols turn
       if (w && (!beam || this.beamSparks <= 0)) { w.impact(hx, hy, hz, dx, dy, dz, false, 5, false); this.beamSparks = 0.08; }
-      this.offend(bi);
+      this.offend(bi); if (tr) tr.shot[bi] = 8;
       return true;
     }
     if (this.side[bi] === 1) { this.offend(-1); this.side[bi] = 0; this.radio = `PATROL ${this.name[bi]}: CEASE FIRE! YOU ARE MARKED HOSTILE.`; }

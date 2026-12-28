@@ -43,6 +43,20 @@ describe('the ambient ships in cells (the hulls are meshes: props.ts)', () => {
     const { glyphs } = one(Role.Hauler, 3_300);
     expect(glyphs.has('•')).toBe(true);
   });
+  it('shows what its engines do (P2): a longer exhaust speeding up, retro puffs braking, jets turning, an amber light giving way, a streak out of cruise', () => {
+    const cells = (set: (tr: Traffic) => void): { n: number; g: Set<string> } => {
+      const tr = new Traffic(); tr.configure(plan().filter(d => d.role === Role.Shuttle).slice(0, 1), []); tr.enabled = true; tr.step(100, 0.016, v3(0, 0, 0));
+      tr.ship[0] = 0; tr.visible[0] = 1; tr.role[0] = Role.Shuttle; tr.len[0] = 120; tr.rel[0].x = 0; tr.rel[0].y = 0; tr.rel[0].z = -260; tr.fwd[0].x = 0.94; tr.fwd[0].y = 0; tr.fwd[0].z = -0.34; tr.speed[0] = 90; tr.state[0] = 1; tr.warp[0] = tr.acc[0] = tr.turn[0] = tr.alert[0] = 0; set(tr);
+      const r = paint(tr); return { n: r.painter.taken, g: r.glyphs };
+    };
+    const plain = cells(() => {});
+    expect(cells(tr => { tr.acc[0] = 35; }).n).toBeGreaterThan(plain.n);
+    expect(cells(tr => { tr.acc[0] = -40; }).n).not.toBe(plain.n);
+    expect(cells(tr => { tr.turn[0] = 0.4; }).n).toBe(plain.n + 2);
+    expect(cells(tr => { tr.warp[0] = 0.8; }).n).toBeGreaterThan(plain.n + 8);
+    let amber = 0; for (const a of [0, 1]) if (cells(tr => { tr.alert[0] = a; }).g.has('◆')) amber += a + 1;
+    expect(amber === 0 || amber === 2).toBe(true);   // (it flashes: lit or not at this clock, never when calm)
+  });
   it('far away a ship is a single blinking light; farther than the screen, nothing', () => {
     const far = one(Role.Hauler, 120_000);
     expect(far.painter.taken).toBe(1);
