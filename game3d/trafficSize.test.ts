@@ -55,14 +55,14 @@ describe('trafficSize: the cell box', () => {
     cellBox([-50, -10, -20], [50, 10, 20], 10, v.F, v.U, v.R, v.rel, v.m, ROWS, TAN_Y, out);
     expect(out.w).toBe(0);
   });
-  it('the floor (on the box, above the drawn targets): 26x11 at 1.5k and nearer, 22x9 at 3k, 18x7 at 10k, 14x6 at 25k, by role', () => {
+  it('the floor (on the box, P2): 18x7.4 at 1.5k and nearer, 17x7 at 3k, 15x6.3 at 10k, 14x6 at 25k, by role', () => {
     const o = { w: 0, h: 0 };
-    expect(floorCells(800, 1, o)).toEqual({ w: 26, h: 11 });
-    expect(floorCells(3000, 1, o)).toEqual({ w: 22, h: 9 });
-    expect(floorCells(10_000, 1, o)).toEqual({ w: 18, h: 7 });
+    expect(floorCells(800, 1, o)).toEqual({ w: 18, h: 7.4 });
+    expect(floorCells(3000, 1, o)).toEqual({ w: 17, h: 7 });
+    expect(floorCells(10_000, 1, o)).toEqual({ w: 15, h: 6.3 });
     expect(floorCells(25_000, 1, o)).toEqual({ w: 14, h: 6 }); expect(floorCells(40_000, 1, o)).toEqual({ w: 2.4, h: 1 });
-    floorCells(5000, 1, o); expect(o.w).toBeLessThan(22); expect(o.w).toBeGreaterThan(18);
-    expect(floorCells(3000, 1.7, o).w).toBeCloseTo(37.4, 5);
+    floorCells(5000, 1, o); expect(o.w).toBeLessThan(17); expect(o.w).toBeGreaterThan(15);
+    expect(floorCells(3000, 1.7, o).w).toBeCloseTo(28.9, 5);
   });
 });
 
@@ -73,12 +73,12 @@ describe('trafficSize: measured table (printed) and the acceptance targets', () 
 
   // every role and variant, from the side, three-quarters and near the nose, a little above and below
   const views: [number, number][] = [[0, 8], [40, 12], [60, -10], [75, 5], [-40, 12]];
-  it('at least 14x5 at 3k, 24x7 at 1.5k and 7x3 (out to 25k) for every role, variant and view, the thinnest one too (one size for all views: L1)', () => {
+  it('the minimum silhouette: at least 14x4 at 1.5k and 3k and 7x3 (out to 25k) for every role, variant and view, the thinnest one too (one size for all views: L1)', () => {
     for (let r = 0; r < 4; r++) for (let vi = 0; vi < 2; vi++) for (const [az, el] of views) {
       const at = (d: number): Cells => size(r, vi, d, az, el, 'new');
       const a = at(1_500), b = at(3_000);
-      expect(a.w, `${NAMES[r][vi]} 1.5k ${az}/${el}`).toBeGreaterThanOrEqual(24 - 1e-6); expect(a.h).toBeGreaterThanOrEqual(7 - 1e-6);
-      expect(b.w, `${NAMES[r][vi]} 3k ${az}/${el}`).toBeGreaterThanOrEqual(14 - 1e-6); expect(b.h).toBeGreaterThanOrEqual(4.9);
+      expect(a.w, `${NAMES[r][vi]} 1.5k ${az}/${el}`).toBeGreaterThanOrEqual(14 - 1e-6); expect(a.h).toBeGreaterThanOrEqual(3.8);
+      expect(b.w, `${NAMES[r][vi]} 3k ${az}/${el}`).toBeGreaterThanOrEqual(14 - 1e-6); expect(b.h).toBeGreaterThanOrEqual(3.8);
       for (const d of [5_000, 10_000, 15_000, 24_000]) { const c = at(d); expect(c.w, `${NAMES[r][vi]} ${d}`).toBeGreaterThanOrEqual(7 - 1e-6); expect(c.h).toBeGreaterThanOrEqual(3 - 1e-6); }
     }
   });
@@ -86,6 +86,18 @@ describe('trafficSize: measured table (printed) and the acceptance targets', () 
     for (const d of [2_000, 3_000, 10_000]) for (const [az, el] of [[0, 8], [40, 12]] as [number, number][]) {
       const h = size(0, 0, d, az, el, 'new'), s = size(1, 0, d, az, el, 'new'), k = Math.sqrt(h.w * h.h / (s.w * s.h));
       expect(k, `${d} ${az}`).toBeGreaterThan(1.35); expect(k).toBeLessThan(2.3);
+    }
+  });
+  it('the floor gives way to the true size smoothly (P2): nearer is always larger on screen, no corner, and near a ship is its true size', () => {
+    for (let r = 0; r < 4; r++) for (let vi = 0; vi < 2; vi++) {
+      const sh = SHIP_SHAPES[r][vi], L = ROLES[r].length, s = L / lengthOf(sh), b = (d: number): number => silBoost(ROLE_K[r], L, sh.mesh.min, sh.mesh.max, s, d, ROWS, TAN_Y);
+      let last = 0, slope = NaN;
+      for (let d = 24_000; d > 80; d *= 0.99) {
+        const px = b(d) / d; expect(px, `${r}/${vi} at ${d.toFixed(0)}`).toBeGreaterThan(last * 0.9999);
+        const g = last > 0 ? Math.log(px / last) : NaN; if (!Number.isNaN(slope)) expect(Math.abs(g - slope)).toBeLessThan(0.008);   // (the floor's own points bend it a little)
+        slope = g; last = px;
+      }
+      expect(b(L * 1.5)).toBeLessThan(1.2); expect(b(1_500)).toBeLessThan(r === 0 ? 2.3 : 6.5);
     }
   });
   it('beyond MESH_FAR the speck (0); never blown past MAX_BOOST or into the camera', () => {

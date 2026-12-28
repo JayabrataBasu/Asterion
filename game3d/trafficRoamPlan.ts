@@ -166,7 +166,7 @@ function build(cls: K, i: number, num: number, tag: string, r: Rng, ctx: RoamCtx
   const d = blankDef(i, role, kind === 'orbit' ? Mode.Orbit : Mode.Wander, num, name, climate.factionIndex, climate.faction, cargo);
   d.centreName = words;
   if (kind === 'orbit') { orbitDef(d, r, orbitOf!.pos, keepOut(orbitOf!) + pick(r, 3_500, 48_000), pick(r, 0.4, 1), pick(r, 65, 150), words); return d; }
-  w.n = n; w.turn = 0.7 * info.length;
+  w.n = n; w.turn = 2.2 * info.length;
   if (kind === 'loop') { w.pauseA = pauseA; w.pauseB = pauseB; w.hidA = hidA; w.hidB = hidB; for (let q = 0; q < n - 1; q++) if (w.spd[q] === 0) w.spd[q] = w.spd[Math.max(0, q - 1)] || 150; finishLoop(w); }
   else finishCircuit(w);
   w.phase = r.next() * w.period;

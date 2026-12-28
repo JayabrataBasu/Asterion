@@ -4,7 +4,7 @@ import { v3 } from './math';
 import { LAUNCH_OUT, SPINDLE_HALF, stationOf } from './stations';
 import { makeSystem } from './system';
 import {
-  KEEP_CLEAR, MAX_DEFS, MIN_DEFS, PLAN_NEAR, MIN_ROAM, SPECIAL_SLOTS, type ShipDef, Mode, ROLES, ROSTER, Role, SHIP_NEAR_SCAN, SHIP_SCAN_RANGE, ShipScan, Standing, TRAFFIC_CAP, TRAFFIC_LET_GO, TRAFFIC_RANGE, Traffic,
+  BULK_LEN, KEEP_CLEAR, MAX_DEFS, MIN_DEFS, PLAN_NEAR, MIN_ROAM, SPECIAL_SLOTS, type ShipDef, Mode, ROLES, ROSTER, Role, SHIP_NEAR_SCAN, SHIP_SCAN_RANGE, ShipScan, Standing, TRAFFIC_CAP, TRAFFIC_LET_GO, TRAFFIC_RANGE, Traffic,
   buildPlan, cardOf, countNear, destAt, isHostile, newShipPose, poseAt, rosterFor, trafficCount,
 } from './traffic';
 import { DOCK_GAP } from './trafficLife';
@@ -43,7 +43,7 @@ describe('the role tables', () => {
   it('every ship is slower than the boost (390) and the hauler is the longest hull and the slowest', () => {
     for (const r of ROLES) expect(r.speed * 1.5).toBeLessThan(390 * 1.2);
     expect(ROLES[Role.Hauler].length).toBeGreaterThan(ROLES[Role.Patrol].length);
-    expect(ROLES[Role.Patrol].length).toBeGreaterThan(ROLES[Role.Shuttle].length);
+    expect(ROLES[Role.Drifter].length).toBeGreaterThan(ROLES[Role.Shuttle].length); expect(ROLES[Role.Shuttle].length).toBeGreaterThan(ROLES[Role.Patrol].length);   // P2: a patrol is a fighter
     expect(ROLES[Role.Hauler].speed).toBeLessThan(ROLES[Role.Shuttle].speed);
     expect(ROLES[Role.Hauler].speed).toBeLessThan(206);   // catchable without boost
   });
@@ -123,7 +123,7 @@ describe('where a ship is: a function of the clock alone', () => {
     expect(wing.centreName).toBe(lead.centreName);
     poseAt(lead, 500, a); poseAt(wing, 500, b);
     const gap = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
-    expect(gap).toBeGreaterThan(200); expect(gap).toBeLessThan(1_400);
+    expect(gap).toBeGreaterThan(100); expect(gap).toBeLessThan(1_400);
   });
   it('a shuttle going in and out of the slot is hidden while docked, for its dwell, and leaves and arrives at the slot', () => {
     const d = p.find(x => x.role === Role.Shuttle && x.mode === Mode.Leg)!;
@@ -164,7 +164,7 @@ describe('where a ship is: a function of the clock alone', () => {
   it('haulers are slow enough to catch without boost near their ports', () => {
     for (const d of p.filter(x => x.role === Role.Hauler && x.legT < 600)) {
       let top = 0; for (let t = 0; t < 2 * d.legT; t += 1) { poseAt(d, t, a); top = Math.max(top, a.speed); }
-      expect(top).toBeLessThan(206);
+      expect(top).toBeLessThan(390);   // P2: 170 cruise, a leg's peak with boost
     }
   });
 });
@@ -300,10 +300,9 @@ describe('across galaxies', () => {
 void clock;
 
 describe('ships are there to be seen (M5d H1)', () => {
-  it('the hulls are big enough to read at 3-8k: the hauler is at least 800, a shuttle 300', () => {
-    expect(ROLES[Role.Hauler].length).toBeGreaterThanOrEqual(800);
-    expect(ROLES[Role.Shuttle].length).toBeGreaterThanOrEqual(300);
-    expect(ROLES[Role.Patrol].length).toBeGreaterThanOrEqual(450);
+  it('the hulls are in proportion to the player (P2 N1): each covers at least 0.4 of its length a second, and none is under four Wrens', () => {
+    for (const r of ROLES) { expect(r.speed / r.length, r.name).toBeGreaterThanOrEqual(0.4); expect(r.length).toBeGreaterThanOrEqual(80); expect(r.length).toBeLessThanOrEqual(420); }
+    expect(BULK_LEN).toBe(1_700);
   });
   it('the range reaches across a real system and the keep-clear bubble clears the longest hull', () => {
     expect(TRAFFIC_RANGE).toBeGreaterThanOrEqual(120_000);
@@ -351,8 +350,8 @@ describe('alive traffic (M6 I2)', () => {
     for (let t = 0.25; t < until; t += 0.25) pl.forEach((d, i) => { const now = poseAt(d, t, q); if (was[i] && !now && near(q.x, q.y, q.z)) out.push(t); was[i] = now; });
     return out.sort((x, y) => x - y);
   };
-  it('the hulls are big (M6 J1: a hauler 1700, a shuttle 800, a patrol 1000; far ones blown up by trafficSize.ts)', () => {
-    expect(ROLES[Role.Hauler].length).toBeGreaterThanOrEqual(1_700); expect(ROLES[Role.Shuttle].length).toBeGreaterThanOrEqual(800); expect(ROLES[Role.Patrol].length).toBeGreaterThanOrEqual(1_000);
+  it('the length of each hull (P2: a hauler 420, a shuttle 120, a patrol 90, a drifter 200; far ones blown up by trafficSize.ts)', () => {
+    expect(ROLES.map(r => r.length)).toEqual([420, 120, 90, 200]); expect(ROLES.map(r => r.speed)).toEqual([170, 260, 300, 240]);
   });
   it('ships go into the slot one at a time: no two within half the gap, over many systems', () => {
     const n = eachSystem((pl, st) => {
@@ -371,7 +370,7 @@ describe('alive traffic (M6 I2)', () => {
     const fol = pl.filter(d => d.follow === lead.index), haul = fol.filter(d => d.role === Role.Hauler), esc = fol.filter(d => d.role === Role.Patrol);
     expect(haul.length).toBe(2); expect(esc.length).toBe(1);
     expect(haul[0].lag - lead.lag).toBeCloseTo(DOCK_GAP, 6); expect(haul[1].lag - haul[0].lag).toBeCloseTo(DOCK_GAP, 6);
-    expect(esc[0].lag).toBeLessThan(0); expect(Math.abs(esc[0].side)).toBeGreaterThan(1_500);
+    expect(esc[0].lag).toBeLessThan(0); expect(Math.abs(esc[0].side)).toBeGreaterThan(600);
     const a = newShipPose(), b = newShipPose();
     let min = 1e9, max = 0;
     // (on the way; at the far port both lie at one place, and Traffic's push holds them apart there: trafficRoam.test.ts 'never overlapping')

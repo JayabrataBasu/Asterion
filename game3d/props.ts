@@ -16,9 +16,9 @@ import { SPIN, STATION_LIVE } from './stationDraw';
 import { lookOf } from './stationLook';
 import { SHAPES, shapeOf } from './stationShape';
 import type { Station } from './stations';
-import { ROLES, Role, TRAFFIC_CAP, type Traffic } from './traffic';
+import { Role, TRAFFIC_CAP, type Traffic } from './traffic';
 import { sizeBoost } from './trafficLife';
-import { ROLE_K, leanOf, silBoost } from './trafficSize';
+import { BULK_K, ROLE_K, leanOf, silBoost } from './trafficSize';
 import type { Quat } from './math';
 import { FOE_CAP, type Foes } from './foes';
 import { FOE_SHAPES, PIRATE_RGB, foeLength } from './foeShapes';
@@ -95,7 +95,7 @@ export class Props {
       if (!tr.isShown(k)) continue;
       const boost = tr.boost[k];
       if (boost <= 0) continue;   // the painter's speck
-      const c = tr.rel[k], role = tr.role[k], length = ROLES[role].length, def = tr.def(k), seed = def?.seed ?? k;
+      const c = tr.rel[k], role = tr.role[k], length = tr.len[k], def = tr.def(k), seed = def?.seed ?? k;
       const F = this.a, U = this.b, R = this.c;
       shipBasis(tr.fwd[k], role, seed, t, F, U, R, this.d, this.e, tr.bank[k] + tr.roll[k], tr.upv[k]);
       const thrust = thrustOf(tr.speed[k]);
@@ -144,7 +144,7 @@ export function sizeTraffic(tr: Traffic, cam: Readonly<Vec3>, _q: Readonly<Quat>
   if (!tr.enabled) return;
   for (let k = 0; k < TRAFFIC_CAP; k++) {
     if (!tr.isShown(k)) continue;
-    const c = tr.rel[k], role = tr.role[k], length = ROLES[role].length, seed = tr.def(k)?.seed ?? k, shape = shipShape(role, seed);
+    const c = tr.rel[k], role = tr.role[k], length = tr.len[k], seed = tr.def(k)?.seed ?? k, shape = shipShape(role, seed);
     sRel.x = c.x - cam.x; sRel.y = c.y - cam.y; sRel.z = c.z - cam.z;
     const dist = Math.hypot(sRel.x, sRel.y, sRel.z) || 1;
     // the lean: the direction to the camera, square to the heading, measured from the ship's level up toward its port side
@@ -157,7 +157,7 @@ export function sizeTraffic(tr: Traffic, cam: Readonly<Vec3>, _q: Readonly<Quat>
     }
     tr.roll[k] = roll;
     const m = shape.mesh;
-    tr.boost[k] = silBoost(ROLE_K[role], length, m.min, m.max, length / lengthOf(shape), dist, rows, tanY) * Math.max(0.02, tr.fade[k]);
+    tr.boost[k] = silBoost(length > 1_000 ? BULK_K : ROLE_K[role], length, m.min, m.max, length / lengthOf(shape), dist, rows, tanY) * Math.max(0.02, tr.fade[k]);
   }
 }
 

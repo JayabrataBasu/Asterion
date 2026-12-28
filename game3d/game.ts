@@ -33,7 +33,6 @@ import { SITE_GLYPH, Sites, siteTint } from './sites';
 import { type Pose, Station, poseQ, stationOf } from './stations';
 import { StationPainter } from './stationDraw';
 import { ROLES, TRAFFIC_CAP, Traffic } from './traffic';
-import { sizeBoost } from './trafficLife';
 import { TrafficPainter } from './trafficDraw';
 import { Radio } from './trafficRadio';
 import { FOE_CAP, Foes } from './foes';
@@ -693,7 +692,7 @@ export class Game {
       if (!traffic.isShown(k) || k === ti) continue;
       const c = traffic.rel[k], dist = Math.hypot(c.x - cam.x, c.y - cam.y, c.z - cam.z);
       if (dist > TAG_RANGE || !proj.project(c, siteAt)) continue;
-      const role = traffic.role[k], L = ROLES[role].length * sizeBoost(ROLES[role].length, dist, rows, TAN_Y);
+      const role = traffic.role[k], L = traffic.len[k] * traffic.boost[k];
       const half = Math.max(2, Math.min(14, Math.round(L * rows / (Math.max(dist, 1) * 2 * TAN_Y) * 0.9))), x = Math.floor(siteAt.x), y = Math.floor(siteAt.y);
       if (x - half < 1 || x + half >= cols - 1 || y < 3 || y >= rows - 3) continue;
       if (x - half < clear.cols && y < clear.rows) continue;

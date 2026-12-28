@@ -100,7 +100,7 @@ describe('trafficPass: fly-bys in play (Traffic stepped with the pilot)', () => 
     }
     return { windows, least, who };
   }
-  it('standing near the station or flying its lane toward a world: a ship passes within 2.5k every 45 s, none nearer than 1k', () => {
+  it('standing near the station or flying its lane toward a world: a ship passes within 2.5k every 45 s, none nearer than 500', () => {
     let systems = 0;
     eachSystem((pl, st, sys) => {
       systems++;
@@ -112,7 +112,7 @@ describe('trafficPass: fly-bys in play (Traffic stepped with the pilot)', () => 
       const dl = Math.hypot(b.pos.x - L.x, b.pos.y - L.y, b.pos.z - L.z), h = v3((b.pos.x - L.x) / dl, (b.pos.y - L.y) / dl, (b.pos.z - L.z) / dl), V = v3(h.x * 206, h.y * 206, h.z * 206), T = 300 + systems * 11;
       const go = fly(pl, T, 270, t => v3(L.x + V.x * (t - T), L.y + V.y * (t - T), L.z + V.z * (t - T)), V, h);
       for (const w of go.windows) expect(w, 'flying').toBeLessThanOrEqual(2_500);
-      expect(Math.min(stand.least, go.least), stand.who + ' / ' + go.who).toBeGreaterThan(1_000);   // a hauler's half (850) and the Wren clear: no collision
+      expect(Math.min(stand.least, go.least), stand.who + ' / ' + go.who).toBeGreaterThan(500);   // a hauler's half (210) and the Wren clear: no collision
     });
     expect(systems).toBeGreaterThan(30);
   }, 30_000);   // many hours of flight in long steps (each steered in short ones): seconds on a busy machine

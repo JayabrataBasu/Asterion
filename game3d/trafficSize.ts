@@ -3,7 +3,8 @@
  *  - `cellBox`: the on-screen size, in scene cells (columns x rows), of a hull's box as it is turned (its F, U, R axes)
  *    seen from a camera (its right, up, back rows `m`, as dogCells.ts Projector keeps them): the box's outline projected
  *    flat at the ship's depth. A cell is twice as tall as wide.
- *  - `floorCells`: the least box a ship must have at a distance (FLOOR, log-interpolated between its points), times the
+ *  - `floorCells`: the least box a ship must have at a distance (FLOOR, log-interpolated between its points; P2: about two thirds of J1's near, now that hulls are to the
+ *    player's scale: J1's 26 columns at 1.5k would draw a 90 long patrol six times its size), times the
  *    role's factor (a hauler 1.7x a shuttle). Beyond SHOW_FAR the ship is the painter's speck.
  *  - `silBoost`: the factor by which the hull is drawn larger (the whole ship, keeping its shape); capped so the hull never
  *    reaches the camera. The mesh and the painter's lights use the same. It depends on the distance alone (L1): the box it
@@ -16,11 +17,14 @@ export const SHOW_FAR = 25_000, MESH_FAR = 34_000;
 /** The floor's points: distance, columns, rows (for a role of factor 1), on the hull's box. The glyphs drawn fill about
  *  0.7-0.8 of the box (thin parts and corners), so the box's floor is above the targets the drawn ship must meet (24x10 at
  *  1.5k, 14x6 at 3k, 7x3 to 25k: measured in the browser, M6 J1). */
-export const FLOOR: readonly (readonly [number, number, number])[] = [[1_500, 26, 11], [3_000, 22, 9], [10_000, 18, 7], [25_000, 14, 6], [MESH_FAR, 2.4, 1]];
+export const FLOOR: readonly (readonly [number, number, number])[] = [[1_500, 18, 7.4], [3_000, 17, 7], [10_000, 15, 6.3], [25_000, 14, 6], [MESH_FAR, 2.4, 1]];
 /** The floor's factor by role (hauler, shuttle, patrol, drifter): a hauler reads about 1.7x a shuttle. */
-export const ROLE_K: readonly number[] = [1.7, 1, 1.15, 1];
+export const ROLE_K: readonly number[] = [1.7, 1, 1.15, 1], BULK_K = 2.6;
 /** The most a hull is blown up, and the most of the distance its half length may take. */
-export const MAX_BOOST = 40, REACH = 0.4;
+export const MAX_BOOST = 90, REACH = 0.4;
+/** How sharply the floor gives way to the true size: the drawn size is the p-norm of the two, so it always grows as a ship comes nearer, has no
+ *  corner, and is the true size to 4% once that is twice the floor (P2: a patrol from about 250, a shuttle 350, a hauler 700). */
+export const BLEND = 3;
 
 export interface Cells { w: number; h: number }
 
@@ -99,5 +103,6 @@ export function silBoost(k: number, length: number, min: readonly number[], max:
   if (dist > MESH_FAR) return 0;
   const box = refBox(min, max), row = 2 * dist * tanY / rows;   // world units a row; a column is half
   floorCells(dist, k, fl);
-  return Math.max(1, Math.min(Math.max(fl.w * row * 0.5 / (box.w * s), fl.h * row / (box.h * s)), cap, REACH * 2 * dist / length));
+  const f = Math.max(fl.w * row * 0.5 / (box.w * s), fl.h * row / (box.h * s));   // the blow-up that would just meet the floor
+  return Math.max(1, Math.min(Math.cbrt(1 + f * f * f), cap, REACH * 2 * dist / length));
 }

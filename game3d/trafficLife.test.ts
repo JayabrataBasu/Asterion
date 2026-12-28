@@ -22,7 +22,7 @@ describe('formations', () => {
     expect(convoyForm(0, f)).toEqual({ lag: 0, side: 0, lift: 0 });
     expect(convoyForm(1, f).lag).toBe(DOCK_GAP); expect(convoyForm(1, f).side).toBeGreaterThan(0);
     expect(convoyForm(2, f).lag).toBe(2 * DOCK_GAP); expect(convoyForm(2, f).side).toBeLessThan(0);
-    const e = escortForm(f); expect(e.lag).toBeLessThan(0); expect(Math.abs(e.side)).toBeGreaterThan(1500);
+    const e = escortForm(f); expect(e.lag).toBeLessThan(0); expect(Math.abs(e.side)).toBeGreaterThan(600);
     const w = wingForm(f); expect(w.lag).toBeGreaterThan(0); expect(w.lag).toBeLessThan(9);
   });
 });

@@ -8,7 +8,7 @@ import { HazardPainter } from './hazardDraw';
 import { type Vec3, v3 } from './math';
 import { burnOf, shipBasis, thrustOf } from './props';
 import { FACTION_RGB, lengthOf, shipShape } from './shipShapes';
-import { ROLES, TRAFFIC_CAP, type Traffic } from './traffic';
+import { TRAFFIC_CAP, type Traffic } from './traffic';
 
 export { FACTION_RGB };
 /** The most cells a frame's traffic takes (the scene canvas holds 8192). */
@@ -36,7 +36,7 @@ export class TrafficPainter extends HazardPainter {
     for (let k = 0; k < TRAFFIC_CAP; k++) {
       if (!tr.isShown(k)) continue;
       const c = tr.rel[k], dist = Math.hypot(c.x - cam.x, c.y - cam.y, c.z - cam.z), role = tr.role[k], seed = tr.def(k)?.seed ?? k;
-      this.ship(c, tr.fwd[k], dist, role, ROLES[role].length, tr.speed[k], tr.state[k], t, seed, k, tr);
+      this.ship(c, tr.fwd[k], dist, role, tr.len[k], tr.speed[k], tr.state[k], t, seed, k, tr);
       this.drawn++;
     }
   }

@@ -43,14 +43,16 @@ export const TRAFFIC_RANGE = 150_000, TRAFFIC_LET_GO = 180_000;
 /** The keep-clear bubble round the player: a ship inside it steers aside, a little more the nearer it is (no collision). */
 /** The longest lane a station's ships fly before they go out of sight into it, and the lane patrol's length (units). */
 export const LANE_MAX = 26_000, SWEEP_LEN = 36_000;
-export const KEEP_CLEAR = 1_400;
+export const KEEP_CLEAR = 800;
 /** Under this the bubble is hard: a ship the pilot flies right at is carried along at its edge. */
 export const KEEP_HARD = KEEP_CLEAR * 0.76, KEEP_SOFT = KEEP_CLEAR * 0.95;
 /** Seconds in which a ship taken up in plain sight grows from nothing to its size (it is never there at once), and the pilot's speed over which
  *  (cruising) no ship minds them. */
 export const GROW_S = 1.5, MIND_SPEED = 600;
 /** Two ships stand at least this many times their mean hull length apart (M6 J2). */
-export const SEP_K = 1.2;
+export const SEP_K = 1.2, SEP_MIN = 120;
+/** The least distance two hulls of these lengths keep. */
+export const sepOf = (a: number, b: number): number => SEP_MIN + SEP_K * (a + b) / 2;
 /** At most this many of the plan's ships have a slot within 25k of the pilot. */
 export const PLAN_NEAR = 3;
 /** Scanning a ship: seconds at scan rate 1, the reach for the targeted ship and for the nearest one. */
@@ -67,11 +69,16 @@ export interface RoleInfo {
   readonly dwell: readonly [number, number];
 }
 export const ROLES: readonly RoleInfo[] = [
-  { name: 'HAULER', letter: 'H', length: 1_700, speed: 110, dwell: [50, 140] },
-  { name: 'SHUTTLE', letter: 'S', length: 800, speed: 140, dwell: [20, 55] },
-  { name: 'PATROL', letter: 'P', length: 1_000, speed: 165, dwell: [0, 0] },
-  { name: 'DRIFTER', letter: 'D', length: 800, speed: 240, dwell: [0, 0] },
+  { name: 'HAULER', letter: 'H', length: 420, speed: 170, dwell: [50, 140] },
+  { name: 'SHUTTLE', letter: 'S', length: 120, speed: 260, dwell: [20, 55] },
+  { name: 'PATROL', letter: 'P', length: 90, speed: 300, dwell: [0, 0] },
+  { name: 'DRIFTER', letter: 'D', length: 200, speed: 240, dwell: [0, 0] },
 ];
+
+/** The rare bulk freighter (P2): a landmark four times a hauler's length, a hauler in all else but slow. */
+export const BULK_LEN = 1_700, BULK_SPEED = 90;
+/** The hull length of a ship of the plan. */
+export const hullOf = (d: Pick<ShipDef, 'role' | 'bulk'>): number => d.bulk ? BULK_LEN : ROLES[d.role].length;
 
 /** Who has the first places: the plan takes the first `count` entries (a patrol pair is both or neither). `v` picks the
  *  variant of the role: a hauler's route (0 station to its own world, 1 station to another world, 2 world to world), a
@@ -108,6 +115,8 @@ export interface ShipDef {
   /** "CON-H4271". */
   readonly name: string; readonly faction: number; readonly factionName: string;
   readonly cargo: string;
+  /** The bulk freighter's hull (BULK_LEN). */
+  readonly bulk?: boolean;
   readonly prompt: string; readonly promptHeld: string;
   // leg: from A to B and back; ports, outward directions (toward the partner, or the bay's axis), control lengths
   readonly A: Vec3; readonly B: Vec3; readonly dA: Vec3; readonly dB: Vec3; kA: number; kB: number;
@@ -450,7 +459,7 @@ const EZ = { s: 0, ds: 1 };
 function hold(d: ShipDef, P: Readonly<Vec3>, dir: Readonly<Vec3>, docked: boolean, t: number, T: number, out: Pose): boolean {
   out.x = P.x; out.y = P.y; out.z = P.z; out.speed = 0;
   if (docked) { out.fx = dir.x; out.fy = dir.y; out.fz = dir.z; out.state = 0; return false; }
-  about(out, dir.x, dir.y, dir.z, 0.7 * ROLES[d.role].length, 0.7 * ROLES[d.role].speed, t, T);
+  about(out, dir.x, dir.y, dir.z, 2.2 * hullOf(d), 0.7 * ROLES[d.role].speed, t, T);
   return true;
 }
 
@@ -491,6 +500,8 @@ export class Traffic {
   readonly role = new Uint8Array(TRAFFIC_CAP);
   readonly state = new Uint8Array(TRAFFIC_CAP);
   readonly speed = new Float32Array(TRAFFIC_CAP);
+  /** Per slot: its hull's length. */
+  readonly len = new Float32Array(TRAFFIC_CAP).fill(ROLES[Role.Hauler].length);
   /** Per slot: the bank (radians, + to port) the ship leans into its turn with, smoothed; seconds since it left the slot (-1 not just launched). */
   readonly bank = new Float32Array(TRAFFIC_CAP);
   readonly launch = new Float32Array(TRAFFIC_CAP).fill(-1);
@@ -657,7 +668,7 @@ export class Traffic {
   private aside(k: number, pose: Pose, live: boolean, p: Readonly<Vec3>, pv: Readonly<Vec3>, mind: boolean, dt: number): void {
     const o = this.off[k], ov = this.offV[k], a = this.push[k], w = this.want, n = Math.max(1, Math.ceil(Math.min(dt, 1) / 0.034)), h = Math.min(dt, 1) / n;
     // the side it takes when it would meet something head on: its own starboard, level
-    const sl = Math.hypot(pose.fx, pose.fz), sx = sl > 1e-3 ? -pose.fz / sl : 1, sz = sl > 1e-3 ? pose.fx / sl : 0, own = ROLES[this.role[k]].length;
+    const sl = Math.hypot(pose.fx, pose.fz), sx = sl > 1e-3 ? -pose.fz / sl : 1, sz = sl > 1e-3 ? pose.fx / sl : 0, own = this.len[k];
     for (let q = 0; q < n; q++) {
       const x = pose.x + o.x, y = pose.y + o.y, z = pose.z + o.z, u = pose.fx * pose.speed + ov.x, v = pose.fy * pose.speed + ov.y, e = pose.fz * pose.speed + ov.z;
       set(w, 0, 0, 0);
@@ -665,7 +676,7 @@ export class Traffic {
         for (let s = 0; s < k; s++) {
           if (this.ship[s] < 0 || !this.visible[s]) continue;
           const b = this.sys[s], c = this.vel[s];
-          pushAside(x - b.x, y - b.y, z - b.z, u - c.x, v - c.y, e - c.z, SEP_K * (own + ROLES[this.role[s]].length) / 2, sx, 0, sz, w);
+          pushAside(x - b.x, y - b.y, z - b.z, u - c.x, v - c.y, e - c.z, sepOf(own, this.len[s]), sx, 0, sz, w);
         }
         const free = 1 - pose.lane, m = Math.hypot(w.x, w.y, w.z), cut = free * (m > PUSH.most / 2 ? PUSH.most / 2 / m : 1);
         w.x *= cut; w.y *= cut; w.z *= cut;   // in the slot's lane it keeps to the line
@@ -688,7 +699,7 @@ export class Traffic {
 
   private take(i: number, k: number, pose: Pose): void {
     const d = this.defs[i];
-    this.defSlot[i] = k; this.ship[k] = i; this.name[k] = d.name; this.role[k] = d.role;
+    this.defSlot[i] = k; this.ship[k] = i; this.name[k] = d.name; this.role[k] = d.role; this.len[k] = hullOf(d);
     set(this.off[k], 0, 0, 0); set(this.offV[k], 0, 0, 0); set(this.push[k], 0, 0, 0); this.trails.reset(k); this.bank[k] = 0;
     set(this.prevF[k], pose.fx, pose.fy, pose.fz); set(this.fwd[k], pose.fx, pose.fy, pose.fz); levelUp(this.upv[k], this.fwd[k]);
     this.grow[k] = this.fresh ? 1 : 0; this.fade[k] = 0;

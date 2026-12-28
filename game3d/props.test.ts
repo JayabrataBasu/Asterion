@@ -20,7 +20,7 @@ function traffic(roles: Role[], dist = 900) {
   const tr = new Traffic(); const pl = buildPlan(helix, def0, { wealth: 0.9, piracy: 0.05, faction: 'THE ASH CONCORD', factionIndex: 1 });
   tr.configure([...pl, ...pl].slice(0, 14), []); tr.enabled = true; tr.step(100, 0.016, v3());
   roles.forEach((role, k) => {
-    tr.ship[k] = k; tr.visible[k] = 1; tr.role[k] = role; tr.rel[k].x = k * 200; tr.rel[k].y = 0; tr.rel[k].z = -dist;
+    tr.ship[k] = k; tr.visible[k] = 1; tr.role[k] = role; tr.len[k] = ROLES[role].length; tr.rel[k].x = k * 200; tr.rel[k].y = 0; tr.rel[k].z = -dist;
     tr.fwd[k].x = 0.6; tr.fwd[k].y = 0; tr.fwd[k].z = 0.8; tr.speed[k] = 100; tr.state[k] = 1;
   });
   return tr;

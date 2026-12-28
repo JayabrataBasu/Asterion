@@ -14,21 +14,21 @@ export function sizeBoost(length: number, dist: number, rows: number, tanY: numb
 
 /** Seconds between two ships going into the slot (and a convoy's spacing: each hauler this far behind the last). */
 export const DOCK_GAP = 24;
-/** A patrol wingman flies this many seconds behind its leader (about 1.2 hull lengths at a patrol's speed). */
-export const WING_LAG = 7.5;
+/** A patrol wingman flies this many seconds behind its leader (about four hull lengths at a patrol's speed). */
+export const WING_LAG = 1.2;
 /** On the bay's loop, flown slower at its ends, the wingman keeps farther back. */
-export const BAY_LAG = 12;
+export const BAY_LAG = 1.6;
 
 export interface Form { lag: number; side: number; lift: number }
 /** Where a convoy's ship holds, in time behind the leader and to the side and above its lane (units). `n` 0 is the
  *  leader, 1 and 2 the haulers behind (an echelon), the escort flies ahead and wide. */
 export function convoyForm(n: number, out: Form): Form {
-  out.lag = n * DOCK_GAP; out.side = n === 0 ? 0 : n % 2 === 1 ? 700 : -700; out.lift = n === 0 ? 0 : 120 * n;
+  out.lag = n * DOCK_GAP; out.side = n === 0 ? 0 : n % 2 === 1 ? 500 : -500; out.lift = n === 0 ? 0 : 60 * n;
   return out;
 }
-export function escortForm(out: Form): Form { out.lag = -DOCK_GAP / 2; out.side = 2400; out.lift = 300; return out; }
+export function escortForm(out: Form): Form { out.lag = -DOCK_GAP / 2; out.side = 900; out.lift = 150; return out; }
 /** A patrol's wingman: a little behind and beside its leader. */
-export function wingForm(out: Form): Form { out.lag = WING_LAG; out.side = 900; out.lift = 0; return out; }
+export function wingForm(out: Form): Form { out.lag = WING_LAG; out.side = 320; out.lift = 0; return out; }
 
 /** The most a ship leans into a turn, radians. */
 export const TRAFFIC_BANK = 0.75;

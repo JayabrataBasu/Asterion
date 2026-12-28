@@ -16,7 +16,7 @@ function one(role: Role, dist: number, cols = 240, rows = 67, state = 1) {
   const tr = new Traffic(); const pl = plan().filter(d => d.role === role).slice(0, 1);
   tr.configure(pl, []); tr.enabled = true; tr.step(100, 0.016, v3(0, 0, 0));
   // put the slot ahead of the camera by hand: the painter reads rel, fwd, speed, state
-  tr.ship[0] = 0; tr.visible[0] = 1; tr.role[0] = role; tr.rel[0].x = 0; tr.rel[0].y = 0; tr.rel[0].z = -dist; tr.fwd[0].x = 1; tr.fwd[0].y = 0; tr.fwd[0].z = 0; tr.speed[0] = 90; tr.state[0] = state;
+  tr.ship[0] = 0; tr.visible[0] = 1; tr.role[0] = role; tr.len[0] = ROLES[role].length; tr.rel[0].x = 0; tr.rel[0].y = 0; tr.rel[0].z = -dist; tr.fwd[0].x = 1; tr.fwd[0].y = 0; tr.fwd[0].z = 0; tr.speed[0] = 90; tr.state[0] = state;
   return paint(tr, cols, rows);
 }
 function paint(tr: Traffic, cols = 240, rows = 67) {

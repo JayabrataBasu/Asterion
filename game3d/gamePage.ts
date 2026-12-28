@@ -33,7 +33,7 @@ import { syncLots } from './lots';
 import { abandonJob, acceptJob, activeLines, boardFor, creditKills, jobDetail, jobProgress, jobTitle, settleJobs, standingLabel, standingLine, whyNot, bucketOf } from './jobs';
 import { addScan, dockRepair, reserveJumpCost, selfRepairLimit } from './economy';
 import { SITE, finishScan } from './scan';
-import { ROLES, Role, ShipScan, TRAFFIC_CAP, buildPlan, countNear, newShipPose, poseAt } from './traffic';
+import { Role, ShipScan, TRAFFIC_CAP, buildPlan, countNear, newShipPose, poseAt } from './traffic';
 import { beaconKindOf, beaconNeedsSalvage, resolveSite, resolvedKey, siteTag } from './sites';
 import { DETECTED_TEXT, SignalKind, carriesSignals, signalKey } from './surfaceSignals';
 import { ALERT as SALVAGE_ALERT, AMBUSH_FOES, BEACON_SCRAP, CACHE_HEAL, CACHE_SCRAP, DERELICT_SCRAP, ambushAt, cacheKey, hullAxes, salvagedKey, tradeStub } from './salvage';
@@ -993,7 +993,7 @@ function play(): void {
         ships.push([id, d, length * boost * renderer.rows / (d * 2 * T), on ? at.x : -1, on ? renderer.rows - at.y : -1, lean, f.x, f.y, f.z, p.x, p.y, p.z]);
       };
       const t = game.traffic, fs = game.foes;
-      for (let k = 0; k < TRAFFIC_CAP; k++) if (t.isShown(k)) add(k, t.rel[k], t.sys[k], t.fwd[k], ROLES[t.role[k]].length, t.boost[k], t.bank[k] + t.roll[k]);
+      for (let k = 0; k < TRAFFIC_CAP; k++) if (t.isShown(k)) add(k, t.rel[k], t.sys[k], t.fwd[k], t.len[k], t.boost[k], t.bank[k] + t.roll[k]);
       if (fs.enabled) for (let i = 0; i < FOE_CAP; i++) if (fs.live[i]) add(100 + i, fs.rel[i], fs.pos[i], fs.fwd[i], FOES[fs.kind[i]].length, fs.boost[i], fs.bank[i] + fs.roll[i]);
       return { t: s.time, clock: active?.clock ?? 0, shots: game.dog ? game.dog.sim.player.shots : game.weapon.shots, cols: renderer.cols, rows: renderer.rows,
         ship: [s.pos.x, s.pos.y, s.pos.z, s.q.x, s.q.y, s.q.z, s.q.w], vel: [s.ship.vel.x, s.ship.vel.y, s.ship.vel.z], cam: [cam.pos.x, cam.pos.y, cam.pos.z, cam.q.x, cam.q.y, cam.q.z, cam.q.w], ships };

@@ -4,7 +4,7 @@
  *  pack it sends when, how a faction stands with the pilot, and the order T takes hostiles in. No state, nothing per
  *  frame is made here except where a function says it fills an `out`.
  *
- *  Units: lengths in world units (the Wren is about 20 long, a traffic patrol 1 000), speeds in units a second (the Wren
+ *  Units: lengths in world units (the Wren is about 20 long, a traffic patrol 90), speeds in units a second (the Wren
  *  flies at 206 and boosts to about 330), damage against the Voyage hull (100 hull, 20 shield on a plain Wren). */
 import { ENEMY } from '../src/sim/ships';
 import { Dmg } from './weaponTable';
@@ -68,7 +68,7 @@ export const FOES: readonly FoeDef[] = [
   { kind: FoeKind.Dreadnought, name: 'DREADNOUGHT', src: 'boss', style: Style.Capital, length: 560, radius: 190, hull: 1100, shield: 400, resist: R(0.35, 0.1, 0),
     speed: 75, sprint: 95, turn: 0.22, dmg: 6, boltSpeed: 800, range: 1900, burst: 3, gap: 0.15, rest: 1.8, err: 0.03, turret: 3.2, hold: 1300,
     threat: 5, hint: 'CAPITAL SHIP - MISSILES FOR THE SHIELD, BEAM THE HULL; KEEP MOVING', rgb: [1.3, 0.4, 1.6] },
-  { kind: FoeKind.Patrol, name: 'PATROL', src: 'none', style: Style.Runs, length: 1000, radius: 330, hull: 160, shield: 60, resist: R(0.2, 0.2, 0.1),
+  { kind: FoeKind.Patrol, name: 'PATROL', src: 'none', style: Style.Runs, length: 90, radius: 40, hull: 160, shield: 60, resist: R(0.2, 0.2, 0.1),
     speed: 220, sprint: 300, turn: 0.9, dmg: 5, boltSpeed: 900, range: 1500, burst: 5, gap: 0.12, rest: 1.2, err: 0.02, turret: 2.6, hold: 0,
     threat: 3, hint: 'FACTION PATROL - WELL ARMED; STANDING DECIDES IF IT FIGHTS', rgb: [0.85, 0.9, 1.2] },
 ];

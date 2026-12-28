@@ -21,7 +21,7 @@ import { carryUp, levelUp } from './shipMotion';
 import {
   FOES, FoeKind, type Hp, PACK_MAX, Relation, SPAWN, Style, applyDamage, dangerTier, epochOf, hash4, maySpawn, newPack, packAt,
 } from './foeTable';
-import { GROW_S, Role, TRAFFIC_CAP, ROLES, type Traffic, newShipPose, poseAt } from './traffic';
+import { GROW_S, Role, TRAFFIC_CAP, type Traffic, newShipPose, poseAt } from './traffic';
 import type { HostileHook, Weapon } from './weapon';
 import { SAFE_RANGE } from './weapon';
 import { Dmg } from './weaponTable';
@@ -730,7 +730,7 @@ export class Foes implements HostileHook {
     const tr = this.traffic;
     if (tr && tr.enabled) for (let k = 0; k < TRAFFIC_CAP; k++) {
       if (!tr.isShown(k)) continue;
-      const s = tr.sys[k], r = ROLES[tr.role[k]].length * 0.22, t = segT(Ax, Ay, Az, dx, dy, dz, l2, s.x, s.y, s.z);
+      const s = tr.sys[k], r = Math.max(16, tr.len[k] * 0.22), t = segT(Ax, Ay, Az, dx, dy, dz, l2, s.x, s.y, s.z);
       const qx = Ax + dx * t - s.x, qy = Ay + dy * t - s.y, qz = Az + dz * t - s.z;
       if (qx * qx + qy * qy + qz * qz < r * r && t < best) { best = t; bi = k; what = 3; }
     }
