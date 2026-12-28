@@ -64,7 +64,7 @@ export const FOES: readonly FoeDef[] = [
     speed: 210, sprint: 280, turn: 2.0, aLat: 230, aFwd: 160, bail: 0.4, dmg: 3, boltSpeed: 740, range: 700, burst: 4, gap: 0.14, rest: 1.6, err: 0.08, turret: 0.16, hold: 0,
     threat: 2, hint: 'BREAKS INTO TWO DRONES - SPREAD FINISHES BOTH', rgb: [0.6, 1.7, 0.3] },
   { kind: FoeKind.Rammer, name: 'RAMMER', src: 'rammer', style: Style.Ram, length: 50, radius: 21, hull: 25, shield: 0, resist: R(0.5, 0, 0),
-    speed: 240, sprint: 430, turn: 2.0, aLat: 260, aFwd: 230, bail: 0, dmg: 0, boltSpeed: 0, range: 0, burst: 0, gap: 0, rest: 0, err: 0, turret: 0, hold: 0,
+    speed: 240, sprint: 430, turn: 2.0, aLat: 260, aFwd: 190, bail: 0, dmg: 0, boltSpeed: 0, range: 0, burst: 0, gap: 0, rest: 0, err: 0, turret: 0, hold: 0,
     threat: 2, hint: 'ARMOURED RAM - IT GLOWS, THEN RUNS STRAIGHT: SIDESTEP; THE BEAM CUTS IT', rgb: [1.8, 0.35, 0.3] },
   { kind: FoeKind.Tender, name: 'TENDER', src: 'tender', style: Style.Heal, length: 110, radius: 40, hull: 80, shield: 30, resist: R(0, -0.25, 0),
     speed: 150, sprint: 210, turn: 1.1, aLat: 90, aFwd: 90, bail: 0.5, dmg: 2, boltSpeed: 650, range: 650, burst: 3, gap: 0.2, rest: 2.4, err: 0.07, turret: 1.9, hold: 520,
