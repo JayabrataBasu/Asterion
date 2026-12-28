@@ -11,6 +11,7 @@ import { Act, End, makeRoute, loopLeg, LIMITS } from './npcPose';
 import { arcPath } from './npcPath';
 import { inTime } from './trafficStation';
 import { CONVOY_GAP, DOCK_GAP } from './trafficLife';
+import { PASS_SLOTS } from './trafficPass';
 
 const fac = { faction: 'THE ASH CONCORD', factionIndex: 1 };
 const helix = makeSystem(); const helixStation = stationOf(helix);
@@ -160,7 +161,7 @@ describe('the ships in range', () => {
     expect(pl.length).toBe(MAX_DEFS);
     const tr = new Traffic(); tr.configure(pl, []); tr.enabled = true;
     for (let k = 0; k < 4; k++) tr.step(10 + k * 0.016, 0.016, v3(0, 0, 0));
-    expect(tr.used).toBeLessThanOrEqual(TRAFFIC_CAP - SPECIAL_SLOTS);   // the specials' slots are kept for them
+    expect(tr.used).toBeLessThanOrEqual(TRAFFIC_CAP - PASS_SLOTS);   // the fly-bys' slots are kept for them
     expect(tr.used).toBeGreaterThanOrEqual(PLAN_NEAR);
   });
   it('a ship on the edge keeps its slot until the let-go range (no flicker)', () => {
@@ -202,6 +203,17 @@ describe('the ships in range', () => {
     // the pilot 20k off: it eases back to its way within a minute (softly: it does not hurry)
     expect(tr.ship[k]).toBe(0); expect(Math.hypot(tr.sys[k].x - a.x, tr.sys[k].y - a.y, tr.sys[k].z - a.z)).toBeLessThan(60);
   });
+  it('a ship near the pilot always has a slot before a far one behind their back; no ship goes from in front of them', () => {
+    const st = helixStation!, tr = new Traffic(); tr.configure(plan(), helix.bodies); tr.enabled = true;
+    const p = v3(st.pos.x + st.axis.x * 5_600, st.pos.y + st.axis.y * 5_600, st.pos.z + st.axis.z * 5_600), nose = v3(-st.axis.x, -st.axis.y, -st.axis.z), q = newShipPose(); let missed = 0, all = 0;
+    for (let i = 0; i < 1_800 * 4; i++) {
+      const t = i / 4, was = tr.ship.slice(), d0 = tr.sys.map((s, k) => was[k] >= 0 && tr.visible[k] && was[k] < tr.count - SPECIAL_SLOTS ? (s.x - p.x) * nose.x + (s.y - p.y) * nose.y + (s.z - p.z) * nose.z : -1);
+      tr.step(t, 0.25, p, { vel: v3(), nose, up: v3(0, 1, 0) });
+      for (let k = 0; k < TRAFFIC_CAP; k++) if (d0[k] > 0 && was[k] !== tr.ship[k] && poseAt(tr.plan()[was[k]], t, q)) expect(Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z)).toBeGreaterThan(20_000);
+      tr.plan().forEach((d, j) => { if (j < MIN_DEFS && poseAt(d, t, q) && Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z) < 3_000) { all++; if (!tr.ship.includes(j)) missed++; } });
+    }
+    expect(all).toBeGreaterThan(5_000); expect(missed / all).toBeLessThan(0.05);
+  }, 30_000);
   it('the whole step takes well under 0.5 ms and makes nothing', () => {
     const tr = made(); const p = v3(here.x + 3000, here.y, here.z);
     for (let i = 0; i < 100; i++) tr.step(300 + i / 60, 1 / 60, p);

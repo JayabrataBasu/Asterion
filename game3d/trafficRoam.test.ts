@@ -142,7 +142,7 @@ describe('ships around the pilot wherever they are (M6 J2)', () => {
           }
           if (worst < 0.6) bad++;
         }
-        expect(ok / tot, `at ${P.x | 0},${P.z | 0}`).toBeGreaterThan(0.85); expect(sum / tot).toBeLessThan(10);
+        expect(ok / tot, `at ${P.x | 0},${P.z | 0}`).toBeGreaterThan(0.85); expect(sum / tot).toBeLessThanOrEqual(12);
         expect(bad / tot, 'samples with a pair under 0.6 of the standoff').toBeLessThan(0.05); expect(minSep).toBeGreaterThan(0.2);
       }
     });

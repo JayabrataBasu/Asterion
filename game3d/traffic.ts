@@ -369,7 +369,7 @@ export class Traffic {
     const pv = pilot ? pilot.vel : ZERO, mind = Math.hypot(pv.x, pv.y, pv.z) <= MIND_SPEED;
     if (Math.hypot(p.x - this.lastP.x, p.y - this.lastP.y, p.z - this.lastP.z) > 3_000 && mind) this.fresh = true;
     this.lastP.x = p.x; this.lastP.y = p.y; this.lastP.z = p.z;
-    this.givePlanSlots(t, p, near);
+    this.givePlanSlots(t, p, near, pilot ? pilot.nose : null);
     // a crowd round the pilot (a station's lanes: 4 or more of the plan's ships within 25k) is enough: the visits step back until it thins
     let planNear = 0;
     for (let s = 0; s < TRAFFIC_CAP; s++) if (this.ship[s] >= 0 && this.ship[s] < this.passFirst && this.slotD2[s] < SHOW_FAR * SHOW_FAR) planNear++;
@@ -384,6 +384,7 @@ export class Traffic {
       let k = this.defSlot[i];
       if (k < 0) {
         if (d2 >= near || i < this.passFirst || !live) continue;   // the plan's ships are given theirs by `givePlanSlots`
+        if (i >= this.localFirst) { let free = 0, due = 0; for (let s = 0; s < TRAFFIC_CAP; s++) if (this.ship[s] < 0) free++; for (let j = 0; j < PASS_SLOTS; j++) if (this.defSlot[this.passFirst + j] < 0) due++; if (free <= due) continue; }   // the fly-bys' slots are kept for them
         for (let s = 0; s < TRAFFIC_CAP; s++) if (this.ship[s] < 0) { k = s; break; }
         if (k < 0) continue;   // the cap: no free slot
         this.take(i, k, pose);
@@ -404,7 +405,7 @@ export class Traffic {
       }
       set(v, pose.fx * pose.speed + ov.x, pose.fy * pose.speed + ov.y, pose.fz * pose.speed + ov.z);
       // the nose along the way it really goes: its way's velocity and the sidestep's together (one at rest keeps its own and slides on its thrusters)
-      const fw = this.fwd[k], step = Math.min(dt, 0.25), own = Math.max(pose.speed, 40), hx = pose.fx * own + ov.x, hy = pose.fy * own + ov.y, hz = pose.fz * own + ov.z, hl = Math.hypot(hx, hy, hz);
+      const fw = this.fwd[k], step = Math.min(dt, 0.25), still = Math.max(0, 60 - Math.hypot(v.x, v.y, v.z)), hx = v.x + pose.fx * still, hy = v.y + pose.fy * still, hz = v.z + pose.fz * still, hl = Math.hypot(hx, hy, hz);
       if (this.visible[k] === 0) set(fw, pose.fx, pose.fy, pose.fz);   // out of sight (docked, at cruise): it comes back as its way lies
       else if (hl > 20) turnTo(fw, hx / hl, hy / hl, hz / hl, 1e3, NOSE_MOST, step);
       carryUp(this.upv[k], fw, 1.2, step);
@@ -473,9 +474,12 @@ export class Traffic {
         const m = Math.hypot(w.x, w.y, w.z), cut = free * (m > react / 2 ? react / 2 / m : 1);
         w.x *= cut; w.y *= cut; w.z *= cut;   // in the slot's lane it keeps to the line
         if (mind) {
-          const m0 = Math.hypot(w.x, w.y, w.z);
+          const m0 = Math.hypot(w.x, w.y, w.z), wx = w.x, wy = w.y, wz = w.z;
           pushAside(x - p.x, y - p.y, z - p.z, u - pv.x, v - pv.y, e - pv.z, keep, sx, 0, sz, w, 1.8);
           give = Math.max(give, Math.min(1, (Math.hypot(w.x, w.y, w.z) - m0) / (0.25 * react)));
+          // round the pilot, not stopping short of them: what would hold it back goes into the side it takes
+          const hold = (w.x - wx) * pose.fx + (w.y - wy) * pose.fy + (w.z - wz) * pose.fz;
+          if (hold < 0) { const g = -0.85 * hold, rx = x - p.x, rz = z - p.z, sd = rx * sx + rz * sz < -0.1 * keep ? -g : g; w.x += pose.fx * g + sx * sd; w.y += pose.fy * g; w.z += pose.fz * g + sz * sd; }
         }
         if (!patrol && this.fear[k] > 0.01) flee(dx, dy, dz, Math.hypot(dx, dy, dz), 0.7 * react * this.fear[k], w);
       }
@@ -526,11 +530,15 @@ export class Traffic {
 
   /** The plan's ships take the slots the specials leave, the nearest to the pilot first; when they are full a ship nearer than the
    *  farthest held one (by half as far again, and the held one beyond SHOW_FAR) takes its place. A few moves a step. */
-  private givePlanSlots(t: number, p: Readonly<Vec3>, near: number): void {
-    const room = TRAFFIC_CAP - SPECIAL_SLOTS, pose = this.pose2;
+  private givePlanSlots(t: number, p: Readonly<Vec3>, near: number, nose: Readonly<Vec3> | null): void {
+    // in a crowd the visits step back, and their slots are the plan's
+    const room = TRAFFIC_CAP - (this.crowded ? PASS_SLOTS : SPECIAL_SLOTS), most = this.crowded ? PLAN_NEAR + LOCAL_SLOTS : PLAN_NEAR, pose = this.pose2;
     for (let round = 0; round < 6; round++) {
-      let held = 0, far = -1, fd = -1;
-      for (let s = 0; s < TRAFFIC_CAP; s++) { const i = this.ship[s]; if (i >= 0 && i < this.passFirst) { held++; if (this.slotD2[s] > fd) { fd = this.slotD2[s]; far = s; } } }
+      let held = 0, far = -1, fd = -1, back = -1, bk = -1;
+      for (let s = 0; s < TRAFFIC_CAP; s++) { const i = this.ship[s]; if (i >= 0 && i < this.passFirst) { held++; if (this.slotD2[s] > fd) { fd = this.slotD2[s]; far = s; }
+        // the farthest of those well behind the pilot's back: it can go unseen
+        if (nose && this.slotD2[s] > bk && this.slotD2[s] < SHOW_FAR * SHOW_FAR) { const q = this.sys[s]; if ((q.x - p.x) * nose.x + (q.y - p.y) * nose.y + (q.z - p.z) * nose.z < -0.2 * Math.sqrt(this.slotD2[s])) { bk = this.slotD2[s]; back = s; } } } }
+      if (held > room && fd > MESH_FAR * MESH_FAR) { this.release(far); continue; }   // the crowd has thinned: the visits' slots go back
       let best = -1, bd = near;
       for (let i = 0; i < this.passFirst; i++) {
         if (this.taken[i] || this.defSlot[i] >= 0) continue;
@@ -540,10 +548,11 @@ export class Traffic {
       }
       if (best < 0) return;
       // at most PLAN_NEAR of the plan's ships within 25k of the pilot (a station's lanes are not the whole sky)
-      if (bd < SHOW_FAR * SHOW_FAR) { let nh = 0; for (let s = 0; s < TRAFFIC_CAP; s++) if (this.ship[s] >= 0 && this.ship[s] < this.passFirst && this.slotD2[s] < SHOW_FAR * SHOW_FAR) nh++; if (nh >= PLAN_NEAR) return; }
+      if (bd < SHOW_FAR * SHOW_FAR) { let nh = 0; for (let s = 0; s < TRAFFIC_CAP; s++) if (this.ship[s] >= 0 && this.ship[s] < this.passFirst && this.slotD2[s] < SHOW_FAR * SHOW_FAR) nh++; if (nh >= most) { if (back < 0 || bd * 1.5 > bk) return; this.release(back); this.take(best, back, (poseAt(this.defs[best], t, pose), pose)); this.slotD2[back] = bd; continue; } }
       let k = -1;
       if (held < room) { for (let s = 0; s < TRAFFIC_CAP; s++) if (this.ship[s] < 0) { k = s; break; } }
       else if (far >= 0 && fd > MESH_FAR * MESH_FAR && bd * 2.25 < fd) { k = far; this.release(far); }
+      else if (back >= 0 && bd * 1.5 < bk) { k = back; this.release(back); }
       if (k < 0) return;
       poseAt(this.defs[best], t, pose);
       this.take(best, k, pose); this.slotD2[k] = bd;

@@ -34,7 +34,8 @@ function watch(seed: number, sysN: number, T: number, secs: number, at: (t: numb
       const L = last[k], on = tr.isShown(k) ? 1 : 0, s = tr.sys[k], d = Math.hypot(s.x - p.x, s.y - p.y, s.z - p.z), same = L.on && on && L.name === tr.name[k];
       const rows = tr.boost[k] * tr.len[k] * ROWS / (d * 2 * TAN);
       if (i > 60 && on && !same && d < 25_000 && rows > 3) { w.pop++; w.who.pop = `${tr.name[k]} mode${tr.def(k)!.mode} t${(t - T).toFixed(2)} d${d.toFixed(0)}`; }
-      if (i > 60 && L.on && !same && L.d < 25_000 && L.rows > 3) { w.gone++; w.who.gone = `${L.name} t${(t - T).toFixed(2)} d${L.d.toFixed(0)}`; }
+      // (one behind the pilot's back may go: nobody sees it)
+      if (i > 60 && L.on && !same && L.d < 25_000 && L.rows > 3 && (L.p.x - p.x) * st.axis.x + (L.p.y - p.y) * st.axis.y + (L.p.z - p.z) * st.axis.z > 0) { w.gone++; w.who.gone = `${L.name} t${(t - T).toFixed(2)} d${L.d.toFixed(0)}`; }
       if (!on) { L.on = 0; continue; }
       const u = upOf(tr, k, t), f = tr.fwd[k];
       if (same) {
@@ -43,7 +44,7 @@ function watch(seed: number, sysN: number, T: number, secs: number, at: (t: numb
           note('accel', Math.hypot(vx - L.v.x, vy - L.v.y, vz - L.v.z) - 0.004 * sp, k, t);   // (into and out of cruise it gains more)
           note('turn', angle(f, L.f), k, t); if (tr.warp[k] === 0) note('rows', Math.abs(rows - L.rows), k, t);
           if (tr.role[k] !== Role.Drifter) note('up', angle(u, L.u), k, t);
-          if (tr.speed[k] > 60 && d > 1_500) note('slide', angle(f, { x: vx / sp, y: vy / sp, z: vz / sp }), k, t);
+          if (tr.speed[k] > 60 && sp > 60 && d > 1_500) note('slide', angle(f, { x: vx / sp, y: vy / sp, z: vz / sp }), k, t);
         }
         L.v.x = vx; L.v.y = vy; L.v.z = vz; L.n++;
       } else L.n = 0;
