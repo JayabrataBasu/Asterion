@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DOCK_GAP, MAX_BOOST, MIN_ROWS, TRAIL_DT, TRAIL_N, Trails, convoyForm, escortForm, placeDocks, sizeBoost, wingForm } from './trafficLife';
+import { CONVOY_GAP, DOCK_GAP, MAX_BOOST, MIN_ROWS, TRAIL_DT, TRAIL_N, Trails, convoyForm, escortForm, placeDocks, sizeBoost, tugForm, wingForm } from './trafficLife';
 
 describe('size on screen', () => {
   const rows = 60, tan = 0.6, px = (len: number, d: number): number => len * rows / (d * 2 * tan);
@@ -17,12 +17,12 @@ describe('size on screen', () => {
 });
 
 describe('formations', () => {
-  it('a convoy: each ship one gap behind the last, an echelon either side; the escort ahead and wide; the wingman close', () => {
+  it('a convoy: nose to tail, one gap apart; the escort behind and wide; the wingman and the tug close', () => {
     const f = { lag: 0, side: 0, lift: 0 };
     expect(convoyForm(0, f)).toEqual({ lag: 0, side: 0, lift: 0 });
-    expect(convoyForm(1, f).lag).toBe(DOCK_GAP); expect(convoyForm(1, f).side).toBeGreaterThan(0);
-    expect(convoyForm(2, f).lag).toBe(2 * DOCK_GAP); expect(convoyForm(2, f).side).toBeLessThan(0);
-    const e = escortForm(f); expect(e.lag).toBeLessThan(0); expect(Math.abs(e.side)).toBeGreaterThan(600);
+    expect(convoyForm(1, f)).toEqual({ lag: CONVOY_GAP, side: 0, lift: 0 }); expect(convoyForm(2, f)).toEqual({ lag: 2 * CONVOY_GAP, side: 0, lift: 0 });
+    const e = escortForm(f); expect(e.lag).toBe(3 * CONVOY_GAP); expect(Math.abs(e.side)).toBeGreaterThan(300);
+    const g = tugForm(f); expect(g.lag).toBeLessThan(2); expect(Math.abs(g.side)).toBeLessThan(300);
     const w = wingForm(f); expect(w.lag).toBeGreaterThan(0); expect(w.lag).toBeLessThan(9);
   });
 });

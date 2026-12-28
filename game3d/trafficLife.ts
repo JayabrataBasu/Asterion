@@ -12,26 +12,16 @@ export function sizeBoost(length: number, dist: number, rows: number, tanY: numb
   return px >= MIN_ROWS ? 1 : Math.min(MAX_BOOST, MIN_ROWS / Math.max(px, 1e-6));
 }
 
-/** Seconds between two ships going into the slot (and a convoy's spacing: each hauler this far behind the last). */
-export const DOCK_GAP = 24;
-/** A patrol wingman flies this many seconds behind its leader (about four hull lengths at a patrol's speed). */
-export const WING_LAG = 1.2;
-/** On the bay's loop, flown slower at its ends, the wingman keeps farther back. */
-export const BAY_LAG = 1.6;
+/** Seconds between two ships using the slot, and between the ships of a convoy, which follow one another in (about three lengths apart on the way in). */
+export const DOCK_GAP = 24, CONVOY_GAP = 12;
 
 export interface Form { lag: number; side: number; lift: number }
-/** Where a convoy's ship holds, in time behind the leader and to the side and above its lane (units). `n` 0 is the
- *  leader, 1 and 2 the haulers behind (an echelon), the escort flies ahead and wide. */
-export function convoyForm(n: number, out: Form): Form {
-  out.lag = n * DOCK_GAP; out.side = n === 0 ? 0 : n % 2 === 1 ? 500 : -500; out.lift = n === 0 ? 0 : 60 * n;
-  return out;
-}
-export function escortForm(out: Form): Form { out.lag = -DOCK_GAP / 2; out.side = 900; out.lift = 150; return out; }
-/** A patrol's wingman: a little behind and beside its leader. */
-export function wingForm(out: Form): Form { out.lag = WING_LAG; out.side = 320; out.lift = 0; return out; }
-
-/** The most a ship leans into a turn, radians. */
-export const TRAFFIC_BANK = 0.75;
+/** A ship's place in a formation: seconds behind its leader (negative: ahead), units to starboard and up. The haulers of a convoy fly nose to tail
+ *  (`n` 0 the leader), its escort out to the side as tail guard, and last through the slot; a patrol's wingman is behind and beside its leader; a tug keeps close by its hauler's flank. */
+export const convoyForm = (n: number, out: Form): Form => { out.lag = n * CONVOY_GAP; out.side = 0; out.lift = 0; return out; };
+export const escortForm = (out: Form): Form => { out.lag = 3 * CONVOY_GAP; out.side = 420; out.lift = 120; return out; };
+export const wingForm = (out: Form): Form => { out.lag = 1; out.side = 300; out.lift = 20; return out; };
+export const tugForm = (out: Form): Form => { out.lag = 0.5; out.side = 190; out.lift = 30; return out; };
 
 /** How many positions a ship's trail keeps, and the clock seconds between them. */
 export const TRAIL_N = 14, TRAIL_DT = 1.3;

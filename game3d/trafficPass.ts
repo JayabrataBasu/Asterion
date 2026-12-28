@@ -6,14 +6,14 @@
  *  - Where: fixed when its window opens (`latchPass`) from the pilot's place, velocity and nose then: flying, it comes the
  *    other way at a slant and passes beside the pilot's path where the pilot will be; standing, it crosses in front of
  *    the nose. Cruising (over PASS_CRUISE) there is no fly-by that window.
- *  - How: along a straight line, out of cruise and back in: s(tau) = v tau + a tau^3, slow (the role's speed) at the pass,
- *    PASS_FAR away at either end of its life (beyond trafficSize.ts MESH_FAR: a speck), so it never pops in near. */
+ *  - How (P2): along a straight line at the role's own speed; it drops out of cruise with a streak at one end and goes into it at the other, 5 to 9k
+ *    off, instead of a braking run nobody could survive. */
 import type { Vec3 } from './math';
-import { fadeOf } from './trafficRoam';
+import { Act, type Pose, WARP_S } from './npcPose';
 
-export const PASS_EVERY = 36, PASS_HALF = 32, PASS_FAR = 36_000, PASS_CRUISE = 600, PASS_SLOTS = 2;
+export const PASS_EVERY = 36, PASS_HALF = 32, PASS_CRUISE = 600, PASS_SLOTS = 2;
 /** The nearest a fly-by comes (units): beside a flying pilot's path, or ahead of a standing pilot's nose. */
-export const PASS_NEAR: readonly [number, number] = [1_350, 2_200];
+export const PASS_NEAR: readonly [number, number] = [500, 1_400];
 
 export const hp = (seed: number, n: number, k: number): number => {
   let x = Math.imul((seed | 0) ^ Math.imul(n + 0x3c6ef372, 0x9e3779b1) ^ Math.imul(k, 0x85ebca6b), 0x27d4eb2d);
@@ -34,11 +34,11 @@ export function passWindow(t: number, seed: number, j: number): number {
 }
 
 export interface Pass {
-  n: number; on: boolean; tMid: number; v: number; a: number;
+  n: number; on: boolean; tMid: number; v: number;
   /** The place of the nearest pass and the line's direction. */
   readonly c: Vec3; readonly dir: Vec3;
 }
-export const newPass = (): Pass => ({ n: -1, on: false, tMid: 0, v: 0, a: 0, c: { x: 0, y: 0, z: 0 }, dir: { x: 1, y: 0, z: 0 } });
+export const newPass = (): Pass => ({ n: -1, on: false, tMid: 0, v: 0, c: { x: 0, y: 0, z: 0 }, dir: { x: 1, y: 0, z: 0 } });
 
 /** Fixes window n's line at clock `t` for a pilot at `P` with velocity `V`, nose `nose`, up `up` (system frame), at a cruise
  *  speed of `speed` units a second at the pass. */
@@ -71,17 +71,17 @@ export function latchPass(n: number, seed: number, t: number, P: Readonly<Vec3>,
     const lat = (hp(seed, n, 7) - 0.5) * 600;
     c.x = px + hx * near + sx * lat + ux * lift; c.y = py + hy * near + sy * lat + uy * lift; c.z = pz + hz * near + sz * lat + uz * lift;
   }
-  out.v = speed; out.a = (PASS_FAR - speed * PASS_HALF) / (PASS_HALF * PASS_HALF * PASS_HALF);
+  out.v = speed;
   return out;
 }
 
-/** The fly-by's place, heading and speed at clock `t`: false outside its life (or a window without one). */
-export function passPose(p: Pass, t: number, out: { x: number; y: number; z: number; fx: number; fy: number; fz: number; speed: number; fade?: number }): boolean {
-  const tau = t - p.tMid;
-  if (!p.on || p.n < 0 || Math.abs(tau) > PASS_HALF) return false;
-  const s = p.v * tau + p.a * tau * tau * tau;
+/** The fly-by's pose at clock `t`: false outside its life (or a window without one). */
+export function passPose(p: Pass, t: number, out: Pose): boolean {
+  const tau = t - p.tMid; out.acc = out.turn = out.bank = out.lane = out.warp = 0; out.launch = -1; out.fade = 1; out.act = Act.Way; out.state = 1;
+  if (!p.on || p.n < 0 || Math.abs(tau) > PASS_HALF) { out.state = 0; return false; }
+  const s = p.v * tau, left = PASS_HALF - Math.abs(tau);
   out.x = p.c.x + p.dir.x * s; out.y = p.c.y + p.dir.y * s; out.z = p.c.z + p.dir.z * s;
-  out.fade = fadeOf(PASS_HALF - Math.abs(tau));
-  out.fx = p.dir.x; out.fy = p.dir.y; out.fz = p.dir.z; out.speed = p.v + 3 * p.a * tau * tau;
+  if (left < WARP_S) { const u = left / WARP_S; out.warp = 1 - u; out.fade = Math.min(1, u * u * (3 - 2 * u) + 0.02); }
+  out.fx = p.dir.x; out.fy = p.dir.y; out.fz = p.dir.z; out.speed = p.v;
   return true;
 }

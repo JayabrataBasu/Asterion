@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { v3 } from './math';
+import { Act } from './npcPose';
 import { stationOf } from './stations';
 import { makeSystem } from './system';
 import { Traffic, buildPlan } from './traffic';
@@ -35,13 +36,13 @@ describe('ship radio', () => {
     r.on = true; tr.state[0] = 0; tr.state[1] = 0; tr.state[2] = 0; expect(r.step(100, 0, tr, v3(0, 0, 0))).toBe('');
   });
   it('a ship in the queue asks for a slot', () => {
-    const tr = world(); put(tr, [0], 2_000); tr.state[0] = 2;
+    const tr = world(); put(tr, [0], 2_000); tr.act[0] = Act.Hold;
     expect(lineOf(tr, 0, 10)).toContain('REQUESTING SLOT');
     expect(lineOf(tr, 0, 10)).toContain(st!.name);
   });
   it('never says an empty station name (B5)', () => {
-    const tr = world(); put(tr, [0], 2_000); tr.state[0] = 2;
-    (tr.def(0) as { nameA: string }).nameA = '';
+    const tr = world(); put(tr, [0], 2_000); tr.act[0] = Act.Hold;
+    tr.def(0)!.port = '';
     expect(lineOf(tr, 0, 10)).toContain('PORT, REQUESTING');
     expect(lineOf(tr, 0, 10)).not.toMatch(/: ,|:  /);
   });

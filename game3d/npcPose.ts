@@ -6,7 +6,7 @@
  *  sideways acceleration averaged over a short window set a little ahead of now (the way ahead is known), so a ship begins to roll before it turns, as
  *  a flown one does. Nothing here allocates once a route is made. */
 import type { Vec3 } from './math';
-import { type NpcPath, buildPath, newPathPoint, pathAt, sharpest } from './npcPath';
+import { type NpcPath, PATH_Q, PATH_S, buildPath, newPathPoint, pathAt, pathReg, sharpest } from './npcPath';
 
 /** What a kind of ship can do: units a second and a second squared; `roll` seconds from level to a full turn's bank; `jerk` how fast its thrust may change. */
 export interface Limits { readonly name: string; readonly vMax: number; readonly vMin: number; readonly aFwd: number; readonly aBrake: number; readonly aLat: number; readonly roll: number; readonly jerk: number }
@@ -65,15 +65,18 @@ export function makeProfile(zones: readonly Zone[], l: Limits, vIn = NaN, vOut =
   }
   return { n: D.length, T: t, len: s, t0: Float64Array.from(t0), s0: Float64Array.from(s0), v0: Float64Array.from(v0), v1: Float64Array.from(v1), D: Float64Array.from(D) };
 }
-/** The way gone, the speed and the acceleration `t` seconds in. */
-export function profileAt(p: Profile, t: number, out: { s: number; v: number; a: number }): void {
-  if (t <= 0) t = 0; else if (t >= p.T) t = p.T;
+/** `profReg`'s way in (seconds) and its answer: the way gone, the speed, the acceleration (typed arrays: see npcPath.ts PATH_S). */
+const PT = new Float64Array(1), PV = new Float64Array(3);
+function profReg(p: Profile): void {
+  let t = PT[0]; if (t <= 0) t = 0; else if (t >= p.T) t = p.T;
   let lo = 0, hi = p.n - 1;
   while (lo < hi) { const m = (lo + hi + 1) >> 1; if (p.t0[m] <= t) lo = m; else hi = m - 1; }
   const D = p.D[lo], u = Math.min(1, (t - p.t0[lo]) / D), a = p.v0[lo], d = p.v1[lo] - a;
-  if (d === 0) { out.s = p.s0[lo] + a * u * D; out.v = a; out.a = 0; return; }
-  out.s = p.s0[lo] + D * (a * u + d * u * u * u * (1 - u / 2)); out.v = a + d * u * u * (3 - 2 * u); out.a = d * 6 * u * (1 - u) / D;
+  if (d === 0) { PV[0] = p.s0[lo] + a * u * D; PV[1] = a; PV[2] = 0; return; }
+  PV[0] = p.s0[lo] + D * (a * u + d * u * u * u * (1 - u / 2)); PV[1] = a + d * u * u * (3 - 2 * u); PV[2] = d * 6 * u * (1 - u) / D;
 }
+/** The way gone, the speed and the acceleration `t` seconds in. */
+export function profileAt(p: Profile, t: number, out: { s: number; v: number; a: number }): void { PT[0] = t; profReg(p); out.s = PV[0]; out.v = PV[1]; out.a = PV[2]; }
 
 // ------------------------------------------------------------------ journeys
 
@@ -90,7 +93,7 @@ export interface Leg {
   /** Where it is bound, for the scan card. */
   readonly words: string;
 }
-export interface Route { readonly legs: readonly Leg[]; cycle: number; phase: number; /** Flown once from this clock on (a visit), else round and round. */ once: boolean; t0: number }
+export interface Route { legs: readonly Leg[]; cycle: number; phase: number; /** Flown once from this clock on (a visit), else round and round. */ once: boolean; t0: number }
 
 /** One stretch asked for between waypoints when a leg is laid. */
 export interface LegPlan {
@@ -109,7 +112,7 @@ export const DOCK_RUN = 2_600;
 /** How far along the path the waypoint `p` is passed (its nearest point, from `from` on). */
 function along(path: NpcPath, p: Readonly<Vec3>, from: number): number {
   const q = newPathPoint(); let best = Infinity, at = from; const step = Math.max(20, path.len / 1_500);
-  for (let s = from; s <= path.len + step; s += step) { pathAt(path, s, q); const d = Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z); if (d < best - 1e-6) { best = d; at = Math.min(s, path.len); } else if (d > best + 4_000 && best < 3_000) break; }
+  for (let s = from; s <= path.len + step; s += step) { pathAt(path, s, q); const d = Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z); if (d < best - 1e-6) { best = d; at = Math.min(s, path.len); } else if (d > best + 500 && best < 2_500) break; }   // (the first time round, not a later lap)
   for (let h = step / 2; h > 0.01; h /= 2) for (const s of [at - h, at + h]) { if (s < from || s > path.len) continue; pathAt(path, s, q); const d = Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z); if (d < best) { best = d; at = s; } }
   return at;
 }
@@ -169,23 +172,23 @@ export const WARP_S = 0.8, SLOT_FADE = 2.5;
 /** Over how much of the way from the slot a formation opens out (units: single file to begin with). */
 const FILE = 1_800, OPEN = 3_200;
 
-const PP = newPathPoint(), SV = { s: 0, v: 0, a: 0 };
 const smooth = (u: number): number => u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u);
-/** Place and velocity `t` seconds into a leg, into M (x y z vx vy vz). */
+/** Place and velocity PT[0] seconds into a leg, into M (x y z vx vy vz); A1 the sideways acceleration's window. */
 const M = new Float64Array(6), A1 = new Float64Array(6);
-function place(g: Leg, t: number, f: Slotting | null): void {
-  profileAt(g.prof, g.from === End.Loop ? t - Math.floor(t / g.prof.T) * g.prof.T : t, SV);
-  pathAt(g.path, SV.s, PP);
-  M[0] = PP.x; M[1] = PP.y; M[2] = PP.z; M[3] = PP.tx * SV.v; M[4] = PP.ty * SV.v; M[5] = PP.tz * SV.v;
+function place(g: Leg, f: Slotting | null): void {
+  if (g.from === End.Loop) PT[0] -= Math.floor(PT[0] / g.prof.T) * g.prof.T;
+  profReg(g.prof); PATH_S[0] = PV[0]; pathReg(g.path);
+  const Q = PATH_Q, s = PV[0], v = PV[1], tx = Q[3], ty = Q[4], tz = Q[5];
+  M[0] = Q[0]; M[1] = Q[1]; M[2] = Q[2]; M[3] = tx * v; M[4] = ty * v; M[5] = tz * v;
   if (!f || (f.side === 0 && f.lift === 0)) return;
   // beside the leader's way: out to starboard (level) and up; the offset turns with the way, and opens out from (and closes to) single file at a slot
   let e = 1, de = 0;
-  if (g.from === End.Slot) { const u = (SV.s - FILE) / OPEN; e *= smooth(u); if (u > 0 && u < 1) de += 6 * u * (1 - u) / OPEN; }
-  if (g.to === End.Slot) { const u = (g.path.len - SV.s - FILE) / OPEN; e *= smooth(u); if (u > 0 && u < 1) de -= 6 * u * (1 - u) / OPEN; }
-  const h2 = PP.tx * PP.tx + PP.tz * PP.tz, h = Math.sqrt(h2) || 1, nx = -PP.tz / h, nz = PP.tx / h, w = (PP.tx * PP.kz - PP.tz * PP.kx) / (h2 || 1);   // w: the level turn a unit of way
+  if (g.from === End.Slot) { const u = (s - FILE) / OPEN; if (u <= 0) e = 0; else if (u < 1) { e = u * u * (3 - 2 * u); de = 6 * u * (1 - u) / OPEN; } }
+  if (g.to === End.Slot) { const u = (g.path.len - s - FILE) / OPEN; if (u <= 0) e = 0; else if (u < 1) { e = u * u * (3 - 2 * u); de = -6 * u * (1 - u) / OPEN; } }
+  const h2 = tx * tx + tz * tz || 1, h = Math.sqrt(h2), nx = -tz / h, nz = tx / h, w = (tx * Q[8] - tz * Q[6]) / h2;   // w: the level turn a unit of way
   M[0] += nx * f.side * e; M[1] += f.lift * e; M[2] += nz * f.side * e;
-  // n' = -w (tx, tz)/h (to starboard's own turn): the outer ship flies faster, the inner slower
-  M[3] += SV.v * f.side * (nx * de - PP.tx / h * w * e); M[4] += SV.v * f.lift * de; M[5] += SV.v * f.side * (nz * de - PP.tz / h * w * e);
+  // starboard turns with the way by -w (tx, tz)/h: the outer ship flies faster, the inner slower
+  M[3] += v * f.side * (nx * de - tx / h * w * e); M[4] += v * f.lift * de; M[5] += v * f.side * (nz * de - tz / h * w * e);
 }
 
 /** The pose at clock `clock` of a ship on route `r`, `f` its place in a formation; false when it is out of sight (then `out` holds where it went). */
@@ -202,17 +205,17 @@ export function routePose(r: Route, f: Slotting | null, l: Limits, clock: number
   const wide = 0.18 * l.roll, ahead = 0.22 * l.roll;
   if (live) {
     const a = loop ? t + ahead - wide : Math.max(0, Math.min(T - 0.01, t + ahead - wide)), b = loop ? t + ahead + wide : Math.min(T, Math.max(a + 0.01, t + ahead + wide));
-    place(g, a, f); for (let k = 3; k < 6; k++) A1[k] = M[k];
-    place(g, b, f); for (let k = 3; k < 6; k++) A1[k] = (M[k] - A1[k]) / (b - a);
+    PT[0] = a; place(g, f); for (let k = 3; k < 6; k++) A1[k] = M[k];
+    PT[0] = b; place(g, f); for (let k = 3; k < 6; k++) A1[k] = (M[k] - A1[k]) / (b - a);
   }
-  place(g, live ? t : T, f);
-  const s = SV.s, acc = SV.a; let vx = M[3], vy = M[4], vz = M[5]; const v = Math.hypot(vx, vy, vz);
+  PT[0] = live ? t : T; place(g, f);
+  const s = PV[0], acc = PV[2]; let vx = M[3], vy = M[4], vz = M[5]; const v = Math.sqrt(vx * vx + vy * vy + vz * vz);   // (Math.hypot boxes its numbers)
   out.x = M[0]; out.y = M[1]; out.z = M[2];
-  if (v > 1e-6) { vx /= v; vy /= v; vz /= v; } else { vx = PP.tx; vy = PP.ty; vz = PP.tz; }
+  if (v > 1e-6) { vx /= v; vy /= v; vz /= v; } else { vx = PATH_Q[3]; vy = PATH_Q[4]; vz = PATH_Q[5]; }
   out.fx = vx; out.fy = vy; out.fz = vz; out.speed = v; out.acc = acc;
   if (!live) { out.state = 0; out.speed = out.acc = out.turn = out.bank = 0; return false; }
   // sideways: the acceleration along the ship's level starboard
-  const h = Math.hypot(vx, vz) || 1, aR = (-vz * A1[3] + vx * A1[5]) / h;
+  const h = Math.sqrt(vx * vx + vz * vz) || 1, aR = (-vz * A1[3] + vx * A1[5]) / h;
   out.bank = -bankOf(aR); out.turn = v > 1 ? -aR / v : 0;
   for (let k = 0; k < g.acts.length; k += 3) if (s >= g.acts[k] - 1e-6 && s <= g.acts[k + 1] + 1e-6) out.act = g.acts[k + 2] as Act;
   if (out.act === Act.Service && v < 0.5) out.state = 2;

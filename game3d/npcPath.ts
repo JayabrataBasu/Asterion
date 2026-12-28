@@ -37,17 +37,27 @@ function run(k0: number, c: number, s: number): void {
   XY.x = x * s; XY.y = y * s;
 }
 
-/** The point `s` units along the path (a closed one goes round; an open one stops at its ends). */
-export function pathAt(p: NpcPath, s: number, out: PathPoint): void {
+/** `pathReg`'s way in (units along the path) and its answer (place, tangent, curvature: nine numbers). Numbers handed from function to function are
+ *  boxed by the engine, tens of thousands a second here; numbers left in a typed array are not. */
+export const PATH_S = new Float64Array(1), PATH_Q = new Float64Array(9);
+/** The point PATH_S[0] units along the path (a closed one goes round; an open one stops at its ends), into PATH_Q. */
+export function pathReg(p: NpcPath): void {
+  let s = PATH_S[0];
   if (p.closed) { s %= p.len; if (s < 0) s += p.len; } else s = s < 0 ? 0 : s > p.len ? p.len : s;
   let lo = 0, hi = p.n - 1;
   while (lo < hi) { const m = (lo + hi + 1) >> 1; if (p.s0[m] <= s) lo = m; else hi = m - 1; }
-  const u = Math.min(p.L[lo], s - p.s0[lo]), k0 = p.k0[lo], c = (p.k1[lo] - k0) / p.L[lo], j = 3 * lo, P = p.P, T = p.T, N = p.N;
-  run(k0, c, u);
-  const x = XY.x, y = XY.y, a = u * (k0 + 0.5 * c * u), cs = Math.cos(a), sn = Math.sin(a), k = k0 + c * u;
-  out.x = P[j] + T[j] * x + N[j] * y; out.y = P[j + 1] + T[j + 1] * x + N[j + 1] * y; out.z = P[j + 2] + T[j + 2] * x + N[j + 2] * y;
-  out.tx = T[j] * cs + N[j] * sn; out.ty = T[j + 1] * cs + N[j + 1] * sn; out.tz = T[j + 2] * cs + N[j + 2] * sn;
-  out.kx = k * (N[j] * cs - T[j] * sn); out.ky = k * (N[j + 1] * cs - T[j + 1] * sn); out.kz = k * (N[j + 2] * cs - T[j + 2] * sn);
+  const u = Math.min(p.L[lo], s - p.s0[lo]), k0 = p.k0[lo], c = (p.k1[lo] - k0) / p.L[lo], j = 3 * lo, P = p.P, T = p.T, N = p.N, Q = PATH_Q, a = u * (k0 + 0.5 * c * u), cs = Math.cos(a), sn = Math.sin(a), k = k0 + c * u;
+  let x = u, y = 0;   // (as `run`, in place)
+  if (c !== 0) { x = 0; for (let i = 0; i < 8; i++) { const g = GX[i] * u, h = g * (k0 + 0.5 * c * g); x += GW[i] * Math.cos(h); y += GW[i] * Math.sin(h); } x *= u; y *= u; }
+  else if (Math.abs(a) >= 1e-6) { x = sn / k0; y = (1 - cs) / k0; } else y = 0.5 * k0 * u * u;
+  Q[0] = P[j] + T[j] * x + N[j] * y; Q[1] = P[j + 1] + T[j + 1] * x + N[j + 1] * y; Q[2] = P[j + 2] + T[j + 2] * x + N[j + 2] * y;
+  Q[3] = T[j] * cs + N[j] * sn; Q[4] = T[j + 1] * cs + N[j + 1] * sn; Q[5] = T[j + 2] * cs + N[j + 2] * sn;
+  Q[6] = k * (N[j] * cs - T[j] * sn); Q[7] = k * (N[j + 1] * cs - T[j + 1] * sn); Q[8] = k * (N[j + 2] * cs - T[j + 2] * sn);
+}
+/** The same, asked with a number and answered in an object. */
+export function pathAt(p: NpcPath, s: number, out: PathPoint): void {
+  PATH_S[0] = s; pathReg(p); const Q = PATH_Q;
+  out.x = Q[0]; out.y = Q[1]; out.z = Q[2]; out.tx = Q[3]; out.ty = Q[4]; out.tz = Q[5]; out.kx = Q[6]; out.ky = Q[7]; out.kz = Q[8];
 }
 
 /** The sharpest curvature of piece i. */
@@ -126,7 +136,7 @@ export function buildPath(points: readonly Readonly<Vec3>[], o: PathOpts): NpcPa
     const j = (i + 1) % n, need = cs[i].d + cs[j].d; if (need <= 0) continue;
     const k = 0.998 * len[i] / need; sc[i] = Math.min(sc[i], k); sc[j] = Math.min(sc[j], k);
   }
-  const mk = new Maker(), Z = { x: 0, y: 0, z: 0 };
+  const mk = new Maker();
   const turnAt = (i: number): void => {
     const c = cs[i], k = sc[i]; if (c.d <= 0) return;
     const a = D[(i + legs - 1) % legs], b = D[i % legs], ct = Math.cos(th[i]), N = { x: b.x - a.x * ct, y: b.y - a.y * ct, z: b.z - a.z * ct }; norm(N);
@@ -149,7 +159,6 @@ export function buildPath(points: readonly Readonly<Vec3>[], o: PathOpts): NpcPa
     mk.add(len[i] - d0 - d1, 0, 0, { x: pts[i].x + a.x * d0, y: pts[i].y + a.y * d0, z: pts[i].z + a.z * d0 }, a, N);
     if (closed || i < legs - 1) turnAt(j);
   }
-  void Z;
   return mk.done(closed);
 }
 

@@ -1,6 +1,7 @@
 /** Ship radio (M6 I2): a short one-line message from a ship near the pilot, now and then, so the traffic talks. At most one every
  *  RADIO_GAP seconds, only from a ship within RADIO_RANGE that is out in the open, the ships taking turns, the line from what the
  *  ship is doing. Pure; the page puts the line on the HUD (scanCard.ts) and remembers the option. Makes a string per message only. */
+import { Act } from './npcPose';
 import { Role, ROLES, TRAFFIC_CAP, type Traffic, destAt, factionWord } from './traffic';
 
 export const RADIO_GAP = 12, RADIO_RANGE = 12_000, RADIO_MAX = 60;
@@ -35,12 +36,12 @@ export class Radio {
 /** What slot `k`'s ship says at clock `t`, by role and what it is doing (a cold path: once per message). */
 export function lineOf(tr: Traffic, k: number, t: number): string {
   const d = tr.def(k); if (!d) return '';
-  const who = `${ROLES[d.role].name} ${d.name}`, queued = tr.state[k] === 2 && d.runT > 0, pick = (a: readonly string[]): string => a[Math.floor(t / 7 + k) % a.length];
-  const port = d.nameA || 'PORT';   // a plan made before the station was named (after a jump) has none: never an empty name (B5)
+  const who = `${ROLES[d.role].name} ${d.name}`, queued = tr.act[k] === Act.Hold && d.docks, pick = (a: readonly string[]): string => a[Math.floor(t / 7 + k) % a.length];
+  const port = d.port || 'PORT';   // a plan made before the station was named (after a jump) has none: never an empty name (B5)
   let s: string;
-  if (d.role === Role.Hauler) s = queued ? `${who}: ${port}, REQUESTING SLOT` : tr.launch[k] >= 0 ? `${who}: CLEAR OF ${port}, THANK YOU` : pick([`${who}: ${d.cargo.split(' UNITS ')[0]} UNITS FOR ${destAt(d, t)}`, `${who}: ${factionWord(d.factionName)} LANE, ALL STEADY`, `${who}: HOLDING MY LINE`]);
+  if (d.role === Role.Hauler) s = queued ? `${who}: ${port}, REQUESTING SLOT` : tr.launch[k] >= 0 ? `${who}: CLEAR OF ${port}, THANK YOU` : pick([`${who}: ${d.cargo.split(' UNITS ')[0]} UNITS, ${destAt(d, t)}`, `${who}: ${factionWord(d.factionName)} LANE, ALL STEADY`, `${who}: HOLDING MY LINE`]);
   else if (d.role === Role.Shuttle) s = queued ? `${who}: ${port}, REQUESTING SLOT` : pick([`${who}: ${port} CONTROL, STANDING BY`, `${who}: ${d.cargo}, NO DELAYS`]);
-  else if (d.role === Role.Patrol) s = pick([`PATROL ${d.name}: ALL CLEAR IN THE BELT`, `PATROL ${d.name}: NO CONTACTS, SWEEPING ON`, `PATROL ${d.name}: ${d.mode === 0 ? 'ESCORT HOLDING STATION' : 'LANE CLEAR'}`]);
+  else if (d.role === Role.Patrol) s = pick([`PATROL ${d.name}: ALL CLEAR IN THE BELT`, `PATROL ${d.name}: NO CONTACTS, SWEEPING ON`, `PATROL ${d.name}: ${d.follow >= 0 ? 'ESCORT HOLDING STATION' : 'LANE CLEAR'}`]);
   else s = pick([`${d.name}: OUTBOUND, NO PORT OF CALL`, `${d.name}: DRIFTING, DO NOT HAIL`]);
   return s.length > RADIO_MAX ? s.slice(0, RADIO_MAX) : s;
 }

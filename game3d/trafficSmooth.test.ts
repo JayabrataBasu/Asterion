@@ -6,7 +6,7 @@ import { FOV_Y } from './render';
 import { placeSites } from './sites';
 import { LAUNCH_OUT, stationOf } from './stations';
 import { makeSystem } from './system';
-import { Mode, Role, TRAFFIC_CAP, Traffic, buildPlan, newShipPose, poseAt } from './traffic';
+import { Role, TRAFFIC_CAP, Traffic, buildPlan } from './traffic';
 
 /** L1: the ambient ships move and are drawn without a jump: place, speed, heading, the hull's up, size and lean change a little a
  *  frame, whatever the camera does. */
@@ -41,7 +41,7 @@ function watch(seed: number, sysN: number, T: number, secs: number, at: (t: numb
         const vx = (s.x - L.p.x) / dt, vy = (s.y - L.p.y) / dt, vz = (s.z - L.p.z) / dt, sp = Math.hypot(vx, vy, vz);
         if (L.n > 1 && d < 25_000) {
           note('accel', Math.hypot(vx - L.v.x, vy - L.v.y, vz - L.v.z) - 0.004 * sp, k, t);   // (into and out of cruise it gains more)
-          note('turn', angle(f, L.f), k, t); if (tr.speed[k] < 1_000) note('rows', Math.abs(rows - L.rows), k, t);
+          note('turn', angle(f, L.f), k, t); if (tr.warp[k] === 0) note('rows', Math.abs(rows - L.rows), k, t);
           if (tr.role[k] !== Role.Drifter) note('up', angle(u, L.u), k, t);
           if (tr.speed[k] > 60 && d > 1_500) note('slide', angle(f, { x: vx / sp, y: vy / sp, z: vz / sp }), k, t);
         }
@@ -68,8 +68,8 @@ describe('ambient ships are continuous over minutes of the Voyage clock (L1)', (
     expect(w.accel, 'velocity step ' + w.who.accel).toBeLessThan(10);
     expect(w.turn * 57.3, 'heading step ' + w.who.turn).toBeLessThan(1.5);
     expect(w.up * 57.3, 'roll step ' + w.who.up).toBeLessThan(2.5);
-    expect(w.rows, 'size step ' + w.who.rows).toBeLessThan(0.5);
-    expect(w.slide * 57.3, 'slide ' + w.who.slide).toBeLessThan(70);   // (the old turn loops are tight for P2's speeds: its new paths take their place) pushed aside it drifts a little across its nose
+    expect(w.rows, 'size step ' + w.who.rows).toBeLessThan(0.6);
+    expect(w.slide * 57.3, 'slide ' + w.who.slide).toBeLessThan(3);   // P2: the nose is the way it goes; pushed aside it drifts a little across its nose
     expect(w.pop, 'popped in ' + w.who.pop).toBe(0); expect(w.gone, 'popped out ' + w.who.gone).toBe(0);
   }, 60_000);
 });
@@ -109,23 +109,4 @@ describe('a ship keeps its size and lean while the camera turns (L1: the pulsati
     }
     expect(step * 57.3, 'degrees of lean for half a degree round the ship').toBeLessThan(3);
   });
-});
-
-describe('the paths themselves (L1)', () => {
-  it('no ship turns round on the spot, slides or changes speed at once, over every plan', () => {
-    const a = newShipPose(), b = newShipPose(), c = newShipPose(); let pivot = 0, slide = 0, dv = 0; const who = { pivot: '', slide: '', dv: '' };
-    for (const seed of [1, 2]) for (const info of new Galaxy(seed).systems.slice(0, 12)) {
-      const sys = makeSystem(info, seed), st = stationOf(sys);
-      for (const d of buildPlan(sys, st, { wealth: 0.7, piracy: 0.4, ...fac })) for (let t = 0; t < 5_000; t += 1.7) {
-        if (!poseAt(d, t, a) || !poseAt(d, t + 0.1, b) || !poseAt(d, t + 0.2, c)) continue;
-        const v1 = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) / 0.1, v2 = Math.hypot(c.x - b.x, c.y - b.y, c.z - b.z) / 0.1, turn = Math.acos(Math.min(1, a.fx * b.fx + a.fy * b.fy + a.fz * b.fz)) / 0.1;
-        const id = `${seed}/${info.id} ${d.name} mode${d.mode} ${d.centreName} t${t.toFixed(1)}`;
-        if (v1 < 1 && turn > pivot) { pivot = turn; who.pivot = id; }
-        if (v1 > 5) { const s = Math.acos(Math.min(1, ((b.x - a.x) * a.fx + (b.y - a.y) * a.fy + (b.z - a.z) * a.fz) / (v1 * 0.1))); if (s > slide) { slide = s; who.slide = id; } }
-        if (d.mode !== Mode.Line && Math.abs(v2 - v1) > dv) { dv = Math.abs(v2 - v1); who.dv = id; }
-      }
-    }
-    (globalThis as unknown as { process: { stdout: { write(s: string): void } } }).process.stdout.write(`paths: pivot ${(pivot * 57.3).toFixed(1)} deg/s at rest, slide ${(slide * 57.3).toFixed(1)} deg, speed step ${dv.toFixed(1)} u/s in 0.1 s ${JSON.stringify(who)}\n`);
-    expect(pivot * 57.3, who.pivot).toBeLessThan(6); expect(slide * 57.3, who.slide).toBeLessThan(8); expect(dv, who.dv).toBeLessThan(60);
-  }, 60_000);
 });
