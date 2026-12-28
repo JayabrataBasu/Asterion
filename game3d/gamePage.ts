@@ -352,7 +352,7 @@ function play(): void {
       game.weapon.boom(p.x + b.dx, p.y + b.dy, p.z + b.dz, b.r, false, false);
       game.foes.wreckBlast(p.x + o.x + b.dx, p.y + o.y + b.dy, p.z + o.z + b.dz, b.debris, 160);
     }
-    if (dying >= DEATH_S) { dying = -1; game.hideShip = false; destroy(); }
+    if (dying >= DEATH_S) { dying = -1; destroy(); }   // the hull stays hidden behind the DESTROYED screen (dead = false shows it again)
   }
   function hullTick(seconds: number): void {
     if (active && !dead && !controls.paused && (cover.up || hyperBusy(hyper) || docking || active.docked) && game.pickups.count > 0) bankPickups();
