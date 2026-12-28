@@ -15,7 +15,7 @@ import { loadoutFor } from './weaponTable';
 const DT = 1 / 60;
 const far = v3(0, 0, 0), still = v3(0, 0, 0);
 /** A pirate-space system with a pack due in epoch e (seed found by search). */
-function pirateSeed(tier = 2): { seed: number; system: number; epoch: number } {
+function pirateSeed(tier = 3): { seed: number; system: number; epoch: number } {
   const p = newPack();
   for (let s = 1; s < 500; s++) if (packAt(s, 4, 1, tier, p) && p.n >= 3 && !p.dread) return { seed: s, system: 4, epoch: 1 };
   throw new Error('no seed');
@@ -33,7 +33,7 @@ describe('spawning in Voyage', () => {
     const t = run(f, SPAWN.grace - 1, epoch * SPAWN.epoch);
     expect(f.hostiles).toBe(0);
     run(f, 2, t);
-    const p = newPack(); packAt(seed, system, epoch, 2, p);
+    const p = newPack(); packAt(seed, system, epoch, 3, p);
     expect(f.hostiles).toBe(p.n);
     expect(f.news).toContain('HOSTILES INBOUND');
     // where: between SPAWN.near and SPAWN.far (+ the pack's spread)

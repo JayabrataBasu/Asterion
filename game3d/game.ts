@@ -20,9 +20,9 @@ import { Scanner } from './scan';
 import { Signals } from './surfaceSignals';
 import { Large } from './largeSites';
 import { PickKind, Pickups } from './pickups';
-import { Shatter } from './shatter';
-import { Weapon, inSafeZone } from './weapon';
-import { PRIMARY_NAMES, loadoutOfWeap } from './weaponTable';
+import { HOSTILE_SITE, Shatter } from './shatter';
+import { GUN, Weapon, inSafeZone } from './weapon';
+import { PRIMARY_NAMES, SPREAD_GUN, loadoutOfWeap } from './weaponTable';
 import { WeaponSound } from './weaponSound';
 import { WeaponPainter, paintLock, paintMarker } from './weaponDraw';
 import { noseOf } from './dogMath';
@@ -546,7 +546,12 @@ export class Game {
     this.tagW = 0;
     if (!dog && shown && hudOn && st.shown && !this.holding && this.target.index !== this.stationIndex) this.stationTag();
     if (!dog && shown && hudOn && !this.holding && this.traffic.enabled) this.trafficTags();
-    this.foeHud.update(this.holding || this.controls.paused ? 0 : seconds, this.foes);
+    { const hi = this.hud.input, fh = this.foeHud, w = this.weapon, shipv = session.ship.vel;
+      fh.update(this.holding || this.controls.paused ? 0 : seconds, this.foes, hi.shieldMax > 0 ? hi.shield : -1, hi.hullMax > 0 ? hi.hull : -1, hi.hullMax);
+      fh.shipVel.x = shipv.x; fh.shipVel.y = shipv.y; fh.shipVel.z = shipv.z;
+      fh.leadSpeed = w.sel === 0 ? GUN.speed : w.sel === 1 ? SPREAD_GUN.speed : 0;
+      fh.lockState = w.lock.state; fh.lockProgress = w.lock.progress; fh.lockSlot = w.lock.state > 0 && w.lock.site === HOSTILE_SITE ? this.foes.slotOf(w.lock.rock) : -1;
+      gunSound?.fight(fh, !this.holding && !this.controls.paused && this.options.sound); }
     if (!dog && shown && hudOn && !this.holding && this.foes.enabled) {
       this.proj.set(camera.pos, camera.q, renderer.uiCols, renderer.uiRows, TAN_Y);
       const c = this.clear;

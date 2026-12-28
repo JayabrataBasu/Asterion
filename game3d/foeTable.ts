@@ -94,6 +94,14 @@ export const BANDS: readonly Band[] = [
   { shots: [80, 260], still: [60, 230], weave: [20, 80] },     // dreadnought
   { shots: [25, 80], still: [30, 110], weave: [25, 95] },      // patrol
 ];
+/** Seconds a kind's gun glows on the pilot before a burst (P3): the warning that lets a big shot be dodged. A drone's fire needs none (a nuisance). */
+export const TELE: readonly number[] = [0, 0.5, 0, 1.2, 0, 0, 0.3, 1.0, 0.35];
+/** What a pirate's gun does and how well it aims, by the danger tier of the system (P3: danger scales the fights, not only the packs; lawless space is the baseline of BANDS). */
+export const TIER_DMG: readonly number[] = [0.7, 0.8, 0.9, 1], TIER_AIM: readonly number[] = [1.3, 1.2, 1.1, 1];
+/** Scrap a ship of a pack that was cleared entirely pays on top of its loot, by tier (a bounty for the whole pack). */
+export const CLEAR_PAY: readonly number[] = [3, 5, 8, 14];
+/** The line the HUD shows while a hostile's gun glows on the pilot (or a ram winds up). */
+export const WARN_LINE: readonly string[] = ['DRONE', 'GUNSHIP LOCKED ON - BREAK', 'MINELAYER - MINES AHEAD', 'SNIPER CHARGING - DODGE NOW', 'SPLITTER', 'RAMMER RUNNING - SIDESTEP', 'TENDER GUNS - MOVE', 'DREADNOUGHT BROADSIDE - BREAK AWAY', 'PATROL LOCKED ON - EVADE'];
 // ------------------------------------------------------------------ damage
 /** What a damage type does to a shield: kinetic glances off, the beam's heat is even, EM tears it. */
 export const SHIELD_MULT: readonly [number, number, number] = [0.7, 1.0, 2.2];
@@ -191,22 +199,30 @@ export function hash4(a: number, b: number, c: number, d: number): number {
 export function packAt(seed: number, system: number, epoch: number, tier: number, out: Pack): boolean {
   out.n = 0; out.dread = false;
   const t = Math.max(0, Math.min(3, tier | 0)), r = (k: number): number => hash4(seed, system, epoch, k);
-  if (r(0) >= SPAWN.chance[t]) return false;
+  // not empty: past tier 0, a third quiet epoch in a row sends its pack anyway (the quiet is rolled on the same hash as the pack)
+  const rolled = (e: number): boolean => hash4(seed, system, e, 0) < SPAWN.chance[t];
+  const forced = t >= 1 && epoch >= 2 && !rolled(epoch - 1) && !rolled(epoch - 2);
+  if (!rolled(epoch) && !forced) return false;
   const add = (k: FoeKind): void => { if (out.n < PACK_MAX) out.kinds[out.n++] = k; };
   if (t === 0) { add(FoeKind.Drone); if (r(1) < 0.4) add(FoeKind.Drone); return true; }
   if (t === 1) {
     const n = 2 + Math.floor(r(1) * 3);
-    for (let i = 0; i < n; i++) { const x = r(10 + i); add(x < 0.6 ? FoeKind.Drone : x < 0.8 ? FoeKind.Rammer : FoeKind.Splitter); }
+    for (let i = 0; i < n; i++) { const x = r(10 + i); add(x < 0.55 ? FoeKind.Drone : x < 0.78 ? FoeKind.Rammer : FoeKind.Splitter); }
+    if (n >= 3 && r(3) < 0.25) out.kinds[0] = FoeKind.Minelayer;
     return true;
   }
+  // named recipes (P6): each support kind leads a pack that suits it, so a fight has a shape worth reading
+  const rec = r(3);
+  const fill = (n: number, from: number): void => { for (let i = 0; i < n; i++) { const x = i === 0 ? 0 : r(from + i); add(x < 0.7 ? FoeKind.Drone : x < 0.85 ? FoeKind.Rammer : FoeKind.Splitter); } };
   if (t === 3 && r(2) < 0.3) { add(FoeKind.Dreadnought); out.dread = true; }
-  const n = 3 + Math.floor(r(1) * 4);
-  let guns = 0;
-  for (let i = 0; i < n; i++) {
-    const x = r(10 + i);
-    if (x < 0.3 && guns < 2) { add(FoeKind.Gunship); guns++; } else add(x < 0.85 ? FoeKind.Drone : x < 0.93 ? FoeKind.Rammer : FoeKind.Splitter);
-  }
-  if (r(3) < 0.5) { const x = r(4); add(x < 0.34 ? FoeKind.Minelayer : x < 0.67 ? FoeKind.Sniper : FoeKind.Tender); }
+  const size = t === 2 ? 3 + Math.floor(r(1) * 3) : 4 + Math.floor(r(1) * 3);
+  if (rec < 0.21) { add(FoeKind.Sniper); fill(size - 1, 10); }                                           // the sniper's cover: drones to keep the pilot moving
+  else if (rec < 0.47) { add(FoeKind.Gunship); add(FoeKind.Tender); fill(size - 2, 10); }                // the hospital: a gunship the tender mends
+  else if (rec < 0.68) { add(FoeKind.Minelayer); fill(size - 1, 10); }                                   // the minefield
+  else if (rec < 0.74) { add(FoeKind.Rammer); add(FoeKind.Rammer); fill(size - 2, 10); }                 // the wolves
+  else if (rec < 0.80) { add(FoeKind.Gunship); add(FoeKind.Gunship); fill(size - 2, 10); }               // the line
+  else { let guns = 0; for (let i = 0; i < size; i++) { const x = r(10 + i); if (x < 0.25 && guns < 2) { add(FoeKind.Gunship); guns++; } else add(x < 0.8 ? FoeKind.Drone : x < 0.9 ? FoeKind.Rammer : FoeKind.Splitter); } }
+  if (t === 3 && out.n < PACK_MAX && r(5) < 0.5) add(r(6) < 0.5 ? FoeKind.Sniper : FoeKind.Tender);
   return true;
 }
 

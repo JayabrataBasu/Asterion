@@ -21,7 +21,7 @@ import { blastDamage, coneScore, steer } from './missile';
 import { Tactic, interceptTime, leanFrom, stays, turnCap, waitAt } from './npcSteer';
 import { carryUp, levelUp } from './shipMotion';
 import {
-  FOES, FoeKind, type Hp, PACK_MAX, Relation, SPAWN, Style, applyDamage, dangerTier, epochOf, hash4, maySpawn, newPack, packAt,
+  CLEAR_PAY, FOES, FoeKind, type Hp, PACK_MAX, TELE, TIER_AIM, TIER_DMG, Relation, SPAWN, Style, applyDamage, dangerTier, epochOf, hash4, maySpawn, newPack, packAt,
 } from './foeTable';
 import { DANGERS, GROW_S, Role, TRAFFIC_CAP, type Traffic, newShipPose, poseAt } from './traffic';
 import type { HostileHook, Weapon } from './weapon';
@@ -128,6 +128,8 @@ export class Foes implements HostileHook {
   /** Lines for the page to show once: a pack's arrival, a dreadnought's warning, a patrol's radio. */
   news = ''; radio = '';
   // ---- figures after a step
+  /** A pack cleared whole (P3): a counter, and what it pays in scrap (the page takes it); the pack's size and the kills of it so far. */
+  clears = 0; clearPay = 0; /** Hostiles the pilot's own weapons destroyed (a rising counter). */ mineKills = 0; private packN = 0; private packKills = 0;
   hostiles = 0; allies = 0; nearest = Infinity; nearestSlot = -1; lastMs = 0;
   /** Seconds this visit has run, since the last pack was cleared, the epoch last rolled; shots of the station's turrets. */
   private since = 0; private cleared = 1e9; private lastEpoch = -1; private turretCd = 0; turretShots = 0;
@@ -174,7 +176,7 @@ export class Foes implements HostileHook {
 
   /** An id that tells a slot's spawns apart (the missile's lock holds it). */
   idOf(i: number): number { return i + FOE_CAP * (this.gen[i] % 2000); }
-  private slotOf(id: number): number { const i = id % FOE_CAP; return i >= 0 && this.live[i] && this.idOf(i) === id ? i : -1; }
+  slotOf(id: number): number { const i = id % FOE_CAP; return i >= 0 && this.live[i] && this.idOf(i) === id ? i : -1; }
   /** Whether slot i holds a hostile. */
   isHostile(i: number): boolean { return i >= 0 && i < FOE_CAP && this.live[i] === 1 && this.side[i] === 0; }
 
@@ -222,7 +224,11 @@ export class Foes implements HostileHook {
     this.prune(dt); this.cool(dt);
     const before = this.hostiles;
     this.figures();
-    if (before > 0 && this.hostiles === 0) this.cleared = 0;
+    if (before > 0 && this.hostiles === 0) {
+      this.cleared = 0;
+      if (this.packN > 0 && this.packKills >= this.packN) { this.clears++; this.clearPay = CLEAR_PAY[this.tier] * this.packN; }
+      this.packN = 0; this.packKills = 0;
+    }
     this.lastMs = performance.now() - t0;
   }
 
@@ -280,6 +286,7 @@ export class Foes implements HostileHook {
       this.nameFor(i, e * 13 + k); n++;
     }
     if (n === 0) return;
+    this.packN = n; this.packKills = 0;
     this.news = pk.dread ? 'WARNING: PIRATE DREADNOUGHT IN SYSTEM' : `HOSTILES INBOUND: ${n} PIRATE${n > 1 ? 'S' : ''}`;
     void PACK_MAX;
   }
@@ -564,22 +571,24 @@ export class Foes implements HostileHook {
     const mv = this.vel[i], qx = TV.x - 0.3 * mv.x, qy = TV.y - 0.3 * mv.y, qz = TV.z - 0.3 * mv.z, lt = interceptTime(T.x - ox, T.y - oy, T.z - oz, qx, qy, qz, d.boltSpeed, 3);
     let ax = T.x + qx * lt - ox, ay = T.y + qy * lt - oy, az = T.z + qz * lt - oz;
     const al = Math.hypot(ax, ay, az) || 1; ax /= al; ay /= al; az /= al;
-    if (ax * f.x + ay * f.y + az * f.z < Math.cos(d.turret)) return;
-    if (this.kind[i] === FoeKind.Sniper && this.burst[i] === 0 && this.fireCd[i] <= 0) {
-      this.charge[i] += dt;
+    if (ax * f.x + ay * f.y + az * f.z < Math.cos(d.turret)) { if (this.charge[i] > 0) this.charge[i] = Math.max(0, this.charge[i] - dt * 2); return; }
+    // the warning before a burst (P3): the gun glows for TELE[kind] seconds on the pilot before the first bolt, so a big shot can be dodged
+    const tele = TELE[this.kind[i]];
+    if (tele > 0 && this.burst[i] === 0 && this.fireCd[i] <= 0) {
+      this.charge[i] += dt / tele;
       if (this.charge[i] < 1) return;
-      this.charge[i] = 0; this.burst[i] = 1;
+      this.charge[i] = 0; this.burst[i] = d.burst;
     } else if (this.burst[i] === 0 && this.fireCd[i] <= 0) this.burst[i] = d.burst;
     if (this.burst[i] === 0 || this.fireCd[i] > 0) return;
     // error over a disc about the aim
-    const e = d.err * Math.sqrt(this.rnd()), th = this.rnd() * 6.2832;
+    const pirate = this.side[i] === 0 && this.def[i] < 0, e = d.err * (pirate ? TIER_AIM[this.tier] : 1) * Math.sqrt(this.rnd()), th = this.rnd() * 6.2832;
     let ux = -az, uy = 0, uz = ax;
     const ul = Math.hypot(ux, uz);
     if (ul < 1e-6) { ux = 1; uz = 0; } else { ux /= ul; uz /= ul; }
     const wx = ay * uz - az * uy, wy = az * ux - ax * uz, wz = ax * uy - ay * ux, c = Math.cos(th) * e, s = Math.sin(th) * e;
     const dx = ax + ux * c + wx * s, dy = ay + uy * c + wy * s, dz = az + uz * c + wz * s, dl = Math.hypot(dx, dy, dz) || 1;
     this.bolt(ox, oy, oz, dx / dl * d.boltSpeed + this.vel[i].x * 0.3, dy / dl * d.boltSpeed + this.vel[i].y * 0.3, dz / dl * d.boltSpeed + this.vel[i].z * 0.3,
-      (d.range * 1.15) / d.boltSpeed, d.dmg, this.side[i], this.kind[i] === FoeKind.Sniper ? 1 : 0);
+      (d.range * 1.15) / d.boltSpeed, d.dmg * (pirate ? TIER_DMG[this.tier] : 1), this.side[i], this.kind[i] === FoeKind.Sniper ? 1 : 0);
     this.burst[i]--;
     if (this.kind[i] === FoeKind.Sniper && this.state[i] === St.Attack) { this.enter(i, St.Break); this.sense[i] = -this.sense[i]; }   // it does not shoot twice from one place
     this.fireCd[i] = this.burst[i] > 0 ? d.gap : d.rest * (0.8 + 0.4 * this.rnd());
@@ -744,6 +753,8 @@ export class Foes implements HostileHook {
     this.killKind[r] = k; this.killOwner[r] = this.owner[i]; this.killSide[r] = this.side[i]; this.killMine[r] = mine ? 1 : 0;
     this.killX[r] = s.x; this.killY[r] = s.y; this.killZ[r] = s.z; this.kills++;
     this.live[i] = 0; this.dist[i] = Infinity;
+    if (mine && this.side[i] === 0) this.mineKills++;
+    if (mine && this.side[i] === 0 && this.def[i] < 0) this.packKills++;
     if (this.def[i] >= 0 && this.traffic) this.traffic.taken[this.def[i]] = 2;   // gone for this visit
     this.def[i] = -1;
     this.burstDebris(s.x, s.y, s.z, k === FoeKind.Dreadnought ? 60 : k === FoeKind.Patrol ? 40 : 14 + (d.radius >> 2), 60 + d.radius * 1.5, k);

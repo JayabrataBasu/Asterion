@@ -5,13 +5,17 @@ import { DogAudio } from './dogAudio';
 import { Projector } from './dogCells';
 import type { Weapon } from './weapon';
 
+/** What the fight's interface counted (foeDraw.ts FoeHud): rising counters of warnings, hull hits, shield collapses and kills of the pilot's. */
+export interface FightCues { readonly nWarn: number; readonly nHurt: number; readonly nDown: number; readonly nKill: number }
+
 const MAX_VOICES = 8;
 
 export class WeaponSound extends DogAudio {
   private shots = 0; private hits = 0; private kills = 0; private warned = false; private awake = true;
   private spreads = 0; private ticks = 0; private launches = 0; private booms = 0; private locks = 0; private dry = 0;
   /** Voices started, by kind, for the tests and the harness: shot, hit, kill, refusal, spread, beam, launch, explosion, lock, dry click. */
-  readonly played = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  readonly played = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  private cw = 0; private ch = 0; private cd = 0; private ck = 0;
 
   constructor(open?: ConstructorParameters<typeof DogAudio>[1]) { super(new Projector(), open); }
 
@@ -41,5 +45,17 @@ export class WeaponSound extends DogAudio {
     else if (dk > 0) { this.voices++; this.played[2]++; this.boom(0.55, 0); }
     else if (dh > 0) { this.voices++; this.played[1]++; this.burst(2400, 0.06, 0.07, 'bandpass', 0, true); this.tone(1500, 1100, 0.05, 'triangle', 0.03, 0, false); }
     if (newWarn) { this.voices++; this.played[3]++; this.tone(190, 120, 0.1, 'square', 0.035, 0, true); }
+  }
+
+  /** The fight's own cues (P3), from the interface's counters: a rising two-tone before a big shot (11), a dull thump when the hull is hit (12), a falling
+   *  sweep when the shield collapses (also 12), and a short bright tick for a kill of the pilot's (10; the boom is the weapon's). */
+  fight(c: FightCues, active: boolean): void {
+    const w = c.nWarn - this.cw, h = c.nHurt - this.ch, d = c.nDown - this.cd, k = c.nKill - this.ck;
+    this.cw = c.nWarn; this.ch = c.nHurt; this.cd = c.nDown; this.ck = c.nKill;
+    if (!this.ctx || !active || this.voices >= MAX_VOICES) return;
+    if (w > 0) { this.voices++; this.played[11]++; this.tone(520, 880, 0.22, 'square', 0.04, 0, true); this.tone(520, 880, 0.22, 'square', 0.04, 0.26, false); }
+    if (d > 0) { this.voices++; this.played[12]++; this.tone(900, 160, 0.4, 'sawtooth', 0.06, 0, true); }
+    else if (h > 0) { this.voices++; this.played[12]++; this.tone(150, 70, 0.16, 'sine', 0.1, 0, true); this.burst(500, 0.1, 0.05, 'lowpass', 0, false); }
+    if (k > 0) { this.voices++; this.played[10]++; this.tone(1800, 2400, 0.08, 'triangle', 0.04, 0, false); }
   }
 }

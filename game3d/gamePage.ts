@@ -647,7 +647,7 @@ function play(): void {
   // ---- the hostiles of the system flown (foes.ts, M6 I4): configured once a visit from its piracy and faction; stepped at the
   // Voyage's clock like the traffic (still behind a panel, off in a fight, Free flight, a jump, the title); the damage they do goes
   // to the Voyage's hull, the standing follows the shots and the kills, and each kill of the pilot's leaves its loot
-  let foesOff = false, foesFrozen = false, foesWere = false, killSeen = 0, penSeen = 0;
+  let foesOff = false, foesFrozen = false, foesWere = false, killSeen = 0, penSeen = 0, clearSeen = 0;
   const foeAt = { x: 0, y: 0, z: 0 }, stationAt = { x: 0, y: 0, z: 0 }, foeLoot = newLoot();
   /** The height of a system point over the active world's ground or sea, for the hostiles' floor (foes.ts `ground`, B3). */
   const gpos = v3();
@@ -668,7 +668,7 @@ function play(): void {
     foesWere = fs.enabled;
     if (!fs.enabled || !v) { fs.step(0, 0, foeAt, foeAt, null); game.nav.view.relation = 0; return; }
     const g = v.galaxy, sid = game.system.id, info = g.systems[sid], faction = info?.faction ?? 0;
-    if (!fs.configured || fs.system !== sid) { fs.spent = v.packs; fs.configure(g.seed, sid, g.st.sys[sid]?.piracy ?? 0, faction, factionWord(g.factions[faction] ?? '')); killSeen = fs.kills; penSeen = fs.penalties; }
+    if (!fs.configured || fs.system !== sid) { fs.spent = v.packs; fs.configure(g.seed, sid, g.st.sys[sid]?.piracy ?? 0, faction, factionWord(g.factions[faction] ?? '')); killSeen = fs.kills; penSeen = fs.penalties; clearSeen = fs.clears; }
     const rel = relationOf(v.rep[faction] ?? 0, fs.flagged);
     fs.relation = rel; game.nav.view.relation = rel;
     const frozen = foesFrozen || v.docked || game.holding || controls.paused || hyperBusy(hyper) || cover.up;
@@ -707,6 +707,11 @@ function play(): void {
       }
       game.foeHud.feed.push(killLine(kind, pirate ? 'PIRATE' : fs.factionWord, foeLoot));
       changed = true;
+    }
+    // a whole pack cleared pays a bounty by the danger of the system (P3)
+    for (; clearSeen < fs.clears; clearSeen++) {
+      v.scrap += fs.clearPay; v.stats.scrap += fs.clearPay;
+      game.foeHud.feed.push(`PACK CLEARED  +${fs.clearPay} SCRAP BOUNTY`); game.foeHud.note(`PACK CLEARED  +${fs.clearPay} SCRAP`); changed = true;
     }
     if (changed) saveNow();
   }
