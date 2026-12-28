@@ -49,7 +49,7 @@ const R = (k: number, t: number, e: number): readonly [number, number, number] =
  *  slowest and strongest), scaled to the 3D guns (a pulse bolt does 10). */
 export const FOES: readonly FoeDef[] = [
   { kind: FoeKind.Drone, name: 'DRONE', src: 'drone', style: Style.Runs, length: 40, radius: 17, hull: 20, shield: 0, resist: R(0, 0, 0),
-    speed: 230, sprint: 300, turn: 2.4, aLat: 260, aFwd: 170, bail: 0.55, dmg: 3, boltSpeed: 760, range: 700, burst: 4, gap: 0.13, rest: 1.5, err: 0.08, turret: 0.16, hold: 0,
+    speed: 230, sprint: 300, turn: 2.4, aLat: 260, aFwd: 170, bail: 0.55, dmg: 3, boltSpeed: 760, range: 700, burst: 4, gap: 0.13, rest: 1.5, err: 0.065, turret: 0.16, hold: 0,
     threat: 1, hint: 'LIGHT HULL - ANY GUN; SPREAD UP CLOSE', rgb: [1.6, 0.6, 0.15] },
   { kind: FoeKind.Gunship, name: 'GUNSHIP', src: 'gunship', style: Style.Orbit, length: 90, radius: 36, hull: 90, shield: 40, resist: R(0.3, 0, 0),
     speed: 170, sprint: 230, turn: 1.3, aLat: 95, aFwd: 90, bail: 0.3, dmg: 3, boltSpeed: 720, range: 950, burst: 6, gap: 0.12, rest: 2.8, err: 0.05, turret: 1.9, hold: 600,
@@ -61,7 +61,7 @@ export const FOES: readonly FoeDef[] = [
     speed: 150, sprint: 220, turn: 0.9, aLat: 80, aFwd: 90, bail: 0.4, dmg: 14, boltSpeed: 1700, range: 2400, burst: 1, gap: 0, rest: 4.2, err: 0.02, turret: 0.5, hold: 1600,
     threat: 3, hint: 'FRAGILE - CLOSE IN FAST; DODGE WHEN IT GLOWS', rgb: [0.3, 1.4, 1.8] },
   { kind: FoeKind.Splitter, name: 'SPLITTER', src: 'splitter', style: Style.Runs, length: 60, radius: 25, hull: 30, shield: 0, resist: R(0, 0, 0),
-    speed: 210, sprint: 280, turn: 2.0, aLat: 230, aFwd: 160, bail: 0.4, dmg: 3, boltSpeed: 740, range: 700, burst: 4, gap: 0.14, rest: 1.6, err: 0.08, turret: 0.16, hold: 0,
+    speed: 210, sprint: 280, turn: 2.0, aLat: 230, aFwd: 160, bail: 0.4, dmg: 3, boltSpeed: 740, range: 700, burst: 4, gap: 0.14, rest: 1.6, err: 0.065, turret: 0.16, hold: 0,
     threat: 2, hint: 'BREAKS INTO TWO DRONES - SPREAD FINISHES BOTH', rgb: [0.6, 1.7, 0.3] },
   { kind: FoeKind.Rammer, name: 'RAMMER', src: 'rammer', style: Style.Ram, length: 50, radius: 21, hull: 25, shield: 0, resist: R(0.5, 0, 0),
     speed: 240, sprint: 430, turn: 2.0, aLat: 260, aFwd: 190, bail: 0, dmg: 0, boltSpeed: 0, range: 0, burst: 0, gap: 0, rest: 0, err: 0, turret: 0, hold: 0,
@@ -91,7 +91,7 @@ export const BANDS: readonly Band[] = [
   { shots: [15, 60], still: [10, 45], weave: [12, 55] },       // splitter
   { shots: [0, 0], still: [20, 110], weave: [0, 40] },          // rammer (its rams; no gun)
   { shots: [20, 90], still: [6, 35], weave: [2, 25] },         // tender
-  { shots: [80, 260], still: [80, 230], weave: [20, 80] },     // dreadnought
+  { shots: [80, 260], still: [60, 230], weave: [20, 80] },     // dreadnought
   { shots: [25, 80], still: [30, 110], weave: [25, 95] },      // patrol
 ];
 // ------------------------------------------------------------------ damage

@@ -81,6 +81,13 @@ describe('hostiles with a mind (P2 N9)', () => {
     }
     expect(ran.size).toBe(6);
   });
+  it('a run passes beside the pilot, not through them', () => {
+    for (const kind of [FoeKind.Drone, FoeKind.Splitter, FoeKind.Minelayer, FoeKind.Patrol]) for (const sp of [0, 180]) {
+      const f = field(9 + kind), p = v3(), pv = v3(sp, 0, 0), i = f.spawn(kind, 1_500, 40, 30, -1, 0, 0); let least = Infinity;
+      for (let k = 0; k < 120 * 60; k++) { p.x += pv.x * DT; f.step(DT, 1_000, p, pv, null); least = Math.min(least, f.dist[i]); }
+      expect(least, `${FOES[kind].name} ${sp}`).toBeGreaterThan(FOES[kind].radius + 16);
+    }
+  });
   it('breaks off under fire, and a hurt one flees, regroups and comes back', () => {
     let fled = 0, back = 0;
     for (let s = 0; s < 12; s++) {

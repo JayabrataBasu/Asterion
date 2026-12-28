@@ -64,6 +64,10 @@ In a fight: T or middle click next target, M sound, B twice restart.
 - Weapons: `weapon.ts`, `weaponTable.ts`, `missile.ts`, `shatter.ts`, `richness.ts`, `weaponDraw.ts`, `boltLook.ts`.
 - Hostiles: `foeTable.ts` (kinds, packs, loot), `foes.ts` (sim), `foeShapes.ts`, `foeDraw.ts`; sizing in `props.ts`.
 - Traffic: `traffic.ts`, `trafficRoam*.ts`, `trafficPass.ts`, `trafficLife.ts`, `trafficSize.ts`, `trafficDraw.ts`.
+  P2: `npcPath.ts` (smooth ways: lines, arcs, clothoids), `npcPose.ts` (what each kind can do, `LIMITS`; eased speeds; the pose at a clock),
+  `trafficStation.ts` (the station's roster and the slot's timetable), `trafficRoamPlan.ts` (the rest), `npcSteer.ts` (reactions, shared with
+  `foes.ts`). A ship's way is a pure function of the clock; only its sidestep (`Traffic.aside`) has state, and it need not be saved.
+  `npcFleet.test.ts` flies every kind for an hour of the clock; `foesBands.test.ts` holds the hostiles' shots and damage to `BANDS` (foeTable.ts).
 - Dogfight: `dog*.ts`. HUD and menus: `flightHud.ts`, `navHud.ts`, `hudExtras.ts`, `uiPanel.ts`, `gameScreens.ts`.
 
 ## Save format

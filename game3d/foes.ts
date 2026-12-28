@@ -408,12 +408,12 @@ export class Foes implements HostileHook {
         } else if (this.state[i] === St.Attack) {
           // pursuit with lead: at where the target will be; beside it at the end (a pack does not fly one line, a ram aims dead on)
           const lt = layer ? 2.6 : ram ? Math.min(2, dist / d.sprint) : interceptTime(tx, ty, tz, TV.x, TV.y, TV.z, Math.max(d.boltSpeed, 300), 2);
-          const side = ram ? 0 : this.sense[i] * (RUN.offset + d.radius) * Math.max(0, 1 - dist / 420), l = Math.hypot(tx, tz) || 1;
+          const side = ram ? 0 : this.sense[i] * (RUN.offset + 40 + d.radius) * Math.max(0, 1 - dist / 600), l = Math.hypot(tx, tz) || 1;
           want.x = tx + TV.x * lt - tz / l * side; want.y = ty + TV.y * lt; want.z = tz + TV.z * lt + tx / l * side;
           speed = dist > 1_100 || ram ? d.sprint : Math.min(d.sprint, Math.max(d.speed, 1.12 * Math.hypot(TV.x, TV.y, TV.z)));
           if (ram && dist < RAM.windAt) { this.enter(i, St.Wind); this.timer[i] = RAM.wind; }
           else if (!ram && (dist < pass || (layer && dist < 260) || (this.held[i] > MIND.least && (this.heat[i] > MIND.heat || (this.held[i] > MIND.longest && dist < 1_500))))) {
-            this.enter(i, St.Break); this.timer[i] = RUN.extend + this.rnd() * 0.8; this.heat[i] = 0; this.sense[i] = this.rnd() < 0.5 ? -1 : 1;
+            this.enter(i, St.Break); this.timer[i] = RUN.extend + this.rnd() * 0.8; this.heat[i] = 0;
           }
         } else if (this.state[i] === St.Break) {
           // off the line of fire: across it and away, up or down, with a jink
@@ -424,7 +424,7 @@ export class Foes implements HostileHook {
         } else {
           // holds its place in the pack's shape until there is room for its run
           speed = this.hold(i, T, TV, dt);
-          if (this.held[i] > MIND.least && dist > 450 && this.myTurn(i, layer)) this.enter(i, St.Attack);
+          if (this.held[i] > MIND.least && dist > 450 && this.myTurn(i, layer)) { this.enter(i, St.Attack); this.sense[i] = this.rnd() < 0.5 ? -1 : 1; }
         }
         if (layer) this.layMines(i, dt, dist);
         if (ram && dist < pass && this.ramCd[i] <= 0 && this.side[i] === 0 && this.targetIsPlayer(T)) {
