@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FoeHud, LOW_HULL } from './foeDraw';
-import { CLEAR_PAY, FOES, FoeKind, TELE, TIER_DMG, newPack, packAt } from './foeTable';
+import { CLEAR_PAY, TIER_LOOT, lootOf, newLoot, FOES, FoeKind, TELE, TIER_DMG, newPack, packAt } from './foeTable';
 import { FOE_CAP, Foes } from './foes';
 import { v3 } from './math';
 import { Dmg } from './weaponTable';
@@ -89,5 +89,13 @@ describe('P3: packs and pacing', () => {
     killAll(99, true); f.step(DT, clock, p, p, null);
     expect(f.clears).toBe(1); expect(f.clearPay).toBe(CLEAR_PAY[2] * n);
     f.step(DT, clock, p, p, null); expect(f.clears).toBe(1);
+  });
+});
+
+describe('P3: rewards follow the risk', () => {
+  it('the same kill pays more scrap in a riskier system; the default is pirate space', () => {
+    const l = newLoot(), pay = (t?: number): number => lootOf(FoeKind.Gunship, 0.9, 0.9, l, t).scrap;
+    expect(pay(0)).toBeLessThan(pay(1)); expect(pay(1)).toBeLessThan(pay(3)); expect(pay()).toBe(pay(2));
+    expect(TIER_LOOT[2]).toBe(1);
   });
 });

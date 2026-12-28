@@ -135,8 +135,10 @@ export const ORE: readonly number[] = [0, 0, 4, 0, 2, 0, 0, 20, 0];
 /** A tender's (and a dreadnought's) chance of DATA, and how much; RELICS only from a dreadnought, rarely. */
 export const DATA_CHANCE = 0.3, DATA_N = 3, RELIC_CHANCE = 0.35;
 /** What a kill of `kind` leaves, with two rolls in 0..1. Fills `out`. */
-export function lootOf(kind: FoeKind, a: number, b: number, out: Loot): Loot {
-  out.scrap = SCRAP[kind] + (a < 0.3 ? 1 : 0); out.ore = ORE[kind]; out.data = 0; out.relics = 0;
+/** Scrap by the danger of the system (P3: the same kill pays more where it is riskier), pirate space the baseline. */
+export const TIER_LOOT: readonly number[] = [0.8, 0.9, 1, 1.35];
+export function lootOf(kind: FoeKind, a: number, b: number, out: Loot, tier = 2): Loot {
+  out.scrap = Math.round(SCRAP[kind] * (TIER_LOOT[tier] ?? 1)) + (a < 0.3 ? 1 : 0); out.ore = ORE[kind]; out.data = 0; out.relics = 0;
   if ((kind === FoeKind.Tender || kind === FoeKind.Dreadnought) && a < DATA_CHANCE) out.data = kind === FoeKind.Dreadnought ? DATA_N * 3 : DATA_N;
   if (kind === FoeKind.Dreadnought && b < RELIC_CHANCE) out.relics = 1;
   return out;

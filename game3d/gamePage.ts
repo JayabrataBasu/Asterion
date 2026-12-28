@@ -690,7 +690,7 @@ function play(): void {
     for (; killSeen < fs.kills; killSeen++) {
       const r = killSeen % KILL_RING, kind = fs.killKind[r] as FoeKind, pirate = fs.killOwner[r] < 0, mine = fs.killMine[r] === 1, hostile = fs.killSide[r] === 0;
       if (!hostile) { game.scanned.radio(`PATROL DOWN - ${fs.factionWord}`); continue; }
-      lootOf(kind, hash4(g.seed, sid, killSeen, 7), hash4(g.seed, sid, killSeen, 8), foeLoot);
+      lootOf(kind, hash4(g.seed, sid, killSeen, 7), hash4(g.seed, sid, killSeen, 8), foeLoot, fs.tier);
       if (!pirate) { foeLoot.ore = 0; foeLoot.data = 0; foeLoot.relics = 0; }
       if (!mine) { foeLoot.data = 0; foeLoot.relics = 0; }
       const x = fs.killX[r] - o.x, y = fs.killY[r] - o.y, z = fs.killZ[r] - o.z;
