@@ -6,8 +6,9 @@
  *  when it is FRIENDLY: such a patrol is taken out of the traffic plan and flown here, and given back afterwards.
  *
  *  Flight is kinematic, as the dogfight's raiders (dogAi.ts): the nose is the way of travel, turned toward a wanted
- *  direction at the kind's turn rate (missile.ts steer, the same great-circle turn), with the dogfight's states reduced
- *  to what each kind needs: attack runs (approach on the lead point, pass, extend, turn back), an orbit at a held
+ *  direction no faster than its sideways thrust allows at its speed (missile.ts steer, the same great-circle turn), with the dogfight's states reduced
+ *  to what each kind needs: attack runs (at the lead point, two at a
+ *  time while the rest hold a flank, line abreast or a pincer; off again across the line of fire), an orbit at a held
  *  distance with a turret, a run across the pilot's path laying mines, a stand-off with a charged shot, a ram, the
  *  pack's healer, the capital's broadside and its drones. Their bolts are swept against the pilot (and allies) as the
  *  dogfight sweeps its enemies' bolts; the pilot's weapons strike them through Weapon.hostile (this class is the hook).
@@ -17,6 +18,7 @@
  *  a step allocates nothing (names are made at a spawn, a rare event). */
 import { type Vec3, v3 } from './math';
 import { blastDamage, coneScore, steer } from './missile';
+import { Tactic, interceptTime, leanFrom, stays, turnCap, waitAt } from './npcSteer';
 import { carryUp, levelUp } from './shipMotion';
 import {
   FOES, FoeKind, type Hp, PACK_MAX, Relation, SPAWN, Style, applyDamage, dangerTier, epochOf, hash4, maySpawn, newPack, packAt,
@@ -40,8 +42,13 @@ export const STATION_KEEP = 6_500, RAM_DAMAGE = 16, RAM_SELF = 8;
 export const ALLY = Object.freeze({ call: 10_000, threat: 4_000, most: 2, calm: 10, rejoin: 900, drop: 30_000 });
 /** A hostile-standing patrol engages within this. */
 export const ENGAGE = 7_000;
-const RUN = Object.freeze({ passNear: 160, extend: 1.5, lead: 380, offset: 90, accel: 140, sep: 60 });
-const enum St { Approach = 0, Extend = 1, Return = 2, Wind = 3, Lock = 4 }
+const RUN = Object.freeze({ passNear: 160, extend: 1.5, offset: 90, sep: 60 });
+/** What a hostile is doing (P2 N9): the run at its target, the break off it, holding its place in the pack's shape until its turn, a ram's wind-up and locked
+ *  run, a hurt ship's flight, and its way back to the pack. No state but a ram's is left before MIND.least seconds. */
+export const enum St { Attack = 0, Break = 1, Hold = 2, Wind = 3, Lock = 4, Retreat = 5, Regroup = 6 }
+/** How many run at one target at once while the rest hold their places; the longest run; how far off, and how far apart, they hold; the fire (`heat`) that breaks
+ *  a run off; how far a hurt one flees, for how long at most, and how long it regroups. */
+export const MIND = Object.freeze({ least: 1.5, runs: 2, longest: 11, off: 850, gap: 230, heat: 0.7, flee: 2_600, fleeFor: 14, regroup: 5 });
 /** A rammer's attack: wind-up distance, the wind-up (it slows, turns to the pilot and glows), the locked run's length in seconds. */
 export const RAM = Object.freeze({ windAt: 700, wind: 0.9, run: 2.0 });
 const CALLSIGNS = ['RAZOR', 'JACKAL', 'VIPER', 'HYENA', 'CROW', 'SKULL', 'MAKO', 'WASP', 'GHOUL', 'RUST'] as const;
@@ -77,7 +84,12 @@ export class Foes implements HostileHook {
   readonly charge = new Float32Array(FOE_CAP);
   /** A rammer's locked run: the way fixed at the end of its wind-up. */
   private readonly lockx = new Float32Array(FOE_CAP); private readonly locky = new Float32Array(FOE_CAP); private readonly lockz = new Float32Array(FOE_CAP);
-  private readonly state = new Uint8Array(FOE_CAP); private readonly timer = new Float32Array(FOE_CAP);
+  readonly state = new Uint8Array(FOE_CAP);
+  /** Seconds in this state; the fire it has been under (rises with each hit, fades); whether it has fled once; the way round it circles (1, -1); a number of its own (0..1). */
+  readonly held = new Float32Array(FOE_CAP); private readonly heat = new Float32Array(FOE_CAP); private readonly fled = new Uint8Array(FOE_CAP); private readonly sense = new Int8Array(FOE_CAP).fill(1); private readonly nerve = new Float32Array(FOE_CAP);
+  /** The shape the pack that is out holds, and its side. */
+  tactic: Tactic = Tactic.Flank; private flank = 1;
+  private readonly timer = new Float32Array(FOE_CAP);
   private readonly fireCd = new Float32Array(FOE_CAP); private readonly burst = new Uint8Array(FOE_CAP);
   private readonly ramCd = new Float32Array(FOE_CAP); private readonly mineCd = new Float32Array(FOE_CAP);
   private readonly away = new Float32Array(FOE_CAP); private readonly hitCd = new Float32Array(FOE_CAP);
@@ -179,7 +191,7 @@ export class Foes implements HostileHook {
     this.vel[i].x = this.fwd[i].x * d.speed; this.vel[i].y = this.fwd[i].y * d.speed; this.vel[i].z = this.fwd[i].z * d.speed;
     this.hp[i].hull = d.hull; this.hp[i].shield = d.shield;
     levelUp(this.upv[i], this.fwd[i]); this.grow[i] = 0; this.fade[i] = 0.02; this.rate[i] = 0;
-    this.flash[i] = 0; this.bank[i] = 0; this.charge[i] = 0; this.state[i] = St.Approach; this.timer[i] = 0; this.lockx[i] = 0; this.locky[i] = 0; this.lockz[i] = 0;
+    this.flash[i] = 0; this.bank[i] = 0; this.charge[i] = 0; this.state[i] = St.Attack; this.held[i] = 0; this.heat[i] = 0; this.fled[i] = 0; this.sense[i] = i % 2 ? 1 : -1; this.nerve[i] = hash4(this.seed, this.gen[i], i, seed + 77); this.timer[i] = 0; this.lockx[i] = 0; this.locky[i] = 0; this.lockz[i] = 0;
     this.fireCd[i] = 1 + this.rnd() * 1.5; this.burst[i] = 0; this.ramCd[i] = 0; this.mineCd[i] = 1; this.away[i] = 0; this.hitCd[i] = 0;
     return i;
   }
@@ -255,6 +267,7 @@ export class Foes implements HostileHook {
     const dist = SPAWN.near + (SPAWN.far - SPAWN.near) * hash4(this.seed, this.system, e, 102);
     let cx = p.x + ax * dist, cy = p.y + ay * dist, cz = p.z + az * dist;
     if (s && Math.hypot(cx - s.x, cy - s.y, cz - s.z) < STATION_KEEP + 1_500) { cx = p.x - ax * dist; cy = p.y - ay * dist; cz = p.z - az * dist; }
+    this.tactic = Math.floor(hash4(this.seed, this.system, e, 103) * 3) as Tactic; this.flank = hash4(this.seed, this.system, e, 104) < 0.5 ? -1 : 1;
     let n = 0;
     const room = SPAWN.cap - this.hostiles;
     for (let k = 0; k < pk.n && n < room; k++) {
@@ -341,6 +354,7 @@ export class Foes implements HostileHook {
     if (this.flash[i] > 0) this.flash[i] = Math.max(0, this.flash[i] - 6 * dt);
     if (this.ramCd[i] > 0) this.ramCd[i] -= dt;
     if (this.hitCd[i] > 0) this.hitCd[i] -= dt;
+    this.held[i] += dt; if (this.heat[i] > 0) this.heat[i] = Math.max(0, this.heat[i] - 0.4 * dt);
     const has = this.targetOf(i), T = this.t1, TV = this.t2;
     let speed = d.speed;
     // an ally with nothing to fight goes back to its route and is given back near it
@@ -360,11 +374,23 @@ export class Foes implements HostileHook {
     }
     if (this.side[i] === 1) this.timer[i] = 0;
     const tx = T.x - me.x, ty = T.y - me.y, tz = T.z - me.z, dist = Math.hypot(tx, ty, tz) || 1;
-    switch (d.style) {
+    const st = this.state[i], hurt = d.bail > 0 && this.fled[i] === 0 && this.hp[i].hull < d.bail * d.hull && this.nerve[i] < 0.6;
+    if (hurt && st <= St.Hold) { this.fled[i] = 1; this.enter(i, St.Retreat); }
+    if (this.state[i] === St.Retreat) {
+      // away from the target at full speed, weaving, until it is far or tired of it
+      const w = Math.sin(this.held[i] * 2.1 + this.nerve[i] * 6) * 0.55, l = Math.hypot(tx, tz) || 1;
+      want.x = -tx / dist - tz / l * w; want.y = -ty / dist + 0.25 * Math.sin(this.held[i] * 1.3 + i); want.z = -tz / dist + tx / l * w; speed = d.sprint;
+      if (!stays(true, dist, MIND.flee / 1.3, this.held[i], MIND.least) || this.held[i] > MIND.fleeFor) this.enter(i, St.Regroup);
+    } else if (this.state[i] === St.Regroup) {
+      // back to its pack (the tender first), or round where it is
+      const m = this.mate(i); speed = d.speed;
+      if (m >= 0) { const o = this.pos[m]; want.x = o.x - me.x; want.y = o.y - me.y; want.z = o.z - me.z; } else { want.x = f.x - f.z * 0.5 * this.sense[i]; want.y = 0; want.z = f.z + f.x * 0.5 * this.sense[i]; }
+      if (this.held[i] > MIND.regroup) this.enter(i, St.Hold);
+    } else switch (d.style) {
       case Style.Runs: case Style.Ram: case Style.Layer: {
         const ram = d.style === Style.Ram, layer = d.style === Style.Layer;
         const pass = ram ? d.radius + PLAYER_R : RUN.passNear + d.radius * 0.6;
-        if (ram && this.state[i] === St.Wind) {
+        if (st === St.Wind) {
           // wind-up: nearly stops, turns its nose square to the pilot, glows (the charge) so the run is seen coming
           const lt = dist / d.sprint;
           want.x = tx + TV.x * lt; want.y = ty + TV.y * lt; want.z = tz + TV.z * lt;
@@ -372,52 +398,61 @@ export class Foes implements HostileHook {
           if (this.timer[i] <= 0) {
             const l = Math.hypot(want.x, want.y, want.z) || 1;
             this.lockx[i] = want.x / l; this.locky[i] = want.y / l; this.lockz[i] = want.z / l;
-            this.state[i] = St.Lock; this.timer[i] = RAM.run; this.charge[i] = 0;
+            this.enter(i, St.Lock); this.timer[i] = RAM.run; this.charge[i] = 0;
           }
-        } else if (ram && this.state[i] === St.Lock) {
+        } else if (st === St.Lock) {
           // the run: along the way fixed at the end of the wind-up, whatever the pilot does after
           want.x = this.lockx[i]; want.y = this.locky[i]; want.z = this.lockz[i];
           speed = d.sprint; this.timer[i] -= dt;
-          if (this.timer[i] <= 0 || dist > 2200) { this.state[i] = St.Extend; this.timer[i] = RUN.extend + 0.6 + this.rnd() * 0.8; }
-        } else if (this.state[i] === St.Approach) {
-          const lt = layer ? 2.6 : dist / (ram ? d.sprint : RUN.lead);
-          // the pass offset: to one side by the slot (a pack does not fly one line); a ram aims dead on
-          const side = ram ? 0 : (i % 2 ? 1 : -1) * (RUN.offset + d.radius);
-          want.x = tx + TV.x * lt + f.z * side; want.y = ty + TV.y * lt; want.z = tz + TV.z * lt - f.x * side;
-          speed = dist > 1500 || ram ? d.sprint : d.speed;
-          if (ram && dist < RAM.windAt) { this.state[i] = St.Wind; this.timer[i] = RAM.wind; }
-          else if (!ram && (dist < pass || (layer && dist < 260))) { this.state[i] = St.Extend; this.timer[i] = RUN.extend + this.rnd() * 0.8; }
-        } else {
-          // extend: on away from the target, then turn back
-          want.x = f.x * 2 - tx / dist; want.y = f.y * 2 - ty / dist + 0.3 * (i % 3 - 1); want.z = f.z * 2 - tz / dist;
+          if (this.timer[i] <= 0 || dist > 2200) { this.enter(i, St.Break); this.timer[i] = RUN.extend + 0.6 + this.rnd() * 0.8; }
+        } else if (this.state[i] === St.Attack) {
+          // pursuit with lead: at where the target will be; beside it at the end (a pack does not fly one line, a ram aims dead on)
+          const lt = layer ? 2.6 : ram ? Math.min(2, dist / d.sprint) : interceptTime(tx, ty, tz, TV.x, TV.y, TV.z, Math.max(d.boltSpeed, 300), 2);
+          const side = ram ? 0 : this.sense[i] * (RUN.offset + d.radius) * Math.max(0, 1 - dist / 420), l = Math.hypot(tx, tz) || 1;
+          want.x = tx + TV.x * lt - tz / l * side; want.y = ty + TV.y * lt; want.z = tz + TV.z * lt + tx / l * side;
+          speed = dist > 1_100 || ram ? d.sprint : Math.min(d.sprint, Math.max(d.speed, 1.12 * Math.hypot(TV.x, TV.y, TV.z)));
+          if (ram && dist < RAM.windAt) { this.enter(i, St.Wind); this.timer[i] = RAM.wind; }
+          else if (!ram && (dist < pass || (layer && dist < 260) || (this.held[i] > MIND.least && (this.heat[i] > MIND.heat || (this.held[i] > MIND.longest && dist < 1_500))))) {
+            this.enter(i, St.Break); this.timer[i] = RUN.extend + this.rnd() * 0.8; this.heat[i] = 0; this.sense[i] = this.rnd() < 0.5 ? -1 : 1;
+          }
+        } else if (this.state[i] === St.Break) {
+          // off the line of fire: across it and away, up or down, with a jink
+          const w = this.sense[i] * (0.9 + 0.5 * Math.sin(this.held[i] * 3 + i)), l = Math.hypot(tx, tz) || 1;
+          want.x = f.x * 1.6 - 0.9 * tx / dist - tz / l * w; want.y = f.y * 1.2 - 0.6 * ty / dist + 0.5 * (i % 3 - 1); want.z = f.z * 1.6 - 0.9 * tz / dist + tx / l * w;
           speed = d.sprint; this.timer[i] -= dt;
-          if ((this.timer[i] <= 0 && dist > pass * 1.6) || dist > 2200 || this.timer[i] < -4) this.state[i] = St.Approach;
+          if (this.held[i] > MIND.least && ((this.timer[i] <= 0 && dist > pass * 1.6) || dist > 2_200 || this.timer[i] < -4)) this.enter(i, ram ? St.Attack : St.Hold);
+        } else {
+          // holds its place in the pack's shape until there is room for its run
+          speed = this.hold(i, T, TV, dt);
+          if (this.held[i] > MIND.least && dist > 450 && this.myTurn(i, layer)) this.enter(i, St.Attack);
         }
         if (layer) this.layMines(i, dt, dist);
         if (ram && dist < pass && this.ramCd[i] <= 0 && this.side[i] === 0 && this.targetIsPlayer(T)) {
           this.ramCd[i] = 1.5; this.hurtPlayer(RAM_DAMAGE, -tx / dist, -ty / dist, -tz / dist);
           this.damageFoe(i, RAM_SELF, Dmg.Kinetic, false);
           if (!this.live[i]) return;
-          this.state[i] = St.Extend; this.timer[i] = RUN.extend + 0.6 + this.rnd() * 0.8;   // recovery: on away, then round again
+          this.enter(i, St.Break); this.timer[i] = RUN.extend + 0.6 + this.rnd() * 0.8;   // recovery: on away, then round again
         }
         break;
       }
       default: {
         // orbit at the kind's distance: along the tangent, in or out by the error; a capital closes slowly first
-        let hold = d.hold;
-        if (d.style === Style.Heal) hold = d.hold;
-        const rx = -tx / dist, ry = -ty / dist, rz = -tz / dist;
-        // the tangent: round the system's up, the turning way by the slot
-        const sg = i % 2 ? 1 : -1;
+        const hold = d.hold, rx = -tx / dist, ry = -ty / dist, rz = -tz / dist;
+        // under fire it turns its circle about (a capital does not)
+        if (this.heat[i] > MIND.heat && d.style !== Style.Capital && this.held[i] > 3) { this.sense[i] = -this.sense[i]; this.heat[i] = 0; this.held[i] = 0; }
+        const sg = this.sense[i];
         let gx = -rz * sg, gy = 0.15 * sg, gz = rx * sg;
         const gl = Math.hypot(gx, gy, gz) || 1; gx /= gl; gy /= gl; gz /= gl;
         const k = Math.max(-1.5, Math.min(1.5, (hold - dist) / Math.max(200, hold * 0.5)));
         want.x = gx + rx * k; want.y = gy + ry * k; want.z = gz + rz * k;
         speed = dist > hold * 1.8 ? d.sprint : d.speed;
-        // a sniper stands off and turns its nose to the pilot to take the shot (the orbit's tangent never pointed the gun)
-        if (d.style === Style.Stand && dist < d.range * 0.95) {
+        // the circle goes along with a target that flies
+        { const wl = Math.hypot(want.x, want.y, want.z) || 1, q = speed * (d.style === Style.Capital ? 1 : 0.8) / wl; want.x = want.x * q + TV.x; want.y = want.y * q + TV.y; want.z = want.z * q + TV.z; speed = Math.max(0.5 * d.speed, Math.min(d.sprint, Math.hypot(want.x, want.y, want.z))); }
+        // a sniper stands off and turns its nose to the pilot to take the shot, then shifts to another place
+        if (d.style === Style.Stand && dist < d.range * 0.95 && !(this.state[i] === St.Break && this.held[i] < 2.6)) {
+          if (this.state[i] === St.Break) this.enter(i, St.Attack);
           if (dist < hold * 0.5) { want.x = rx; want.y = ry; want.z = rz; speed = d.sprint; }   // too close: back off
-          else { want.x = tx / dist; want.y = ty / dist; want.z = tz / dist; speed = dist > hold ? d.speed * 0.6 : 20; }   // else hang and aim
+          else { want.x = tx / dist; want.y = ty / dist; want.z = tz / dist; speed = dist > hold * 1.15 ? d.sprint : dist > hold ? d.speed * 0.6 : 20; }   // else hang and aim
         }
         if (d.style === Style.Heal) this.heal(i, dt);
         if (d.style === Style.Capital) this.launch(i, dt);
@@ -441,15 +476,49 @@ export class Foes implements HostileHook {
     this.fire(i, dt, T, TV, dist);
   }
 
+  private enter(i: number, st: St): void { this.state[i] = st; this.held[i] = 0; }
+  /** The nearest of its side to go back to: a tender if there is one, else any; -1 none. */
+  private mate(i: number): number {
+    const me = this.pos[i]; let best = -1, bd = Infinity;
+    for (let j = 0; j < FOE_CAP; j++) {
+      if (j === i || !this.live[j] || this.side[j] !== this.side[i] || this.state[j] === St.Retreat) continue;
+      const o = this.pos[j], q = Math.hypot(o.x - me.x, o.y - me.y, o.z - me.z) * (this.kind[j] === FoeKind.Tender ? 0.2 : 1);
+      if (q < bd) { bd = q; best = j; }
+    }
+    return best;
+  }
+  /** Whether a waiting ship may start its run: fewer than MIND.runs of its side are at it and none has waited longer. */
+  private myTurn(i: number, layer: boolean): boolean {
+    if (layer) return true;
+    let runs = 0;
+    for (let j = 0; j < FOE_CAP; j++) {
+      if (j === i || !this.live[j] || this.side[j] !== this.side[i] || FOES[this.kind[j]].style !== Style.Runs) continue;
+      if (this.state[j] === St.Attack) runs++;
+      else if (this.state[j] === St.Hold && (this.held[j] > this.held[i] || (this.held[j] === this.held[i] && j < i))) return false;
+    }
+    return runs < MIND.runs;
+  }
+  /** Its place in the pack's shape about the target at T moving at TV, as the way wanted (t3); returns the speed. The shape turns slowly about a target at rest. */
+  private hold(i: number, T: Readonly<Vec3>, TV: Readonly<Vec3>, _dt: number): number {
+    const d = FOES[this.kind[i]], me = this.pos[i], want = this.t3; let n = 0, of = 0;
+    for (let j = 0; j < FOE_CAP; j++) if (this.live[j] && this.side[j] === this.side[i] && this.state[j] === St.Hold) { if (j < i) n++; of++; }
+    const v = Math.hypot(TV.x, TV.y, TV.z); let hx: number, hy: number, hz: number, w = 0;
+    if (v > 60) { hx = TV.x / v; hy = TV.y / v; hz = TV.z / v; } else { w = 0.75 * d.speed / MIND.off * this.flank; const a = this.since * w; hx = Math.cos(a); hy = 0; hz = Math.sin(a); }
+    waitAt(this.tactic, n, of, hx, hy, hz, this.flank, MIND.gap, MIND.off, want);
+    // toward the place, with the place's own velocity (the target's, and the shape's turning)
+    const px = want.x, pz = want.z, ex = T.x + px - me.x, ey = T.y + want.y - me.y, ez = T.z + pz - me.z, el = Math.hypot(ex, ey, ez), k = Math.min(0.6, d.sprint / Math.max(el, 1));
+    want.x = TV.x - pz * w + ex * k; want.y = TV.y + ey * k; want.z = TV.z + px * w + ez * k;
+    return Math.max(0.55 * d.speed, Math.min(d.sprint, Math.hypot(want.x, want.y, want.z)));
+  }
+
   private targetIsPlayer(T: Readonly<Vec3>): boolean { const p = this.player; return T.x === p.x && T.y === p.y && T.z === p.z; }
   private dist2Player(i: number): number { const s = this.pos[i], p = this.player; return Math.hypot(s.x - p.x, s.y - p.y, s.z - p.z); }
 
   /** Turns the velocity toward t3 at the kind's turn rate and eases the speed; moves; the bank follows the turn. */
   private move(i: number, dt: number, speed: number): void {
     const d = FOES[this.kind[i]], v = this.vel[i], f = this.fwd[i], me = this.pos[i], want = this.t3;
-    const cur = Math.hypot(v.x, v.y, v.z) || 1, sp = cur + Math.max(-RUN.accel * dt, Math.min(RUN.accel * dt, speed - cur));
+    const ovx = v.x, ovy = v.y, ovz = v.z, cur = Math.hypot(v.x, v.y, v.z) || 1, sp = cur + Math.max(-1.2 * d.aFwd * dt, Math.min(d.aFwd * dt, speed - cur));
     if (Math.hypot(want.x, want.y, want.z) < 1e-6) { want.x = f.x; want.y = f.y; want.z = f.z; }
-    const ox = f.x, oz = f.z;
     const gnd = this.ground, gu = this.gu, keep = GROUND.clear + d.radius;
     // a hill or the sea ahead: the wanted way leans up in good time (B3)
     if (gnd) {
@@ -461,11 +530,13 @@ export class Foes implements HostileHook {
     }
     // the turn rate winds up and eases off as the nose comes round (L1: full rate or none, step by step, made a nervous, twitching ship)
     const wl = Math.hypot(want.x, want.y, want.z), ang = Math.acos(Math.max(-1, Math.min(1, (want.x * v.x + want.y * v.y + want.z * v.z) / (wl * cur))));
-    const aim = Math.min(d.turn, ang * 4), wind = d.turn * 5 * dt;
-    this.rate[i] += Math.max(-wind * 2, Math.min(wind, aim - this.rate[i]));
+    const cap = turnCap(d.aLat, d.turn, cur), aim = Math.min(cap, ang * 4), wind = cap * 5 * dt;   // (N10: the faster it flies the wider it turns)
+    this.rate[i] = Math.min(cap, this.rate[i] + Math.max(-wind * 2, Math.min(wind, aim - this.rate[i])));
     steer(v, want, Math.min(this.rate[i] * dt, ang), sp, v);
     const l = Math.hypot(v.x, v.y, v.z) || 1;
     f.x = v.x / l; f.y = v.y / l; f.z = v.z / l;
+    // the lean: from the whole sideways acceleration, in the hull's own frame (N11)
+    { const q = 1 / Math.max(dt, 1e-3), k = sp / cur, tgt = leanFrom((v.x - ovx * k) * q, (v.y - ovy * k) * q, (v.z - ovz * k) * q, f, this.upv[i], 60, 1.1); this.bank[i] += (tgt - this.bank[i]) * (1 - Math.exp(-4 * dt)); }
     me.x += v.x * dt; me.y += v.y * dt; me.z += v.z * dt;
     if (gnd) {   // never under the ground or the sea: lifted to the clearance, its way down taken out
       const alt = gnd(me.x, me.y, me.z, gu);
@@ -476,8 +547,6 @@ export class Foes implements HostileHook {
       }
     }
     carryUp(this.upv[i], f, 1.5, dt);
-    const rate = (oz * f.x - ox * f.z) / Math.max(dt, 1e-3), tgt = Math.max(-1.1, Math.min(1.1, rate * 1.4));
-    this.bank[i] += (tgt - this.bank[i]) * (1 - Math.exp(-4 * dt));
   }
 
   /** Fire at the target when in range and inside the gun's arc: bursts led on its velocity, with the kind's error; a
@@ -491,9 +560,9 @@ export class Foes implements HostileHook {
     // where it leaves: a capital's four turrets in turn, else ahead of the nose
     let ox = me.x + f.x * d.radius * 0.6, oy = me.y + f.y * d.radius * 0.6, oz = me.z + f.z * d.radius * 0.6;
     if (d.style === Style.Capital) { const k = this.burst[i] % 4, al2 = (k < 2 ? 0.3 : -0.25) * d.length, sd = (k % 2 ? 1 : -1) * d.length * 0.09; ox = me.x + f.x * al2 - f.z * sd; oy = me.y + f.y * al2 + d.length * 0.05; oz = me.z + f.z * al2 + f.x * sd; }
-    // the lead: one pass of the intercept, aimed from where the bolt leaves (a big hull's gun is far off its centre)
-    const lt = dist / d.boltSpeed;
-    let ax = T.x + TV.x * lt - ox, ay = T.y + TV.y * lt - oy, az = T.z + TV.z * lt - oz;
+    // the lead: where bolt and target meet, from where the bolt leaves (a big hull's gun is far off its centre), less the share of its own way the bolt keeps
+    const mv = this.vel[i], qx = TV.x - 0.3 * mv.x, qy = TV.y - 0.3 * mv.y, qz = TV.z - 0.3 * mv.z, lt = interceptTime(T.x - ox, T.y - oy, T.z - oz, qx, qy, qz, d.boltSpeed, 3);
+    let ax = T.x + qx * lt - ox, ay = T.y + qy * lt - oy, az = T.z + qz * lt - oz;
     const al = Math.hypot(ax, ay, az) || 1; ax /= al; ay /= al; az /= al;
     if (ax * f.x + ay * f.y + az * f.z < Math.cos(d.turret)) return;
     if (this.kind[i] === FoeKind.Sniper && this.burst[i] === 0 && this.fireCd[i] <= 0) {
@@ -512,6 +581,7 @@ export class Foes implements HostileHook {
     this.bolt(ox, oy, oz, dx / dl * d.boltSpeed + this.vel[i].x * 0.3, dy / dl * d.boltSpeed + this.vel[i].y * 0.3, dz / dl * d.boltSpeed + this.vel[i].z * 0.3,
       (d.range * 1.15) / d.boltSpeed, d.dmg, this.side[i], this.kind[i] === FoeKind.Sniper ? 1 : 0);
     this.burst[i]--;
+    if (this.kind[i] === FoeKind.Sniper && this.state[i] === St.Attack) { this.enter(i, St.Break); this.sense[i] = -this.sense[i]; }   // it does not shoot twice from one place
     this.fireCd[i] = this.burst[i] > 0 ? d.gap : d.rest * (0.8 + 0.4 * this.rnd());
   }
 
@@ -663,7 +733,7 @@ export class Foes implements HostileHook {
   damageFoe(i: number, amount: number, type: number, mine: boolean): boolean {
     if (!this.live[i]) return false;
     applyDamage(this.hp[i], this.kind[i] as FoeKind, amount, type);
-    this.flash[i] = 1;
+    this.flash[i] = 1; this.heat[i] = Math.min(1.5, this.heat[i] + (amount < 3 ? 0.05 : 0.4));
     if (this.hp[i].hull > 0) return false;
     this.kill(i, mine);
     return true;

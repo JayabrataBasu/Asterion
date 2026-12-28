@@ -33,3 +33,24 @@ export function interceptTime(x: number, y: number, z: number, u: number, v: num
 
 /** Whether to be in a state, with hysteresis: entered under `enter`, left over `enter * wide`, and never left before `least` seconds. */
 export const stays = (inside: boolean, x: number, enter: number, held: number, least = 1.5, wide = 1.3): boolean => inside ? held < least || x < enter * wide : x < enter;
+
+/** How a pack's waiting ships stand about their target: all on one flank, in line abreast ahead of it, or half on either side. */
+export const enum Tactic { Flank = 0, Abreast = 1, Pincer = 2 }
+/** The place (from the target) of the waiting ship of rank `n` of `of`: (hx, hy, hz) the unit way the target flies (or the bearing of the pack),
+ *  `sg` the side a flank is on, `gap` between neighbours, `out` units off. Level across the way. */
+export function waitAt(t: Tactic, n: number, of: number, hx: number, hy: number, hz: number, sg: number, gap: number, off: number, out: Vec3): void {
+  const l = Math.sqrt(hx * hx + hz * hz) || 1, sx = -hz / l, sz = hx / l;   // to starboard of the way
+  let a: number, s: number;
+  if (t === Tactic.Abreast) { a = off; s = (n - (of - 1) / 2) * gap; }
+  else if (t === Tactic.Pincer) { a = gap * (n >> 1) * 0.8; s = (n & 1 ? 1 : -1) * off; }
+  else { a = gap * (n - (of - 1) / 2); s = sg * off; }
+  out.x = hx * a + sx * s; out.y = hy * a + (n % 3 - 1) * 0.3 * gap; out.z = hz * a + sz * s;
+}
+
+/** The lean (radians, + to port) of a hull whose up is `U` and nose `f` under the acceleration (x, y, z): from the part of it across the hull, less the more
+ *  of it is a pull up through the hull's own top (which needs no lean); `g` softens it, `most` caps it. */
+export function leanFrom(x: number, y: number, z: number, f: Readonly<Vec3>, U: Readonly<Vec3>, g: number, most: number): number {
+  const rx = f.y * U.z - f.z * U.y, ry = f.z * U.x - f.x * U.z, rz = f.x * U.y - f.y * U.x;   // starboard
+  const a = x * rx + y * ry + z * rz, u = x * U.x + y * U.y + z * U.z, b = Math.atan2(-a, Math.max(g * 0.4, g + u));
+  return b > most ? most : b < -most ? -most : b;
+}
