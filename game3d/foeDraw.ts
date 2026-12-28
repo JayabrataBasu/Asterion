@@ -276,11 +276,11 @@ export class FoeHud {
     // the warning before a big shot or a ram, over the crosshair
     if (this.warn > 0 && this.warnKind >= 0) {
       const w = `! ${WARN_LINE[this.warnKind]} !`, y = Math.floor(cy - 9);
-      if (y > 3) ui.text(Math.floor(cx - w.length / 2), y, w, Pri.Hud, Role.Hud, AMBER, 1.3 + 1.4 * pulse * this.warn, FLAGS);
+      if (y > 3) { const x0 = Math.floor(cx - w.length / 2); for (let q = -1; q <= w.length; q++) ui.gap(x0 + q, y, Pri.Hud, Role.Hud, FLAGS); ui.text(x0, y, w, Pri.Hud, Role.Hud, AMBER, 1.3 + 1.4 * pulse * this.warn, FLAGS); }
     }
     // a kill of the pilot's: four crosses about the crosshair; a cleared pack: its line
     if (this.kill > 0) { const r = 2 + Math.round((1 - this.kill) * 3); for (const sx of [-1, 1]) for (const sy of [-1, 1]) ui.put(Math.floor(cx + sx * r * 2), Math.floor(cy + sy * r), '×', Pri.Hud, Role.Hud, COLOUR.hit, this.kill * 2.4, 0, FLAGS); }
-    if (this.clearT > 0 && this.clearLine) { const y = Math.floor(cy - 13); if (y > 3) ui.text(Math.floor(cx - this.clearLine.length / 2), y, this.clearLine, Pri.Hud, Role.Hud, COLOUR.hudSel, Math.min(1.6, this.clearT * 3), FLAGS); }
+    if (this.clearT > 0 && this.clearLine) { const y = Math.floor(cy - 13); if (y > 3) { const x0 = Math.floor(cx - this.clearLine.length / 2); for (let q = -1; q <= this.clearLine.length; q++) ui.gap(x0 + q, y, Pri.Hud, Role.Hud, FLAGS); ui.text(x0, y, this.clearLine, Pri.Hud, Role.Hud, COLOUR.hudSel, Math.min(1.6, this.clearT * 3), FLAGS); } }
     // the kill feed at the top left, under the key hints
     const f = this.feed;
     for (let j = 0, row = rows - 3; j < FEED_N; j++) {

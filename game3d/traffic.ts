@@ -32,6 +32,8 @@ export const enum Role { Hauler = 0, Shuttle = 1, Patrol = 2, Drifter = 3 }
 export const enum Mode { /** a journey of its own, round and round (npcPose.ts) */ Route = 0, /** a fly-by (trafficPass.ts) */ Pass = 1, /** a visit round the pilot (trafficRoam.ts) */ Visit = 2 }
 export const enum Standing { Neutral = 0, Hostile = 1 }
 
+/** A ship making room flies off at this thrust, up to this much extra speed, for at most this many seconds. */
+const DEPART_A = 300, DEPART_V = 1_000, DEPART_S = 3.2, DEPART_FADE = 1.6, DEPART_AWAY = 25;
 /** At most this many ships have a slot (are simulated, drawn, on the radar); the plan itself holds at most MAX_DEFS. */
 export const TRAFFIC_CAP = 12, MAX_DEFS = 44;
 /** Slots kept for the fly-bys and the visits round the pilot (they always find one). */
@@ -311,10 +313,14 @@ export class Traffic {
   /** Per plan entry: 1 taken by foes.ts (a patrol fighting, for or against the pilot), 2 destroyed in this visit; such a ship
    *  has no slot here. */
   readonly taken = new Uint8Array(MAX_DEFS + SPECIAL_SLOTS);
+  /** Per ship: the clock before which one that flew off for room is not given a slot again (P3). */
+  private readonly away = new Float64Array(MAX_DEFS + SPECIAL_SLOTS);
   /** The visits round the pilot (trafficRoam.ts): the first of their defs, and what they know of the system to choose a role. */
   private localFirst = 0; private bodies: readonly Body[] = []; private siteList: readonly Site[] = [];
   /** Per slot: the distance to the pilot at the last step (to give the nearest ships the slots). */
   private readonly slotD2 = new Float64Array(TRAFFIC_CAP);
+  /** Per slot: seconds since the ship began to fly off to make room (P3; -1 none). It is let go once it is far off or DEPART_S have passed: it never just vanishes in sight. */
+  readonly leaveT = new Float32Array(TRAFFIC_CAP).fill(-1);
   private crowded = false;
 
   get isConfigured(): boolean { return this.configured; }
@@ -351,7 +357,7 @@ export class Traffic {
   /** Lets go of every ship (a jump, a new voyage). */
   dispose(): void {
     this.crowded = false; this.fresh = true;
-    this.ship.fill(-1); this.defSlot.fill(-1); this.visible.fill(0); this.used = this.shown = 0; this.neutrals.clear(); this.trails.resetAll(); this.bank.fill(0); this.launch.fill(-1);
+    this.ship.fill(-1); this.leaveT.fill(-1); this.defSlot.fill(-1); this.visible.fill(0); this.used = this.shown = 0; this.neutrals.clear(); this.trails.resetAll(); this.bank.fill(0); this.launch.fill(-1);
     for (let k = 0; k < TRAFFIC_CAP; k++) { this.name[k] = ''; this.off[k].x = this.off[k].y = this.off[k].z = 0; }
   }
 
@@ -412,6 +418,7 @@ export class Traffic {
       this.speed[k] = pose.speed; this.state[k] = pose.state; this.launch[k] = pose.launch; this.act[k] = pose.act; this.warp[k] = pose.warp;
       if (this.grow[k] < 1) this.grow[k] = Math.min(1, this.grow[k] + dt / GROW_S);
       { const g = this.grow[k]; this.fade[k] = pose.fade * g * g * (3 - 2 * g); }
+      if (this.leaveT[k] >= 0) { const u = Math.min(1, Math.max(0, (DEPART_S - this.leaveT[k]) / DEPART_FADE)); this.fade[k] *= u * u * (3 - 2 * u); }   // it dwindles as it goes
       // the lean: the way's own (npcPose.ts, begun before the turn) and the sidestep's, from the sideways push it is making
       const po = this.push[k], fh = Math.hypot(fw.x, fw.z) || 1, side = this.lean[k] += ((-fw.z * po.x + fw.x * po.z) / fh - this.lean[k]) * (1 - Math.exp(-2.5 * step));
       this.bank[k] = bankOf(-side + BANK_G * Math.tan(pose.bank)); this.acc[k] = pose.acc + po.x * fw.x + po.y * fw.y + po.z * fw.z; this.turn[k] = pose.turn - side / Math.max(60, hl);
@@ -428,12 +435,24 @@ export class Traffic {
     this.lastMs = performance.now() - t0;
   }
 
+  /** A ship giving up its slot flies off (P3): it speeds up along its heading, bent a little away from the pilot, for DEPART_S seconds or until it is a speck, then the slot is let go. */
+  private depart(k: number, pose: Pose, p: Readonly<Vec3>, dt: number): void {
+    const o = this.off[k], ov = this.offV[k], a = this.push[k], t = this.leaveT[k] += dt;
+    let rx = pose.x + o.x - p.x, ry = pose.y + o.y - p.y, rz = pose.z + o.z - p.z; const rl = Math.hypot(rx, ry, rz) || 1; rx /= rl; ry /= rl; rz /= rl;
+    let dx = pose.fx + 0.2 * rx, dy = pose.fy + 0.2 * ry, dz = pose.fz + 0.2 * rz; const dl = Math.hypot(dx, dy, dz) || 1; dx /= dl; dy /= dl; dz /= dl;
+    const sp = Math.hypot(ov.x, ov.y, ov.z), g = sp < DEPART_V ? DEPART_A * dt : 0;
+    ov.x += dx * g; ov.y += dy * g; ov.z += dz * g;
+    o.x += ov.x * dt; o.y += ov.y * dt; o.z += ov.z * dt; set(a, 0, 0, 0);
+    this.fear[k] = 0; this.alert[k] = Math.min(1, t * 2);   // its lights flash as it goes
+  }
+
   /** The reaction layer (P2; npcSteer.ts): steers slot `k` off its way and back. It gives way to the pilot and to the ships in lower slots by a push
    *  that begins well before they meet; flees a fight (a patrol goes toward it instead) and a pilot who shot it; a patrol now and then comes over for a
    *  look at the pilot; a formation's ships follow their leader's sidestep. The sidestep is a velocity that changes little by little, never more than
    *  the kind can do, and a spring brings the ship back onto its way. */
   private aside(k: number, pose: Pose, live: boolean, p: Readonly<Vec3>, pv: Readonly<Vec3>, mind: boolean, dt: number): void {
     const d = this.defs[this.ship[k]], react = REACT[d.kin];
+    if (this.leaveT[k] >= 0) { this.depart(k, pose, p, dt); return; }
     if (react === 0) return;   // a bulk freighter holds its course; the rest keep out of its way
     const o = this.off[k], ov = this.offV[k], a = this.push[k], w = this.want, G = this.goal, GV = this.goalV, span = Math.min(dt, 1), n = Math.max(1, Math.ceil(span / 0.034)), h = span / n;
     // the side it takes when it would meet something head on: its own starboard, level
@@ -448,7 +467,7 @@ export class Traffic {
     const scare = dd < FEAR_REACH ? fearOf(dd, FEAR_REACH) * free : 0; this.fear[k] += (scare - this.fear[k]) * (1 - Math.exp(-1.2 * span));
     // where the spring brings it: its way; for a formation's ship its leader's sidestep; for a patrol with an eye on somebody, over toward them
     set(G, 0, 0, 0); set(GV, 0, 0, 0);
-    const ls = d.follow >= 0 ? this.defSlot[d.follow] : -1, led = ls >= 0 && this.visible[ls] === 1;
+    const ls = d.follow >= 0 ? this.defSlot[d.follow] : -1, led = ls >= 0 && this.visible[ls] === 1 && this.leaveT[ls] < 0;
     let kp = 0.09, kd = 0.6, most = 1.5 * react;
     if (led) { const lo = this.off[ls], lv = this.offV[ls]; set(G, lo.x, lo.y, lo.z); set(GV, lv.x, lv.y, lv.z); kp = 0.64; kd = 1.6; most = 1.4 * react; }
     else if (patrol && live) {
@@ -467,7 +486,7 @@ export class Traffic {
       if (live) {
         for (let s = 0; s < k; s++) {
           const j = this.ship[s];
-          if (j < 0 || !this.visible[s] || (d.route !== undefined && this.defs[j].route === d.route)) continue;   // (its own formation keeps its places)
+          if (j < 0 || !this.visible[s] || this.leaveT[s] >= 0 || (d.route !== undefined && this.defs[j].route === d.route)) continue;   // (its own formation keeps its places)
           const b = this.sys[s], c = this.vel[s];
           pushAside(x - b.x, y - b.y, z - b.z, u - c.x, v - c.y, e - c.z, sepOf(own, this.len[s]), sx, 0, sz, w);
         }
@@ -504,7 +523,7 @@ export class Traffic {
 
   private take(i: number, k: number, pose: Pose): void {
     const d = this.defs[i];
-    this.defSlot[i] = k; this.ship[k] = i; this.name[k] = d.name; this.role[k] = d.role; this.len[k] = hullOf(d);
+    this.defSlot[i] = k; this.ship[k] = i; this.leaveT[k] = -1; this.name[k] = d.name; this.role[k] = d.role; this.len[k] = hullOf(d);
     set(this.off[k], 0, 0, 0); set(this.offV[k], 0, 0, 0); set(this.push[k], 0, 0, 0); this.trails.reset(k); this.bank[k] = this.lean[k] = 0; this.alert[k] = this.fear[k] = this.peek[k] = this.shot[k] = 0;
     set(this.fwd[k], pose.fx, pose.fy, pose.fz); levelUp(this.upv[k], this.fwd[k]);
     this.grow[k] = this.fresh ? 1 : 0; this.fade[k] = 0;
@@ -525,34 +544,35 @@ export class Traffic {
 
   private release(k: number): void {
     const i = this.ship[k]; if (i >= 0) this.defSlot[i] = -1;
-    this.ship[k] = -1; this.visible[k] = 0; this.name[k] = ''; this.trails.reset(k);
+    this.ship[k] = -1; this.leaveT[k] = -1; this.visible[k] = 0; this.name[k] = ''; this.trails.reset(k);
   }
 
   /** The plan's ships take the slots the specials leave, the nearest to the pilot first; when they are full a ship nearer than the
    *  farthest held one (by half as far again, and the held one beyond SHOW_FAR) takes its place. A few moves a step. */
   private givePlanSlots(t: number, p: Readonly<Vec3>, near: number, nose: Readonly<Vec3> | null): void {
     // in a crowd the visits step back, and their slots are the plan's
+    for (let s = 0; s < TRAFFIC_CAP; s++) if (this.leaveT[s] >= 0 && this.ship[s] >= 0 && this.leaveT[s] > DEPART_S) { this.away[this.ship[s]] = t + DEPART_AWAY; this.release(s); }   // it has flown off
     const room = TRAFFIC_CAP - (this.crowded ? PASS_SLOTS : SPECIAL_SLOTS), most = this.crowded ? PLAN_NEAR + LOCAL_SLOTS : PLAN_NEAR, pose = this.pose2;
     for (let round = 0; round < 6; round++) {
       let held = 0, far = -1, fd = -1, back = -1, bk = -1;
       for (let s = 0; s < TRAFFIC_CAP; s++) { const i = this.ship[s]; if (i >= 0 && i < this.passFirst) { held++; if (this.slotD2[s] > fd) { fd = this.slotD2[s]; far = s; }
         // the farthest of those well behind the pilot's back: it can go unseen
-        if (nose && this.slotD2[s] > bk && this.slotD2[s] < SHOW_FAR * SHOW_FAR) { const q = this.sys[s]; if ((q.x - p.x) * nose.x + (q.y - p.y) * nose.y + (q.z - p.z) * nose.z < -0.2 * Math.sqrt(this.slotD2[s])) { bk = this.slotD2[s]; back = s; } } } }
+        if (nose && this.leaveT[s] < 0 && this.slotD2[s] > bk && this.slotD2[s] < SHOW_FAR * SHOW_FAR) { const q = this.sys[s]; if ((q.x - p.x) * nose.x + (q.y - p.y) * nose.y + (q.z - p.z) * nose.z < -0.2 * Math.sqrt(this.slotD2[s])) { bk = this.slotD2[s]; back = s; } } } }
       if (held > room && fd > MESH_FAR * MESH_FAR) { this.release(far); continue; }   // the crowd has thinned: the visits' slots go back
       let best = -1, bd = near;
       for (let i = 0; i < this.passFirst; i++) {
-        if (this.taken[i] || this.defSlot[i] >= 0) continue;
+        if (this.taken[i] || this.defSlot[i] >= 0 || this.away[i] > t) continue;
         if (!poseAt(this.defs[i], t, pose)) continue;   // docked or out of the system: no slot yet
         const dx = pose.x - p.x, dy = pose.y - p.y, dz = pose.z - p.z, d2 = dx * dx + dy * dy + dz * dz;
         if (d2 < bd) { bd = d2; best = i; }
       }
       if (best < 0) return;
       // at most PLAN_NEAR of the plan's ships within 25k of the pilot (a station's lanes are not the whole sky)
-      if (bd < SHOW_FAR * SHOW_FAR) { let nh = 0; for (let s = 0; s < TRAFFIC_CAP; s++) if (this.ship[s] >= 0 && this.ship[s] < this.passFirst && this.slotD2[s] < SHOW_FAR * SHOW_FAR) nh++; if (nh >= most) { if (back < 0 || bd * 1.5 > bk) return; this.release(back); this.take(best, back, (poseAt(this.defs[best], t, pose), pose)); this.slotD2[back] = bd; continue; } }
+      if (bd < SHOW_FAR * SHOW_FAR) { let nh = 0; for (let s = 0; s < TRAFFIC_CAP; s++) if (this.ship[s] >= 0 && this.ship[s] < this.passFirst && this.slotD2[s] < SHOW_FAR * SHOW_FAR && this.leaveT[s] < 0) nh++; if (nh >= most) { if (back < 0 || bd * 1.5 > bk) return; this.leaveT[back] = 0; continue; } }
       let k = -1;
       if (held < room) { for (let s = 0; s < TRAFFIC_CAP; s++) if (this.ship[s] < 0) { k = s; break; } }
       else if (far >= 0 && fd > MESH_FAR * MESH_FAR && bd * 2.25 < fd) { k = far; this.release(far); }
-      else if (back >= 0 && bd * 1.5 < bk) { k = back; this.release(back); }
+      else if (back >= 0 && bd * 1.5 < bk) { this.leaveT[back] = 0; continue; }   // the one behind the pilot's back flies off; the nearer one takes its slot when it is gone
       if (k < 0) return;
       poseAt(this.defs[best], t, pose);
       this.take(best, k, pose); this.slotD2[k] = bd;
