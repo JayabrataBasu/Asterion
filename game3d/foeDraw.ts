@@ -120,6 +120,7 @@ export class HitMarks {
 /** Arrows by the way's sector, as radarKinds.ts ARROWS (8 ways, from up, clockwise; the atlas has no diagonal heads). */
 const ARROWS = ['▲', '╱', '▶', '╲', '▼', '╱', '◀', '╲'] as const;
 /** Shield feedback colours and the seconds each cue lasts (P3). */
+const WARN_TEXT: readonly string[] = WARN_LINE.map(l => `! ${l} !`);
 const SHIELD_RGB: Rgb = [0.5, 1.4, 2.4], AMBER: Rgb = [3.0, 1.7, 0.25];
 export const RING_S = 0.9, DOWN_S = 1.6, KILL_S = 0.7, CLEAR_S = 2.4, LOW_HULL = 0.3, EDGE_REACH = 3_000, WARN_AT = 0.08;
 /** Which states of a hostile are an attack on the pilot (the rest hold their places, break off or flee). */
@@ -275,11 +276,11 @@ export class FoeHud {
     }
     // the warning before a big shot or a ram, over the crosshair
     if (this.warn > 0 && this.warnKind >= 0) {
-      const w = `! ${WARN_LINE[this.warnKind]} !`, y = Math.floor(cy + 9);
+      const w = WARN_TEXT[this.warnKind] as string, y = Math.floor(cy + 9);
       if (y < rows - 4) { const x0 = Math.floor(cx - w.length / 2); ui.text(x0, y, w, Pri.Hud, Role.Hud, AMBER, 1.3 + 1.4 * pulse * this.warn, FLAGS); for (let q = -1; q <= w.length; q++) ui.gap(x0 + q, y, Pri.Hud, Role.Hud, FLAGS); }
     }
     // a kill of the pilot's: four crosses about the crosshair; a cleared pack: its line
-    if (this.kill > 0) { const r = 2 + Math.round((1 - this.kill) * 3); for (const sx of [-1, 1]) for (const sy of [-1, 1]) ui.put(Math.floor(cx + sx * r * 2), Math.floor(cy + sy * r), '×', Pri.Hud, Role.Hud, COLOUR.hit, this.kill * 2.4, 0, FLAGS); }
+    if (this.kill > 0) { const r = 2 + Math.round((1 - this.kill) * 3); for (let q = 0; q < 4; q++) { const sx = q & 1 ? 1 : -1, sy = q & 2 ? 1 : -1; ui.put(Math.floor(cx + sx * r * 2), Math.floor(cy + sy * r), '×', Pri.Hud, Role.Hud, COLOUR.hit, this.kill * 2.4, 0, FLAGS); } }
     if (this.clearT > 0 && this.clearLine) { const y = Math.floor(cy + 13); if (y < rows - 4) { const x0 = Math.floor(cx - this.clearLine.length / 2); ui.text(x0, y, this.clearLine, Pri.Hud, Role.Hud, COLOUR.hudSel, Math.min(1.6, this.clearT * 3), FLAGS); for (let q = -1; q <= this.clearLine.length; q++) ui.gap(x0 + q, y, Pri.Hud, Role.Hud, FLAGS); } }
     // the kill feed at the top left, under the key hints
     const f = this.feed;
