@@ -28,6 +28,9 @@ describe('range', () => {
     expect(rangeFor(r * 20, r, 400000, 2000)).toBe(local);                  // never under the local range
     expect(rangeFor(r2 * 20, r2, 400000, -1, 3000)).toBe(5000);               // a fight, no target: a combat radar
     expect(rangeFor(r2 * 20, r2, 400000, -1, 100)).toBe(3000);
+    expect(rangeFor(r * 20, r, 400000, -1, 900)).toBe(3000);                // not floored by a planet's local range
+    expect(rangeFor(r * 1.5, r, 400000, -1, 900)).toBe(3000);               // nor near it, with the hostile well inside it
+    expect(rangeFor(r * 1.5, r, 400000, -1, 90000)).toBe(local);            // a far one does not shrink the local view
     expect(rangeFor(r2 * 20, r2, 400000, 100000, 3000)).toBe(150000);         // a target still decides
   });
 });

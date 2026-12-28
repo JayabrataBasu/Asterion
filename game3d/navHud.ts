@@ -50,9 +50,13 @@ const FOE_ROOM = 1.6, FOE_MIN = 2500;
  *  body's centre; `toTarget`: to the target's centre (-1: no target). Never less than the local range. */
 export function rangeFor(toActive: number, radius: number, farthest: number, toTarget: number, toFoe = -1): number {
   const local = niceRange(LOCAL_RADII * radius);
+  // hostiles about and no target: a combat radar sized to the nearest hostile (P1, B6), smaller than the local or whole-system range it replaces
+  if (toTarget < 0 && toFoe >= 0) {
+    const f = niceRange(Math.max(FOE_MIN, FOE_ROOM * toFoe));
+    if (toActive >= LOCAL_AT * radius) return Math.min(f, niceRange(SYSTEM_ROOM * farthest));
+    if (f < local) return f;
+  }
   if (toActive < LOCAL_AT * radius) return local;
-  // in open space with hostiles about and no target: the radar is a combat radar, sized to the nearest hostile (P1, B6), not the whole system
-  if (toTarget < 0 && toFoe >= 0) return Math.max(local, Math.min(niceRange(SYSTEM_ROOM * farthest), niceRange(Math.max(FOE_MIN, FOE_ROOM * toFoe))));
   const far = toTarget >= 0 ? TARGET_ROOM * toTarget : SYSTEM_ROOM * farthest;
   return Math.max(local, niceRange(far));
 }
