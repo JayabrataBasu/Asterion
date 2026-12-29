@@ -6,25 +6,53 @@
 <title>ASTERION</title>
 <link rel="icon" href="data:,">
 <style>
-  html,body{margin:0;min-height:100%;background:#000;color:#cfe;font:16px/1.5 ui-monospace,Menlo,Consolas,monospace}
-  body{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;padding:24px;box-sizing:border-box}
-  h1{margin:0 0 4px;font-size:44px;letter-spacing:.5em;color:#ffd75f;font-weight:400;text-indent:.5em}
-  .sub{margin:0 0 36px;color:#7fb;opacity:.8}
-  .modes{display:flex;gap:24px;flex-wrap:wrap;justify-content:center}
-  a.mode{display:block;width:300px;padding:22px 24px;border:1px solid #3a6;color:#cfe;text-decoration:none;background:#041008}
-  a.mode:hover,a.mode:focus{outline:none;border-color:#ffd75f;background:#0a2014}
-  a.mode b{display:block;font-size:22px;color:#ffd75f;margin-bottom:6px;font-weight:400;letter-spacing:.2em}
-  a.mode span{font-size:14px;opacity:.85}
-  .foot{margin-top:36px;font-size:13px;opacity:.55;text-align:center;max-width:640px}
+  :root{--g:#3fd68a;--y:#ffd75f;--bg:#020906}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:#cfe;font:16px/1.4 ui-monospace,Menlo,Consolas,monospace;overflow:hidden}
+  body{display:flex;flex-direction:column}
+  body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:5;
+    background:repeating-linear-gradient(0deg,#0000 0 2px,#0003 2px 3px)}
+  header{flex:0 0 auto;text-align:center;padding:3vh 0 1vh}
+  h1{margin:0;font-weight:400;font-size:clamp(28px,6vw,72px);letter-spacing:.6em;text-indent:.6em;color:var(--y);text-shadow:0 0 18px #ffd75f66}
+  .sub{margin:4px 0 0;color:var(--g);letter-spacing:.35em;font-size:clamp(12px,1.6vw,18px)}
+  main{flex:1;display:flex;gap:3vw;padding:2vh 3vw 3vh;min-height:0}
+  a.mode{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-decoration:none;color:#cfe;
+    border:2px solid #1f6f48;position:relative;background:#03140c;min-width:0;transition:.12s}
+  a.mode::before,a.mode::after{content:"";position:absolute;width:28px;height:28px;border:3px solid var(--g)}
+  a.mode::before{left:-2px;top:-2px;border-right:0;border-bottom:0}
+  a.mode::after{right:-2px;bottom:-2px;border-left:0;border-top:0}
+  a.mode:hover,a.mode:focus{outline:none;border-color:var(--y);background:#0a2417;box-shadow:0 0 60px #ffd75f22 inset,0 0 30px #ffd75f22}
+  a.mode:hover::before,a.mode:hover::after,a.mode:focus::before,a.mode:focus::after{border-color:var(--y)}
+  .big{font-size:clamp(90px,26vw,420px);line-height:.9;color:var(--y);letter-spacing:.04em;text-shadow:0 0 40px #ffd75f44;font-weight:700}
+  .tag{margin-top:2vh;font-size:clamp(14px,2.2vw,28px);letter-spacing:.3em;color:var(--g);text-align:center}
+  .desc{margin-top:1.2vh;font-size:clamp(12px,1.5vw,19px);opacity:.8;text-align:center;max-width:32ch;padding:0 12px}
+  .key{margin-top:2vh;font-size:clamp(12px,1.4vw,18px);color:var(--y);border:1px solid #ffd75f66;padding:4px 14px;letter-spacing:.2em}
+  footer{flex:0 0 auto;text-align:center;padding:0 0 2vh;font-size:13px;opacity:.55;letter-spacing:.15em}
+  @media(max-width:700px){main{flex-direction:column}.big{font-size:30vw}}
 </style>
 </head>
 <body>
-<h1>ASTERION</h1>
-<p class="sub">Choose how to fly.</p>
-<div class="modes">
-  <a class="mode" href="play2d.html" autofocus><b>2D</b><span>The top-down game: chart a route, trade, fight, upgrade.</span></a>
-  <a class="mode" href="game3d/play.html"><b>3D</b><span>First-person flight in a character-cell world: Voyage, Free flight and Dogfight. Needs a desktop browser with WebGL.</span></a>
-</div>
-<p class="foot">The 3D game is still in development. Progress in the two games is saved separately.</p>
+<header><h1>ASTERION</h1><p class="sub">SELECT MODE</p></header>
+<main>
+  <a class="mode" id="m2" href="play2d.html" autofocus>
+    <div class="big">2D</div><div class="tag">TOP-DOWN</div>
+    <div class="desc">Chart a route, trade, fight, upgrade.</div><div class="key">PRESS 1</div>
+  </a>
+  <a class="mode" id="m3" href="game3d/play.html">
+    <div class="big">3D</div><div class="tag">FIRST-PERSON</div>
+    <div class="desc">Voyage, Free flight and Dogfight. Needs a desktop browser with WebGL.</div><div class="key">PRESS 2</div>
+  </a>
+</main>
+<footer>CLICK A MODE, OR PRESS 1 OR 2 &middot; ARROWS MOVE &middot; ENTER STARTS &middot; EACH GAME SAVES SEPARATELY</footer>
+<script>
+  var a=[document.getElementById('m2'),document.getElementById('m3')];
+  addEventListener('keydown',function(e){
+    if(e.key==='1')location.href=a[0].href;
+    else if(e.key==='2')location.href=a[1].href;
+    else if(e.key==='ArrowLeft')a[0].focus();
+    else if(e.key==='ArrowRight')a[1].focus();
+  });
+  a[0].focus();
+</script>
 </body>
 </html>
