@@ -41,6 +41,8 @@ void main(){
     float rim = pow(1.0 - abs(dot(n, normalize(-vRel))), 2.0);
     col = vCol * (0.13 + 0.32 * uLift + (0.95 - 0.1 * uLift) * diff) + uSky * (0.5 + 0.5 * n.y) * 0.1 + vec3(0.07 + 0.22 * uLift) * rim;
   }
+  float dens = clamp((uSky.b - 0.09) / 0.7, 0.0, 1.0);                             // in air (uSky: the sky's light where the camera is) a far hull goes into the haze
+  col = mix(col, uSky * 1.1, dens * (1.0 - exp(-vW / 7000.0)));
   o = vec4(col, 1.0);
   gl_FragDepth = z;
 }`;

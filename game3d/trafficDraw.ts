@@ -20,6 +20,8 @@ const ENGINE: readonly Rgb[] = [[3.0, 1.7, 0.6], [0.8, 2.4, 3.1], [1.8, 2.4, 3.4
 /** The streak out of cruise (or into it), the retro thrusters' and side jets' gas, and the light a ship flashes when it gives way or flees. */
 const STREAK: Rgb = [1.6, 2.4, 3.6], GAS: Rgb = [2.0, 2.3, 2.6], AMBER: Rgb = [3.4, 2.0, 0.3];
 export const STREAK_LEN = 2_600;
+/** A lander's trail (P2b): this many rows of white vapour. */
+export const AIR_CELLS = 26; const VAPOUR: Rgb = [1.5, 1.55, 1.65];
 const RED: Rgb = [3.0, 0.4, 0.35], GREEN: Rgb = [0.4, 2.8, 0.7], WHITE: Rgb = [3.2, 3.2, 3.0];
 const at = { x: 0, y: 0, depth: 0 };
 
@@ -46,6 +48,7 @@ export class TrafficPainter extends HazardPainter {
   }
 
   private ship(c: Vec3, f: Vec3, dist: number, role: number, length: number, speed: number, state: number, t: number, seed: number, slot: number, tr: Traffic): void {
+    const fade = tr.fade[slot]; if (fade < 0.01) return;   // out of sight
     const boost = tr.boost[slot], L = length * boost, px = boost > 0 ? L * this.rows / (Math.max(dist, 1) * 2 * this.tanY) : 0, eng = ENGINE[role];
     // a strobe's blink: a short flash every 1.4 s, each ship out of step
     const ph = ((t + (seed % 97) * 0.0151 + slot * 0.37) % 1.4) / 1.4, strobe = ph < 0.1 ? 1 : 0;
@@ -58,7 +61,7 @@ export class TrafficPainter extends HazardPainter {
     // a speck: a blinking light only
     if (boost <= 0) {
       if (!this.p.project(c, at)) return;
-      this.put(at.x, at.y, strobe ? '✦' : '·', strobe ? WHITE : eng, strobe ? 2.6 : 0.9, at.depth, Pri.Hull, CellRole.Flare, CRISP);
+      this.put(at.x, at.y, strobe ? '✦' : '·', strobe ? WHITE : eng, (strobe ? 2.6 : 0.9) * fade, at.depth, Pri.Hull, CellRole.Flare, CRISP);
       return;
     }
     const F = this.F, U = this.U, R = this.R, o = this.o, shape = shipShape(role, seed), k = L / lengthOf(shape);
@@ -69,7 +72,7 @@ export class TrafficPainter extends HazardPainter {
     const dot = Math.min(1, Math.max(0, (28 - px) / 6)) * Math.min(1, px / 4);   // it comes and goes with the size, never at once
     if (dot > 0.05) {   // far: a bright point at the stern, always lit (a ship at 10k is still found by its engine)
       o.x = rx; o.y = ry; o.z = rz;
-      if (this.p.project(o, at)) this.put(at.x, at.y, '●', eng, (2.2 + 1.4 * thrust) * burning * dot, at.depth, Pri.Hull, CellRole.Flare, CRISP);
+      if (this.p.project(o, at)) this.put(at.x, at.y, '●', eng, (2.2 + 1.4 * thrust) * burning * dot * fade, at.depth, Pri.Hull, CellRole.Flare, CRISP);
     }
     // the trail: the places the ship has been, joined, fading with age and stretched with the hull's blow-up
     // only a ship that is moving under its own power (not cruising in or out) and near: short, thin, one colour (M6 J2)
@@ -99,8 +102,8 @@ export class TrafficPainter extends HazardPainter {
         // the exhaust: a short faint line behind the engine
         if (px >= 6) {
           // longer as it speeds up, almost out as it brakes
-          const push = Math.max(-1, Math.min(1, acc / lim.aFwd)), l = Math.min((20 + 70 * thrust + 110 * Math.max(0, push)) * (1 + 0.8 * Math.min(0, push)) * L / 420, TRAIL_CELLS * (2 + 1.5 * Math.max(0, push)) * (Math.max(1, Math.hypot(o.x - this.p.camPos.x, o.y - this.p.camPos.y, o.z - this.p.camPos.z)) * this.tanY / this.rows)), bx = o.x - F.x * l, by = o.y - F.y * l, bz = o.z - F.z * l;
-          this.line(o.x, o.y, o.z, bx, by, bz, '·', ' ', eng, (0.9 + 1.1 * Math.max(0, push)) * thrust, 0.05, Pri.Trail, CellRole.Trail, CRISP, false);
+          const push = Math.max(-1, Math.min(1, acc / lim.aFwd)), l = Math.min((0.14 + 0.36 * thrust + 0.4 * Math.max(0, push)) * (1 + 0.8 * Math.min(0, push)) * L, TRAIL_CELLS * (2 + 1.5 * Math.max(0, push)) * (Math.max(1, Math.hypot(o.x - this.p.camPos.x, o.y - this.p.camPos.y, o.z - this.p.camPos.z)) * this.tanY / this.rows)), bx = o.x - F.x * l, by = o.y - F.y * l, bz = o.z - F.z * l;
+          this.line(o.x, o.y, o.z, bx, by, bz, '*', '·', eng, (1.8 + 1.3 * Math.max(0, push)) * thrust, 0.1, Pri.Trail, CellRole.Trail, CRISP, false);
         }
       } else if (kind === 2) {
         if (strobe) this.put(at.x, at.y, '✦', WHITE, 2.6, at.depth, Pri.Hull, CellRole.Flare, CRISP);
@@ -117,7 +120,8 @@ export class TrafficPainter extends HazardPainter {
   private trail(c: Vec3, F: Vec3, rx: number, ry: number, rz: number, boost: number, eng: Rgb, thrust: number, show: number, slot: number, tr: Traffic, row: number): void {
     const T = tr.trails, org = tr.org, n = T.count(slot);
     if (n === 0) return;
-    const cap = TRAIL_CELLS * row, bright = (0.8 + 0.8 * thrust) * show;   // it fades in and out at the edges of when it is shown
+    const air = tr.def(slot)?.lander === true, cap = (air ? AIR_CELLS : TRAIL_CELLS) * row; if (air) eng = VAPOUR;   // a lander's white trail in the air
+    const bright = (0.8 + 0.8 * thrust) * show;   // it fades in and out at the edges of when it is shown
     let qx = rx, qy = ry, qz = rz, run = 0;
     for (let i = 0; i < n && run < cap; i++) {
       const o = T.at(slot, i);

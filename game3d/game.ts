@@ -689,12 +689,26 @@ export class Game {
 
   /** The ambient ships near enough to spot, in the interface grid: a grey bracket pair round each within TAG_RANGE (not the target:
    *  its own marker says it), and a thin name and role under it within NAME_RANGE. Keeps off the HUD's blocks. Allocates nothing. */
+  private readonly tagBox = new Int16Array(4 * 2 * TRAFFIC_CAP); private tagN = 0; private readonly tagOrder = new Uint8Array(TRAFFIC_CAP); private readonly tagD = new Float64Array(TRAFFIC_CAP);
+  /** Whether nothing marked so far this frame lies in columns x0..x1 of rows y0..y1; it is then noted as taken (P2b: ships' marks do not fall on each other). */
+  private tagFree(x0: number, x1: number, y0: number, y1: number): boolean {
+    const b = this.tagBox; for (let i = 0; i < this.tagN; i++) { const o = 4 * i; if (x0 <= b[o + 1] && x1 >= b[o] && y0 <= b[o + 3] && y1 >= b[o + 2]) return false; }
+    if (this.tagN < 2 * TRAFFIC_CAP) { const o = 4 * this.tagN++; b[o] = x0; b[o + 1] = x1; b[o + 2] = y0; b[o + 3] = y1; }
+    return true;
+  }
   private trafficTags(): void {
     const { proj, camera, renderer, traffic, clear } = this, ui = this.uiCells, cols = renderer.uiCols, rows = renderer.uiRows, ti = this.target.index - this.stationIndex - 1;
     proj.set(camera.pos, camera.q, cols, rows, TAN_Y);
     const cam = camera.pos, ab = this.approachHud.box;
+    // the nearest first: it is the one that keeps its mark where two would fall on each other
+    const ord = this.tagOrder, far = this.tagD; let m = 0; this.tagN = 0;
     for (let k = 0; k < TRAFFIC_CAP; k++) {
-      if (!traffic.isShown(k) || k === ti) continue;
+      if (!traffic.isShown(k) || k === ti || traffic.fade[k] < 0.3) continue;
+      const c = traffic.rel[k], dx = c.x - cam.x, dy = c.y - cam.y, dz = c.z - cam.z, d = dx * dx + dy * dy + dz * dz; far[k] = d;
+      let q = m++; while (q > 0 && far[ord[q - 1]] > d) { ord[q] = ord[q - 1]; q--; } ord[q] = k;
+    }
+    for (let i = 0; i < m; i++) {
+      const k = ord[i];
       const c = traffic.rel[k], dist = Math.hypot(c.x - cam.x, c.y - cam.y, c.z - cam.z);
       if (dist > TAG_RANGE || !proj.project(c, siteAt)) continue;
       const role = traffic.role[k], L = traffic.len[k] * traffic.boost[k];
@@ -703,12 +717,14 @@ export class Game {
       if (x - half < clear.cols && y < clear.rows) continue;
       if (x + half > cols - (clear.rcols ?? 0) && y < (clear.rrows ?? 0)) continue;
       if (ab.w > 0 && x - half < ab.x + ab.w && x + half > ab.x && y >= ab.y - 2 && y < ab.y + ab.h) continue;
+      if (!this.tagFree(x - half, x + half, y, y)) continue;
       const near = dist < NAME_RANGE, k0 = near ? 0.8 : 0.5;
       ui.put(x - half, y, '[', Pri.Hud, Role.Hud, TAG_GREY, k0, 0, TAG_FLAGS); ui.put(x + half, y, ']', Pri.Hud, Role.Hud, TAG_GREY, k0, 0, TAG_FLAGS);
       if (!near) continue;
       const def = traffic.def(k), name = def ? def.name : '', word = ROLES[role].name, w = name.length + 1 + word.length, x0 = x - (w >> 1), ty = y - 1 - Math.round(half / 3);
       if (x0 < 1 || x0 + w >= cols - 1 || ty < 1) continue;
       if (this.tagW > 0 && Math.abs(ty - this.tagY) <= 1 && x0 < this.tagX + this.tagW + 1 && x0 + w > this.tagX - 1) continue;   // not over the station's name (B10)
+      if (!this.tagFree(x0 - 1, x0 + w, ty, ty)) continue;
       for (let i = 0; i < name.length; i++) ui.put(x0 + i, ty, name[i], Pri.Hud, Role.Hud, TAG_GREY, 0.85, 0, TAG_FLAGS);
       for (let i = 0; i < word.length; i++) ui.put(x0 + name.length + 1 + i, ty, word[i], Pri.Hud, Role.Hud, TAG_DIM, 0.7, 0, TAG_FLAGS);
     }

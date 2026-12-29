@@ -1,7 +1,7 @@
 /** The roaming ships of a system's plan (M6 J2, laid anew in P2): everything that is not the station's own. Each is a repeating cycle of its own
  *  (npcPose.ts Route), so coming back a few minutes later finds the same traffic in its next phase, and no two have the same period. P2: a ship is
  *  seen where there is something to do. It drops out of cruise a few kilometres from a world's port, a site, a gate or the station, does what it came
- *  for there (circles while it loads, skims a gas giant, weaves over a belt, looks a derelict over, keeps a beat) and goes into cruise again; the long
+ *  for there (goes slowly by its approaches, skims a gas giant, weaves over a belt, looks a derelict over, keeps a beat) and goes into cruise again; the long
  *  way between two worlds is flown at cruise, out of sight. The mix comes from the system: ringed worlds draw haulers, gas giants tankers, ore belts
  *  prospectors, piracy patrols, wealth couriers and more hulls; a few come in from the far edge or a wormhole and leave again.
  *  Pure: made once a visit, nothing per frame. */
@@ -68,12 +68,10 @@ function build(cls: K, i: number, num: number, tag: string, r: Rng, ctx: RoamCtx
   const legs: Leg[] = [], spots: Spot[] = [];
   const L = (): (typeof LIMITS)[number] => LIMITS[role as number as Kin];
   const add = (s: Spot, g: Leg): void => { spots.push(s); legs.push(g); };
-  /** Out of cruise, `laps` slow rounds over the port while it loads, and away. */
-  const hold = (s: Spot, laps: number, say: string): void => {
-    const V = L().vMax, big = role === Role.Hauler, H = big ? 2_100 : 1_700, W = big ? 900 : 850, v = pick(r, 0.4, 0.5) * V, pts = [on(s, -12_500, 3_600, 500), on(s, -5_200, W)], vs = [V, 0.75 * V], a = pts.length;
-    for (let k = 0; k < laps; k++) { pts.push(on(s, H, W), on(s, H, -W), on(s, -H, -W), on(s, -H, W)); vs.push(v, v, v, v); }
-    const b = pts.length - 1; pts.push(on(s, H + 2_600, W + 300), on(s, 13_000, 4_600, 700)); vs.push(V, V);
-    add(s, makeLeg({ pts, v: vs, from: End.Warp, to: End.Warp, words: say, hold: [a, b] }, L()));
+  /** A call at a world (P2b): out of cruise, down slowly along its approaches and up and away the other side: one long curve over it, no circling. */
+  const hold = (s: Spot, say: string): void => {
+    const V = pick(r, 0.88, 1) * L().vMax, v = pick(r, 0.5, 0.65) * V;
+    add(s, makeLeg({ pts: [on(s, -12_500, 4_200, 500), on(s, -4_500, 200), on(s, 4_500, 200), on(s, 12_500, 4_600, 700)], v: [V, v, 0.85 * V, V], from: End.Warp, to: End.Warp, words: say, wide: 4 }, L()));
   };
   /** Out of cruise, by, and away again. */
   const by = (s: Spot, v: number, say: string): void => add(s, makeLeg({ pts: [on(s, -13_500, 4_200, 600), on(s, -3_000, 400), on(s, 5_500, 700, -200), on(s, 13_500, 6_000, 400)], v, from: End.Warp, to: End.Warp, words: say }, L()));
@@ -86,18 +84,18 @@ function build(cls: K, i: number, num: number, tag: string, r: Rng, ctx: RoamCtx
   };
   const people = (): string => flip() ? 'CREW AND MAIL' : `${2 + Math.floor(r.next() * 9)} PASSENGERS`;
   switch (cls) {
-    case K.Haul: {   // from port to port to port, circling at each while it loads
+    case K.Haul: {   // from port to port to port
       const a = pl.ring.length && r.next() < 0.6 ? one(pl.ring) : one(bodies), b = otherThan(a), c = otherThan(b), stops = c.index === a.index || c.index === b.index ? [a, b] : [a, b, c];
       cargo = good(); title = `HAULING ${words(a)} - ${words(b)}`;
-      for (let q = 0; q < stops.length; q++) hold(port(stops[q], stops[(q + 1) % stops.length].pos), 2 + Math.floor(r.next() * 3), title);
+      for (let q = 0; q < stops.length; q++) hold(port(stops[q], stops[(q + 1) % stops.length].pos), title);
       if (ctx.station && r.next() < 0.6) by(home(), 0.85 * L().vMax, title);
       break;
     }
     case K.Tanker: {   // skims a gas giant, then home with it
       const g = one(pl.gas), hb = otherThan(g); cargo = `${20 + Math.floor(r.next() * 20)} UNITS FUEL CELLS`; title = `TANKER RUN: ${words(g)} - ${ctx.station ? 'STATION' : words(hb)}`;
       const skim = pick(r, 90, 125), s = port(g, ctx.station ? ctx.station.pos : hb.pos);   // low over the clouds, along them, and round again
-      add(s, makeLeg({ pts: [on(s, -14_000, 3_500), on(s, -7_000, -2_800), on(s, 7_000, -2_800), on(s, 9_000, 1_600), on(s, -8_000, 1_600), on(s, -9_500, -2_800), on(s, 6_000, -2_800), on(s, 14_000, 4_000)], v: [170, skim, skim, skim, skim, skim, 170], from: End.Warp, to: End.Warp, words: title }, L()));
-      if (ctx.station) hold(home(), 2, title); else hold(port(hb, g.pos), 3, title);
+      add(s, makeLeg({ pts: [on(s, -14_000, 3_500), on(s, -7_000, -2_800), on(s, 7_000, -2_800), on(s, 9_000, 1_600), on(s, -8_000, 1_600), on(s, -9_500, -2_800), on(s, 6_000, -2_800), on(s, 14_000, 4_000)], v: [1.5 * skim > 170 ? 170 : 1.5 * skim, skim, skim, skim, skim, skim, 1.35 * skim], from: End.Warp, to: End.Warp, words: title }, L()));
+      if (ctx.station) hold(home(), title); else hold(port(hb, g.pos), title);
       break;
     }
     case K.Prospect: {   // weaves to and fro over a belt
@@ -119,15 +117,15 @@ function build(cls: K, i: number, num: number, tag: string, r: Rng, ctx: RoamCtx
       cargo = role === Role.Patrol ? 'NONE - PATROL CRAFT' : role === Role.Shuttle ? people() : good(); title = `IN ORBIT OF ${words(b)}`; orbit(b, pick(r, 0.5, 0.95) * L().vMax, title);
       break;
     }
-    case K.Race: {   // a racetrack or a figure of eight over a world's approaches
-      const a = one(bodies), s = port(a, otherThan(a).pos), eight = flip(), H = pick(r, 4_500, 7_500), W = pick(r, 1_600, 2_800); role = flip() ? Role.Patrol : Role.Shuttle;
-      cargo = role === Role.Patrol ? 'NONE - PATROL CRAFT' : 'CREW AND MAIL'; title = `${eight ? 'FIGURE OF EIGHT' : 'RACETRACK'} OVER ${words(a)}`;
-      round(s, eight ? [on(s, -H, -W), on(s, H, W), on(s, H, -W), on(s, -H, W)] : [on(s, -H, -W), on(s, H, -W), on(s, H, W), on(s, -H, W)], pick(r, 0.55, 0.85) * L().vMax, title);
+    case K.Race: {   // a picket line over a world's approaches: a long way out and back
+      const a = one(bodies), s = port(a, otherThan(a).pos), H = pick(r, 7_500, 11_000), W = pick(r, 1_600, 2_800); role = Role.Patrol;
+      cargo = 'NONE - PATROL CRAFT'; title = `PICKET LINE OVER ${words(a)}`;
+      round(s, [on(s, -H, -W), on(s, H, -W), on(s, H, W), on(s, -H, W)], pick(r, 0.55, 0.85) * L().vMax, title);
       break;
     }
     case K.Courier: {   // a round of quick calls
       role = Role.Shuttle; cargo = people(); title = 'COURIER ROUTE ACROSS THE SYSTEM'; const k = 3 + Math.floor(r.next() * 3);
-      for (let q = 0; q < k; q++) { const b = one(bodies); if (ctx.station && q === 1) by(home(), pick(r, 0.8, 1) * L().vMax, title); else if (r.next() < 0.4) hold(port(b, otherThan(b).pos), 1, title); else by(port(b, otherThan(b).pos), pick(r, 0.7, 1) * L().vMax, title); }
+      for (let q = 0; q < k; q++) { const b = one(bodies); if (ctx.station && q === 1) by(home(), pick(r, 0.8, 1) * L().vMax, title); else if (r.next() < 0.4) hold(port(b, otherThan(b).pos), title); else by(port(b, otherThan(b).pos), pick(r, 0.7, 1) * L().vMax, title); }
       break;
     }
     case K.Depart: {   // part of an orbit, then off to another world and back
@@ -135,7 +133,7 @@ function build(cls: K, i: number, num: number, tag: string, r: Rng, ctx: RoamCtx
       role = flip() ? Role.Shuttle : Role.Hauler; cargo = role === Role.Hauler ? good() : 'CREW AND MAIL'; title = `LAPS OF ${words(a)}, THEN ${words(b)}`;
       const pts: Vec3[] = []; for (let q = 0; q <= n; q++) { const th = (q - n / 2) * st; pts.push(on(s, Math.sin(th) * R, (Math.cos(th) - 1) * R)); }
       add(s, makeLeg({ pts, v: pick(r, 0.7, 1) * L().vMax, from: End.Warp, to: End.Warp, words: title, wide: 40 }, L()));
-      hold(port(b, a.pos), 1 + Math.floor(r.next() * 3), title);
+      hold(port(b, a.pos), title);
       break;
     }
     case K.Cross: case K.Gate: {   // in from the far edge (or a wormhole), a call or two, and out again
@@ -143,13 +141,13 @@ function build(cls: K, i: number, num: number, tag: string, r: Rng, ctx: RoamCtx
       role = one([Role.Shuttle, Role.Hauler, Role.Drifter]); cargo = role === Role.Hauler ? good() : role === Role.Shuttle ? 'CREW AND MAIL' : 'SALVAGE LOAD';
       title = cls === K.Cross ? 'CROSSING THE SYSTEM, EDGE TO EDGE' : `ARRIVING FROM ${gate ? 'THE WORMHOLE' : 'DEEP SPACE'}, BOUND FOR ${words(b)}`;
       if (gate) { const s = site(gate, title); add(s, makeLeg({ pts: [on(s, 300, 0), on(s, 6_000, 500, 300), on(s, 13_500, 4_500, 900)], v: 0.85 * L().vMax, from: End.Warp, to: End.Warp, words: title }, L())); }
-      by(port(b, c.pos), pick(r, 0.7, 1) * L().vMax, title); if (cls === K.Gate) hold(port(b, c.pos), 2, title); else by(port(c, b.pos), pick(r, 0.7, 1) * L().vMax, title);
+      by(port(b, c.pos), pick(r, 0.7, 1) * L().vMax, title); if (cls === K.Gate) hold(port(b, c.pos), title); else by(port(c, b.pos), pick(r, 0.7, 1) * L().vMax, title);
       break;
     }
     default: {   // out to a derelict or a beacon (or a moon), round it for a good while, then away
       const useSite = pl.stops.length > 0 && (pl.moons.length === 0 || r.next() < 0.55); role = one([Role.Shuttle, Role.Patrol, Role.Drifter, Role.Hauler]);
       cargo = role === Role.Patrol ? 'NONE - PATROL CRAFT' : role === Role.Hauler ? good() : role === Role.Shuttle ? 'CREW AND MAIL' : 'EMPTY';
-      if (!useSite) { const m = pl.moons.length ? one(pl.moons) : one(bodies); title = `STOPPED AT ${words(m)}`; hold(port(m, otherThan(m).pos), 4, title); break; }
+      if (!useSite) { const m = pl.moons.length ? one(pl.moons) : one(bodies); title = `STOPPED AT ${words(m)}`; hold(port(m, otherThan(m).pos), title); break; }
       const s0 = one(pl.stops); title = `STOPPED AT ${s0.kind === Poi.Derelict ? 'A DERELICT' : s0.kind === Poi.Beacon ? 'A BEACON' : 'A QUIET SIGNAL'}`;
       const s = site(s0, title), V = L().vMax, D = role === Role.Hauler ? 2_700 : 2_100, v = pick(r, 0.4, 0.5) * V, pts = [on(s, -13_000, -D - 1_500, 600), on(s, -D - 2_000, -D, 200)], vs = [V, 0.8 * V], a = pts.length, laps = 2 + Math.floor(r.next() * 3);
       for (let q = 0; q < laps; q++) { pts.push(on(s, D, -D), on(s, D, D), on(s, -D, D), on(s, -D, -D)); vs.push(v, v, v, v); }

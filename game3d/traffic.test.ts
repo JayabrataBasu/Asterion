@@ -128,10 +128,10 @@ describe('where a ship is: a function of the clock alone', () => {
     }
     expect(Math.abs(docked - r.legs[1].hid)).toBeLessThan(0.6); expect(leaves).toBe(1); expect(comes).toBeLessThanOrEqual(1); expect(inTime(r)).toBeLessThan(r.cycle);
   });
-  it('a ship waits by circling, never by stopping: at rest only at a berth or in the slot', () => {
-    let held = 0, served = 0;
-    for (const d of p) for (let t = 0; t < 3_600; t += 0.5) { if (!poseAt(d, t, a)) continue; if (a.act === Act.Hold) held++; if (a.state === 2) { served++; expect(a.act).toBe(Act.Service); } if (a.act === Act.Hold || a.act === Act.Way) expect(a.speed).toBeGreaterThan(0.29 * limitsOf(d).vMax); }
-    expect(held).toBeGreaterThan(1_000); expect(served).toBeGreaterThan(100);
+  it('no ship ever stops or loiters (P2b): at rest only out of sight in the slot, and always at 0.3 of its speed or more outside the run to it', () => {
+    let seen = 0;
+    for (const d of p) for (let t = 0; t < 3_600; t += 0.5) { if (!poseAt(d, t, a)) continue; seen++; expect(a.state).toBe(1); if (a.act !== Act.Dock) expect(a.speed).toBeGreaterThan(0.29 * limitsOf(d).vMax); }
+    expect(seen).toBeGreaterThan(10_000);
   });
   it('haulers can be caught without boost, everything with it', () => { expect(ROLES[Role.Hauler].speed).toBeLessThan(206); for (const l of LIMITS) expect(l.vMax).toBeLessThan(390); });
 });
@@ -141,7 +141,7 @@ describe('the ships in range', () => {
   /** An unending circle of radius `R` about `c`. */
   const ring = (c: { x: number; y: number; z: number }, R: number) => makeRoute([loopLeg(arcPath(c, v3(1, 0, 0), v3(0, 0, 1), R, 0, 2 * Math.PI), 100, LIMITS[2], 'X')]);
   function made(wealth = 0.9, piracy = 0.05) {
-    const tr = new Traffic(); tr.configure(plan(wealth, piracy), helix.bodies); tr.enabled = true; return tr;
+    const tr = new Traffic(); tr.configure(plan(wealth, piracy), helix.bodies, [], helixStation); tr.enabled = true; return tr;
   }
   /** The place beside the station, to be near its ships. */
   const here = helixStation!.pos;
@@ -159,7 +159,7 @@ describe('the ships in range', () => {
     // fourteen ships all near one point: only 12 get slots
     const pl = [...plan(0.95, 0), ...plan(0.95, 0)].slice(0, MAX_DEFS).map(d => ({ ...d, lag: 0, side: 0, lift: 0, route: ring(v3(), 500) }));
     expect(pl.length).toBe(MAX_DEFS);
-    const tr = new Traffic(); tr.configure(pl, []); tr.enabled = true;
+    const tr = new Traffic(); tr.configure(pl, [], [], { pos: v3(), name: 'X' }); tr.enabled = true;
     for (let k = 0; k < 4; k++) tr.step(10 + k * 0.016, 0.016, v3(0, 0, 0));
     expect(tr.used).toBeLessThanOrEqual(TRAFFIC_CAP - PASS_SLOTS);   // the fly-bys' slots are kept for them
     expect(tr.used).toBeGreaterThanOrEqual(PLAN_NEAR);
@@ -189,7 +189,7 @@ describe('the ships in range', () => {
     const b = helix.bodies[0];
     const pl = plan(0.9, 0.05).filter(d => d.role === Role.Patrol).slice(0, 1).map(d => ({ ...d, route: ring(b.pos, 10) }));
     const tr = new Traffic(); tr.configure(pl, helix.bodies); tr.enabled = true;
-    tr.step(5, 0.016, b.pos); expect(tr.used).toBe(1); expect(tr.shown).toBe(0); expect(tr.isShown(tr.ship.indexOf(0))).toBe(false);
+    tr.step(5, 0.016, v3(b.pos.x + 30_000, b.pos.y, b.pos.z)); expect(tr.used).toBe(1); expect(tr.shown).toBe(0); expect(tr.isShown(tr.ship.indexOf(0))).toBe(false);
   });
   it('steers aside softly from a player in its keep-clear bubble, and comes back', () => {
     const pl = plan(0.9, 0.05).filter(d => d.role === Role.Patrol).slice(0, 1);
@@ -204,7 +204,7 @@ describe('the ships in range', () => {
     expect(tr.ship[k]).toBe(0); expect(Math.hypot(tr.sys[k].x - a.x, tr.sys[k].y - a.y, tr.sys[k].z - a.z)).toBeLessThan(60);
   });
   it('a ship near the pilot always has a slot before a far one behind their back; no ship goes from in front of them', () => {
-    const st = helixStation!, tr = new Traffic(); tr.configure(plan(), helix.bodies); tr.enabled = true;
+    const st = helixStation!, tr = new Traffic(); tr.configure(plan(), helix.bodies, [], helixStation); tr.enabled = true;
     const p = v3(st.pos.x + st.axis.x * 5_600, st.pos.y + st.axis.y * 5_600, st.pos.z + st.axis.z * 5_600), nose = v3(-st.axis.x, -st.axis.y, -st.axis.z), q = newShipPose(); let missed = 0, all = 0;
     for (let i = 0; i < 1_800 * 4; i++) {
       const t = i / 4, was = tr.ship.slice(), d0 = tr.sys.map((s, k) => was[k] >= 0 && tr.visible[k] && was[k] < tr.count - SPECIAL_SLOTS ? (s.x - p.x) * nose.x + (s.y - p.y) * nose.y + (s.z - p.z) * nose.z : -1);
@@ -288,7 +288,7 @@ describe('ships are there to be seen (M5d H1)', () => {
     expect(TRAFFIC_RANGE).toBeGreaterThanOrEqual(120_000);
     expect(KEEP_CLEAR).toBeGreaterThan(ROLES[Role.Hauler].length / 2 + 300);
   });
-  it('at least 3 ships are within 8k of the station at undock (0 s), after 30 s and 120 s, in every system, poor or rich', () => {
+  it('at least 2 ships (P2b: none waits about any more) are within 8k of the station at undock (0 s), after 30 s and 120 s, in every system, poor or rich', () => {
     let systems = 0;
     for (const seed of [1, 2, 3]) {
       const g = new Galaxy(seed);
@@ -296,7 +296,7 @@ describe('ships are there to be seen (M5d H1)', () => {
         const sys = makeSystem(info, seed), st = stationOf(sys); if (!st) continue;
         for (const [w, p] of [[0.2, 0.8], [0.5, 0.3], [0.9, 0.05]]) {
           const pl = buildPlan(sys, st, { wealth: w, piracy: p, ...fac });
-          for (const t of [0, 30, 120, 400]) expect(countNear(pl, st.pos, t, 8_000)).toBeGreaterThanOrEqual(3);
+          for (const t of [0, 30, 120, 400]) expect(countNear(pl, st.pos, t, 8_000)).toBeGreaterThanOrEqual(2);
         }
         systems++;
       }

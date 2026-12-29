@@ -1,5 +1,5 @@
 /** Ambient traffic (blueprint A11, M5b F5; its flying laid anew in P2): neutral ships that live in a system so space is not empty. About the station
- *  (trafficStation.ts) haulers and shuttles come and go, wait their turn in slow ovals, are served at a berth, patrols keep their beats; the rest
+ *  (trafficStation.ts) haulers and shuttles come and go or go by on their lane, one is towed past, patrols keep their beats; the rest
  *  (trafficRoamPlan.ts) turn up at the worlds and sites where they have something to do. Every ship's pose is a pure function of the Voyage clock and
  *  its definition (npcPose.ts: smooth ways, eased speeds, the bank from the turn), which comes from the galaxy seed, the system and the system's
  *  wealth and piracy: Continue and a reload agree and nothing is saved. Only ships within TRAFFIC_RANGE of the player are given a slot, stepped and
@@ -11,20 +11,23 @@
  *  Pure: no DOM, no graphics (trafficDraw.ts paints). Nothing is made per frame once the plan is. */
 import { Rng } from '../src/core/util';
 import { COMMODITIES, Poi } from '../src/sim/galaxy';
+import { CEIL } from './terrain/sample';
 import { type Vec3, v3 } from './math';
 import { Neutrals } from './radarKinds';
 import { type Body, type LocalSystem } from './system';
 import { type Site, keepOut, extentOf, placeSites } from './sites';
 import { BANK_G, End, Kin, LIMITS, type Limits, type Pose, type Route, bankOf, legAt, makeLeg, makeRoute, newShipPose, routePose } from './npcPose';
-import { type Visit, LOCAL_SLOTS, hash, latchLocal, localStart, localWindow, newVisit } from './trafficRoam';
+import { type Visit, LOCAL_LIFE, LOCAL_SLOTS, hash, localStart, localWindow, newVisit } from './trafficRoam';
 import { roamers } from './trafficRoamPlan';
-import { type DockTurn, at, beatRoute, berthRoute, dockRoute, frameOf, scheduleSlot, stackRoute, sweepRoute } from './trafficStation';
+import { type DockTurn, at, beatRoute, dockRoute, frameOf, laneRoute, scheduleSlot, slowRoute, sweepRoute } from './trafficStation';
 import { type StationDef, SPINDLE_HALF } from './stations';
+import { DENSITY, LANDER_REACH, LANDER_SHARE, Place, type PlaceCtx, clearWay, landerRoute, newWhere, placeAt } from './trafficPlace';
 import { REACT, fearOf, flee, keepOf, spring } from './npcSteer';
 import { MESH_FAR, SHOW_FAR } from './trafficSize';
 import { PUSH, carryUp, levelUp, pushAside, turnTo } from './shipMotion';
 import { variantOf } from './shipShapes';
-import { PASS_SLOTS, type Pass, hp, latchPass, newPass, passPose, passRole, passWindow } from './trafficPass';
+import { BULK_K, ROLE_K } from './trafficSize';
+import { PASS_HALF, PASS_SLOTS, type Pass, hp, latchPass, newPass, passPose, passRole, passWindow } from './trafficPass';
 import { type Form, CONVOY_GAP, Trails, convoyForm, escortForm, tugForm, wingForm } from './trafficLife';
 
 export { type Pose, newShipPose };
@@ -55,6 +58,8 @@ export const DANGERS = 14;
 /** Seconds in which a ship taken up in plain sight grows from nothing to its size (it is never there at once), and the pilot's speed over which
  *  (cruising) no ship minds them. */
 export const GROW_S = 1.5, MIND_SPEED = 600;
+/** A place nearer than this to the pilot is where they are: a ship going by is bound for another. */
+export const HERE = 20_000;
 /** Two ships stand at least this many times their mean hull length apart (M6 J2). */
 export const SEP_K = 1.2, SEP_MIN = 120;
 /** The least distance two hulls of these lengths keep. */
@@ -87,13 +92,13 @@ export const BULK_LEN = 1_700, BULK_SPEED = 90;
 export const hullOf = (d: Pick<ShipDef, 'role' | 'bulk'>): number => d.bulk ? BULK_LEN : ROLES[d.role].length;
 
 /** What a ship of the station's roster does (trafficStation.ts); `follow`: flies the route of that roster entry in formation, `n` its place in a convoy. */
-export const enum Job { Dock, Stack, Berth, Beat, Sweep, Convoy, Escort, Wing, Tug }
+export const enum Job { Dock, Lane, Slow, Beat, Sweep, Convoy, Escort, Wing, Tug }
 export interface Entry { readonly role: Role; readonly job: Job; readonly follow?: number; readonly n?: number }
 export const ROSTER: readonly Entry[] = [
   { role: Role.Hauler, job: Job.Dock }, { role: Role.Shuttle, job: Job.Dock }, { role: Role.Patrol, job: Job.Beat }, { role: Role.Patrol, job: Job.Wing, follow: 2 },
-  { role: Role.Hauler, job: Job.Stack }, { role: Role.Hauler, job: Job.Convoy }, { role: Role.Hauler, job: Job.Convoy, follow: 5, n: 1 }, { role: Role.Hauler, job: Job.Convoy, follow: 5, n: 2 },
-  { role: Role.Patrol, job: Job.Escort, follow: 5 }, { role: Role.Patrol, job: Job.Sweep }, { role: Role.Patrol, job: Job.Wing, follow: 9 }, { role: Role.Shuttle, job: Job.Stack },
-  { role: Role.Hauler, job: Job.Berth }, { role: Role.Shuttle, job: Job.Tug, follow: 12 },
+  { role: Role.Hauler, job: Job.Lane }, { role: Role.Hauler, job: Job.Convoy }, { role: Role.Hauler, job: Job.Convoy, follow: 5, n: 1 }, { role: Role.Hauler, job: Job.Convoy, follow: 5, n: 2 },
+  { role: Role.Patrol, job: Job.Escort, follow: 5 }, { role: Role.Patrol, job: Job.Sweep }, { role: Role.Patrol, job: Job.Wing, follow: 9 }, { role: Role.Shuttle, job: Job.Lane },
+  { role: Role.Hauler, job: Job.Slow }, { role: Role.Shuttle, job: Job.Tug, follow: 12 },
 ];
 
 /** How many ships a system has: richer systems have more, pirate-heavy ones fewer (wealth and piracy 0..1, the galaxy's). */
@@ -121,6 +126,8 @@ export interface ShipDef {
   centreName: string; port: string; docks: boolean;
   /** Its journey (Mode.Route), or the one laid round the pilot when its window opened (Mode.Visit). */
   route?: Route; visit?: Visit;
+  /** A visit that is a lander on its way between a world's ground and the station. */
+  lander?: boolean;
   /** A fly-by's line (Mode.Pass), fixed when its window opens. */
   pass?: Pass;
 }
@@ -184,16 +191,16 @@ export function buildPlan(system: PlanSystem, station: StationDef | null, climat
     const d = blankDef(i, e.role, num, `${tag}-${info.letter}${num}`, climate.factionIndex, climate.faction, cargo), dwell = pick(r, info.dwell[0], info.dwell[1]);
     d.port = station ? station.name : '';
     if (e.follow !== undefined && out[e.follow]) {
-      const L = out[e.follow]; d.follow = e.follow; d.route = L.route; d.centreName = e.job === Job.Tug ? 'TUG AT WORK BY ' + L.name : L.centreName; d.docks = L.docks;
+      const L = out[e.follow]; d.follow = e.follow; d.route = L.route; d.centreName = e.job === Job.Tug ? 'TOWING ' + L.name : L.centreName; d.docks = L.docks;
       if (e.job === Job.Convoy) convoyForm(e.n ?? 1, wing); else if (e.job === Job.Escort) escortForm(wing); else if (e.job === Job.Tug) tugForm(wing); else wingForm(wing);
       d.lag = wing.lag; d.side = wing.side; d.lift = wing.lift;
     } else if (e.job === Job.Dock || e.job === Job.Convoy) {
       const to = e.job === Job.Convoy ? far : e.role === Role.Shuttle ? null : anchor, conv = e.job === Job.Convoy;
-      d.route = dockRoute(F, kin, roll, { out: `BOUND FOR ${to ? bodyName(to) : 'A RELAY'}`, home: `BOUND FOR ${place}` }, conv ? 0 : 1, dwell); d.docks = station !== null;
+      d.route = dockRoute(F, kin, roll, { out: `BOUND FOR ${to ? bodyName(to) : 'A RELAY'}`, home: `BOUND FOR ${place}` }, 0, dwell); d.docks = station !== null;
       docks.push({ route: d.route, lags: conv ? [0, CONVOY_GAP, 2 * CONVOY_GAP, 3 * CONVOY_GAP] : [0], times: conv ? 1 : e.role === Role.Shuttle ? 4 : 2, pref: conv ? 400 : e.role === Role.Shuttle ? 9 : 48, leave: e.role === Role.Shuttle });
       d.centreName = `${place} LANE`;
-    } else if (e.job === Job.Stack) { d.route = stackRoute(F, kin, e.role === Role.Hauler ? 0 : 1, e.role === Role.Hauler ? 5 : 6, `HOLDING NEAR ${place}`); d.centreName = `HOLDING NEAR ${place}`; }
-    else if (e.job === Job.Berth) { d.route = berthRoute(F, kin, 140 + 60 * r.next(), `BEING SERVICED AT ${place}`); d.centreName = `BEING SERVICED AT ${place}`; }
+    } else if (e.job === Job.Lane) { d.route = laneRoute(F, kin, e.role === Role.Hauler ? 0 : 1, { on: `${bodyName(anchor)} TO ${bodyName(far)}, BY ${place}`, back: `${bodyName(far)} TO ${bodyName(anchor)}, BY ${place}` }); d.centreName = `THE ${bodyName(far)} LANE`; }
+    else if (e.job === Job.Slow) { d.route = slowRoute(F, kin, `UNDER TOW PAST ${place}`); d.centreName = `UNDER TOW PAST ${place}`; }
     else if (e.job === Job.Beat) { d.route = beatRoute(F, wf.side, `ON PATROL: ${place} APPROACH`); d.centreName = `${place} APPROACH`; }
     else { d.route = sweepRoute(F, far.pos, SWEEP_LEN, (R0.next() < 0.5 ? -1 : 1) * pick(R0, 1_500, 2_600), wf.side, `ON PATROL: THE ${bodyName(far)} LANE`); d.centreName = `THE ${bodyName(far)} LANE`; }
     if (d.follow < 0 && !d.docks && e.job !== Job.Dock && e.job !== Job.Convoy) d.route!.phase = r.next() * d.route!.cycle;
@@ -317,6 +324,11 @@ export class Traffic {
   private readonly away = new Float64Array(MAX_DEFS + SPECIAL_SLOTS);
   /** The visits round the pilot (trafficRoam.ts): the first of their defs, and what they know of the system to choose a role. */
   private localFirst = 0; private bodies: readonly Body[] = []; private siteList: readonly Site[] = [];
+  /** Where the pilot is (trafficPlace.ts): how many ships belong there, and how much of the orbit's traffic is in sight, eased. */
+  private ctx: PlaceCtx = { bodies: [], sites: [], station: null, piracy: 0 }; private portName = '';
+  readonly where = newWhere(); veil = 1;
+  /** The active world's moon (system coordinates; r 0: none): the page sets it each frame. */
+  readonly moon = { x: 0, y: 0, z: 0, r: 0 };
   /** Per slot: the distance to the pilot at the last step (to give the nearest ships the slots). */
   private readonly slotD2 = new Float64Array(TRAFFIC_CAP);
   /** Per slot: seconds since the ship began to fly off to make room (P3; -1 none). It is let go once it is far off or DEPART_S have passed: it never just vanishes in sight. */
@@ -330,8 +342,9 @@ export class Traffic {
 
   /** Gives the system's plan, once (the visit's ships keep their number as the pilot's trade moves the wealth). `bodies`:
    *  the system's real bodies, which hide a ship that flies inside one. */
-  configure(plan: readonly ShipDef[], bodies: readonly Body[] = [], sites: readonly Site[] = []): void {
+  configure(plan: readonly ShipDef[], bodies: readonly Body[] = [], sites: readonly Site[] = [], station: Readonly<{ pos: Readonly<Vec3>; name: string }> | null = null, piracy = 0): void {
     this.dispose();
+    this.ctx = { bodies, sites, station: station ? station.pos : null, piracy }; this.portName = station ? station.name : '';
     const defs = plan.slice(0, MAX_DEFS);
     this.passFirst = defs.length;
     if (defs.length > 0) {
@@ -351,7 +364,7 @@ export class Traffic {
       this.bodies = bodies.filter(b => b.rogue === undefined); this.siteList = sites;
     }
     this.defs = defs; this.configured = true;
-    this.hide = bodies.filter(b => b.rogue === undefined).map(b => ({ pos: b.pos, r: b.radius * 1.2 }));
+    this.hide = bodies.map(b => ({ pos: b.pos, r: b.radius * 1.2 }));
   }
 
   /** Lets go of every ship (a jump, a new voyage). */
@@ -370,11 +383,13 @@ export class Traffic {
     this.clock = t;
     if (!this.enabled || !this.configured) { if (this.used > 0) this.dispose(); return; }
     const t0 = performance.now(), pose = this.pose, near = TRAFFIC_RANGE * TRAFFIC_RANGE, far = TRAFFIC_LET_GO * TRAFFIC_LET_GO;
+    placeAt(p, this.ctx, this.moon, this.where);
     if (pilot) { this.latchPasses(t, p, pilot.vel, pilot.nose, pilot.up); this.latchLocals(t, p, pilot.vel); }
     this.used = 0; this.shown = 0;
     const pv = pilot ? pilot.vel : ZERO, mind = Math.hypot(pv.x, pv.y, pv.z) <= MIND_SPEED;
     if (Math.hypot(p.x - this.lastP.x, p.y - this.lastP.y, p.z - this.lastP.z) > 3_000 && mind) this.fresh = true;
     this.lastP.x = p.x; this.lastP.y = p.y; this.lastP.z = p.z;
+    this.veil = this.fresh ? this.where.veil : this.veil + (this.where.veil - this.veil) * (1 - Math.exp(-1.5 * dt));
     this.givePlanSlots(t, p, near, pilot ? pilot.nose : null);
     // a crowd round the pilot (a station's lanes: 4 or more of the plan's ships within 25k) is enough: the visits step back until it thins
     let planNear = 0;
@@ -398,6 +413,7 @@ export class Traffic {
       this.used++; this.slotD2[k] = d2;
       const o = this.off[k], sys = this.sys[k], ov = this.offV[k], v = this.vel[k];
       this.aside(k, pose, live, p, pv, mind, dt);
+      if (!live && this.leaveT[k] < 0) { set(o, 0, 0, 0); set(ov, 0, 0, 0); set(this.push[k], 0, 0, 0); }   // out of sight: it comes back on its way, not sliding onto it
       sys.x = pose.x + o.x; sys.y = pose.y + o.y; sys.z = pose.z + o.z;
       // whatever the sidesteps, no ship is ever well inside the pilot's bubble: one flown right at is carried along at its edge
       if (mind && !d.bulk) {
@@ -422,8 +438,12 @@ export class Traffic {
       // the lean: the way's own (npcPose.ts, begun before the turn) and the sidestep's, from the sideways push it is making
       const po = this.push[k], fh = Math.hypot(fw.x, fw.z) || 1, side = this.lean[k] += ((-fw.z * po.x + fw.x * po.z) / fh - this.lean[k]) * (1 - Math.exp(-2.5 * step));
       this.bank[k] = bankOf(-side + BANK_G * Math.tan(pose.bank)); this.acc[k] = pose.acc + po.x * fw.x + po.y * fw.y + po.z * fw.z; this.turn[k] = pose.turn - side / Math.max(60, hl);
-      let vis = live ? 1 : 0;
-      if (vis) for (let h = 0; h < this.hide.length; h++) {
+      // low over a world the orbit's traffic is out of sight; far off, a ship whose light would not move against the sky is lost in the distance
+      if (d.lander) { if (this.warp[k] > 0) for (let h = 0; h < this.hide.length; h++) { const b = this.hide[h]; if (Math.hypot(sys.x - b.pos.x, sys.y - b.pos.y, sys.z - b.pos.z) < 1.17 * b.r) this.warp[k] = 0; } }   // (no streak at the low end)
+      else this.fade[k] *= this.veil;
+      this.fade[k] *= movesAt(sys.x - p.x, sys.y - p.y, sys.z - p.z, v, d.bulk ? BULK_K : ROLE_K[d.role]);
+      let vis = live && (d.lander || this.veil > 0.02) ? 1 : 0;
+      if (vis && !d.lander) for (let h = 0; h < this.hide.length; h++) {
         const b = this.hide[h], over = Math.hypot(sys.x - b.pos.x, sys.y - b.pos.y, sys.z - b.pos.z) - b.r;
         if (over < 0) { vis = 0; break; }
         if (over < 900) { const g = over / 900; this.fade[k] *= g * g * (3 - 2 * g); }   // it dwindles as it goes in, and grows as it comes out
@@ -552,7 +572,8 @@ export class Traffic {
   private givePlanSlots(t: number, p: Readonly<Vec3>, near: number, nose: Readonly<Vec3> | null): void {
     // in a crowd the visits step back, and their slots are the plan's
     for (let s = 0; s < TRAFFIC_CAP; s++) if (this.leaveT[s] >= 0 && this.ship[s] >= 0 && this.leaveT[s] > DEPART_S) { this.away[this.ship[s]] = t + DEPART_AWAY; this.release(s); }   // it has flown off
-    const room = TRAFFIC_CAP - (this.crowded ? PASS_SLOTS : SPECIAL_SLOTS), most = this.crowded ? PLAN_NEAR + LOCAL_SLOTS : PLAN_NEAR, pose = this.pose2;
+    const room = TRAFFIC_CAP - (this.crowded ? PASS_SLOTS : SPECIAL_SLOTS), dens = DENSITY[this.where.place].near, most = this.where.place === Place.Station && this.crowded ? dens + LOCAL_SLOTS : dens, pose = this.pose2;
+    if (most === 0) return;   // low over a world: none
     for (let round = 0; round < 6; round++) {
       let held = 0, far = -1, fd = -1, back = -1, bk = -1;
       for (let s = 0; s < TRAFFIC_CAP; s++) { const i = this.ship[s]; if (i >= 0 && i < this.passFirst) { held++; if (this.slotD2[s] > fd) { fd = this.slotD2[s]; far = s; }
@@ -588,6 +609,7 @@ export class Traffic {
       if (n < 0 || n === ps.n || this.taken[i] === 1) continue;
       const role = passRole(n, this.passSeed) as Role, num = 1000 + Math.floor(hp(this.passSeed, n, 9) * 9000);
       latchPass(n, this.passSeed, t, p, vel, nose, up, ROLES[role].speed, ps);
+      if (ps.on && (hp(this.passSeed, n, 12) >= DENSITY[this.where.place].pass || !this.clear(ps.c, ps.dir, ps.v * PASS_HALF))) ps.on = false;   // as many as belong here, and none through a world or the station
       const w = d as { role: Role; kin: Kin; seed: number; name: string; cargo: string; prompt: string; promptHeld: string };
       w.role = role; w.kin = role as number as Kin; w.seed = num; w.name = `${this.passTag}-${ROLES[role].letter}${num}`;
       w.cargo = role === Role.Patrol ? 'NONE - PATROL CRAFT' : role === Role.Shuttle ? 'CREW AND MAIL' : `${8 + Math.floor(hp(this.passSeed, n, 10) * 33)} UNITS ${COMMODITIES[Math.floor(hp(this.passSeed, n, 11) * COMMODITIES.length)]}`;
@@ -617,20 +639,31 @@ export class Traffic {
         const dd = Math.hypot(p.x - s.pos.x, p.y - s.pos.y, p.z - s.pos.z), kd = s.kind === Poi.OreBelt ? 0 : s.kind === Poi.Wormhole ? 5 : s.kind === Poi.Derelict || s.kind === Poi.Beacon ? 4 : -1;
         if (kd >= 0 && dd < 70_000 && dd < best + 20_000) { best = dd; kind = kd; }
       }
-      let role: Role, speed: number, words: string;
-      const r1 = h(1), r2 = h(2);
-      switch (kind) {
-        case 0: if (r1 < 0.7) { role = Role.Drifter; speed = 0.45; words = 'PROSPECTING THE ORE BELT'; } else { role = Role.Hauler; speed = 0.7; words = 'HAULING ORE'; } break;
-        case 1: if (r1 < 0.6) { role = Role.Hauler; speed = 0.7; words = 'TANKER SCOOPING NEAR THE GAS GIANT'; } else { role = Role.Shuttle; speed = 0.8; words = 'BOUND FOR THE GAS GIANT'; } break;
-        case 2: if (r1 < 0.65) { role = Role.Hauler; speed = 0.75; words = 'HAULING NEAR A RINGED WORLD'; } else { role = Role.Shuttle; speed = 0.8; words = 'BOUND FOR THE RINGWORLD'; } break;
-        case 3: if (r1 < 0.6) { role = Role.Shuttle; speed = 0.8; words = 'FERRYING TO A MOON'; } else { role = Role.Patrol; speed = 0.7; words = 'ON PATROL ROUND A MOON'; } break;
-        case 4: if (r1 < 0.4) { role = Role.Patrol; speed = 0.6; words = 'INSPECTING A SITE'; } else if (r1 < 0.75) { role = Role.Drifter; speed = 0.5; words = 'SALVAGING AT A SITE'; } else { role = Role.Shuttle; speed = 0.8; words = 'PASSING A SITE'; } break;
-        case 5: role = Role.Shuttle; speed = 0.85; words = 'ARRIVING VIA THE WORMHOLE'; break;
-        default: role = r1 < 0.3 ? Role.Hauler : r1 < 0.6 ? Role.Shuttle : r1 < 0.8 ? Role.Patrol : Role.Drifter; speed = 0.8; words = 'CROSSING THE SYSTEM';
+      let role: Role, speed: number;
+      const r1 = h(1), r2 = h(2), wh = this.where, st = this.ctx.station, wd = d as { role: Role; kin: Kin; seed: number; name: string; cargo: string; prompt: string; promptHeld: string; centreName: string; lander?: boolean };
+      w.id = n; w.route.t0 = localStart(n, j, seed); w.route.legs = []; wd.lander = false;
+      const b0 = wh.low >= 0 ? this.ctx.bodies[wh.low] : null;
+      let words = '';
+      if (wh.place === Place.Surface) {   // low over a world: now and then a lander between its ground and the station over it, nothing else
+        if (j !== 0 || !b0 || b0.kind === 'gas' || b0.rogue !== undefined || !st || h(6) >= LANDER_SHARE || Math.hypot(st.x - b0.pos.x, st.y - b0.pos.y, st.z - b0.pos.z) > LANDER_REACH || t - w.route.t0 > 10) { this.dropVisit(i); continue; }
+        role = Role.Shuttle; const up = r1 < 0.5, l = LIMITS[Kin.Shuttle];
+        words = up ? `LANDER, CLIMBING TO ${this.portName}` : `LANDER, DOWN FROM ${this.portName}`;
+        w.route.legs = [landerRoute(b0, CEIL, p, st, up, r2 < 0.5 ? -1 : 1, 900 + 900 * h(3), 0.85 * l.vMax, l, words)]; wd.lander = true;
+      } else {
+        if (h(6) >= DENSITY[wh.place].visit) { this.dropVisit(i); continue; }
+        switch (kind) {
+          case 0: if (r1 < 0.7) { role = Role.Drifter; speed = 0.45; } else { role = Role.Hauler; speed = 0.7; } break;
+          case 1: case 2: if (r1 < 0.6) { role = Role.Hauler; speed = 0.72; } else { role = Role.Shuttle; speed = 0.8; } break;
+          case 3: if (r1 < 0.6) { role = Role.Shuttle; speed = 0.8; } else { role = Role.Patrol; speed = 0.7; } break;
+          case 4: if (r1 < 0.4) { role = Role.Patrol; speed = 0.6; } else if (r1 < 0.75) { role = Role.Drifter; speed = 0.5; } else { role = Role.Shuttle; speed = 0.8; } break;
+          case 5: role = Role.Shuttle; speed = 0.85; break;
+          default: role = r1 < 0.3 ? Role.Hauler : r1 < 0.6 ? Role.Shuttle : r1 < 0.8 ? Role.Patrol : Role.Drifter; speed = 0.8;
+        }
+        const top = LIMITS[role as number as Kin].vMax;
+        words = this.layLane(w, h, t, p, vel, Math.min(top, speed * (0.9 + 0.25 * r2) * top), LIMITS[role as number as Kin]);
+        if (words === '') { this.dropVisit(i); continue; }
       }
-      speed *= (0.9 + 0.25 * r2) * LIMITS[role as number as Kin].vMax;
-      latchLocal(w, n, seed, localStart(n, j, seed), t, p, vel, Math.min(speed, LIMITS[role as number as Kin].vMax), 3 + Math.floor(h(3) * 3), LIMITS[role as number as Kin], words);
-      const num = 1000 + Math.floor(h(4) * 9000), nm = `${this.passTag}-${ROLES[role].letter}${num}`, wd = d as { role: Role; kin: Kin; seed: number; name: string; cargo: string; prompt: string; promptHeld: string; centreName: string };
+      const num = 1000 + Math.floor(h(4) * 9000), nm = `${this.passTag}-${ROLES[role].letter}${num}`;
       wd.role = role; wd.kin = role as number as Kin; wd.seed = num; wd.name = nm; wd.centreName = words;
       wd.cargo = role === Role.Patrol ? 'NONE - PATROL CRAFT' : role === Role.Shuttle ? 'CREW AND MAIL' : role === Role.Drifter ? 'EMPTY' : `${8 + Math.floor(h(5) * 33)} UNITS ${COMMODITIES[Math.floor(h(6) * COMMODITIES.length)]}`;
       wd.prompt = ('Q SCAN ' + nm).slice(0, 26); wd.promptHeld = ('SCANNING ' + nm).slice(0, 26);
@@ -638,6 +671,37 @@ export class Traffic {
       const k = this.defSlot[i];
       if (k >= 0) this.release(k);
     }
+  }
+
+  private dropVisit(i: number): void { this.taken[i] = 0; const k = this.defSlot[i]; if (k >= 0) this.release(k); }
+
+  /** Lays a visit's way (P2b): a ship on its way from one place to another, that happens to go by the pilot. It flies along the line to the nearest place there is
+   *  (the station, a gate or site, a world's approaches), or, where the pilot is at that place, on toward another; one long gentle curve, 1.8 to 4.5k off to the
+   *  side. Gives what it is about, in words; '' when there is no clear way or the pilot is cruising. */
+  private layLane(w: Visit, h: (k: number) => number, t: number, p: Readonly<Vec3>, vel: Readonly<Vec3>, speed: number, l: Limits): string {
+    const vp = Math.hypot(vel.x, vel.y, vel.z); if (vp > MIND_SPEED) return '';
+    let best = Infinity, tx = 0, ty = 0, tz = 0, name = '';
+    const offer = (q: Readonly<Vec3>, out: number, say: string): void => { const d = Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z) - out; if (d > HERE && d < best) { best = d; tx = q.x; ty = q.y; tz = q.z; name = say; } };
+    if (this.ctx.station) offer(this.ctx.station, 0, this.portName);
+    for (const s of this.siteList) if (s.kind === Poi.Wormhole) offer(s.pos, 0, 'THE WORMHOLE'); else if (s.kind === Poi.OreBelt) offer(s.pos, 0, 'THE ORE BELT');
+    for (const b of this.bodies) offer(b.pos, keepOut(b), bodyName(b));
+    if (name === '') return '';
+    const m = vp > 40 ? Math.max(0, w.route.t0 + LOCAL_LIFE / 2 - t) : 0, cx = p.x + vel.x * m, cy = p.y + vel.y * m, cz = p.z + vel.z * m;
+    const to = h(7) < 0.5 ? 1 : -1, dl = Math.hypot(tx - cx, ty - cy, tz - cz) || 1, dx = (tx - cx) / dl * to, dy = (ty - cy) / dl * to, dz = (tz - cz) / dl * to, hl = Math.hypot(dx, dz) || 1;
+    const half = Math.min(9_500, 0.43 * speed * LOCAL_LIFE), first = h(8) < 0.5 ? -1 : 1, aside = 1_800 + 2_700 * h(9), lift = (h(10) - 0.5) * 1_600;
+    const at = (a: number, o: number, y: number): Vec3 => v3(cx + dx * a - dz / hl * o, cy + dy * a + y, cz + dz * a + dx / hl * o);
+    for (let q = 0; q < 2; q++) {
+      const g = q === 0 ? first : -first, pts = [at(-half, g * (aside + 1_500), lift + 300), at(0, g * aside, lift), at(half, g * (aside + 1_500), lift + 200)];
+      if (!clearWay(pts[0], pts[1], this.ctx, this.moon) || !clearWay(pts[1], pts[2], this.ctx, this.moon)) continue;
+      const words = to > 0 ? `BOUND FOR ${name}` : `OUTBOUND FROM ${name}`;
+      w.route.legs = [makeLeg({ pts, v: speed, from: End.Warp, to: End.Warp, words, wide: 6 }, l)];
+      return words;
+    }
+    return '';
+  }
+  /** Whether the fly-by's line, `half` either way of `c` along `d`, keeps clear of the worlds and the station. */
+  private clear(c: Readonly<Vec3>, d: Readonly<Vec3>, half: number): boolean {
+    return clearWay({ x: c.x - d.x * half, y: c.y - d.y * half, z: c.z - d.z * half }, { x: c.x + d.x * half, y: c.y + d.y * half, z: c.z + d.z * half }, this.ctx, this.moon);
   }
 
   /** The ships seen from the active body at `origin`; the radar's blips. Allocates nothing. */
@@ -679,6 +743,17 @@ export class Traffic {
   card(k: number): ShipCard | null { const d = this.def(k); return d ? cardOf(d, this.clock, this.speed[k]) : null; }
 }
 
+/** About how wide a ship of size factor 1 is drawn between 5 and 15k (radians): how fast it grows or shrinks as it comes or goes counts as moving too. */
+const SEEN_WIDE = 0.04;
+/** 0..1: how much a ship at (x, y, z) from the pilot moves across the view with its velocity `v`, or grows in it (`k`: its role's size factor): from 5k out one that comes nearly straight on or goes
+ *  straight away (under a cell in some ten seconds) is left out, little by little, and shows again as its way turns. */
+export const FAR_FROM = 5_000, FAR_FULL = 7_000, MOVE_NONE = 9e-4, MOVE_FULL = 1.5e-3;
+export function movesAt(x: number, y: number, z: number, v: Readonly<Vec3>, k: number): number {
+  const d = Math.sqrt(x * x + y * y + z * z); if (d <= FAR_FROM) return 1;
+  const r = (v.x * x + v.y * y + v.z * z) / d, w = Math.max(Math.sqrt(Math.max(0, v.x * v.x + v.y * v.y + v.z * v.z - r * r)), Math.abs(r) * SEEN_WIDE * k) / d;
+  const a = Math.min(1, (d - FAR_FROM) / (FAR_FULL - FAR_FROM)), u = Math.min(1, Math.max(0, (w - MOVE_NONE) / (MOVE_FULL - MOVE_NONE)));
+  return 1 - a * (1 - u * u * (3 - 2 * u));
+}
 /** The fastest a nose comes round (radians a second), whatever pushed the ship. */
 const NOSE_MOST = 0.9;
 const ZERO: Readonly<Vec3> = { x: 0, y: 0, z: 0 };

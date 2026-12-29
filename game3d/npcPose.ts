@@ -168,7 +168,7 @@ export interface Pose { x: number; y: number; z: number; fx: number; fy: number;
 export const newShipPose = (): Pose => ({ x: 0, y: 0, z: 0, fx: 1, fy: 0, fz: 0, speed: 0, acc: 0, turn: 0, bank: 0, state: 1, act: Act.Way, launch: -1, fade: 1, warp: 0, lane: 0 });
 
 /** Seconds of the streak out of cruise and into it, and of coming out of the slot's shadow. */
-export const WARP_S = 0.8, SLOT_FADE = 2.5;
+export const WARP_S = 0.8, SLOT_FADE = 3;
 /** Over how much of the way from the slot a formation opens out (units: single file to begin with). */
 const FILE = 1_800, OPEN = 3_200;
 

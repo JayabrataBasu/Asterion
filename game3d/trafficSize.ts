@@ -14,10 +14,14 @@ import type { Vec3 } from './math';
 
 /** Within this a ship keeps the floor's size; from here to MESH_FAR it shrinks to a speck little by little (L1: it is never swapped for one at once). */
 export const SHOW_FAR = 25_000, MESH_FAR = 34_000;
-/** The floor's points: distance, columns, rows (for a role of factor 1), on the hull's box. The glyphs drawn fill about
+export type Floor = readonly (readonly [number, number, number])[];
+/** The hostiles' floor's points: distance, columns, rows (for a role of factor 1), on the hull's box. The glyphs drawn fill about
  *  0.7-0.8 of the box (thin parts and corners), so the box's floor is above the targets the drawn ship must meet (24x10 at
  *  1.5k, 14x6 at 3k, 7x3 to 25k: measured in the browser, M6 J1). */
-export const FLOOR: readonly (readonly [number, number, number])[] = [[1_500, 18, 7.4], [3_000, 17, 7], [10_000, 15, 6.3], [25_000, 14, 6], [MESH_FAR, 2.4, 1]];
+export const FOE_FLOOR: Floor = [[1_500, 18, 7.4], [3_000, 17, 7], [10_000, 15, 6.3], [25_000, 14, 6], [MESH_FAR, 2.4, 1]];
+/** The ambient ships' floor (P2b): it falls with the distance, so a far ship is small beside the station and the worlds and grows as it comes nearer. (It was the
+ *  hostiles': 14 columns out to 25k, a hauler drawn thirty times its size, hung in the sky like a picture on a window.) A hauler is under 2.6 times its true size out to 10k. */
+export const FLOOR: Floor = [[1_500, 14, 3.8], [3_000, 10.5, 2.8], [6_000, 7, 1.9], [10_000, 4.8, 1.3], [16_000, 3.4, 0.9], [25_000, 2.5, 0.7], [MESH_FAR, 1.6, 0.45]];
 /** The floor's factor by role (hauler, shuttle, patrol, drifter): a hauler reads about 1.7x a shuttle. */
 export const ROLE_K: readonly number[] = [1.7, 1, 1.15, 1], BULK_K = 2.6;
 /** The most a hull is blown up, and the most of the distance its half length may take. */
@@ -29,8 +33,8 @@ export const BLEND = 3;
 export interface Cells { w: number; h: number }
 
 /** The floor at `dist` for a role of factor `k`. */
-export function floorCells(dist: number, k: number, out: Cells): Cells {
-  const F = FLOOR, n = F.length;
+export function floorCells(dist: number, k: number, out: Cells, F: Floor = FLOOR): Cells {
+  const n = F.length;
   let w: number, h: number;
   if (dist <= F[0][0]) { w = F[0][1]; h = F[0][2]; }
   else if (dist >= F[n - 1][0]) { w = F[n - 1][1]; h = F[n - 1][2]; }
@@ -99,10 +103,10 @@ export function refBox(min: readonly number[], max: readonly number[]): Cells {
 const fl: Cells = { w: 0, h: 0 };
 /** The blow-up of a hull of role factor `k` and `length` (its built box `min`..`max` scaled by `s` to that length) at `dist` from the camera, on a
  *  grid of `rows` rows with half-angle tangent `tanY`: its typical box is at least the floor; 1 when it already is, 0 beyond MESH_FAR (the speck). */
-export function silBoost(k: number, length: number, min: readonly number[], max: readonly number[], s: number, dist: number, rows: number, tanY: number, cap = MAX_BOOST): number {
+export function silBoost(k: number, length: number, min: readonly number[], max: readonly number[], s: number, dist: number, rows: number, tanY: number, cap = MAX_BOOST, floor: Floor = FLOOR): number {
   if (dist > MESH_FAR) return 0;
   const box = refBox(min, max), row = 2 * dist * tanY / rows;   // world units a row; a column is half
-  floorCells(dist, k, fl);
+  floorCells(dist, k, fl, floor);
   const f = Math.max(fl.w * row * 0.5 / (box.w * s), fl.h * row / (box.h * s));   // the blow-up that would just meet the floor
   return Math.max(1, Math.min(Math.cbrt(1 + f * f * f), cap, REACH * 2 * dist / length));
 }

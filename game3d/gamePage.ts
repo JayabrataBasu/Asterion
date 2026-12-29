@@ -639,6 +639,7 @@ function play(): void {
     ps.x = p.x + o.x; ps.y = p.y + o.y; ps.z = p.z + o.z;
     // the fly-bys (trafficPass.ts) take their line from the pilot as each window opens; none while docked
     const sh = game.session.ship; pilotNow.vel = sh.vel; noseOf(pilotNow.nose, sh.q); qRotate(pilotNow.up, sh.q, UP_Y);
+    const mn = game.flight.world.moon?.body, tm = tr.moon; if (mn) { tm.x = mn.center.x + o.x; tm.y = mn.center.y + o.y; tm.z = mn.center.z + o.z; tm.r = mn.radius; } else tm.r = 0;
     tr.step(active.clock, controls.paused ? 0 : seconds, ps, active.docked ? null : pilotNow);
   }
   const trafficAt = { x: 0, y: 0, z: 0 }, UP_Y = v3(0, 1, 0);
@@ -771,7 +772,7 @@ function play(): void {
     tr.enabled = here && !game.dog && !trafficOff;
     if (here && !tr.isConfigured) {
       const g = active!.galaxy, sid = game.system.id, q = g.st.sys[sid], info = g.systems[sid];
-      tr.configure(buildPlan(game.system, game.station.def, { wealth: q.wealth, piracy: q.piracy, faction: g.factions[info.faction], factionIndex: info.faction }), game.system.bodies, game.sites.list);
+      tr.configure(buildPlan(game.system, game.station.def, { wealth: q.wealth, piracy: q.piracy, faction: g.factions[info.faction], factionIndex: info.faction }), game.system.bodies, game.sites.list, game.station.def, q.piracy);
     }
     const sg = game.signals;
     sg.enabled = here;
@@ -954,7 +955,7 @@ function play(): void {
     asterionTrafficPlan: (wealth: number, piracy: number) => {
       if (!active) return false;
       const g = active.galaxy, sid = game.system.id, info = g.systems[sid];
-      game.traffic.configure(buildPlan(game.system, game.station.def, { wealth, piracy, faction: g.factions[info.faction], factionIndex: info.faction }), game.system.bodies, game.sites.list);
+      game.traffic.configure(buildPlan(game.system, game.station.def, { wealth, piracy, faction: g.factions[info.faction], factionIndex: info.faction }), game.system.bodies, game.sites.list, game.station.def, piracy);
       return game.traffic.count;
     },
     /** Harness only (M5c G2): the ship `dist` from traffic slot `k` as drawn now (its keep-clear offset included), square to

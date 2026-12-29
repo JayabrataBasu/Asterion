@@ -8,7 +8,7 @@ import { RADIO_GAP, RADIO_MAX, RADIO_RANGE, Radio, lineOf } from './trafficRadio
 
 const sys = makeSystem(), st = stationOf(sys);
 function world(): Traffic {
-  const tr = new Traffic(); tr.configure(buildPlan(sys, st, { wealth: 0.8, piracy: 0.1, faction: 'THE ASH CONCORD', factionIndex: 1 }), sys.bodies); tr.enabled = true;
+  const tr = new Traffic(); tr.configure(buildPlan(sys, st, { wealth: 0.8, piracy: 0.1, faction: 'THE ASH CONCORD', factionIndex: 1 }), sys.bodies, [], st); tr.enabled = true;
   return tr;
 }
 function put(tr: Traffic, ks: number[], at: number): void {

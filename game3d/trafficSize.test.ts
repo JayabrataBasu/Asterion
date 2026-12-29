@@ -5,7 +5,7 @@ import { FOV_Y } from './render';
 import { SHIP_SHAPES, lengthOf } from './shipShapes';
 import { ROLES } from './traffic';
 import { sizeBoost } from './trafficLife';
-import { MAX_BOOST, MESH_FAR, ROLE_K, leanOf, cellBox, floorCells, silBoost, type Cells } from './trafficSize';
+import { FOE_FLOOR, MAX_BOOST, MESH_FAR, ROLE_K, leanOf, cellBox, floorCells, silBoost, type Cells } from './trafficSize';
 
 // 1920x1080 at the default cell (8 px wide, 16 tall), less the browser's bars: the scene grid is 240 x 60-62 (the UI size, Large, has its own grid)
 const ROWS = 60, TAN_Y = Math.tan(FOV_Y / 2);
@@ -55,14 +55,14 @@ describe('trafficSize: the cell box', () => {
     cellBox([-50, -10, -20], [50, 10, 20], 10, v.F, v.U, v.R, v.rel, v.m, ROWS, TAN_Y, out);
     expect(out.w).toBe(0);
   });
-  it('the floor (on the box, P2): 18x7.4 at 1.5k and nearer, 17x7 at 3k, 15x6.3 at 10k, 14x6 at 25k, by role', () => {
+  it('the floor (on the box, P2b): 14x3.8 at 1.5k and nearer, 10.5x2.8 at 3k, 4.8x1.3 at 10k, 2.5x0.7 at 25k, by role; the hostiles keep theirs', () => {
     const o = { w: 0, h: 0 };
-    expect(floorCells(800, 1, o)).toEqual({ w: 18, h: 7.4 });
-    expect(floorCells(3000, 1, o)).toEqual({ w: 17, h: 7 });
-    expect(floorCells(10_000, 1, o)).toEqual({ w: 15, h: 6.3 });
-    expect(floorCells(25_000, 1, o)).toEqual({ w: 14, h: 6 }); expect(floorCells(40_000, 1, o)).toEqual({ w: 2.4, h: 1 });
-    floorCells(5000, 1, o); expect(o.w).toBeLessThan(17); expect(o.w).toBeGreaterThan(15);
-    expect(floorCells(3000, 1.7, o).w).toBeCloseTo(28.9, 5);
+    expect(floorCells(800, 1, o)).toEqual({ w: 14, h: 3.8 });
+    expect(floorCells(3000, 1, o)).toEqual({ w: 10.5, h: 2.8 });
+    expect(floorCells(10_000, 1, o)).toEqual({ w: 4.8, h: 1.3 });
+    expect(floorCells(25_000, 1, o)).toEqual({ w: 2.5, h: 0.7 }); expect(floorCells(40_000, 1, o)).toEqual({ w: 1.6, h: 0.45 });
+    floorCells(5000, 1, o); expect(o.w).toBeLessThan(10.5); expect(o.w).toBeGreaterThan(7);
+    expect(floorCells(3000, 1.7, o).w).toBeCloseTo(17.85, 5); expect(floorCells(3000, 1, o, FOE_FLOOR)).toEqual({ w: 17, h: 7 });
   });
 });
 
@@ -73,14 +73,13 @@ describe('trafficSize: measured table (printed) and the acceptance targets', () 
 
   // every role and variant, from the side, three-quarters and near the nose, a little above and below
   const views: [number, number][] = [[0, 8], [40, 12], [60, -10], [75, 5], [-40, 12]];
-  it('the minimum silhouette: at least 14x4 at 1.5k and 3k and 7x3 (out to 25k) for every role, variant and view, the thinnest one too (one size for all views: L1)', () => {
+  it('a ship is found but never out of scale (P2b): at least 12x2 at 1.5k and 8x1.5 at 3k for every role, variant and view; smaller the farther; a hauler under 2.6 of its true size to 10k, and well under the station beside it', () => {
     for (let r = 0; r < 4; r++) for (let vi = 0; vi < 2; vi++) for (const [az, el] of views) {
-      const at = (d: number): Cells => size(r, vi, d, az, el, 'new');
-      const a = at(1_500), b = at(3_000);
-      expect(a.w, `${NAMES[r][vi]} 1.5k ${az}/${el}`).toBeGreaterThanOrEqual(14 - 1e-6); expect(a.h).toBeGreaterThanOrEqual(3.8);
-      expect(b.w, `${NAMES[r][vi]} 3k ${az}/${el}`).toBeGreaterThanOrEqual(14 - 1e-6); expect(b.h).toBeGreaterThanOrEqual(3.8);
-      for (const d of [5_000, 10_000, 15_000, 24_000]) { const c = at(d); expect(c.w, `${NAMES[r][vi]} ${d}`).toBeGreaterThanOrEqual(7 - 1e-6); expect(c.h).toBeGreaterThanOrEqual(3 - 1e-6); }
+      const at = (d: number): Cells => size(r, vi, d, az, el, 'new'), a = at(1_500), b = at(3_000), n = `${NAMES[r][vi]} ${az}/${el}`;
+      expect(a.w, n).toBeGreaterThanOrEqual(12); expect(a.h, n).toBeGreaterThanOrEqual(2); expect(b.w, n).toBeGreaterThanOrEqual(8); expect(b.h, n).toBeGreaterThanOrEqual(1.5);
+      let last = Infinity; for (const d of [1_500, 3_000, 5_000, 10_000, 15_000, 24_000]) { const c = at(d); expect(c.w, `${n} ${d}`).toBeLessThan(last * 0.93); last = c.w; }
     }
+    for (let vi = 0; vi < 2; vi++) { const m = SHIP_SHAPES[0][vi].mesh, L = ROLES[0].length; for (const d of [1_500, 3_000, 6_000, 10_000, 20_000]) { const k = silBoost(ROLE_K[0], L, m.min, m.max, L / lengthOf(SHIP_SHAPES[0][vi]), d, ROWS, TAN_Y); if (d <= 10_000) expect(k, `${d}`).toBeLessThan(2.6); expect(L * k).toBeLessThan(0.65 * 2_800); } }
   });
   it('a hauler is about 1.7x a shuttle on screen (same distance, same view)', () => {
     for (const d of [2_000, 3_000, 10_000]) for (const [az, el] of [[0, 8], [40, 12]] as [number, number][]) {

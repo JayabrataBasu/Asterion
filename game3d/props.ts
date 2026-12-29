@@ -18,7 +18,7 @@ import { SHAPES, shapeOf } from './stationShape';
 import type { Station } from './stations';
 import { Role, TRAFFIC_CAP, type Traffic } from './traffic';
 import { sizeBoost } from './trafficLife';
-import { BULK_K, ROLE_K, leanOf, silBoost } from './trafficSize';
+import { BULK_K, FOE_FLOOR, ROLE_K, leanOf, silBoost } from './trafficSize';
 import type { Quat } from './math';
 import { FOE_CAP, type Foes } from './foes';
 import { FOE_SHAPES, PIRATE_RGB, foeLength } from './foeShapes';
@@ -135,6 +135,8 @@ export const thrustOf = (speed: number): number => Math.min(1, 0.25 + speed / 15
 export const burnOf = (age: number): number => age < 0 || age >= 4 ? 0 : Math.min(1, age / 0.5) * (1 - age / 4);
 /** The distances over which the lean toward the camera (trafficSize.ts leanOf) comes in (nearer a ship flies as it is). */
 export const ROLL_NEAR = 1_500, ROLL_FAR = 3_500;
+/** The ambient ships' share of that lean (P2b: a hull leant over by all of it looked slid sideways across the sky). */
+export const LEAN = 0.35;
 
 /** Each shown ship's size and lean for this frame (M6 J1), for the painter and the props alike: `tr.roll` leans a far ship
  *  about its heading so its top (wings, deck, containers) turns toward the camera; `tr.boost` blows it up (shape kept) so its
@@ -153,11 +155,12 @@ export function sizeTraffic(tr: Traffic, cam: Readonly<Vec3>, _q: Readonly<Quat>
     if (role !== Role.Drifter && dist > ROLL_NEAR) {
       const cx = -sRel.x / dist, cy = -sRel.y / dist, cz = -sRel.z / dist, a = cx * sU.x + cy * sU.y + cz * sU.z, b = cx * sR.x + cy * sR.y + cz * sR.z;
       const w = Math.min(1, (dist - ROLL_NEAR) / (ROLL_FAR - ROLL_NEAR));
-      roll = leanOf(a, b) * w * w * (3 - 2 * w);
+      roll = LEAN * leanOf(a, b) * w * w * (3 - 2 * w);
     }
     tr.roll[k] = roll;
     const m = shape.mesh;
-    tr.boost[k] = silBoost(length > 1_000 ? BULK_K : ROLE_K[role], length, m.min, m.max, length / lengthOf(shape), dist, rows, tanY) * Math.max(0.02, tr.fade[k]);
+    if (tr.fade[k] < 1e-3) { tr.boost[k] = 0; continue; }   // out of sight (trafficPlace.ts): not a speck either
+    tr.boost[k] = silBoost(length > 1_000 ? BULK_K : ROLE_K[role], length, m.min, m.max, length / lengthOf(shape), dist, rows, tanY) * tr.fade[k];
   }
 }
 
@@ -184,7 +187,7 @@ export function sizeFoes(fs: Foes, cam: Readonly<Vec3>, _q: Readonly<Quat>, rows
     const w = Math.min(1, Math.max(0, (dist - ROLL_NEAR) / (ROLL_FAR - ROLL_NEAR))), lean = FOE_ROLL_NEAR + (1 - FOE_ROLL_NEAR) * w * w * (3 - 2 * w);
     fs.roll[i] = leanOf(a, b) * lean;
     const m = patrol ? shipShape(Role.Patrol, seed).mesh : FOE_SHAPES[k].mesh, built = patrol ? lengthOf(shipShape(Role.Patrol, seed)) : foeLength(FOE_SHAPES[k]);
-    const sil = silBoost(patrol ? ROLE_K[Role.Patrol] : k === FoeKind.Dreadnought ? DREAD_K : FOE_K, length, m.min, m.max, length / built, dist, rows, tanY, FOE_MAX_BOOST);
+    const sil = silBoost(patrol ? ROLE_K[Role.Patrol] : k === FoeKind.Dreadnought ? DREAD_K : FOE_K, length, m.min, m.max, length / built, dist, rows, tanY, FOE_MAX_BOOST, FOE_FLOOR);
     const e = Math.min(1, Math.max(0, (dist - FOE_TRUE) / (FOE_FLOOR_FAR - FOE_TRUE)));
     fs.boost[i] = sil <= 0 ? 0 : 1 + (sil - 1) * e * e * (3 - 2 * e);
   }

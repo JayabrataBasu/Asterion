@@ -1,6 +1,6 @@
 /** The ships about a station (P2): who comes and goes, waits, is served and guards, as smooth journeys (npcPose.ts). A lone hauler and a shuttle go in
- *  and out of the slot, a convoy of three haulers nose to tail with its escort does so less often, a hauler and a shuttle wait in a stack of slow
- *  ovals, a hauler with a tug at its side is served at a berth beside the ring, a patrol pair keeps a beat across the way out of the bay and another
+ *  and out of the slot, a convoy of three haulers nose to tail with its escort does so less often, a hauler and a shuttle go by on the
+ *  lane between two worlds, a hauler is towed slowly past the ring, a patrol pair keeps a beat across the way out of the bay and another
  *  sweeps the lane toward the busiest world. All of it lies in the station's own frame: `o` out along the bay's axis, `l` to one side, `h` up. In a
  *  system without a station the same life goes on at an anchorage over the first world, with nothing to dock at. Pure: made once a visit. */
 import { type Vec3, cross, v3 } from './math';
@@ -45,26 +45,26 @@ export function dockRoute(f: Frame, kin: Kin, r: () => number, words: { out: str
 /** The clock into the cycle at which a docking route's ship goes into the slot, and at which it comes out (0). */
 export const inTime = (r: Route): number => r.legs[0].prof.T + r.legs[0].hid + r.legs[1].prof.T;
 
-/** Waits its turn: out of cruise, `laps` rounds of a slow oval at level `level` of the stack, and away again. */
-export function stackRoute(f: Frame, kin: Kin, level: number, laps: number, words: string): Route {
-  const V = LIMITS[kin].vMax, v = (kin === Kin.Hauler ? 0.44 : 0.42) * V, h = 700 + LEVEL * level, big = kin === Kin.Hauler, HO = big ? 1_500 : 1_300, W = big ? 850 : 800, l = -2_300;
-  const pts = [at(f, 14_500, l - W - 2_500, h + 600), at(f, 8_600, l - W, h)], vs = [V, 0.7 * V], a = pts.length;
-  for (const [o, q] of oval(5_300, l, HO, W, laps, 1)) { pts.push(at(f, o, q, h)); vs.push(v); }
-  const b = pts.length - 1;
-  pts.push(at(f, 5_300 + HO + 2_600, l - W - 300, h), at(f, 15_000, l - W - 4_500, h + 400)); vs.push(V, V);
-  return makeRoute([leg(kin, { pts, v: vs, from: End.Warp, to: End.Warp, words, hid: 14, hold: [a, b] })]);
+/** The lane past the station, from one world to another (P2b): out of cruise ahead of the bay, down beside the station and away behind it, and the other way on
+ *  the far side of the lane, at level `level`. */
+export function laneRoute(f: Frame, kin: Kin, level: number, words: { on: string; back: string }): Route {
+  const V = LIMITS[kin].vMax, h = 1_000 + LEVEL * level, l = -500 * level, v = [V, 0.62 * V, 0.8 * V, V];
+  const down = [at(f, 9_800, l - 1_300, h + 300), at(f, 4_800, l - 1_900, h), at(f, -2_500, l - 2_700, h), at(f, -8_500, l - 4_500, h + 300)];
+  const up = [at(f, -8_500, l - 5_600, h + 600), at(f, -2_500, l - 3_600, h + 350), at(f, 4_800, l - 2_700, h + 350), at(f, 10_500, l - 3_400, h + 900)];
+  return makeRoute([leg(kin, { pts: down, v, from: End.Warp, to: End.Warp, words: words.on, hid: 6, wide: 4 }), leg(kin, { pts: up, v: [V, 0.8 * V, 0.62 * V, V], from: End.Warp, to: End.Warp, words: words.back, hid: 6, wide: 4 })]);
 }
 
-/** Served at a berth beside the ring: in from astern of the station, at rest there for `wait` seconds, on and out past the bay. */
-export function berthRoute(f: Frame, kin: Kin, wait: number, words: string): Route {
-  const V = LIMITS[kin].vMax, l = 2_350;
-  const pts = [at(f, -11_500, l + 1_800, 500), at(f, -5_200, l, 0), at(f, 300, l, 0), at(f, 5_000, l + 100, 0), at(f, 12_500, l + 5_200, 900)];
-  return makeRoute([leg(kin, { pts, v: [V, 0.6 * V, 0.6 * V, 0.8 * V, V], from: End.Warp, to: End.Warp, words, hid: 12, berth: { at: 2, wait }, rMin: 900 })]);
+/** Towed slowly past the ring, a tug at its flank: in from astern of the station, by at TOW_K of its speed, and on past the bay. It never stops. */
+export const TOW_K = 0.49;
+export function slowRoute(f: Frame, kin: Kin, words: string): Route {
+  const V = LIMITS[kin].vMax, l = 2_500;
+  const pts = [at(f, -8_500, l + 1_500, 400), at(f, -4_200, l, 0), at(f, 3_800, l + 100, 0), at(f, 9_500, l + 3_600, 700)];
+  return makeRoute([leg(kin, { pts, v: [0.8 * V, TOW_K * V, 0.7 * V, V], from: End.Warp, to: End.Warp, words, hid: 12, rMin: 900, wide: 4 })]);
 }
 
 /** The pair's beat across the way out of the bay. `side`: how far out to the side the wingman flies. */
 export function beatRoute(f: Frame, side: number, words: string): Route {
-  const h = -1_000, V = LIMITS[Kin.Patrol].vMax, o = 5_900, W = 1_450, H = 2_100;
+  const h = -1_000, V = LIMITS[Kin.Patrol].vMax, o = 5_900, W = 1_300, H = 2_900;
   return makeRoute([leg(Kin.Patrol, { pts: [at(f, o - W, -H, h), at(f, o - W, H, h), at(f, o + W, H, h - 260), at(f, o + W, -H, h - 260)], v: 0.68 * V, from: End.Loop, to: End.Loop, words, rMin: 4 * side, wide: 1.1 })]);
 }
 

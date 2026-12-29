@@ -22,7 +22,7 @@ interface Worst { accel: number; turn: number; up: number; rows: number; slide: 
  *  between its way and its nose, and the ships that came or went in sight. */
 function watch(seed: number, sysN: number, T: number, secs: number, at: (t: number, st: NonNullable<ReturnType<typeof stationOf>>) => Vec3, vel: Vec3): Worst {
   const info = new Galaxy(seed).systems.filter(s => stationOf(makeSystem(s, seed)))[sysN], sys = makeSystem(info, seed), st = stationOf(sys)!;
-  const tr = new Traffic(); tr.configure(buildPlan(sys, st, { wealth: 0.6, piracy: 0.3, ...fac }), sys.bodies, placeSites(sys)); tr.enabled = true;
+  const tr = new Traffic(); tr.configure(buildPlan(sys, st, { wealth: 0.6, piracy: 0.3, ...fac }), sys.bodies, placeSites(sys), st); tr.enabled = true;
   const w: Worst = { accel: 0, turn: 0, up: 0, rows: 0, slide: 0, pop: 0, gone: 0, who: {} }, q = qIdentity();
   const last = Array.from({ length: TRAFFIC_CAP }, () => ({ on: 0, name: '', p: v3(), v: v3(), f: v3(), u: v3(), rows: 0, d: 0, n: 0 }));
   const note = (key: 'accel' | 'turn' | 'up' | 'rows' | 'slide', x: number, k: number, t: number): void => { if (x > w[key]) { w[key] = x; const d = tr.def(k)!; w.who[key] = `${tr.name[k]} mode${d.mode} role${d.role} t${(t - T).toFixed(2)} v${tr.speed[k].toFixed(0)} st${tr.state[k]} d${last[k].d.toFixed(0)}`; } };

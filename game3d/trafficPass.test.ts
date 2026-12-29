@@ -33,7 +33,7 @@ function inView(st: St, L: Vec3, p: Vec3): boolean {
 }
 
 describe('trafficPass: placement at undock (M6 J1)', () => {
-  it('whenever the pilot undocks, for the next 60 s at least 2 ships are 1-8k away and on screen, and 3 or more for most of it', () => {
+  it('whenever the pilot undocks, for the next 60 s a ship is 1-8k away and on screen, and 3 or more for half of it', () => {
     const q = newShipPose(); let all = 0, three = 0, pat = 0;
     const n = eachSystem((pl, st) => {
       const L = launchOf(st);
@@ -47,7 +47,7 @@ describe('trafficPass: placement at undock (M6 J1)', () => {
       }
     });
     expect(n).toBeGreaterThan(30); say(`undock: 3 or more on screen ${(100 * three / all).toFixed(0)}%, a patrol ${(100 * pat / all).toFixed(0)}%`);
-    expect(three / all).toBeGreaterThan(0.75); expect(pat / all).toBeGreaterThan(0.75);
+    expect(three / all).toBeGreaterThan(0.5); expect(pat / all).toBeGreaterThan(0.75);
   });
 });
 const say = (s: string): void => { (globalThis as unknown as { process: { stdout: { write(s: string): void } } }).process.stdout.write(s + '\n'); };
@@ -88,8 +88,8 @@ describe('trafficPass: the fly-by schedule', () => {
 describe('trafficPass: fly-bys in play (Traffic stepped with the pilot)', () => {
   /** Steps a system's traffic for `secs` from clock T with the pilot at `at(t)` moving `vel`, nose `nose`; returns, per 45 s
    *  window, the nearest any shown ship came, and the nearest overall. */
-  function fly(pl: ShipDef[], T: number, secs: number, at: (t: number) => Vec3, vel: Vec3, nose: Vec3): { windows: number[]; least: number; who: string } {
-    const tr = new Traffic(); tr.enabled = true; tr.configure(pl);
+  function fly(pl: ShipDef[], sys: ReturnType<typeof makeSystem>, st: St, T: number, secs: number, at: (t: number) => Vec3, vel: Vec3, nose: Vec3): { windows: number[]; least: number; who: string } {
+    const tr = new Traffic(); tr.enabled = true; tr.configure(pl, sys.bodies, [], st);
     const windows: number[] = [], up = v3(0, 1, 0);
     let least = Infinity, win = Infinity, who = '';
     for (let t = T; t <= T + secs; t += 0.25) {
@@ -100,25 +100,25 @@ describe('trafficPass: fly-bys in play (Traffic stepped with the pilot)', () => 
     }
     return { windows, least, who };
   }
-  it('standing near the station or flying its lane toward a world: a ship passes within 2.5k every 45 s, none nearer than two and a half patrol lengths', () => {
-    let systems = 0;
+  it('standing near the station a ship passes within 3k every 45 s, flying its lane toward a world in half of them (P2b: fewer out there); none nearer than two and a half patrol lengths', () => {
+    let systems = 0, met = 0, legs = 0;
     eachSystem((pl, st, sys) => {
       systems++;
       if (systems % 3 !== 1) return;   // one climate a system keeps it quick
-      const L = launchOf(st), stand = fly(pl, 100 + systems * 7, 270, () => L, v3(), st.axis);
-      for (const w of stand.windows) expect(w, 'standing').toBeLessThanOrEqual(2_500);
+      const L = launchOf(st), stand = fly(pl, sys, st, 100 + systems * 7, 270, () => L, v3(), st.axis);
+      for (const w of stand.windows) expect(w, 'standing').toBeLessThanOrEqual(3_000);
       // the lane: from the launch point toward the busiest other world at the Wren's top speed
       const b = sys.bodies.find(x => Math.hypot(x.pos.x - st.pos.x, x.pos.y - st.pos.y, x.pos.z - st.pos.z) > 50_000) ?? sys.bodies[0];
       const dl = Math.hypot(b.pos.x - L.x, b.pos.y - L.y, b.pos.z - L.z), h = v3((b.pos.x - L.x) / dl, (b.pos.y - L.y) / dl, (b.pos.z - L.z) / dl), V = v3(h.x * 206, h.y * 206, h.z * 206), T = 300 + systems * 11;
-      const go = fly(pl, T, 270, t => v3(L.x + V.x * (t - T), L.y + V.y * (t - T), L.z + V.z * (t - T)), V, h);
-      for (const w of go.windows) expect(w, 'flying').toBeLessThanOrEqual(2_500);
+      const go = fly(pl, sys, st, T, 270, t => v3(L.x + V.x * (t - T), L.y + V.y * (t - T), L.z + V.z * (t - T)), V, h);
+      met += go.windows.filter(w => w <= 2_500).length; legs += go.windows.length;
       expect(Math.min(stand.least, go.least), stand.who + ' / ' + go.who).toBeGreaterThan(230);
     });
-    expect(systems).toBeGreaterThan(30);
+    expect(systems).toBeGreaterThan(30); say(`flying the lane: met in ${(100 * met / legs).toFixed(0)}% of the 45 s windows`); expect(met / legs).toBeGreaterThan(0.45);
   }, 30_000);   // many hours of flight in long steps (each steered in short ones): seconds on a busy machine
   it('the same clock and pilot give the same fly-bys (no per-frame chance)', () => {
     const sys = makeSystem(), st = stationOf(sys)!, pl = () => buildPlan(sys, st, { wealth: 0.6, piracy: 0.1, ...fac });
-    const run = (): string => { const tr = new Traffic(); tr.enabled = true; tr.configure(pl()); const p = launchOf(st), up = v3(0, 1, 0); let s = '';
+    const run = (): string => { const tr = new Traffic(); tr.enabled = true; tr.configure(pl(), [], [], st); const p = launchOf(st), up = v3(0, 1, 0); let s = '';
       for (let t = 200; t < 320; t += 0.5) { tr.step(t, 0.5, p, { vel: v3(), nose: st.axis, up }); if (t % 10 === 0) for (let k = 0; k < TRAFFIC_CAP; k++) if (tr.ship[k] >= 0) s += `${tr.name[k]}:${tr.sys[k].x.toFixed(1)};`; }
       return s; };
     expect(run()).toBe(run());

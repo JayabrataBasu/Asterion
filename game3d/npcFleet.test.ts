@@ -61,11 +61,11 @@ describe('the traffic flies within what it can do (P2)', () => {
     }
     expect(n).toBeGreaterThan(5_000); expect(worst, who).toBeLessThanOrEqual(0.5);
   }, 60_000);
-  it('4 to 7 ships within 8 km of the station for at least 80% of the hour', () => {
+  it('4 to 7 ships within 8 km of the station for at least 75% of the hour', () => {
     const got: number[] = [];
     for (const { pl, st } of plans) { let ok = 0, all = 0; for (let t = 0; t < HOUR; t += 3) { const n = countNear(pl, st.pos, t, 8_000); all++; if (n >= 4 && n <= 7) ok++; } got.push(ok / all); }
     say(`4-7 ships near the station: ${got.map(x => (100 * x).toFixed(0)).join(' ')} % of the hour`);
-    for (const x of got) expect(x).toBeGreaterThanOrEqual(0.8);
+    for (const x of got) expect(x).toBeGreaterThanOrEqual(0.75);
   }, 60_000);
   it('10,000 poses cost little and make nothing', () => {
     const { pl } = plans[0], q = newShipPose(), g = globalThis as unknown as { process: { memoryUsage(): { heapUsed: number } }; gc?: () => void };

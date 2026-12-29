@@ -12,7 +12,7 @@ describe('a ship making room flies off', () => {
     let departures = 0, worstFade = 0, speedUp = 0, sawAgain = 0;
     for (const [seed, n] of [[1, 0], [1, 5], [2, 3], [3, 7]] as const) {
       const info = new Galaxy(seed).systems.filter(s => stationOf(makeSystem(s, seed)))[n], sys = makeSystem(info, seed), st = stationOf(sys)!;
-      const tr = new Traffic(); tr.configure(buildPlan(sys, st, { wealth: 0.6, piracy: 0.3, faction: 'THE ASH CONCORD', factionIndex: 1 }), sys.bodies, placeSites(sys)); tr.enabled = true;
+      const tr = new Traffic(); tr.configure(buildPlan(sys, st, { wealth: 0.6, piracy: 0.3, faction: 'THE ASH CONCORD', factionIndex: 1 }), sys.bodies, placeSites(sys), st); tr.enabled = true;
       const last = Array.from({ length: TRAFFIC_CAP }, () => ({ leave: -1, fade: 1, name: '', defs: -1 })), gone = new Map<string, number>();
       for (let i = 0; i < 260 * 60; i++) {
         const t = 400 + 77 * n + i / 60, p = v3(st.pos.x + st.axis.x * LAUNCH_OUT + 206 * (t - 400 - 77 * n), st.pos.y + st.axis.y * LAUNCH_OUT, st.pos.z + st.axis.z * LAUNCH_OUT);

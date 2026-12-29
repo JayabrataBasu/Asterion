@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { Galaxy } from '../src/sim/galaxy';
+import { Galaxy, Poi } from '../src/sim/galaxy';
 import { CellCanvas, Projector } from './dogCells';
 import { qIdentity, type Vec3, v3 } from './math';
 import { keepOut, placeSites } from './sites';
 import { stationOf } from './stations';
 import { makeSystem } from './system';
 import { MIN_DEFS, SPECIAL_SLOTS, TRAFFIC_CAP, Traffic, buildPlan, newShipPose, poseAt, sepOf, type ShipDef } from './traffic';
+import { DENSITY } from './trafficPlace';
 import { TRAIL_CELLS, TrafficPainter } from './trafficDraw';
 import { TRAIL_DT } from './trafficLife';
 
@@ -82,9 +83,9 @@ describe('traffic spread over the system (M6 J2)', () => {
       expect(new Set(per).size / per.length).toBeGreaterThan(0.7);   // periods differ ship to ship (a formation shares its leader's)
     });
   });
-  it('some cycles call at three places and circle at each, and some ships come in from the edge or a wormhole', () => {
+  it('some cycles call at three places, and some ships come in from the edge or a wormhole', () => {
     let circuits = 0, edge = 0;
-    eachSystem(pl => { for (const d of pl) if (d.route) { if (d.route.legs.filter(g => g.acts.length > 0).length >= 3) circuits++; if (/EDGE|ARRIVING/.test(d.centreName)) edge++; } });
+    eachSystem(pl => { for (const d of pl) if (d.route) { if (d.route.legs.length >= 3) circuits++; if (/EDGE|ARRIVING/.test(d.centreName)) edge++; } });
     expect(circuits).toBeGreaterThan(60); expect(edge).toBeGreaterThan(20);
   });
   it('is the same from the clock and the seed: a plan, and ships stepped in small steps or all at once (a reload)', () => {
@@ -96,7 +97,7 @@ describe('traffic spread over the system (M6 J2)', () => {
       const A = poseAt, a = newShipPose(), b = newShipPose();
       for (let k = 0; k < again.length; k++) { A(again[k], 913.5, a); A(other[k], 913.5, b); expect(a.x).toBe(b.x); expect(a.z).toBe(b.z); }
       const t1 = new Traffic(), t2 = new Traffic(), sites = placeSites(sys), P = v3(st.pos.x + 20_000, 0, st.pos.z);
-      for (const tr of [t1, t2]) { tr.configure(again, sys.bodies, sites); tr.enabled = true; }
+      for (const tr of [t1, t2]) { tr.configure(again, sys.bodies, sites, st); tr.enabled = true; }
       const pilot = { vel: v3(), nose: v3(0, 0, -1), up: v3(0, 1, 0) };
       for (let t = 0; t <= 400; t += 0.5) t1.step(t, 0.5, P, pilot);
       t2.step(400, 0.5, P, pilot);
@@ -110,43 +111,37 @@ describe('traffic spread over the system (M6 J2)', () => {
   });
 });
 
-describe('ships around the pilot wherever they are (M6 J2)', () => {
-  const places = (sys: Sys, st: NonNullable<ReturnType<typeof stationOf>>): Vec3[] => {
-    const out: Vec3[] = [v3(st.pos.x + 5_000, st.pos.y, st.pos.z), v3(0, 0, 0), v3(-st.pos.x * 0.8, 0, -st.pos.z * 0.8)];
-    const belt = placeSites(sys).find(s => s.kind === 6);
-    out.push(belt ? v3(belt.pos.x, belt.pos.y, belt.pos.z) : v3(60_000, 0, 90_000));
-    const gas = sys.bodies.find(b => b.kind === 'gas') ?? sys.bodies[1] ?? sys.bodies[0];
-    out.push(v3(gas.pos.x + gas.radius * 2.5, gas.pos.y, gas.pos.z)); out.push(v3(sys.bodies[0].pos.x + 40_000, sys.bodies[0].pos.y, sys.bodies[0].pos.z));
-    return out;
-  };
-  it('2 or more ships within 25k of a pilot standing at six places, most of three minutes; never overlapping', () => {
-    let systems = 0;
-    eachSystem((_pl, st, sys, i) => {
-      if (i % 6) return; systems++;
-      const sites = placeSites(sys);
-      for (const P of places(sys, st)) {
-        const tr = new Traffic(); tr.configure(_pl, sys.bodies, sites); tr.enabled = true;
-        const pilot = { vel: v3(), nose: v3(0, 0, -1), up: v3(0, 1, 0) };
-        let ok = 0, tot = 0, sum = 0, minSep = Infinity, bad = 0;
-        for (let t = 600; t <= 780; t += 0.5) {
-          tr.step(t, 0.5, P, pilot);
-          if (t < 660) continue;   // let the first windows open
-          let n = 0;
-          for (let k = 0; k < TRAFFIC_CAP; k++) if (tr.isShown(k) && Math.hypot(tr.sys[k].x - P.x, tr.sys[k].y - P.y, tr.sys[k].z - P.z) <= 25_000) n++;
-          tot++; sum += n; if (n >= 2) ok++;
-          let worst = Infinity;
-          for (let a = 0; a < TRAFFIC_CAP; a++) for (let b = a + 1; b < TRAFFIC_CAP; b++) {
-            if (!tr.isShown(a) || !tr.isShown(b) || (tr.def(a)!.route && tr.def(a)!.route === tr.def(b)!.route)) continue;   // (a formation keeps its own places)
-            const d = Math.hypot(tr.sys[a].x - tr.sys[b].x, tr.sys[a].y - tr.sys[b].y, tr.sys[a].z - tr.sys[b].z), s = sepOf(tr.len[a], tr.len[b]);
-            minSep = Math.min(minSep, d / s); worst = Math.min(worst, d / s);
+describe('ships around the pilot, by place (M6 J2, P2b)', () => {
+  it('as many as belong there: some at the station nearly always, fewer at a belt, over a world and in open space, none low over a world; never overlapping', () => {
+    const sums = new Map<string, number[]>(), overlap: number[] = [];
+    eachSystem((pl, st, sys, i) => {
+      if (i % 4) return;
+      const sites = placeSites(sys), b = sys.bodies[0], gas = sys.bodies.find(x => x.kind === 'gas'), belt = sites.find(s => s.kind === Poi.OreBelt), gate = sites.find(s => s.kind === Poi.Wormhole);
+      const spots: [string, Vec3, number][] = [['station', v3(st.pos.x + 5_000, st.pos.y, st.pos.z), 0.1], ['open space', v3(0, 120_000, 0), 0.1], ['pirate space', v3(0, 120_000, 0), 0.9], ['surface', v3(b.pos.x, b.pos.y + b.radius + 124, b.pos.z), 0.1],
+        ['low orbit', v3(b.pos.x, b.pos.y + 1.7 * b.radius, b.pos.z), 0.1], ['high orbit', v3(b.pos.x, b.pos.y + keepOut(b) + 5_000 + b.radius, b.pos.z), 0.1]];
+      if (belt) spots.push(['belt', v3(belt.pos.x, belt.pos.y, belt.pos.z), 0.1]); if (gate) spots.push(['gate', v3(gate.pos.x, gate.pos.y, gate.pos.z), 0.1]); if (gas) spots.push(['low orbit', v3(gas.pos.x, gas.pos.y + 1.7 * gas.radius, gas.pos.z), 0.1]);
+      for (const [name, P, piracy] of spots) {
+        const tr = new Traffic(); tr.configure(pl, sys.bodies, sites, st, piracy); tr.enabled = true;
+        const pilot = { vel: v3(), nose: v3(0, 0, -1), up: v3(0, 1, 0) }; let sum = 0, tot = 0, bad = 0, seen = 0;
+        for (let t = 600; t <= 1_200; t += 0.5) {
+          tr.step(t, 0.5, P, pilot); if (t < 660) continue;
+          let n = 0; for (let k = 0; k < TRAFFIC_CAP; k++) if (tr.isShown(k) && Math.hypot(tr.sys[k].x - P.x, tr.sys[k].y - P.y, tr.sys[k].z - P.z) <= 25_000) { n++; if (name === 'surface') expect(tr.def(k)!.lander, tr.def(k)!.centreName).toBe(true); }
+          tot++; sum += n; if (n) seen++; let worst = Infinity;
+          for (let a = 0; a < TRAFFIC_CAP; a++) for (let c = a + 1; c < TRAFFIC_CAP; c++) {
+            if (!tr.isShown(a) || !tr.isShown(c) || (tr.def(a)!.route && tr.def(a)!.route === tr.def(c)!.route)) continue;   // (a formation keeps its own places)
+            worst = Math.min(worst, Math.hypot(tr.sys[a].x - tr.sys[c].x, tr.sys[a].y - tr.sys[c].y, tr.sys[a].z - tr.sys[c].z) / sepOf(tr.len[a], tr.len[c]));
           }
           if (worst < 0.6) bad++;
         }
-        expect(ok / tot, `at ${P.x | 0},${P.z | 0}`).toBeGreaterThan(0.85); expect(sum / tot).toBeLessThanOrEqual(12);
-        expect(bad / tot, 'samples with a pair under 0.6 of the standoff').toBeLessThan(0.05); expect(minSep).toBeGreaterThan(0.2);
+        expect(DENSITY[tr.where.place].name, `${sys.id}`).toBe(name); overlap.push(bad / tot); if (name === 'station') expect(seen / tot).toBeGreaterThan(0.95);
+        if (!sums.has(name)) sums.set(name, []); sums.get(name)!.push(sum / tot);
       }
     });
-    expect(systems).toBeGreaterThanOrEqual(9);
+    const mean = (n: string): number => { const a = sums.get(n)!; return a.reduce((x, y) => x + y, 0) / a.length; };
+    (globalThis as unknown as { process: { stdout: { write(s: string): void } } }).process.stdout.write(`ships within 25k by place: ${[...sums.keys()].map(k => `${k} ${mean(k).toFixed(2)}`).join(', ')}\n`);
+    expect(mean('station')).toBeGreaterThan(4); expect(mean('station')).toBeLessThan(11); expect(mean('surface')).toBeLessThan(0.3); expect(mean('open space')).toBeLessThan(2.5); expect(mean('pirate space')).toBeLessThan(mean('open space'));
+    expect(mean('low orbit')).toBeLessThan(mean('high orbit') + 0.5); expect(mean('high orbit')).toBeLessThan(mean('station')); expect(mean('belt')).toBeLessThan(mean('station'));
+    for (const x of overlap) expect(x).toBeLessThan(0.08);
   }, 120_000);
 });
 
