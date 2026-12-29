@@ -4,16 +4,27 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ASTERION</title>
+<link rel="icon" href="data:,">
 <style>
-  html,body{margin:0;height:100%;background:#000;overflow:hidden}
-  canvas{display:block;width:100vw;height:100vh}
-  #perf{position:fixed;left:6px;bottom:6px;margin:0;padding:4px 6px;font:11px/1.25 monospace;color:#7f7;background:#000a;
-        pointer-events:none;white-space:pre;display:none;z-index:2}
+  html,body{margin:0;min-height:100%;background:#000;color:#cfe;font:16px/1.5 ui-monospace,Menlo,Consolas,monospace}
+  body{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;padding:24px;box-sizing:border-box}
+  h1{margin:0 0 4px;font-size:44px;letter-spacing:.5em;color:#ffd75f;font-weight:400;text-indent:.5em}
+  .sub{margin:0 0 36px;color:#7fb;opacity:.8}
+  .modes{display:flex;gap:24px;flex-wrap:wrap;justify-content:center}
+  a.mode{display:block;width:300px;padding:22px 24px;border:1px solid #3a6;color:#cfe;text-decoration:none;background:#041008}
+  a.mode:hover,a.mode:focus{outline:none;border-color:#ffd75f;background:#0a2014}
+  a.mode b{display:block;font-size:22px;color:#ffd75f;margin-bottom:6px;font-weight:400;letter-spacing:.2em}
+  a.mode span{font-size:14px;opacity:.85}
+  .foot{margin-top:36px;font-size:13px;opacity:.55;text-align:center;max-width:640px}
 </style>
 </head>
 <body>
-<canvas id="c"></canvas>
-<pre id="perf"></pre>
-<script type="module" src="/src/main.ts"></script>
+<h1>ASTERION</h1>
+<p class="sub">Choose how to fly.</p>
+<div class="modes">
+  <a class="mode" href="play2d.html" autofocus><b>2D</b><span>The top-down game: chart a route, trade, fight, upgrade.</span></a>
+  <a class="mode" href="game3d/play.html"><b>3D</b><span>First-person flight in a character-cell world: Voyage, Free flight and Dogfight. Needs a desktop browser with WebGL.</span></a>
+</div>
+<p class="foot">The 3D game is still in development. Progress in the two games is saved separately.</p>
 </body>
 </html>
