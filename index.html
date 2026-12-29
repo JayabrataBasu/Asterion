@@ -6,121 +6,25 @@
 <title>ASTERION</title>
 <link rel="icon" href="data:,">
 <style>
-  /* the game's own palette: near-black space, cool blue frames, teal text, amber values */
-  :root{--bg:#03060d;--frame:#3f7fb0;--frameHi:#8fd0ff;--teal:#5fd8d0;--amber:#ffb94a;--dim:#6d8aa3}
-  *{box-sizing:border-box}
-  html,body{margin:0;height:100%;background:var(--bg);color:var(--teal);font:15px/1.4 ui-monospace,Menlo,Consolas,monospace;overflow:hidden}
-  body{display:flex;flex-direction:column}
-  header{flex:0 0 auto;text-align:center;padding:2.4vh 0 0}
-  h1{margin:0;font-weight:400;font-size:clamp(26px,4.6vw,60px);letter-spacing:.7em;text-indent:.7em;color:var(--amber)}
-  .rule{margin:6px auto 0;width:min(900px,80vw);color:var(--frame);letter-spacing:0;overflow:hidden;white-space:nowrap}
-  .sub{margin:4px 0 0;color:var(--dim);letter-spacing:.4em;font-size:clamp(11px,1.3vw,15px)}
-  main{flex:1;display:flex;gap:2.5vw;padding:2.5vh 3vw 2vh;min-height:0}
-  a.mode{flex:1;display:flex;flex-direction:column;text-decoration:none;color:var(--teal);min-width:0;min-height:0;
-    border:4px double var(--frame);background:#050c16;position:relative}
-  a.mode:hover,a.mode:focus{outline:none;border-color:var(--frameHi);background:#07111f;box-shadow:0 0 40px #4aa8ff22}
-  .bar{display:flex;justify-content:space-between;padding:6px 14px;border-bottom:4px double var(--frame);
-    letter-spacing:.2em;font-size:clamp(11px,1.3vw,16px);color:var(--teal)}
-  a.mode:hover .bar,a.mode:focus .bar{border-color:var(--frameHi)}
-  .bar b{font-weight:400;color:var(--amber)}
-  canvas{flex:1;width:100%;min-height:0;display:block}
-  .info{padding:8px 16px 12px;border-top:4px double var(--frame);display:flex;justify-content:space-between;gap:12px;align-items:center;
-    font-size:clamp(11px,1.3vw,16px)}
-  a.mode:hover .info,a.mode:focus .info{border-color:var(--frameHi)}
-  .info span{color:var(--dim)}
-  .key{color:var(--amber);border:1px solid var(--amber);padding:2px 10px;letter-spacing:.2em;white-space:nowrap}
-  footer{flex:0 0 auto;text-align:center;padding:0 0 1.8vh;font-size:12px;color:var(--dim);letter-spacing:.15em}
-  @media(max-width:700px){main{flex-direction:column}}
+  html,body{margin:0;height:100%;background:#03060d;overflow:hidden;color:#5fd8d0;font:16px/1.6 ui-monospace,Menlo,Consolas,monospace}
+  canvas{display:none;width:100vw;height:100vh}
+  body.gl canvas{display:block}
+  /* the plain page: shown until the picture runs, and kept where it cannot */
+  #plain{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.6em;text-align:center}
+  body.gl #plain{display:none}
+  #plain h1{margin:0;font-weight:400;letter-spacing:.6em;text-indent:.6em;color:#ffb94a;font-size:2.4em}
+  #plain a{color:#8fd0ff;font-size:1.4em;letter-spacing:.1em}
+  #status{color:#6d8aa3;max-width:36em;min-height:1.6em}
 </style>
 </head>
 <body>
-<header>
+<canvas id="c"></canvas>
+<div id="plain">
   <h1>ASTERION</h1>
-  <div class="rule" aria-hidden="true">══════════════════════════════════════════════════════════════════════════════════════════════════════════════</div>
-  <p class="sub">SELECT MODE</p>
-</header>
-<main>
-  <a class="mode" id="m2" href="play2d.html" autofocus>
-    <div class="bar"><span>MODE 1</span><b>TOP-DOWN</b></div>
-    <canvas id="c2"></canvas>
-    <div class="info"><span>Chart a route, trade, fight, upgrade.</span><i class="key">PRESS 1</i></div>
-  </a>
-  <a class="mode" id="m3" href="game3d/play.html">
-    <div class="bar"><span>MODE 2</span><b>FIRST-PERSON</b></div>
-    <canvas id="c3"></canvas>
-    <div class="info"><span>Voyage, Free flight, Dogfight. Desktop browser with WebGL.</span><i class="key">PRESS 2</i></div>
-  </a>
-</main>
-<footer>CLICK A MODE &middot; OR PRESS 1 / 2 &middot; ARROWS MOVE, ENTER STARTS &middot; EACH GAME SAVES SEPARATELY</footer>
-<script>
-(function () {
-  // The labels are drawn as character cells, as the games draw everything: 2D is flat, 3D is the same letters with depth.
-  var F = {
-    '2': [' ##### ', '##   ##', '   ##  ', ' ##    ', '#######'],
-    '3': ['###### ', '     ##', ' ##### ', '     ##', '###### '],
-    D: ['###### ', '##   ##', '##   ##', '##   ##', '###### ']
-  };
-  function cells(word) {
-    var out = [];
-    for (var li = 0; li < word.length; li++) for (var r = 0; r < 5; r++) for (var c = 0; c < 7; c++)
-      if (F[word[li]][r][c] === '#') out.push([li * 9 + c, r]);
-    return out;
-  }
-  var W = 16;          // word width in letter cells: 2 letters of 7, gap 2
-  var RAMP = '@%#*+=-:.';
-  var views = [
-    { id: 'c2', word: '2D', flat: true },
-    { id: 'c3', word: '3D', flat: false }
-  ];
-  views.forEach(function (v) { v.cv = document.getElementById(v.id); v.cx = v.cv.getContext('2d'); v.cells = cells(v.word); });
-  function size(v) {
-    var dpr = Math.min(2, window.devicePixelRatio || 1), w = v.cv.clientWidth, h = v.cv.clientHeight;
-    v.cv.width = Math.max(1, Math.round(w * dpr)); v.cv.height = Math.max(1, Math.round(h * dpr)); v.dpr = dpr; v.w = w; v.h = h;
-    v.k = Math.max(5, Math.floor(Math.min(w * 0.8 / W, h * 0.7 / 5)));   // pixels per letter cell
-    v.fs = Math.round(v.k * 1.25);
-  }
-  // one character stretched to fill its cell, so neighbouring cells join into solid letters
-  function put(cx, ch, x, y, k, sx) { cx.save(); cx.translate(x + k / 2, y + k / 2); cx.scale(sx, 1); cx.fillText(ch, 0, 0); cx.restore(); }
-  function draw(v, t) {
-    var cx = v.cx, k = v.k, ox = Math.round((v.w - W * k) / 2), oy = Math.round((v.h - 5 * k) / 2);
-    cx.setTransform(v.dpr, 0, 0, v.dpr, 0, 0);
-    cx.clearRect(0, 0, v.w, v.h);
-    cx.font = 'bold ' + v.fs + 'px ui-monospace,Menlo,Consolas,monospace'; cx.textAlign = 'center'; cx.textBaseline = 'middle';
-    var sx = k / cx.measureText('#').width;
-    // a faint grid of dots: the cell field both games draw on
-    cx.fillStyle = '#16314a';
-    for (var y = k / 2; y < v.h; y += k) for (var x = k / 2; x < v.w; x += k) cx.fillRect(x, y, 1.5, 1.5);
-    var i, c;
-    if (v.flat) {
-      cx.fillStyle = '#ffb94a';
-      for (i = 0; i < v.cells.length; i++) { c = v.cells[i]; put(cx, '#', ox + c[0] * k, oy + c[1] * k, k, sx); }
-      return;
-    }
-    // 3D: the same letters with depth: solid side layers fading from amber into the game's blue, a bright '#' face in front,
-    // the stack turning slowly
-    var depth = 12, ax = Math.sin(t * 0.0008), ay = Math.cos(t * 0.0006), dx = k * (1.5 + 0.9 * ax), dy = k * (0.8 + 0.35 * ay);
-    for (var d = depth; d >= 1; d--) {
-      var f = d / depth, px = ox + dx * f, py = oy + dy * f;
-      cx.fillStyle = 'rgb(' + Math.round(150 - 125 * f) + ',' + Math.round(95 - 35 * f) + ',' + Math.round(40 + 70 * f) + ')';
-      for (i = 0; i < v.cells.length; i++) { c = v.cells[i]; cx.fillRect(px + c[0] * k, py + c[1] * k, k + 1, k + 1); }
-    }
-    cx.fillStyle = '#ffd27a';
-    for (i = 0; i < v.cells.length; i++) { c = v.cells[i]; put(cx, '#', ox + c[0] * k, oy + c[1] * k, k, sx); }
-  }
-  function resize() { views.forEach(size); }
-  addEventListener('resize', resize); resize();
-  var reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  function frame(t) { views.forEach(function (v) { draw(v, reduce ? 0 : t); }); if (!reduce) requestAnimationFrame(frame); }
-  requestAnimationFrame(frame);
-  var a = [document.getElementById('m2'), document.getElementById('m3')];
-  addEventListener('keydown', function (e) {
-    if (e.key === '1') location.href = a[0].href;
-    else if (e.key === '2') location.href = a[1].href;
-    else if (e.key === 'ArrowLeft') a[0].focus();
-    else if (e.key === 'ArrowRight') a[1].focus();
-  });
-  a[0].focus();
-})();
-</script>
+  <p id="status"></p>
+  <a href="play2d.html">2D &mdash; top-down</a>
+  <a href="game3d/play.html">3D &mdash; first-person</a>
+</div>
+<script type="module" src="./game3d/chooser.ts"></script>
 </body>
 </html>
