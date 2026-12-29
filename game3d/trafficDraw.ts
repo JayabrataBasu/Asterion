@@ -131,7 +131,7 @@ export class TrafficPainter extends HazardPainter {
       if (seg < 1e-6) continue;
       if (run + seg > cap) { const f = (cap - run) / seg; x = qx + (x - qx) * f; y = qy + (y - qy) * f; z = qz + (z - qz) * f; }
       const l = Math.min(seg, cap - run);
-      this.line(qx, qy, qz, x, y, z, '·', ' ', eng, bright * (1 - run / cap), bright * (1 - (run + l) / cap), Pri.Trail, CellRole.Trail, CRISP, false);
+      this.line(qx, qy, qz, x, y, z, air ? '=' : '·', air ? '-' : ' ', eng, bright * (1 - run / cap), bright * (1 - (run + l) / cap), Pri.Trail, CellRole.Trail, air ? 0 : CRISP, false);
       qx = x; qy = y; qz = z; run += l;
     }
   }
