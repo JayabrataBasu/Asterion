@@ -67,6 +67,7 @@ In a fight: T or middle click next target, M sound, B twice restart.
   P2: `npcPath.ts` (smooth ways: lines, arcs, clothoids), `npcPose.ts` (what each kind can do, `LIMITS`; eased speeds; the pose at a clock),
   `trafficStation.ts` (the station's roster and the slot's timetable), `trafficRoamPlan.ts` (the rest), `npcSteer.ts` (reactions, shared with
   `foes.ts`). A ship's way is a pure function of the clock; only its sidestep (`Traffic.aside`) has state, and it need not be saved.
+  P2b: `trafficPlace.ts` says how many ships belong where the pilot is (`DENSITY` by place; low over a world none but a rare lander).
   `npcFleet.test.ts` flies every kind for an hour of the clock; `foesBands.test.ts` holds the hostiles' shots and damage to `BANDS` (foeTable.ts).
 - Dogfight: `dog*.ts`. HUD and menus: `flightHud.ts`, `navHud.ts`, `hudExtras.ts`, `uiPanel.ts`, `gameScreens.ts`.
 
