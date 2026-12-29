@@ -40,6 +40,7 @@ import {
 } from './tiles';
 import { BIOME_ID, TERRAIN_FOG, reliefGain } from './terrain/look';
 import { SUN_DIR, sunLevel } from './terrain/sun';
+import { flameFlicker, streakStrength } from './speedFx';
 import { FrameTimer, type QueryApi, shownGpuMs } from './timing';
 import { staleWorlds } from './hyperspace';
 import { type FarFrame, FarLayer, type TerrainProg, FS_FAR, VS_FAR } from './farLayer';
@@ -101,12 +102,13 @@ const DOG_OVER = 0.5;
 const CHROMA_K = 1.2;
 const ENGINE_LIGHT = 1.4, ENGINE_AHEAD = 25, SHAFTS = 1, FLARE = 1;
 const CLOUD_BASE = 1.35, CLOUD_TOP = 1.75, CLOUD_COVER = 0.42;
-const STREAK_SPEED = [160, 380] as const, STREAK_CRUISE = [2500, 6000] as const;
 const smoothstep = (a: number, b: number, x: number): number => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 /** The default planet's terrain in plain and dithered mode: this share of HOLD. */
 export const PLAIN_HOLD_K = 0.25;
 /** Resolve glyph table: index order matches the G_* defines in shaders.ts. */
 /** Pass names for the per-pass profile. */
+/** The atlas indices of the hull families' characters # % = : o (shaders.ts FS_ASCII3, uHG). */
+export const HULL_G: Int32Array = Int32Array.from(Array.from('#%=:o', c => gi(c)));
 export const PASSES = ['world', 'resolve', 'ship+match', 'ascii', 'bloom', 'composite'];
 /** With a swarm there are two more. */
 const SWARM_PASSES = [...PASSES, 'swarm ships', 'swarm characters'];
@@ -374,7 +376,7 @@ export class Renderer3 {
     const world = ['uVP', 'uOff', 'uPlanet', 'uR', 'uFC', 'uSpacing', 'uCellK', 'uRelief'];
     this.uShip = this.locs(this.pShip, SHIP_UNIFORMS);
     this.uMatch = this.locs(this.pMatch, ['uSpr', 'uSig', 'uCand', 'uNC', 'uFill']);
-    this.uAscii = this.locs(this.pAscii, ['uScene', 'uRamp', 'uAtlas', 'uMA', 'uMB', 'uCells', 'uOrigin', 'uCellPx', 'uExposure', 'uDither', 'uBgK', 'uFgBase', 'uFgGain', 'uTime', 'uReveal', 'uLayers', 'uQZ', 'uQN', 'uWorldCell', 'uHalo', 'uBgX', 'uOver']);
+    this.uAscii = this.locs(this.pAscii, ['uScene', 'uRamp', 'uAtlas', 'uMA', 'uMB', 'uCells', 'uOrigin', 'uCellPx', 'uExposure', 'uDither', 'uBgK', 'uFgBase', 'uFgGain', 'uTime', 'uReveal', 'uLayers', 'uQZ', 'uQN', 'uWorldCell', 'uHalo', 'uBgX', 'uOver', 'uHG']);
     this.uDown = this.locs(this.pDown, ['uSrc', 'uTexel', 'uPre', 'uThr', 'uKnee']);
     this.uUp = this.locs(this.pUp, ['uSrc', 'uTexel', 'uGain']);
     this.uComp = this.locs(this.pComp, COMP_UNIFORMS);
@@ -1323,7 +1325,7 @@ export class Renderer3 {
         tris += this.shipVerts / 3;
         const flare = f.ship.flare;
         if (flare) { // the same frame, moved back to the engine exits and stretched to the flare's length
-          const long = flare.level * FLARE_REACH, kind = flare.boost ? 1 : 0, swish = f.ship.swish;
+          const long = flare.level * FLARE_REACH * flameFlicker(f.time, flare.level), kind = flare.boost ? 1 : 0, swish = f.ship.swish;
           if (swish) {
             bendFlame(this.flameBent, this.flameBase[kind], swish, flare.level);
             gl.bindBuffer(gl.ARRAY_BUFFER, this.flameBuf[kind]); gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.flameBent);
@@ -1368,7 +1370,7 @@ export class Renderer3 {
     gl.uniform1f(a.uExposure, st.exposure); gl.uniform1f(a.uDither, 0); gl.uniform1f(a.uBgK, st.bgK);
     gl.uniform1f(a.uFgBase, st.fgBase); gl.uniform1f(a.uFgGain, st.fgGain); gl.uniform1f(a.uTime, f.time);
     gl.uniform3f(a.uReveal, -1, 4, 0); gl.uniform1i(a.uLayers, 0); gl.uniform2i(a.uWorldCell, 0, 0);
-    gl.uniform4fv(a.uQZ, QZ_NONE); gl.uniform1i(a.uQN, 0); gl.uniform1i(a.uHalo, 3);
+    gl.uniform4fv(a.uQZ, QZ_NONE); gl.uniform1i(a.uQN, 0); gl.uniform1i(a.uHalo, 3); gl.uniform1iv(a.uHG, HULL_G);
     const bgX = S.BG_TERRAIN;   // every world: one resolve, one backdrop (a change of body keeps it)
     gl.uniform1f(a.uBgX, bgX); gl.uniform1f(a.uOver, dog ? DOG_OVER : 1);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -1481,8 +1483,7 @@ export class Renderer3 {
       sub(this.motion, f.camPos, this.lastCam);
       const sp = len(this.motion) / dt;
       this.speed += (sp - this.speed) * 0.2;
-      const m = qRotate(this.view, this.invQ, this.motion), k = (f.ship?.flare?.boost ? smoothstep(STREAK_SPEED[0], STREAK_SPEED[1], this.speed)
-        : smoothstep(STREAK_CRUISE[0], STREAK_CRUISE[1], this.speed)) * (fight ? 0.6 : 1) * (p.kind ? 0 : 1);   // air or vacuum alike: wind in the air, dust and speed lines in space (P1)
+      const m = qRotate(this.view, this.invQ, this.motion), k = streakStrength(this.speed, !!f.ship?.flare?.boost, fight, !!p.kind);   // air or vacuum alike (P1); P4: by speed in steps (speedFx.ts)
       if (m.z < -1e-6 && k > 0) gl.uniform4f(u.uStreak, m.x / -m.z / (tanY * aspect), m.y / -m.z / tanY, k, f.time);
       else gl.uniform4f(u.uStreak, 0, 0, 0, 0);
     } else { if (dt !== 0) this.speed = 0; gl.uniform4f(u.uStreak, 0, 0, 0, 0); }

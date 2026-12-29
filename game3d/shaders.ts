@@ -158,6 +158,8 @@ ${G}
 ${sunGlsl(SUN.join(', '))}
 const vec3 SKY = vec3(0.30, 0.55, 1.0);
 const float STAR_N = 60.0;     // star direction cells per unit of cube face
+const float STAR_KEEP = 0.7;   // P4: the share of stars kept
+const float NEB_K = 0.7;       // P4: the nebulae's and Milky Way's light, so ships and rocks come first
 const vec3 GAL_N = vec3(-0.7479, 0.0000, 0.6638);   // the galaxy's pole
 const vec3 GAL_C = vec3(-0.1280, 0.9812, -0.1442);   // toward its core, in its plane
 const float EDGE_JUMP = 0.04;    // depth step, as a share of distance, that makes an edge
@@ -238,6 +240,7 @@ void star(vec2 gc, vec3 face, int axis, ivec2 cell, bool near, inout vec3 stars,
   vec3 seed = vec3(gc, dot(face, vec3(1.0, 2.0, 3.0)) * 101.0);
   float h = hash13(seed);
   if (h > 0.34) return;                                      // more than any spot holds (0.25 * 1.35)
+  if (hash13(seed + 11.3) > STAR_KEEP) return;               // P4: a quieter sky, about 30% fewer stars (a direction's own hash: none crawls)
   float b = hash13(seed + 5.3);
   if (!near && b <= 0.965) return;                           // away from this cell only a bright one's arm can reach
   vec2 sp = (gc + vec2(hash13(seed + 1.7), hash13(seed + 3.1))) / STAR_N;
@@ -254,7 +257,8 @@ void star(vec2 gc, vec3 face, int axis, ivec2 cell, bool near, inout vec3 stars,
   vec3 tint = k < 0.45 ? mix(vec3(0.55, 0.72, 1.0), vec3(0.92, 0.95, 1.0), k * 2.2)   // stellar class: blue-white,
     : k < 0.85 ? mix(vec3(1.0, 0.92, 0.70), vec3(1.0, 0.78, 0.50), (k - 0.45) * 2.5)    // yellow,
     : vec3(1.0, 0.52, 0.34);                                                             // orange-red
-  float br = b > 0.965 ? 1.5 : 0.06 + 0.5 * b * b;           // a few bright ones, which bloom and flare
+  // P4: three classes: about 70% faint dots, 25% medium, 5% bright (bloom and arms)
+  float br = b > 0.965 ? 1.5 : b < 0.72 ? 0.05 + 0.05 * b : 0.12 + 0.26 * pow((b - 0.72) / 0.245, 2.0);
   if (ic == ivec2(0)) { if (br > best) { best = br; stars = tint * br; } return; }
   float s = ic.y != 0 ? 0.30 : abs(ic.x) == 1 ? 0.30 : 0.14;
   if (s > dot(armC, vec3(0.3333))) { armG = ic.y != 0 ? G_BAR : G_DASH; armC = tint * s; }
@@ -340,7 +344,7 @@ vec3 sky(vec3 d, ivec2 cell, float hide, out vec3 stars){
   if (uFight > 0.5) armG = 0.0;                               // no flare arms in a fight: they read as marks
   vec4 s = textureLod(uSky, d, 0.0);
   skyGrain = textureLod(uStarK, d, 0.0).g;
-  vec3 col = s.rgb * (1.0 - FIGHT_DIM * uFight);              // nebulae calmer in a fight
+  vec3 col = s.rgb * NEB_K * (1.0 - FIGHT_DIM * uFight);      // nebulae calmer in a fight (P4: and always)
   skyFeat = uFight > 0.5 ? 0.0 : s.a * 2.0 - 1.0;            // and without knots or rims (& @ read as busy beside enemies)
   skyGlow = dot(col, vec3(0.2126, 0.7152, 0.0722));
   // sun, with a wide soft halo
@@ -530,6 +534,8 @@ void main(){
  *  the dark); between a ship cell's strokes the bloom comes back, so the cell is no box in the sky's glow. */
 export const BRIGHT_LO = 0.2, BRIGHT_HI = 0.5, SHIP_BACK = 0.45, HALO_BRIGHT = 0.45;
 /** Backdrop of explicit cells as a share of uBgK: other scenes, and the default planet's terrain and day sky. */
+/** P4: the rim light on a hull's strokes (a share more ink than the plate beside it). */
+export const RIM_K = 1.3;
 export const BG_EXPLICIT = 0.65, BG_TERRAIN = 1.1;
 export const FS_ASCII3 = (() => {
   const swap = (text: string, from: string, to: string): string => {
@@ -568,7 +574,17 @@ export const FS_ASCII3 = (() => {
   t = swap(t, '(s.a > 0.0 ? 0.04 : 1.0)', `(s.a > 0.0 ? mix(0.04, ${SHIP_BACK.toFixed(2)}, ${hi}) : 1.0)`);
   t = swap(t, '(1.0 - 0.95 * min(1.0, h))', `(1.0 - mix(0.95, ${HALO_BRIGHT.toFixed(2)}, ${hi}) * min(1.0, h))`);
   t = swap(t, 'ma.a > 0.0 ? 0.0 : 1.0);', `ma.a > 0.0 ? 0.7 * (1.0 - cov) * ${hi} : 1.0);`);
-  return swap(t, 'out vec4 o;', 'out vec4 o;\nuniform sampler2D uHalo;\nuniform float uBgX;   // backdrop of explicit cells: BG_EXPLICIT, or BG_TERRAIN on the default planet\nuniform float uOver;   // 1: bright cells overexpose (0 in the dogfight, whose explosions and flashes stay as they were)');
+  // P4 material families: the matcher's one solid (#) becomes a family by what the cell is (glass o, dense lit plate #, plate %, dark structure = and :), by the
+  // cell's own colour and light, in steps wide enough that a slow turn rarely moves a cell across one; the strokes (/ \\ | -) take a rim light.
+  t = swap(t, '    fg = ma.rgb;\n', `    fg = ma.rgb;
+    { float hl = dot(fg, vec3(0.2126, 0.7152, 0.0722)), hm = max(fg.r, max(fg.g, fg.b));
+      if (g == uHG[0]) {
+        if (hm <= 1.0 && fg.b > fg.r * 1.7 && fg.b > fg.g * 1.1 && hl > 0.12) g = uHG[4];                          // glass: a cool, lit pane
+        else if (hm <= 1.0) g = hl > 0.5 ? g : hl > 0.32 ? uHG[1] : hl > 0.18 ? uHG[2] : uHG[3];                  // plate, lit to dark: # % = :
+      } else if (hm <= 1.0) fg *= ${RIM_K.toFixed(2)};                                                              // rim light on the strokes
+    }
+`);
+  return swap(t, 'out vec4 o;', 'out vec4 o;\nuniform int uHG[5];   // P4: the atlas indices of # % = : o\nuniform sampler2D uHalo;\nuniform float uBgX;   // backdrop of explicit cells: BG_EXPLICIT, or BG_TERRAIN on the default planet\nuniform float uOver;   // 1: bright cells overexpose (0 in the dogfight, whose explosions and flashes stay as they were)');
 })();
 
 // ------------------------------------------------------------------ the default planet's terrain (stage 2)
@@ -1025,9 +1041,10 @@ void effects(inout vec3 rgb, inout float glyph, vec3 dir, float depth, ivec2 cel
   if (uStreak.z > 0.0) {
     vec2 q = (ndc - uStreak.xy) * vec2(uTan.x / uTan.y, 1.0);
     float r = length(q), lane = floor((atan(q.y, q.x) + 3.14159265) / 6.2831853 * 140.0), h = hash13(vec3(lane, 3.1, 7.7));
-    if (h < 0.06 + 0.2 * uStreak.z && r > 0.25) {   // the faster, the more lanes carry a streak
+    if (h < 0.06 + 0.2 * min(uStreak.z, 1.3) && r > 0.25) {   // the faster, the more lanes carry a streak
       float ph = fract(h * 53.0 + uStreak.w * (0.35 + h * 1.2) - r * 0.9);
-      float k = smoothstep(0.0, 0.03, ph) * (1.0 - smoothstep(0.16, 0.24, ph)) * smoothstep(0.25, 0.55, r);
+      float sl = 0.11 + 0.09 * min(uStreak.z, 1.6);   // P4: longer lines the faster
+      float k = smoothstep(0.0, 0.03, ph) * (1.0 - smoothstep(sl, sl + 0.08, ph)) * smoothstep(0.25, 0.55, r);
       if (k > 0.5) { glyph = edgeGlyph(q / r); rgb += vec3(0.55, 0.65, 0.8) * (0.15 + 0.3 * uStreak.z) * k; }
     }
   }
