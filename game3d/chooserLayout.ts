@@ -43,10 +43,10 @@ export const WORD_W = 16, WORD_H = 5;
 export const artW = (k: number): number => WORD_W * k;
 export const artH = (k: number): number => WORD_H * k;
 /** Layers of extrusion at a scale. */
-export const layers = (k: number): number => 2 * k + 1;
+export const layers = (k: number): number => 4 * k + 2;
 
 /** Rows a label takes with its extrusion hanging below. */
-export const artRows = (k: number): number => (k ? artH(k) + k + 1 : 0);
+export const artRows = (k: number): number => (k ? artH(k) + k + 2 : 0);
 const PAD = 1;
 /** Rows a panel needs, inside its border, for a plan: label (with its depth), heading, description and key lines. */
 function innerRows(k: number, descRows: number): number {
@@ -148,5 +148,5 @@ export function wordCells(word: string, k: number): Int16Array {
 /** How far each layer of the 3D label's extrusion lies from the face, in cells (x, y; down positive) at time t seconds:
  *  it sways slowly from one side to the other, as if the label turned a little each way. */
 export function sway(t: number, out: { x: number; y: number }): void {
-  out.x = 0.9 * Math.sin(t * 0.55); out.y = 0.5 + 0.15 * Math.sin(t * 0.37 + 1);
+  out.x = 1.0 * Math.sin(t * 0.55); out.y = 0.6 + 0.15 * Math.sin(t * 0.37 + 1);
 }

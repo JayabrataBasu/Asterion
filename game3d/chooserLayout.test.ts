@@ -28,7 +28,7 @@ describe('the chooser layout', () => {
     expect(big.k).toBe(2);
     for (const i of [0, 1]) {
       const b = big.boxes[i], at = big.label[i];
-      expect(at.x).toBeGreaterThan(b.x); expect(at.x + artW(big.k) + layers(big.k)).toBeLessThan(b.x + b.w);
+      const ext = layers(big.k) * 0.4; expect(at.x - ext).toBeGreaterThan(b.x); expect(at.x + artW(big.k) + ext).toBeLessThan(b.x + b.w);
       expect(at.y).toBeGreaterThan(b.y); expect(at.y + artH(big.k)).toBeLessThan(b.y + b.h - 2);
     }
     expect(chooserLayout(80, 30).k).toBeGreaterThan(0);

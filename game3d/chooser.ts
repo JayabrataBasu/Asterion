@@ -15,8 +15,10 @@ import { levelFor } from './uiSize';
 const FLAGS = NEVER_HIDDEN | CRISP | DARK, SOLID_FLAGS = FLAGS | SOLID;
 const AMBER: Rgb = [2.0, 1.6, 0.5], DIM = 0.6;
 /** The label colours: 2D in the instruments' mint, 3D's face in the logo's cyan with its sides sinking into blue. */
-const FLAT: Rgb = COLOUR.hudSel, FACE: Rgb = [1.1, 2.3, 3.0], SIDE: Rgb = [0.2, 0.4, 1.3];
-const SIDE_GLYPH = "%%==:";
+const FLAT: Rgb = COLOUR.hudSel, FACE: Rgb = [1.1, 2.3, 3.0], SIDE: Rgb = [0.25, 0.6, 2.0];
+/** The first layer behind the face is lit: a bright edge round the letters. */
+const EDGE: Rgb = [0.9, 1.9, 2.8];
+const SIDE_GLYPH = "%%%==::";
 
 const status = document.getElementById('status');
 const canvas = document.getElementById('c') as HTMLCanvasElement | null;
@@ -33,15 +35,24 @@ function start(cv: HTMLCanvasElement): void {
   const grid = { get rows() { return renderer.uiRows; }, get H() { return renderer.H; }, get cwPx() { return renderer.uiCwPx; },
     get chPx() { return renderer.uiChPx; }, get ox() { return renderer.uiOx; }, get oy() { return renderer.uiOy; } };
 
-  /** The camera: the planet to one side of the title, lit from the side, seen from three radii. */
+  /** The camera: the planet clear of the panels, lit from the side. It goes in the free space to the right of them, as big
+   *  as fits (never behind a panel), or, where they fill the width, small in the top corner. */
   function aim(): void {
-    const aspect = renderer.W / Math.max(1, renderer.H);
+    const W = renderer.W, H = renderer.H, R = planet.radius;
     const back = norm(v3(), { x: SUN_DIR.x * 0.55 + 0.6, y: SUN_DIR.y * 0.4 + 0.12, z: SUN_DIR.z * 0.55 - 0.35 });
-    const right = norm(v3(), cross(v3(), v3(0, 1, 0), back));
-    const eye = v3(planet.center.x + back.x * planet.radius * 4.2, planet.center.y + back.y * planet.radius * 4.2, planet.center.z + back.z * planet.radius * 4.2);
-    // look to the planet's left, so that it sits on the right of the picture (centred when the picture is narrow)
-    const off = planet.radius * Math.max(0.3, Math.min(0.8, aspect - 1.0)) * 4.0;
-    const target = v3(planet.center.x - right.x * off, planet.center.y - right.y * off, planet.center.z - right.z * off);
+    const right = norm(v3(), cross(v3(), v3(0, 1, 0), back)), up = cross(v3(), back, right);
+    let pr = 0, pt = H;
+    for (const b of layout.boxes) { pr = Math.max(pr, renderer.uiOx + (b.x + b.w) * renderer.uiCwPx); pt = Math.min(pt, renderer.uiOy + b.y * renderer.uiChPx); }
+    // the planet's radius on screen at distance d radii, and where its centre then goes
+    let d = 4.2, cx = W * 0.8, cy = H * 0.55;
+    for (; d <= 16; d += 0.4) {
+      const r = H / 2 / (d * 0.577);
+      if (pr + r + 12 <= W + 0.35 * r) { cx = Math.max(pr + r + 12, W - r * 1.2); cy = H * 0.55; break; }
+      if (2 * r + 24 <= pt) { cx = W - r - 12; cy = r + 12; break; }
+    }
+    const h = d * R * 0.577, hw = h * W / H, nx = cx / W * 2 - 1, ny = 1 - cy / H * 2;
+    const eye = v3(planet.center.x + back.x * R * d, planet.center.y + back.y * R * d, planet.center.z + back.z * R * d);
+    const target = v3(planet.center.x - right.x * nx * hw - up.x * ny * h, planet.center.y - right.y * nx * hw - up.y * ny * h, planet.center.z - right.z * nx * hw - up.z * ny * h);
     const f = norm(v3(), sub(v3(), eye, target));
     const r2 = norm(v3(), cross(v3(), v3(0, 1, 0), f)), u2 = cross(v3(), f, r2);
     Object.assign(camPos, eye);
@@ -73,10 +84,10 @@ function start(cv: HTMLCanvasElement): void {
     sway(reduce ? 0 : t, tilt);
     const n = layers(k);
     for (let z = n; z >= 0; z--) {
-      const px = Math.round(at.x + tilt.x * z * (k === 1 ? 0.7 : 0.55)), py = Math.round(at.y + tilt.y * z * 0.5), f = z / n;
+      const px = Math.round(at.x + tilt.x * z * (k === 1 ? 0.6 : 0.4)), py = Math.round(at.y + tilt.y * z * 0.5), f = z / n;
       const g = z === 0 ? '#' : SIDE_GLYPH[Math.min(SIDE_GLYPH.length - 1, Math.floor(f * SIDE_GLYPH.length))];
-      const rgb: Rgb = z === 0 ? FACE : [FACE[0] + (SIDE[0] - FACE[0]) * f, FACE[1] + (SIDE[1] - FACE[1]) * f, FACE[2] + (SIDE[2] - FACE[2]) * f];
-      ui.sk = bright * (z === 0 ? 1 : 0.95 - 0.5 * f); ui.sd = z;
+      const rgb: Rgb = z === 1 ? EDGE : z === 0 ? FACE : [FACE[0] + (SIDE[0] - FACE[0]) * f, FACE[1] + (SIDE[1] - FACE[1]) * f, FACE[2] + (SIDE[2] - FACE[2]) * f];
+      ui.sk = bright * (z === 0 ? 1 : z === 1 ? 0.95 : 1.1 - 0.65 * f); ui.sd = z;
       for (let c = 0; c < cells.length; c += 2) ui.putS(px + cells[c], up - (py + cells[c + 1]), g, Pri.Panel, Role.Panel, rgb, FLAGS);
     }
     ui.sk = 1; ui.sd = 0;
