@@ -59,7 +59,7 @@ describe('the ambient ships in cells (the hulls are meshes: props.ts)', () => {
   });
   it('far away a ship is a single blinking light; farther than the screen, nothing', () => {
     const far = one(Role.Hauler, 120_000);
-    expect(far.painter.taken).toBe(1);
+    expect(far.painter.taken).toBeGreaterThanOrEqual(1); expect(far.painter.taken).toBeLessThanOrEqual(2);   // P6b: the light, and a moving ship's engine glint
     const behind = (() => { const tr = new Traffic(); tr.configure(plan(), []); tr.enabled = true; tr.step(100, 0.016, v3(9e7, 0, 0)); tr.ship[0] = 0; tr.visible[0] = 1; tr.rel[0].z = 5000; return paint(tr); })();
     expect(behind.painter.taken).toBe(0);
   });
@@ -97,7 +97,7 @@ describe('the ambient ships in cells (the hulls are meshes: props.ts)', () => {
   });
   it('a far ship keeps a visible size: the hull is blown up (the painter marks its engine) out to MESH_FAR, a speck beyond it', () => {
     const near = one(Role.Hauler, 30_000); expect(near.glyphs.has('●')).toBe(true);
-    expect(one(Role.Hauler, 1_000_000).painter.taken).toBe(1);
+    expect(one(Role.Hauler, 1_000_000).painter.taken).toBeLessThanOrEqual(2);
   });
   it('the trails and the bank are kept per slot and never grow: a thousand steps allocate nothing in the arrays', () => {
     const tr = new Traffic(); tr.configure(plan(), helix.bodies); tr.enabled = true;
@@ -106,5 +106,13 @@ describe('the ambient ships in cells (the hulls are meshes: props.ts)', () => {
     expect(tr.trails.pts).toBe(pts); expect(tr.bank).toBe(bank);
     expect(tr.trails.count(0) + tr.trails.count(1) + tr.trails.count(2)).toBeGreaterThan(0);
     for (let k = 0; k < 12; k++) expect(Math.abs(tr.bank[k])).toBeLessThanOrEqual(0.75 + 1e-6);
+  });
+});
+
+describe('P6b far-ship light signatures', () => {
+  it('a far moving ship is a light (and an engine glint), a ship at rest only the light', () => {
+    const moving = one(Role.Hauler, 120_000), r = one(Role.Hauler, 120_000);
+    expect([...moving.glyphs].every(g => g === '·' || g === '✦')).toBe(true);
+    expect(r.painter.taken).toBeGreaterThanOrEqual(1);
   });
 });

@@ -61,7 +61,11 @@ export class TrafficPainter extends HazardPainter {
     // a speck: a blinking light only
     if (boost <= 0) {
       if (!this.p.project(c, at)) return;
-      this.put(at.x, at.y, strobe ? '✦' : '·', strobe ? WHITE : eng, (strobe ? 2.6 : 0.9) * fade, at.depth, Pri.Hull, CellRole.Flare, CRISP);
+      // P6b: a far ship's signature: the white strobe, between flashes a red or green nav light (a slow alternation, each ship out of step)
+      // and, when it is under way, the engine's glint a cell behind it in the engine's colour
+      const nav = ((t * 0.7 + slot * 0.37 + (seed % 89) * 0.011) % 1) < 0.5 ? RED : GREEN;
+      this.put(at.x, at.y, strobe ? '✦' : '·', strobe ? WHITE : nav, (strobe ? 2.6 : 1.1) * fade, at.depth, Pri.Hull, CellRole.Flare, CRISP);
+      if (speed > 8 && !strobe) { const q = this.o; q.x = c.x - f.x * dist * 0.004; q.y = c.y - f.y * dist * 0.004; q.z = c.z - f.z * dist * 0.004; if (this.p.project(q, at)) this.put(at.x, at.y, '·', eng, 0.8 * fade * Math.min(1, speed / 60), at.depth, Pri.Trail, CellRole.Flare, CRISP); }
       return;
     }
     const F = this.F, U = this.U, R = this.R, o = this.o, shape = shipShape(role, seed), k = L / lengthOf(shape);
