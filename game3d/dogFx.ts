@@ -270,10 +270,12 @@ export class DogFx {
       const rr = Math.max(FX.blastMinRows, rc / 2), d = pa.depth - R;
       const stage = age < FX.blastWhite ? 0 : age < FX.blastYellow ? 1 : age < FX.blastOrange ? 2 : 3;
       const rgb: Rgb = stage === 0 ? COLOUR.blastCore : stage === 1 ? COLOUR.blast1 : stage === 2 ? COLOUR.blast2 : COLOUR.blast3;
-      const k = stage === 0 ? 1 : 1 - 0.6 * u, block = this.style === 'block';
-      const x0 = Math.floor(pa.x), y0 = Math.floor(pa.y), hw = Math.ceil(rc), hh = Math.ceil(rr);
+      const k = stage === 0 ? 1 : stage === 3 ? 0.7 - 0.55 * u : 1 - 0.6 * u, block = this.style === 'block';
+      const x0 = Math.floor(pa.x), y0 = Math.floor(pa.y), hw = Math.ceil(rc * 1.3), hh = Math.ceil(rr * 1.3), ph = hash(this.num[o] * 17 + 5) * 6.2832;
       for (let y = -hh; y <= hh; y++) for (let x = -hw; x <= hw; x++) {
-        const q = (x / rc) ** 2 + (y / rr) ** 2;
+        // P6b: a lumpy fireball: the radius swells and shrinks round the angle (a fixed phase per blast), so it is no ellipse
+        const ang = Math.atan2(y / rr, x / rc), lump = 1 + 0.2 * Math.sin(3 * ang + ph) + 0.12 * Math.sin(5 * ang + 2 * ph + u * 2);
+        const q = ((x / rc) ** 2 + (y / rr) ** 2) / (lump * lump);
         if (q > 1) continue;
         // denser in the middle and early; ragged by a hash so the edge is not a clean ellipse
         const g = Math.sqrt(q) * 0.55 + u * 0.55 + (hash(this.num[o] * 131 + (x + 64) * 977 + y) - 0.5) * 0.2;
