@@ -60,7 +60,7 @@ export function nebulaSpec(skySeed: number): NebulaSpec {
   const wide = type === 'remnant' || type === 'planetary';
   return {
     type, typeId, c, u,
-    size: type === 'hand' ? 0.75 + r() * 0.15 : wide ? 0.45 + r() * 0.15 : 0.55 + r() * 0.2,
+    size: type === 'hand' ? 0.5 + r() * 0.1 : wide ? 0.45 + r() * 0.15 : type === 'pillars' ? 0.45 + r() * 0.1 : 0.55 + r() * 0.2,
     aspect: 0.75 + r() * 0.5,
     palette, colours: NEBULA_PALETTES[palette],
     light: [Math.cos(la), Math.sin(la)], offset: [r() * 50, r() * 50],

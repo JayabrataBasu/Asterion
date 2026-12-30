@@ -808,13 +808,14 @@ function play(): void {
       return i;
     },
     /** Harness only (P6): the system's sky as that sky seed's (a nebula type shown by `hook`), the ship turned to look at its centre, `off` radians aside. */
-    asterionNebula: (seed: number, off = 0) => {
+    asterionNebula: (seed: number, off = 0, pitch = 0.22) => {
       const sys = game.system as { skySeed: number }; sys.skySeed = seed;
       const nb = nebulaSpec(seed), ship = game.session.ship;
       const f = v3(nb.c[0], nb.c[1], nb.c[2]), bk = v3(-f.x, -f.y, -f.z), upw = Math.abs(bk.y) < 0.95 ? v3(0, 1, 0) : v3(1, 0, 0), right = cross(v3(), upw, bk), rl = len(right) || 1;
       right.x /= rl; right.y /= rl; right.z /= rl;
       Object.assign(ship.q, qFromBasis(right, cross(v3(), bk, right), bk)); Object.assign(ship.prevQ, ship.q);
       if (off) { const d = qIdentity(); qMul(ship.q, ship.q, qAxisAngle(d, v3(0, 1, 0), off)); Object.assign(ship.prevQ, ship.q); }
+      { const d = qIdentity(); qMul(ship.q, ship.q, qAxisAngle(d, v3(1, 0, 0), pitch)); Object.assign(ship.prevQ, ship.q); }
       return nb.type;
     },
     asterionBoom: (dist: number, r: number) => { const p = game.session.ship.pos, f = qRotate(v3(), game.session.ship.q, v3(0, 0, -dist)); game.weapon.boom(p.x + f.x, p.y + f.y, p.z + f.z, r, false, false); return 1; },
