@@ -276,6 +276,8 @@ function play(): void {
   }
   const TUNNEL_PX = 14;
   let tunnelDrawn = 0;
+  /** P6b: the map's and the chart's nebula backdrop, made once per system. */
+  const backSpec: { seed: number; back: { spec: ReturnType<typeof nebulaSpec>; seed: number } } = { seed: -1, back: { spec: nebulaSpec(1), seed: 1 } };
   /** Harness only (P6b): re-sets a held explosion's age each frame. */
   let boomHold: (() => void) | null = null;
   /** A wormhole's tunnel winds this many radians a second (and is violet: game.html #fade.worm). */
@@ -1746,6 +1748,7 @@ function play(): void {
     if (wanted !== uiShown) { showUi(wanted); if (wanted !== uiChosen) uiNoteUntil = now + 8000; }
     game.uiNote = wanted !== uiChosen && (menuUp() || now < uiNoteUntil) ? shrunkNote(uiChosen, wanted) : '';
     game.panel = menuUp() ? menu.picture(renderer.uiCols, renderer.uiRows) : null;
+    { const sc = menu.screen; game.panelBack = game.panel && (sc === 'map' || sc === 'chart') ? (backSpec.seed === game.system.skySeed ? backSpec.back : (backSpec.back = { spec: nebulaSpec(game.system.skySeed), seed: game.system.skySeed }, backSpec.seed = game.system.skySeed, backSpec.back)) : undefined; }
     driveTick(seconds);
     ambushTick();
     killTick();

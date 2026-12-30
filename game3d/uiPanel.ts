@@ -5,6 +5,8 @@
  *  `paintPanel` writes that layout into a CellCanvas above everything else; `press`, `hover`, `click` and `wheel`
  *  take the layout on screen and give the next state. Lay out again when the panel, the state or the grid changes;
  *  painting alone makes nothing, so it can run every frame. */
+import type { NebulaSpec } from './nebula';
+import { paintNebulaBack } from './panelNebula';
 import { CRISP, type CellCanvas, DARK, NEVER_HIDDEN, Pri, type Rgb, Role, SOLID } from './dogCells';
 import { ROOM } from './dogTypes';
 import { logoRows, paintLogo } from './logo';
@@ -254,13 +256,14 @@ const FLAGS = NEVER_HIDDEN | CRISP | DARK | SOLID;
 
 /** Writes the panel over whatever the canvas holds (begun at the layout's size): its characters, then an empty dark
  *  cell everywhere else in the box. Makes nothing. */
-export function paintPanel(canvas: CellCanvas, layout: Painted): void {
+export function paintPanel(canvas: CellCanvas, layout: Painted, back?: { readonly spec: NebulaSpec; readonly seed: number }): void {
   const { runs, box } = layout, up = canvas.rows - 1;
   if (layout.logo !== undefined) paintLogo(canvas, 3, layout.logo);
   for (let i = 0; i < runs.length; i++) {
     const r = runs[i];
     canvas.text(r.x, up - r.y, r.text, Pri.Panel, Role.Panel, r.rgb, 1, FLAGS);
   }
+  if (back) { paintNebulaBack(canvas, box, runs, up, back.spec, back.seed, FLAGS, true); return; }   // P6b: the map's and the chart's backdrop
   for (let y = box.y; y < box.y + box.h; y++) {
     for (let x = box.x; x < box.x + box.w; x++) canvas.gap(x, up - y, Pri.Panel, Role.Panel, FLAGS);
   }

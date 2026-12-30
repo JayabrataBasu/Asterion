@@ -1,5 +1,6 @@
 /** The joined game without a browser: the flight through the star system, the camera, the target, and the dogfight
  *  when one is on. Jumps, starts, restarts and options all go through here; gamePage.ts binds it to the page. */
+import { type NebulaSpec } from './nebula';
 import { holo } from './holo';
 import { ChaseCamera, swayCamera } from './camera';
 import type { Action, Controls } from './controls';
@@ -76,6 +77,8 @@ export class Game {
   /** A menu panel or the system map to paint over the picture (gameScreens.ts), laid out for the renderer's grid;
    *  null without. */
   panel: Painted | null = null;
+  /** P6b: set by the page while the system map or the galaxy chart is up: the system's nebula behind it (panelNebula.ts). */
+  panelBack: { spec: NebulaSpec; seed: number } | undefined;
   /** True behind the title screen: the flight stands and the view sways round the ship. */
   title = false;
   /** The body headed for in free flight (T, or the system map). */
@@ -562,7 +565,7 @@ export class Game {
     if (!dog && shown && hudOn && st.shown && !this.holding && this.target.index !== this.stationIndex) this.stationTag();
     if (!dog && shown && hudOn && !this.holding && this.traffic.enabled) this.trafficTags();
     if (!dog && shown && hudOn) this.scanned.paint(ui, this.nav.rows);
-    if (this.panel) paintPanel(frame.ui!, this.panel);
+    if (this.panel) paintPanel(frame.ui!, this.panel, this.panelBack);
     if (this.uiNote && frame.ui) paintNote(frame.ui, this.uiNote, !!this.panel);
     renderer.render(frame);
   }
