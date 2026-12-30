@@ -140,6 +140,9 @@ export class Foes implements HostileHook {
   spent: Map<number, number> | null = null;
   private readonly pack = newPack();
   private rng = 0x2545f491;
+  /** Sortie (P7b): a scripted run sends its own packs (`deploy`): no natural pack comes and no patrol is taken. `hpMul` multiplies the hull and
+   *  shield of every ship made by `deploy` (hard mode). */
+  scripted = false; hpMul = 1;
   readonly org = v3();
   /** The pilot (system coordinates) and velocity, and the station's centre (null: none) as of the last step. */
   /** The height of a system point over the active world's ground or sea (Infinity far from it) and, in `up`, the unit way up there; null: no ground (Free flight's dogfight, tests). */
@@ -260,6 +263,7 @@ export class Foes implements HostileHook {
     const e = epochOf(clock);
     let pirates = 0;
     for (let i = 0; i < FOE_CAP; i++) if (this.live[i] && this.side[i] === 0 && this.def[i] < 0) pirates++;
+    if (this.scripted) return;
     if (!maySpawn(this.since, this.cleared, pirates, sd, e, this.lastEpoch)) return;
     this.lastEpoch = e; this.spent?.set(this.system, e);
     const pk = this.pack;
@@ -293,12 +297,35 @@ export class Foes implements HostileHook {
     void PACK_MAX;
   }
 
+  /** Sortie: sends `n` ships of `kinds` as one pack round (cx, cy, cz), heading at the pilot, laid out as a natural pack is (a ring of
+   *  160 + 90 k). `key` varies the names and the pack's shape. Returns the slot of the first ship made (-1: none made); the others follow it
+   *  in `made` (the slots, `n` at most, filled from 0) and `madeN` counts them. A dreadnought is made at the centre. */
+  readonly made = new Int16Array(PACK_MAX); madeN = 0;
+  deploy(kinds: ArrayLike<number>, n: number, cx: number, cy: number, cz: number, key: number): number {
+    const p = this.player;
+    this.tactic = Math.floor(hash4(this.seed, this.system, key, 103) * 3) as Tactic; this.flank = hash4(this.seed, this.system, key, 104) < 0.5 ? -1 : 1;
+    this.madeN = 0;
+    for (let k = 0; k < n && this.madeN < PACK_MAX; k++) {
+      const kind = kinds[k] as FoeKind;
+      const r = kind === FoeKind.Dreadnought ? 0 : 160 + 90 * k, th = k * 2.39996;
+      const i = this.spawn(kind, cx + Math.cos(th) * r, cy + (k % 3 - 1) * 60, cz + Math.sin(th) * r, p.x - cx, p.y - cy, p.z - cz, 0, -1, -1, key * 31 + k);
+      if (i < 0) break;
+      if (this.hpMul !== 1) { this.hp[i].hull *= this.hpMul; this.hp[i].shield *= this.hpMul; }
+      this.nameFor(i, key * 13 + k);
+      this.made[this.madeN++] = i;
+    }
+    this.packN += this.madeN;
+    return this.madeN > 0 ? this.made[0] : -1;
+  }
+  /** Sortie: every hostile let go at once (a stage ends: the rest of the raiders fly off). Not counted as kills. */
+  releaseHostiles(): void { for (let i = 0; i < FOE_CAP; i++) if (this.live[i] && this.side[i] === 0) { this.live[i] = 0; this.dist[i] = Infinity; } this.packN = 0; this.packKills = 0; this.figures(); }
+
   hasKind(k: FoeKind): boolean { for (let i = 0; i < FOE_CAP; i++) if (this.live[i] && this.kind[i] === k) return true; return false; }
 
   /** The faction's patrols near the pilot: taken to fight him (hostile standing) or to help him (friendly, pirates near). */
   private takePatrols(): void {
     const tr = this.traffic;
-    if (!tr || !tr.enabled) return;
+    if (!tr || !tr.enabled || this.scripted) return;
     const p = this.player, rel = this.relation;
     if (rel === Relation.Neutral) return;
     let threat = false;
