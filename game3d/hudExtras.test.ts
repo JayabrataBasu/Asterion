@@ -1,8 +1,10 @@
+import { Guide, newGuideCtx } from './onboard';
+import { newVoyage } from './voyage';
 import { describe, expect, it } from 'vitest';
 import { CellCanvas } from './dogCells';
 import { ROOM } from './dogTypes';
 import { newFlightHudInput } from './flightHud';
-import { FADE_S, HudExtras, KeyHints, Warnings, hintSpec } from './hudExtras';
+import { FADE_S, HudExtras, KeyHints, Warnings, hintSpec, wrapWords } from './hudExtras';
 
 const line = (h: KeyHints, mode: 'voyage' | 'free' | 'fight') => h.line(mode);
 
@@ -125,5 +127,32 @@ describe('painting', () => {
     const t0 = performance.now();
     for (let n = 0; n < 2000; n++) { c.begin(240, 67); e.update(1 / 60); e.paint(c, 'voyage', 11); }
     expect((performance.now() - t0) / 2000).toBeLessThan(0.5);
+  });
+});
+
+describe('the first-hour guide lines', () => {
+  const rowText = (c: CellCanvas, y: number) => { let s = ''; for (let x = 0; x < c.cols; x++) s += c.at(x, y)?.glyph ?? '.'; return s.replace(/\./g, ' ').trim().replace(/\s+/g, ' '); };
+  const withGuide = (): HudExtras => {
+    const e = new HudExtras(), g = new Guide(), v = newVoyage(1), c = newGuideCtx();
+    g.refresh(v, c); e.guide = g; return e;
+  };
+  it('are drawn in a Voyage only: Free flight and the dogfight show none', () => {
+    for (const mode of ['free', 'fight'] as const) {
+      const e = withGuide(), c = new CellCanvas(); c.begin(160, 45); e.paint(c, mode, 11);
+      for (let y = 0; y < 44; y++) expect(rowText(c, y)).toBe('');
+    }
+    const e = withGuide(), c = new CellCanvas(); c.begin(160, 45); e.paint(c, 'voyage', 11);
+    expect(rowText(c, 40)).toMatch(/^NEXT /);
+  });
+  it('wrap to two rows on a narrow screen and are not drawn when the HUD is hidden, the guide off or the screen tiny', () => {
+    const e = withGuide(), c = new CellCanvas(); c.begin(60, 30); e.paint(c, 'voyage', 6);
+    expect(rowText(c, 25)).toMatch(/^NEXT /); expect(rowText(c, 24).length).toBeGreaterThan(0);
+    e.visible = false; c.begin(60, 30); e.paint(c, 'voyage', 6); expect(rowText(c, 25)).toBe('');
+    e.visible = true; e.guide!.setOff(true); c.begin(60, 30); e.paint(c, 'voyage', 6); expect(rowText(c, 25)).toBe('');
+    const t = withGuide(); c.begin(60, 10); t.paint(c, 'voyage', 3); expect(rowText(c, 5)).toBe('');
+  });
+  it('wrapWords cuts at spaces and ends in dots when it must', () => {
+    expect(wrapWords('ONE TWO THREE FOUR', 9, 3)).toEqual(['ONE TWO', 'THREE', 'FOUR']);
+    expect(wrapWords('ONE TWO THREE FOUR', 9, 2)).toEqual(['ONE TWO', 'THREE...']);
   });
 });

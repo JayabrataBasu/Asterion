@@ -204,16 +204,19 @@ export const ESC_GUARD_MS = 400;
 
 /** The Voyage's first hour in a few lines (the help screen of a Voyage; Free flight and the dogfight have no goals to teach). */
 export const FIRST_HOUR = `YOUR FIRST HOUR (a Voyage)
-1  At the station: SERVICES > JOBS, take the first contract: its goods are free,
-   it pays on delivery at another station.
-2  SERVICES > MODULES: fit a first upgrade (from 25 scrap).  Then LAUNCH.
-3  Hold Q on a planet to scan it: survey data sells for scrap at a station.
-4  Press M, pick a star marked as a station, ENGAGE (G). A jump burns fuel; it
-   refills at a station and by scooping near a star or low over a gas giant.
-5  Fly to the station (hold X), dock (E), deliver, SELL data, trade goods.
-Destroyed: you relaunch at HELIX; scrap, modules and discoveries are kept; unsold
-data and cargo are lost. Out of fuel: M, ENGAGE a reserve jump (costs scrap).
-F1 opens this screen in flight.   Everything below is every key.
+1  At the station open CONTRACTS and take the first one: its
+   goods are free and it pays when you deliver them elsewhere.
+2  MODULES: fit a first upgrade (from 25 scrap). Then UNDOCK.
+3  Hold Q on a planet to scan it. Survey data sells for scrap.
+4  Press M, pick a star with a station, ENGAGE (G). A jump burns
+   fuel; refill at a station, or scoop near a star or low over
+   a gas giant.
+5  Fly to the station (hold X), dock (E), deliver, SELL data,
+   trade goods.
+Destroyed: you relaunch at HELIX. Scrap, modules and finds are
+kept; unsold data and cargo are lost.
+Out of fuel: M, ENGAGE a reserve jump (it costs scrap).
+F1 opens this screen in flight. Below: every key.
 `;
 
 const FLIGHT_HELP = `Mouse   steer: move the + away from the centre and the ship

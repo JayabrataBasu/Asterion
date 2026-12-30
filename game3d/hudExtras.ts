@@ -171,16 +171,16 @@ export class HudExtras {
       if (gd.line) {
         const L = this.objRows.of(NEXT + gd.line, w, 2);
         for (let n = 0; n < L.length; n++) {
-          const t = L[n], x = (cols - t.length) >> 1, y = 1 + n;
+          const t = L[n], x = (cols - t.length) >> 1, y = rows - 5 - n;
           if (n === 0) { canvas.text(x, y, NEXT, P, R, STYLE.title, 1, FLAGS); canvas.text(x + NEXT.length, y, t.slice(NEXT.length), P, R, STYLE.sel, 1, FLAGS); }
           else canvas.text(x, y, t, P, R, STYLE.sel, 1, FLAGS);
           for (let j = -1; j <= t.length; j++) canvas.gap(x + j, y, P, R, FLAGS);
         }
       }
       if (gd.tip && gd.tipK > 0) {
-        const L = this.tipRows.of(gd.tip, w, 2), y0 = 1 + (gd.line ? this.objRows.rows.length : 0) + 1;
+        const L = this.tipRows.of(gd.tip, w, 2), y0 = rows - 5 - (gd.line ? this.objRows.rows.length : 0) - 1;
         for (let n = 0; n < L.length; n++) {
-          const t = L[n], x = (cols - t.length) >> 1, y = y0 + n;
+          const t = L[n], x = (cols - t.length) >> 1, y = y0 - n;
           canvas.text(x, y, t, P, R, COLOUR.hud, gd.tipK * 0.9, FLAGS);
           for (let j = -1; j <= t.length; j++) canvas.gap(x + j, y, P, R, FLAGS);
         }

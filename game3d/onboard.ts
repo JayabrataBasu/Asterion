@@ -67,17 +67,17 @@ const TIPS: readonly string[] = [
 function words(step: number, c: GuideCtx, v: Pick<Voyage, 'scrap' | 'data' | 'jobs'>): string {
   const D = c.docked;
   switch (step) {
-    case Step.Job: return D ? 'SERVICES > JOBS: TAKE THE FIRST CONTRACT (ITS GOODS COME FREE)' : 'FLY TO THE STATION AND DOCK (E): TAKE A CONTRACT FROM ITS JOB BOARD';
+    case Step.Job: return D ? 'CONTRACTS: TAKE THE FIRST ONE, ITS GOODS COME FREE' : 'FLY TO THE STATION AND DOCK (E): TAKE A CONTRACT FROM ITS BOARD';
     case Step.Fit: return v.scrap >= FIRST_MODULE_SCRAP
-      ? (D ? `SERVICES > MODULES: FIT YOUR FIRST MODULE (FROM ${FIRST_MODULE_SCRAP} SCRAP)` : 'DOCK (E) TO FIT A MODULE: YOU CAN AFFORD ONE')
+      ? (D ? `MODULES: FIT YOUR FIRST ONE (FROM ${FIRST_MODULE_SCRAP} SCRAP)` : 'DOCK (E) TO FIT A MODULE: YOU CAN AFFORD ONE')
       : `EARN ${FIRST_MODULE_SCRAP} SCRAP FOR A MODULE: SCAN WORLDS (HOLD Q) AND SELL THE DATA`;
-    case Step.Launch: return D ? 'UNDOCK: SERVICES > LAUNCH' : 'FLY ON';
+    case Step.Launch: return D ? 'UNDOCK TO LAUNCH, THEN FLY WITH THE MOUSE' : 'FLY ON';
     case Step.Scan: return 'HOLD Q ON A PLANET TO SCAN IT: SURVEY DATA SELLS FOR SCRAP AT A STATION';
     case Step.Jump: return c.target >= 0 ? `PRESS M, SELECT ${c.targetName} AND ENGAGE (G): YOUR FIRST JUMP, A SAFE ONE WITH A STATION` : 'PRESS M: PICK A STAR IN RANGE AND ENGAGE YOUR FIRST JUMP';
     case Step.Deliver: return v.jobs.some(j => j.kind === 0)
       ? (c.target >= 0 && c.here !== c.target ? `FLY ON TO ${c.targetName} (M): YOUR CONTRACT GOODS GO THERE` : `FLY TO ${c.stationName || 'THE STATION'} (HOLD X) AND DOCK (E): DELIVER THE GOODS`)
       : `DOCK AT ${c.stationName || 'THE STATION'} (E)`;
-    default: return v.data > 0 ? 'SERVICES > SELL: SELL YOUR SURVEY DATA FOR SCRAP' : 'SCAN A WORLD (HOLD Q) AND SELL ITS DATA';
+    default: return v.data > 0 ? 'SELL DATA: TURN YOUR SURVEY INTO SCRAP' : 'SCAN A WORLD (HOLD Q) AND SELL ITS DATA';
   }
 }
 

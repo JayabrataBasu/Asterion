@@ -39,7 +39,7 @@ describe('the objective chain', () => {
   it('starts at the contract, then walks the steps in order and ends', () => {
     const v = fresh(), g = new Guide(), c = newGuideCtx();
     c.docked = true;
-    g.refresh(v, c); expect(g.step).toBe(Step.Job); expect(g.line).toMatch(/JOBS/);
+    g.refresh(v, c); expect(g.step).toBe(Step.Job); expect(g.line).toMatch(/CONTRACTS/);
     const j = starterJob(v)!; expect(j).not.toBeNull();
     expect(acceptJob(v, j.key)).toBe('');
     g.refresh(v, c); expect(g.step).toBe(Step.Fit); expect(g.line).toMatch(/MODULE/);
@@ -66,7 +66,7 @@ describe('the objective chain', () => {
     const v = fresh(), g = new Guide(), c = newGuideCtx();
     g.save.steps = 1 << Step.Job; v.scrap = 5;
     g.refresh(v, c); expect(g.line).toMatch(/EARN 25 SCRAP/);
-    v.scrap = 60; g.refresh(v, c); expect(g.line).toMatch(/FIT YOUR FIRST MODULE/);
+    v.scrap = 60; g.refresh(v, c); expect(g.line).toMatch(/FIT YOUR FIRST ONE/);
   });
   it('off shows nothing and restart shows it again', () => {
     const v = fresh(), g = new Guide(), c = newGuideCtx();
