@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ALL_STEPS, ALL_TIPS, Guide, Step, TIP_S, cleanGuide, guideForOld, newGuide, newGuideCtx } from './onboard';
+import { ALL_STEPS, ALL_TIPS, Guide, starterSafe, Step, TIP_S, cleanGuide, guideForOld, newGuide, newGuideCtx } from './onboard';
 import { STARTER_KEY, acceptJob, boardFor, starterJob } from './jobs';
 import { starterSeed } from './starter';
 import { newVoyage, parseVoyage, serialiseVoyage, SAVE_VERSION } from './voyage';
@@ -79,6 +79,15 @@ describe('the objective chain', () => {
     c.flying = true; c.docked = false; c.fuel = 1; c.fuelNeed = 20;
     g.refresh(v, c); expect(g.line).toMatch(/OUT OF FUEL.*RESERVE JUMP/);
     c.scooping = true; g.refresh(v, c); expect(g.line).not.toMatch(/OUT OF FUEL/);
+  });
+});
+
+describe('starter safety', () => {
+  it('holds until the second station is docked at or 20 minutes have passed', () => {
+    const v = fresh(); expect(starterSafe(v)).toBe(true);
+    v.clock = 1199; expect(starterSafe(v)).toBe(true);
+    v.clock = 1200; expect(starterSafe(v)).toBe(false);
+    v.clock = 100; v.docks.push(5); expect(starterSafe(v)).toBe(false);
   });
 });
 

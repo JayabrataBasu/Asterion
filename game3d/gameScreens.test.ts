@@ -1278,3 +1278,32 @@ describe('the contracts screen (M5 E6)', () => {
     expect(t.words()).toContain('CONTRACTS'); expect(t.words()).toContain('HUNT 4 HOSTILES IN HELIX');
   });
 });
+
+describe('the first hour in the screens (P5)', () => {
+  it('the DESTROYED screen names the killer and gives its hint, or says what it does not know', () => {
+    const t = setup('destroyed');
+    t.view.voyaging = true; t.view.lost = { data: 5, by: 'GUNSHIP', hint: 'SHIELDED, ARMOURED - MISSILES STRIP SHIELDS' };
+    t.menu.invalidate();
+    expect(t.words()).toContain('destroyed by a GUNSHIP');
+    expect(t.words()).toContain('missiles strip shields');
+    t.view.lost = { data: 0 }; t.menu.invalidate();
+    expect(t.words()).toContain('watch the HULL bar'); expect(t.words()).toContain('dock (free repair)');
+  });
+  it('the options and the help screen carry the guide switch in a Voyage only; Free flight and a dogfight get no first-hour text', () => {
+    const v = setup('pause');
+    expect(JSON.stringify(panelOf('options', v.view).rows)).not.toContain('First-hour guide');
+    expect(JSON.stringify(panelOf('help', v.view).rows)).not.toContain('YOUR FIRST HOUR');
+    v.view.voyaging = true; v.view.guide = true;
+    expect(JSON.stringify(panelOf('options', v.view).rows)).toContain('First-hour guide');
+    expect(JSON.stringify(panelOf('help', v.view).rows)).toContain('YOUR FIRST HOUR');
+    v.view.fighting = true;
+    expect(JSON.stringify(panelOf('help', v.view).rows)).not.toContain('YOUR FIRST HOUR');
+  });
+  it('turning the guide on or off from the options or the help screen is a command', () => {
+    const t = setup('pause'); t.view.voyaging = true; t.view.guide = true;
+    t.enter('options');
+    for (let i = 0; i < 20 && t.at().state.sel !== 'guide'; i++) t.key('ArrowDown');
+    expect(t.at().state.sel).toBe('guide');
+    expect(t.key('ArrowLeft')).toEqual({ type: 'guide', on: false });
+  });
+});

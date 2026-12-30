@@ -21,7 +21,7 @@ import { makeGameRenderer } from './gameRenderer';
 import { type Command, type FarPick, Menu, type MenuView, type Place, type SystemPlaces, placesOf, visitedPlaces } from './gameScreens';
 import { guardedFrame, noStartText } from './lost';
 import { HudExtras } from './hudExtras';
-import { Guide, newGuideCtx } from './onboard';
+import { Guide, newGuideCtx, starterSafe } from './onboard';
 import { starterSeed, starterTarget } from './starter';
 import { altitude } from './planet';
 import { type Vec3, cross, len, qAxisAngle, qFromBasis, qIdentity, qMul, qRotate, qSlerp, v3 } from './math';
@@ -519,7 +519,7 @@ function play(): void {
   function beaconReached(i: number): void {
     const v = active!, first = v.galaxy.recordScan(salvagedKey(i)), idle = !game.dog;
     if (first) v.collect(BEACON_SCRAP);
-    if (first && ambushAt(game.sites.list[i].seed) && idle && !starterSafe()) {
+    if (first && ambushAt(game.sites.list[i].seed) && idle && !safeStart()) {
       // half the time the beacon was bait: raiders, by the existing fight (F's own start)
       const t0 = performance.now();
       game.startFight(); const t1 = performance.now(); game.dog?.audio?.unlock(); const t2 = performance.now(); refresh();
@@ -673,7 +673,7 @@ function play(): void {
   let deathBy = -1, deathAt = -99;
   const targetCache = { seed: -1, id: -1 };
   /** The first hour is safe: no pack and no ambush before the second station is docked at (or 20 minutes), review P1/P3. */
-  const starterSafe = (): boolean => !!active && active.docks.length < 2 && active.clock < 1200;
+  const safeStart = (): boolean => !!active && starterSafe(active);
   function guideTick(seconds: number): void {
     const v = active;
     guide.update(controls.paused ? 0 : seconds);
@@ -702,7 +702,7 @@ function play(): void {
     const fs = game.foes, v = active;
     fs.ground = foeGround;
     const here = !!v && !dead && game.system.id === v.galaxy.st.current;
-    fs.enabled = here && !game.dog && !game.title && !foesOff && !starterSafe();
+    fs.enabled = here && !game.dog && !game.title && !foesOff && !safeStart();
     if (fs.enabled && !foesWere) fs.arrive();
     foesWere = fs.enabled;
     if (!fs.enabled || !v) { fs.step(0, 0, foeAt, foeAt, null); game.nav.view.relation = 0; return; }

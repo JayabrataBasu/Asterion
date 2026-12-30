@@ -19,6 +19,10 @@ export const TIP_S = 9, TIP_FADE = 1.5, TIP_GAP = 2.5;
 /** The cheapest first module (economy.ts: level 1 at a depot); the objective says what is missing for it. */
 export const FIRST_MODULE_SCRAP = 25;
 
+/** The first hour is safe (review P1, P3): no hostile pack and no beacon ambush before the second station is docked at, or for the first 20 minutes. */
+export const SAFE_CLOCK = 1200;
+export const starterSafe = (v: Pick<Voyage, 'docks' | 'clock'>): boolean => v.docks.length < 2 && v.clock < SAFE_CLOCK;
+
 export interface GuideSave { steps: number; tips: number; off: boolean }
 export const newGuide = (): GuideSave => ({ steps: 0, tips: 0, off: false });
 /** A save's guide: whole bits only; anything else is a new player's. */
