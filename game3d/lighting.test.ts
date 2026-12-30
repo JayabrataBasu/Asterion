@@ -73,3 +73,21 @@ describe('P8 emissive detail', () => {
     expect(FS_TERRAIN).toMatch(/uBiome == 0 && vMat != 1/);
   });
 });
+
+import { FS_RESOLVE_T, MOTE_D, MOTE_DENS, MOTE_S } from './shaders';
+
+describe('P8 parallax motes', () => {
+  it('are three world-fixed shells at rising distances, sparse, drawn only over the sky and in vacuum', () => {
+    expect(MOTE_D.length).toBe(3);
+    expect(MOTE_D[0]).toBeLessThan(MOTE_D[1]);
+    expect(MOTE_D[1]).toBeLessThan(MOTE_D[2]);
+    expect(MOTE_DENS).toBeLessThanOrEqual(0.5);
+    expect(MOTE_S).toBeLessThan(0.5);
+    expect(FS_RESOLVE_T).toContain('skyCell && uMote > 0.0');
+    expect(FS_RESOLVE_T).toContain('uMote');
+  });
+  it('lies in the world (the eye is the only thing that moves them), so parallax comes from the pilot', () => {
+    expect(FS_RESOLVE_T).toMatch(/vec3 eye = uEye - vec3\(/);
+    expect(FS_RESOLVE_T).not.toMatch(/motes\([^)]*uStreak/);
+  });
+});

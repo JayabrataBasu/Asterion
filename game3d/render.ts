@@ -1510,6 +1510,7 @@ export class Renderer3 {
     } else gl.uniform4f(u.uSunS, 0, 0, 0, 0);
     const cloudy = p.atmo > 0 && !p.kind && p.biome !== 'lava';   // white cloud reads wrong over lava
     gl.uniform4f(u.uCloud, p.relief * CLOUD_BASE, p.relief * CLOUD_TOP, CLOUD_COVER, cloudy ? 1 : 0);
+    gl.uniform1f(u.uMote, p.kind ? 0 : (1 - air) * (fight ? 0.6 : 1));   // P8: dust motes in vacuum
     // speed from the camera's motion between frames (a jump or a still frame: none)
     const dt = f.time - this.lastTime;
     if (dt > 0 && dt < 0.1) {

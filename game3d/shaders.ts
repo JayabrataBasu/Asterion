@@ -98,6 +98,8 @@ void main(){
 
 /** Resolve glyph table: the first 14 match the G_* defines; then the terrain families' characters (terrain/look.ts)
  *  and the sky's (SKY_CHARS), each with a slot of its own. */
+/** P8 mote shells: distances (units), the cell size as a share of the distance, the share of cells holding a mote. */
+export const MOTE_D = [60, 190, 600] as const, MOTE_S = 0.3, MOTE_DENS = 0.4;
 export const SKY_CHARS = ['≈', '≡', '@'] as const;   // nebula: mid veil, lit rim, bright knot
 export const GLYPHS3: readonly string[] = (() => {
   const t = ['-', '/', '|', '\\', '~', '=', ':', '%', '#', '.', "'", '*', ',', ';'];
@@ -976,6 +978,7 @@ const int FAMG[165] = int[165](${FAM_SLOTS.join(', ')});
 uniform highp sampler3D uNoise;   // FS_TERRAIN's noise lattice
 uniform vec4 uSunS;     // the sun: xy where it is on screen (NDC), z shafts' strength, w lens flare's (0: off)
 uniform vec4 uCloud;    // the cloud layer: x base, y top (above uR), z coverage, w 1 if drawn
+uniform float uMote;    // P8 drifting dust motes round the pilot: strength (0: off; vacuum only)
 uniform vec4 uStreak;   // speed streaks: xy where the flight points on screen (NDC), z strength (0: off), w time
 uniform float uCellK2;  // a cell's width per unit of distance
 uniform ivec3 uFxN;     // loop counts: shaft steps 10, cloud samples 4, ghosts 3 (uniforms: the loops stay rolled, compiling fast)
@@ -1047,6 +1050,30 @@ float clouds(vec3 o, vec3 d, float tmax, out vec3 col){
   col = vec3(1.0, 0.97, 0.92) * 1.3 * lit / max(cover, 1e-4) + vec3(0.18, 0.22, 0.30);
   return cover * (1.0 - smoothstep(120.0, 300.0, a * uCellK2));   // gone before a cell is wider than the coarse octave's features (they would shimmer)
 }
+/** P8 parallax dust: three shells of motes fixed in the world (and drifting slowly), so that they stream past at different rates
+ *  as the pilot moves: near ones fast, far ones slow. Each cell of a shell holds one jittered mote; a cell shows it when the mote
+ *  lies within a cell's width of the ray, and it fades in and out by its distance from the shell (no pops). */
+const float MOTE_D0 = ${MOTE_D[0].toFixed(1)}, MOTE_D1 = ${MOTE_D[1].toFixed(1)}, MOTE_D2 = ${MOTE_D[2].toFixed(1)};
+void motes(inout vec3 rgb, inout float glyph, vec3 dir){
+  vec3 eye = uEye - vec3(0.9, -0.3, 0.6) * uTime;
+  for (int l = 0; l < 3; l++) {
+    float D = l == 0 ? MOTE_D0 : l == 1 ? MOTE_D1 : MOTE_D2, S = D * ${MOTE_S.toFixed(2)};
+    vec3 c = floor((eye + dir * D) / S);
+    float fl = float(l) * 13.7;
+    vec3 h = vec3(hash13(c + fl), hash13(c.yzx + 7.1 + fl), hash13(c.zxy + 3.7 + fl));
+    if (h.x > ${MOTE_DENS.toFixed(2)}) continue;
+    vec3 q = (c + h) * S - eye; float dist = length(q);
+    vec3 qd = q / dist;
+    if (dot(dir, qd) < 0.0) continue;
+    float ang = length(cross(dir, qd));
+    float fade = 1.0 - smoothstep(0.45, 1.0, abs(dist - D) / S);
+    if (ang < uCellK2 * 0.5 && fade > 0.35) {
+      rgb += vec3(0.5, 0.62, 0.8) * (0.1 + 0.3 * fade) * (1.2 - 0.4 * float(l)) * uMote;
+      glyph = 1.0 + (l == 0 ? G_COLON : l == 1 ? G_COMMA : G_DOT);
+      return;
+    }
+  }
+}
 /** All of them over a finished cell (skyCell: a sky cell); depth: the view distance of the ground, or 1e9. */
 void effects(inout vec3 rgb, inout float glyph, vec3 dir, float depth, ivec2 cell, vec2 ndc, bool skyCell){
   vec3 cc; float cover = clouds(uEye, dir, depth, cc);
@@ -1058,6 +1085,7 @@ void effects(inout vec3 rgb, inout float glyph, vec3 dir, float depth, ivec2 cel
   }
   if (uSunS.z > 0.0) rgb += vec3(1.0, 0.86, 0.62) * 0.30 * sunShaft(ndc);
   if (uSunS.w > 0.0) { float rim; rgb += lensFlare(ndc, rim); if (skyCell && rim > 0.6 && glyph == BLANK) glyph = G_DOT; }
+  if (skyCell && uMote > 0.0 && glyph <= 1.0001) motes(rgb, glyph, dir);
   if (uStreak.z > 0.0) {
     vec2 q = (ndc - uStreak.xy) * vec2(uTan.x / uTan.y, 1.0);
     float r = length(q), lane = floor((atan(q.y, q.x) + 3.14159265) / 6.2831853 * 140.0), h = hash13(vec3(lane, 3.1, 7.7));
