@@ -1359,6 +1359,9 @@ export const FS_ROCK_T = (() => {
     `oN = vec4(clamp((0.45 + 1.05 * diff) * 0.6 / ${f1(LIGHT_SCALE)}, 0.0, 1.0), 0.0, 0.0, 1.0);`);
 })();
 
+/** FS_SKY_BAKE for one nebula type only (a #define makes the other six branches dead code): the full shader took 35 s to compile in a
+ *  headless Chromium, one type about a seventh of that. */
+export const skyBakeFor = (type: number): string => FS_SKY_BAKE.replace('uniform int uFace;', `#define NEB_TY ${type}\nuniform int uFace;`);
 /** Edge of each face of the sky's cube map (FS_SKY_BAKE), in texels: about a third of a character cell's width. */
 export const SKY_N = 256;
 /** The bake's noise fields (FS_SKY_BAKE uFields). */

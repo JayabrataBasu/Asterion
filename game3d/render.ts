@@ -272,7 +272,7 @@ export class Renderer3 {
   private uDown: Loc; private uUp: Loc; private uComp: Loc; private uGlyphs: Loc; private uHalo: Loc;
   private vaoEmpty: WebGLVertexArrayObject;
   /** The slow sky (FS_SKY_BAKE), drawn once per star system seed. */
-  private readonly pSkyBake: WebGLProgram; private skyTex: WebGLTexture | null = null; private starKTex: WebGLTexture | null = null; private skySeed = NaN; private skyFace = 6; private skyFbo: WebGLFramebuffer | null = null;
+  private readonly skyBakes = new Map<number, WebGLProgram>(); private skyTex: WebGLTexture | null = null; private starKTex: WebGLTexture | null = null; private skySeed = NaN; private skyFace = 6; private skyFbo: WebGLFramebuffer | null = null;
   private uSkyFace: WebGLUniformLocation | null = null;
   private tilePos: WebGLBuffer; private tileNrm: WebGLBuffer; private tileMat: WebGLBuffer; private tileMorph: WebGLBuffer;
   /** The terrain programs: every planet with terrain, in every world, with or without a dogfight. */
@@ -387,7 +387,7 @@ export class Renderer3 {
     this.uResolveT = this.locs(this.pResolveT, T_RESOLVE_UNIFORMS);
     this.uRockT = this.locs(this.pRockT, world);
     this.vaoEmpty = gl.createVertexArray()!;
-    this.pSkyBake = this.prog(VS_FULLSCREEN, S.FS_SKY_BAKE);
+    this.skyBakeProg(nebulaSpec(1).typeId);   // the home sky's, compiled with the rest at start; others when a system needs them
     this.noiseTex = this.makeNoise();
     // the ground scenery (scatter.ts): the rock shapes and a tree, instanced
     this.sceneryInst = this.buffer(this.sceneryData.byteLength);
@@ -636,6 +636,13 @@ export class Renderer3 {
   }
   /** Compiles and links without waiting: the status is read when the program is first used (locs, checked), so
    *  the driver can compile the programs side by side. */
+  /** Starts compiling the sky bake program a system will need (a jump's target), so that its first bake does not wait for it. */
+  warmSky(skySeed: number): void { this.skyBakeProg(nebulaSpec(skySeed).typeId); }
+  private skyBakeProg(type: number): WebGLProgram {
+    let p = this.skyBakes.get(type);
+    if (!p) this.skyBakes.set(type, p = this.prog(VS_FULLSCREEN, S.skyBakeFor(type)));
+    return p;
+  }
   private prog(vs: string, fs: string): WebGLProgram {
     const gl = this.gl;
     const mk = (type: number, src: string): WebGLShader => {
@@ -742,7 +749,7 @@ export class Renderer3 {
   /** Draws one face of the slow sky for star system `seed` into the sky cube map (made on first use): one face a
    *  frame while the planet loads, so that no single frame carries the whole bake (see settled). */
   private bakeSky(seed: number, i: number): void {
-    const gl = this.gl, n = S.SKY_N, prog = this.checked(this.pSkyBake);
+    const gl = this.gl, n = S.SKY_N, prog = this.checked(this.skyBakeProg(nebulaSpec(seed).typeId));
     const cube = (format: number): WebGLTexture => {
       const t = gl.createTexture()!;
       gl.bindTexture(gl.TEXTURE_CUBE_MAP, t);

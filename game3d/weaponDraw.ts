@@ -127,15 +127,15 @@ export class WeaponPainter extends SignalPainter {
       PT.x = w.bx[i]; PT.y = w.by[i]; PT.z = w.bz[i];
       if (a < 0.12) {   // the flash: one white core, quick
         const k = a / 0.12;
-        this.blob(PT, r * (0.35 + 0.5 * k), 6, '█', '▓', BOOM_IN, 4.5 - 2 * k, Pri.Blast, Role.Flare, CRISP);
+        this.blob(PT, r * (0.2 + 0.35 * k), 6, '█', '▓', BOOM_IN, 4.5 - 2 * k, Pri.Blast, Role.Flare, CRISP);
       }
       if (a < 0.6) {   // the fireball: lumps that swell apart, orange to red, so the shape is not a disc
         const k = a / 0.6, sw = 0.3 + 0.7 * Math.sqrt(k), fade = 1 - k * k;
         for (let j = 0; j < 5; j++) {
           const o = D6[(i + j * 3) % 16];
-          const bx = PT.x, by = PT.y, bz = PT.z, m = r * 0.45 * sw * (j ? 1 : 0);
+          const bx = PT.x, by = PT.y, bz = PT.z, m = r * 0.85 * sw * (j ? 1 : 0);
           PT.x = bx + o[0] * m; PT.y = by + o[1] * m; PT.z = bz + o[2] * m;
-          this.blob(PT, r * (j ? 0.5 : 0.8) * sw, 7, j ? '▓' : '█', '▒', j ? BOOM_OUT : BOOM_IN, (j ? 0.8 : 1.2) + 2.4 * fade, Pri.Blast, Role.Flare, CRISP);
+          this.blob(PT, r * (j ? 0.42 : 0.5) * sw, 7, j ? '▓' : '█', '▒', j ? BOOM_OUT : BOOM_IN, (j ? 0.8 : 1.2) + 2.4 * fade, Pri.Blast, Role.Flare, CRISP);
           PT.x = bx; PT.y = by; PT.z = bz;
         }
       }

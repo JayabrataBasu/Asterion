@@ -196,6 +196,7 @@ function play(): void {
     if (!active) return;
     const t0 = performance.now();
     next = makeSystem(active.galaxy.systems[to], active.galaxy.seed);
+    renderer.warmSky(next.skySeed);   // the nebula's bake program compiles while the tunnel runs
     renderer.setSystem(next, scratchRel, 0);
     void renderer.prepare(0).then(() => { nextPrepared = true; });
     if (spendsFuel(hyper)) {
@@ -818,7 +819,7 @@ function play(): void {
       { const d = qIdentity(); qMul(ship.q, ship.q, qAxisAngle(d, v3(1, 0, 0), pitch)); Object.assign(ship.prevQ, ship.q); }
       return nb.type;
     },
-    asterionBoom: (dist: number, r: number) => { const p = game.session.ship.pos, f = qRotate(v3(), game.session.ship.q, v3(0, 0, -dist)); game.weapon.boom(p.x + f.x, p.y + f.y, p.z + f.z, r, false, false); return 1; },
+    asterionBoom: (dist: number, r: number, age = 0) => { const p = game.session.ship.pos, f = qRotate(v3(), game.session.ship.q, v3(0, 0, -dist)); const w = game.weapon, i = (w as unknown as { boomAt: number }).boomAt; w.boom(p.x + f.x, p.y + f.y, p.z + f.z, r, false, false); w.bt[i] -= age; return 1; },
     asterionCard: () => { showCard(); return 1; },
     asterionHoldAt: (d: number) => { const fs = game.foes, ship = game.session.ship; const i = fs.nearestSlot; if (i < 0) return -1; const c = fs.rel[i], dx = ship.pos.x - c.x, dy = ship.pos.y - c.y, dz = ship.pos.z - c.z, l = Math.hypot(dx, dy, dz) || 1; ship.pos.x = c.x + dx / l * d; ship.pos.y = c.y + dy / l * d; ship.pos.z = c.z + dz / l * d; Object.assign(ship.prevPos, ship.pos); ship.vel.x = ship.vel.y = ship.vel.z = 0; game.session.moved(); return i; },
     asterionPiracy: (x: number) => { if (!active) return -1; const q = active.galaxy.st.sys[game.system.id]; if (q) q.piracy = x; game.foes.reset(); return game.system.id; },

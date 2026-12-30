@@ -6,7 +6,11 @@ export const NEBULA_GLSL = `
 uniform vec4 uNeb;    // x type, y size, z aspect
 uniform vec3 uNebC, uNebU, uNebA, uNebB, uNebD;   // centre, up, the palette's three colours
 uniform vec4 uNebL;   // xy toward the lighting stars, zw noise offsets
-float fb(vec2 p, float z){ return fbm3(vec3(p, z + uNebL.z)); }
+#ifndef NEB_TY
+#define NEB_TY int(uNeb.x + 0.5)
+#endif
+/** Three octaves, not fbm3's five: the nebulae call it dozens of times, and compile time grows with every copy. */
+float fb(vec2 p, float z){ vec3 q = vec3(p, z + uNebL.z); float a = 0.5, s = 0.0; for (int i = 0; i < 3; i++) { s += a * vn3(q); q = q * 2.07 + 3.7; a *= 0.5; } return s / 0.875; }
 float rdg(float n){ float r = 1.0 - abs(n * 2.0 - 1.0); return r * r; }
 vec2 warp(vec2 p, float k){ return p + k * vec2(fb(p * 1.3, 3.1) - 0.5, fb(p * 1.3 + 5.2, 7.7) - 0.5); }
 /** An embedded star: a hot core, a halo, a glow, and the knot it marks. */
@@ -57,7 +61,7 @@ vec3 nebula(vec3 d, out float occ, out float feat){
   vec2 p = vec2(dot(d, V), dot(d, U)) / cz / uNeb.y;
   vec2 q0 = p / vec2(1.0, uNeb.z);
   float m = smoothstep(1.0, 0.5, length(q0) + 0.4 * (fb(p * 1.6, 5.0) - 0.5));
-  int ty = int(uNeb.x + 0.5);
+  int ty = NEB_TY;
   if (ty == 6) m = smoothstep(1.3, 1.0, length(q0) + 0.2 * (fb(p * 1.6, 5.0) - 0.5));
   if (m <= 0.0) return vec3(0.0);
   vec2 nl = uNebL.xy;
