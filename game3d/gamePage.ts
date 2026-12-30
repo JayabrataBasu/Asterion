@@ -47,11 +47,11 @@ import { HOME_SYSTEM, type LocalSystem, bodyName, bodyStartLabel, makeSystem } f
 import { cellAt } from './uiPanel';
 import { NEED_HUD, UI_K, type UiLevel, levelFor, shrunkNote } from './uiSize';
 import {
-  type Voyage, type VoyageStorage, eraseVoyage, loadVoyage, newVoyage, parseSeed, randomSeed, saveVoyage, onArrive, onDestroyed, onJump, onLeave, onPause, onScan,
+  type Voyage, type VoyageStorage, eraseVoyage, loadVoyage, newVoyage, parseSeed, randomSeed, onArrive, onDestroyed, onJump, onLeave, onPause, onScan,
 } from './voyage';
 import { BLASTS, DEATH_S, dueBlasts } from './deathSeq';
 import { type Fx, OBJ_NAME, STAGES, SortieRun, dailySeed, dateKey, runKey, dayKey } from './sortie';
-import { SORTIE_ACH, type SortieData, earned, emptyData, loadSortie, recordRun, runOf, saveSortie } from './sortieSave';
+import { SORTIE_ACH, type SortieData, earned, shareTier, emptyData, loadSortie, recordRun, runOf, saveSortie } from './sortieSave';
 import { PickKind, PickupToast, killRepair, killScrap, mend, newDrops, WRECK_REPAIR, WRECK_REPAIR_BELOW } from './pickups';
 import { FightHazards } from './dogHazards';
 import { STORM_BOOST_K, STORM_LEVEL, cometOffset } from './hazards';
@@ -916,7 +916,7 @@ function play(): void {
     const got = earned(d.ach, r, !!S.daily);
     for (const a of got) d.ach.push(a.id);
     const kept = realStore ? saveSortie(realStore, d) : false;
-    if (realStore && r.objectives > 0) shareTier(r.objectives);
+    if (realStore && r.objectives > 0) shareTier(realStore, r.objectives);
     const lines: [string, string][] = r.lines.map(l => [l.label, l.value < 0 ? `-${-l.value}` : String(l.value)]);
     lines.push(['TOTAL', String(r.total)]);
     const bl: string[] = [];
@@ -934,18 +934,30 @@ function play(): void {
     document.exitPointerLock?.();
     menu.invalidate();
   }
-  /** The Needle's goal (REACH SORTIE TIER 3): the most objectives cleared in one run, written to the Voyage save's lifetime stats and nothing else.
-   *  Read as the Voyage reads it (a record that cannot be read is copied aside by loadVoyage and left alone). */
-  function shareTier(n: number): void {
-    if (!realStore) return;
-    const got = loadVoyage(realStore);
-    if (got.kind !== 'ok' || got.voyage.stats.maxTier >= n) return;
-    got.voyage.stats.maxTier = n;
-    saveVoyage(realStore, got.voyage);
-  }
   hook({ asterionSortie: () => { const S = sortie, r = S?.run; return S && r ? `phase ${r.phase} stage ${r.stage} obj ${OBJ_NAME[r.cur.obj]} t ${r.time.toFixed(1)} score ${r.shown} kills ${r.kills} combo ${r.combo} waves ${r.waves}/${r.waveCap} inc ${r.incoming.toFixed(1)} hostiles ${game.foes.hostiles} prog ${r.progress.toFixed(2)} sub '${r.sub}' ended ${S.ended} done ${r.objectives} failed ${r.failed} dmg ${r.damage.toFixed(0)} hull ${active?.hull.hull.toFixed(0)} sh ${active?.hull.shield.toFixed(0)} seed ${S.seed} ${S.hard ? 'hard' : 'normal'}` : 'none'; },
     asterionSortieSkip: () => { const r = sortie?.run; if (!r) return 'none'; (r as unknown as { endStage(d: boolean): void }).endStage(true); return 'ok'; },
     asterionSortieStart: (seed: number, hard: boolean, hull = 'wren') => { sortieBegin(seed, hard, hull, ''); return 'ok'; },
+    // harness: the nose turned to the nearest hostile (kind: 0), else to the objective's thing (1: pod, beacon, convoy, flagship); `near`: the ship also put that close to it
+    asterionFace: (near = 0) => {
+      const S = sortie, fs = game.foes, ship = game.session.ship, o = game.flight.origin, p = ship.pos;
+      if (!S) return 'none';
+      let tx = 0, ty = 0, tz = 0, found = false;
+      const run = S.run;
+      if (fs.nearestSlot >= 0 && fs.hostiles > 0) { const q = fs.pos[fs.nearestSlot]; tx = q.x; ty = q.y; tz = q.z; found = true; near = 0; }
+      else if (run.cur.obj === 3) { for (let i = 0; i < run.podN; i++) if (!run.podTaken[i]) { tx = run.pods[i * 3]; ty = run.pods[i * 3 + 1]; tz = run.pods[i * 3 + 2]; found = true; break; } }
+      else if (run.cur.obj === 4 && run.beaconOn) { tx = run.beacon.x; ty = run.beacon.y; tz = run.beacon.z; found = true; }
+      else if (run.cur.obj === 5 && run.convoyOn) { tx = run.convoy.x; ty = run.convoy.y; tz = run.convoy.z; found = true; }
+      if (!found) return 'idle';
+      let dx = tx - o.x - p.x, dy = ty - o.y - p.y, dz = tz - o.z - p.z; const d = Math.hypot(dx, dy, dz) || 1;
+      dx /= d; dy /= d; dz /= d;
+      if (near > 0 && d > near) { p.x += dx * (d - near); p.y += dy * (d - near); p.z += dz * (d - near); Object.assign(ship.prevPos, p); }
+      const back = v3(-dx, -dy, -dz), right = cross(v3(), v3(0, 1, 0), back), rl = Math.hypot(right.x, right.y, right.z) || 1;
+      right.x /= rl; right.y /= rl; right.z /= rl;
+      const up = cross(v3(), back, right);
+      Object.assign(ship.q, qFromBasis(right, up, back)); Object.assign(ship.prevQ, ship.q);
+      game.session.moved();
+      return `d ${d.toFixed(0)}`;
+    },
     asterionSortieKill: () => { const fs = game.foes; let n = 0; for (let i = 0; i < FOE_CAP; i++) if (fs.live[i] && fs.side[i] === 0) { fs.damageFoe(i, 1e6, 0, true); n++; } return n; } });
 
   // for the harness: the foes' figures, a foe put ahead of the ship, the standing here set, the foes switched off

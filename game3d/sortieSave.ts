@@ -4,7 +4,7 @@
  *  the 2D game's are never touched here. Pure given a `VoyageStorage`. */
 import type { Result } from './sortie';
 import { dayKey, runKey } from './sortie';
-import type { VoyageStorage } from './voyage';
+import { type VoyageStorage, loadVoyage, saveVoyage } from './voyage';
 
 export const SORTIE_KEY = 'asterion3d.sortie.v1';
 export const SORTIE_BACKUP = 'asterion3d.sortie.v1.bak.';
@@ -137,4 +137,14 @@ export const SORTIE_ACH: readonly SortieAch[] = [
 /** The ids a result earns that `have` lacks. */
 export function earned(have: readonly string[], r: Result, daily: boolean): SortieAch[] {
   return SORTIE_ACH.filter(a => !have.includes(a.id) && a.ok(r, daily));
+}
+
+/** The Needle's goal (CLEAR 3 SORTIE OBJECTIVES; hulls.ts goalMet reads `stats.maxTier`): the most objectives cleared in one run, written to the Voyage
+ *  save's lifetime stats and nothing else. The save is read as the Voyage reads it (one that cannot be read is copied aside by loadVoyage and left alone);
+ *  no save, or no rise: nothing is written. Returns whether the save was written. */
+export function shareTier(s: VoyageStorage, n: number): boolean {
+  const got = loadVoyage(s);
+  if (got.kind !== 'ok' || got.voyage.stats.maxTier >= n) return false;
+  got.voyage.stats.maxTier = n;
+  return saveVoyage(s, got.voyage);
 }

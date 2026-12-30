@@ -3,7 +3,9 @@ import { FoeKind } from './foeTable';
 import { FOE_CAP, Foes } from './foes';
 import { type Vec3, v3 } from './math';
 import { COMBO_MAX, type Fx, HARD_MULT, Obj, OBJ_NAME, PTS, STAGES, SortieRun, T, dailySeed, dateKey, packKinds, planSortie, runKey } from './sortie';
-import { SORTIE_ACH, SORTIE_BACKUP, SORTIE_KEY, SORTIE_VERSION, TOP_MAX, emptyData, earned, loadSortie, parseSortie, recordRun, runOf, saveSortie, serialiseSortie } from './sortieSave';
+import { goalMet } from './hulls';
+import { SAVE_KEY, newVoyage, serialiseVoyage } from './voyage';
+import { SORTIE_ACH, shareTier, SORTIE_BACKUP, SORTIE_KEY, SORTIE_VERSION, TOP_MAX, emptyData, earned, loadSortie, parseSortie, recordRun, runOf, saveSortie, serialiseSortie } from './sortieSave';
 
 const DT = 1 / 30;
 class Mem { m = new Map<string, string>(); getItem(k: string): string | null { return this.m.get(k) ?? null; } setItem(k: string, v: string): void { this.m.set(k, v); } removeItem(k: string): void { this.m.delete(k); } }
@@ -207,6 +209,30 @@ describe('the Sortie record', () => {
     const run = runOf(r, 8, 'wren', '2026-12-30', 5);
     expect(run.score).toBe(r.total);
     expect(serialiseSortie({ ...emptyData(), top: [run] })).toContain('"v":1');
+  });
+});
+describe('the Needle (shared tier)', () => {
+  it('three objectives cleared in a sortie open the Needle slip, the Voyage save otherwise unchanged', () => {
+    const s = new Mem(), v = newVoyage(9);
+    v.scrap = 123; v.stats.kills = 2;
+    s.setItem(SAVE_KEY, serialiseVoyage(v));
+    expect(goalMet('needle', v.stats)).toBe(false);
+    expect(shareTier(s, 2)).toBe(true);
+    expect(shareTier(s, 2)).toBe(false);   // no rise: no write
+    expect(shareTier(s, 3)).toBe(true);
+    const after = JSON.parse(s.getItem(SAVE_KEY)!), before = JSON.parse(serialiseVoyage(v));
+    expect(after.stats.maxTier).toBe(3);
+    after.stats.maxTier = before.stats.maxTier;
+    expect(after).toEqual(before);   // nothing else moved
+    const l = loadSortie(s);   // the sortie key was never created by it
+    expect(l.kind).toBe('none');
+    const w = newVoyage(9); w.stats.maxTier = 3; expect(goalMet('needle', w.stats)).toBe(true);
+  });
+  it('no voyage, or an unreadable one, is never written', () => {
+    const s = new Mem();
+    expect(shareTier(s, 5)).toBe(false); expect(s.m.size).toBe(0);
+    s.setItem(SAVE_KEY, '{broken');
+    expect(shareTier(s, 5)).toBe(false); expect(s.getItem(SAVE_KEY)).toBe('{broken');
   });
 });
 void T;
