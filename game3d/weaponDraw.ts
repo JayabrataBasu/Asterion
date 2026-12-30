@@ -21,6 +21,8 @@ const at = { x: 0, y: 0, depth: 0 };
 const spk: [number, number, number] = [0, 0, 0], sp: Rgb = spk;
 const UI_FLAGS = NEVER_HIDDEN | CRISP;
 const PT = { x: 0, y: 0, z: 0 };
+/** 16 fixed unit directions (a Fibonacci sphere), for the pieces of an explosion. */
+const D6: [number, number, number][] = Array.from({ length: 16 }, (_, k) => { const y = 1 - (k + 0.5) / 8, r = Math.sqrt(Math.max(0, 1 - y * y)), a = k * 2.399963; return [Math.cos(a) * r, y, Math.sin(a) * r]; });
 
 export class WeaponPainter extends SignalPainter {
   private beamPhase = 0;
@@ -118,13 +120,46 @@ export class WeaponPainter extends SignalPainter {
   }
 
   private booms(w: Weapon): void {
-    for (let i = 0; i < MAX_BOOMS; i++) {   // explosions: a flash that swells, then a ring of fire that fades
+    for (let i = 0; i < MAX_BOOMS; i++) {   // P6 staged: white flash, broken fireball, debris, smoke ring, embers
       const bt = w.bt[i];
       if (bt <= 0) continue;
-      const k = bt / BOOM_T, swell = Math.min(1, (1 - k) * 3.5 + 0.25);
+      const a = BOOM_T - bt, r = w.br[i];
       PT.x = w.bx[i]; PT.y = w.by[i]; PT.z = w.bz[i];
-      this.blob(PT, w.br[i] * swell, 9, '▓', '░', BOOM_OUT, 0.8 + 2.6 * k, Pri.Blast, Role.Flare, CRISP);
-      this.blob(PT, w.br[i] * swell * 0.55, 6, '█', '▓', BOOM_IN, 1.0 + 3.0 * k, Pri.Blast, Role.Flare, CRISP);
+      if (a < 0.12) {   // the flash: one white core, quick
+        const k = a / 0.12;
+        this.blob(PT, r * (0.35 + 0.5 * k), 6, '█', '▓', BOOM_IN, 4.5 - 2 * k, Pri.Blast, Role.Flare, CRISP);
+      }
+      if (a < 0.6) {   // the fireball: lumps that swell apart, orange to red, so the shape is not a disc
+        const k = a / 0.6, sw = 0.3 + 0.7 * Math.sqrt(k), fade = 1 - k * k;
+        for (let j = 0; j < 5; j++) {
+          const o = D6[(i + j * 3) % 16];
+          const bx = PT.x, by = PT.y, bz = PT.z, m = r * 0.45 * sw * (j ? 1 : 0);
+          PT.x = bx + o[0] * m; PT.y = by + o[1] * m; PT.z = bz + o[2] * m;
+          this.blob(PT, r * (j ? 0.5 : 0.8) * sw, 7, j ? '▓' : '█', '▒', j ? BOOM_OUT : BOOM_IN, (j ? 0.8 : 1.2) + 2.4 * fade, Pri.Blast, Role.Flare, CRISP);
+          PT.x = bx; PT.y = by; PT.z = bz;
+        }
+      }
+      if (a > 0.08 && a < 1.15) {   // debris: pieces fly out, slowing, and cool
+        const t = a - 0.08, k = t / 1.07, dist = r * 1.6 * (1 - Math.exp(-3 * t));
+        const bx = PT.x, by = PT.y, bz = PT.z;
+        for (let j = 0; j < 7; j++) {
+          const o = D6[(i * 5 + j * 2 + 1) % 16];
+          PT.x = bx + o[0] * dist; PT.y = by + o[1] * dist - 0.0; PT.z = bz + o[2] * dist;
+          this.blob(PT, r * 0.09, 3, j & 1 ? '▓' : 'O', '▒', FRAG, 1.1 * (1 - k) + 0.1, Pri.Trail, Role.Smoke, CRISP);
+        }
+        PT.x = bx; PT.y = by; PT.z = bz;
+      }
+      if (a > 0.25 && a < 1.2) {   // the smoke ring: puffs on a circle that widens and greys
+        const t = a - 0.25, k = t / 0.95, rad = r * (0.5 + 1.3 * Math.sqrt(k));
+        const bx = PT.x, by = PT.y, bz = PT.z;
+        for (let j = 0; j < 10; j++) {
+          const ang = j * 0.6283 + i * 0.7, ca = Math.cos(ang), sa = Math.sin(ang);
+          PT.x = bx + ca * rad; PT.y = by + sa * rad * 0.35; PT.z = bz + sa * rad * 0.94;
+          smk[0] = 0.9 - 0.4 * k; smk[1] = 0.8 - 0.3 * k; smk[2] = 0.7 - 0.1 * k;
+          this.blob(PT, r * 0.07 * (1 + k), 3, '▒', '░', smkRgb, 0.9 * (1 - k) + 0.1, Pri.Trail, Role.Smoke, CRISP);
+        }
+        PT.x = bx; PT.y = by; PT.z = bz;
+      }
     }
   }
 

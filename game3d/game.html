@@ -42,6 +42,13 @@
   /* a wormhole's throw (largeSites.ts): the same tunnel, violet and winding */
   #fade.tunnel.worm{color:#d79bff;text-shadow:0 0 7px #a43cff}
   #fade.flash.worm{background:#e9d2ff}
+  /* P6: the arrival card (arrivalCard.ts): name, star, danger, for a few seconds */
+  #card{position:fixed;left:0;right:0;top:22%;text-align:center;font:bold calc(18px * var(--ui, 1))/1.9 monospace;white-space:pre;
+        color:#9fd0ff;text-shadow:0 0 8px #3a7cff,0 0 3px #000;pointer-events:none;z-index:2;opacity:0}
+  #card b{display:block;font-size:2.1em;letter-spacing:.2em;color:#fff;text-shadow:0 0 12px #6aa8ff,0 0 3px #000}
+  #card.t0{color:#8fe8b0}#card.t1{color:#ffe08a}#card.t2{color:#ffb070}#card.t3{color:#ff7a70}
+  #card.show{animation:cardfade 4.5s linear forwards}
+  @keyframes cardfade{0%{opacity:0}7%{opacity:1}60%{opacity:1}100%{opacity:0}}
 </style>
 </head>
 <body>
@@ -52,6 +59,7 @@
 <div id="centre" hidden>&middot;</div>
 <div id="reticle" hidden>+</div>
 <div id="fade" role="status"></div>
+<div id="card" aria-hidden="true"></div>
 <div id="lost" class="panel" role="alert" hidden></div>
 <div id="nostart" class="panel" role="alert" hidden>
   <pre id="nostartText"></pre>

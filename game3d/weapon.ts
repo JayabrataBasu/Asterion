@@ -31,7 +31,8 @@ export const MAX_BOLTS = 48, MAX_SPARKS = 160, MAX_MISSILES = 8, MAX_SMOKE = 128
 /** The line for a missile fired with an empty magazine. */
 export const WARN_DRY = 'NO MISSILES';
 /** Seconds a boom's flash lasts. */
-export const BOOM_T = 0.45;
+/** P6: an explosion lives 1.3 s: flash 0-0.1, fireball to 0.55, debris and a smoke ring to 1.1, embers to the end (weaponDraw.ts). */
+export const BOOM_T = 1.3;
 /** Station dock range (stations.ts DOCK_RANGE): no firing inside it. */
 export const SAFE_RANGE = 4_000;
 export const WARN_SAFE = 'WEAPONS SAFE NEAR STATION', WARN_HOT = 'GUN OVERHEATED';

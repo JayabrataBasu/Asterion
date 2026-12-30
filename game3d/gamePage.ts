@@ -3,6 +3,7 @@
  *  are in game.ts and the menu in gameScreens.ts. The document's title is 'ready' whenever the picture of the place is
  *  whole. */
 import { nebulaSpec } from './nebula';
+import { cardLines } from './arrivalCard';
 import { type Action, Controls, modeLabel } from './controls';
 import { legendShown } from './radarKinds';
 import { CHOICES, load, reloadWhenRestored, remember } from './gameOptions';
@@ -57,7 +58,7 @@ import { GOODS, HOLD_CAP, doBuy, doSellGood, goodRows, holdUsed, nomadTrade, GOO
 import { doBuyModule, modsFor, moduleRows, partsReward } from './modules';
 import { loadoutFor, missilePrice, rearmQuote } from './weaponTable';
 import { stationFactor } from './economy';
-import { DREAD_GAIN, FOES, FoeKind, KILL_GAIN, SHOT_COST, foeCard, hash4, killLine, lootOf, newLoot, relationOf } from './foeTable';
+import { DREAD_GAIN, FOES, FoeKind, KILL_GAIN, SHOT_COST, foeCard, dangerTier, hash4, killLine, lootOf, newLoot, relationOf } from './foeTable';
 import { FOE_CAP, KILL_RING } from './foes';
 import { applyRep } from '../src/game/contracts';
 import { addBoss } from './economy';
@@ -216,6 +217,14 @@ function play(): void {
     fade.classList.remove('flash');
     if (hyper.phase === 'tunnel' && !hyper.quiet) fade.classList.add('tunnel');
   }
+  /** P6: the arrival card for the system now flown (name, star class, nebula, danger), a CSS fade of 4.5 s. */
+  function showCard(): void {
+    const el = document.getElementById('card'); if (!el) return;
+    const sys = game.system, tier = dangerTier(active?.galaxy.st.sys[sys.id]?.piracy ?? 0);
+    const l = cardLines(sys.name, sys.starName, tier, nebulaSpec(sys.skySeed).type);
+    el.className = `t${tier}`; el.innerHTML = `<b>${l[0]}</b>${l[1]}\n${l[2]}`;
+    void el.offsetWidth; el.classList.add('show');
+  }
   /** In the tunnel, once the first body's land is ready: the flight in the new system, in deep space. Its frames are
    *  drawn under the tunnel, so the sky, the tiles and every world's programs are whole when it lifts. */
   function build(): void {
@@ -251,6 +260,7 @@ function play(): void {
       if (measuring) { measuring.tunnelS = (performance.now() - tunnelFrom) / 1000; jumps.push(measuring); }
       fade.classList.remove('on', 'flash'); // 'tunnel' stays until the fade is done
       document.title = 'ready';
+      showCard();
       if (active && store) onArrive(active, store, performance.now());
       nextReadout = 0;
       menu.invalidate();
@@ -807,6 +817,8 @@ function play(): void {
       if (off) { const d = qIdentity(); qMul(ship.q, ship.q, qAxisAngle(d, v3(0, 1, 0), off)); Object.assign(ship.prevQ, ship.q); }
       return nb.type;
     },
+    asterionBoom: (dist: number, r: number) => { const p = game.session.ship.pos, f = qRotate(v3(), game.session.ship.q, v3(0, 0, -dist)); game.weapon.boom(p.x + f.x, p.y + f.y, p.z + f.z, r, false, false); return 1; },
+    asterionCard: () => { showCard(); return 1; },
     asterionHoldAt: (d: number) => { const fs = game.foes, ship = game.session.ship; const i = fs.nearestSlot; if (i < 0) return -1; const c = fs.rel[i], dx = ship.pos.x - c.x, dy = ship.pos.y - c.y, dz = ship.pos.z - c.z, l = Math.hypot(dx, dy, dz) || 1; ship.pos.x = c.x + dx / l * d; ship.pos.y = c.y + dy / l * d; ship.pos.z = c.z + dz / l * d; Object.assign(ship.prevPos, ship.pos); ship.vel.x = ship.vel.y = ship.vel.z = 0; game.session.moved(); return i; },
     asterionPiracy: (x: number) => { if (!active) return -1; const q = active.galaxy.st.sys[game.system.id]; if (q) q.piracy = x; game.foes.reset(); return game.system.id; },
     asterionFoeStep: (s: number) => { const fs = game.foes; fs.arrive(); for (let k = 0; k < Math.round(s * 10); k++) fs.step(0.1, (active?.clock ?? 0) + k * 0.1, fs.player, fs.playerVel, null); return fs.hostiles; },
