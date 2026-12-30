@@ -1,5 +1,6 @@
 /** The body a free flight is headed for: which one T picks, when it is dropped, and its marker in characters (name and
  *  distance: bracketed in view, else an arrow at the screen's edge). Pure; nothing here allocates per frame. */
+import { bracketK } from './holo';
 import type { LabelBoxes } from './labelBoxes';
 import { CRISP, type CellCanvas, DARK, INK, NEVER_HIDDEN, Pri, type Projector, Role } from './dogCells';
 import { arrowCell, digitCount } from './dogHud';
@@ -105,8 +106,8 @@ export function paintTarget(canvas: CellCanvas, proj: Projector, centre: Vec3, r
     const x = Math.floor(at.x), y = Math.floor(at.y);
     // the body's radius in columns (a cell is twice as tall as wide)
     const half = clamp(Math.ceil(radius / (at.depth * proj.tanY) * rows) + 1, LEAST, MOST);
-    if (!inBox(clear, x - half, y)) canvas.put(x - half, y, '[', Pri.Hud, Role.Hud, STYLE.sel, 1, 0, BRACKET);
-    if (!inBox(clear, x + half, y)) canvas.put(x + half, y, ']', Pri.Hud, Role.Hud, STYLE.sel, 1, 0, BRACKET);
+    if (!inBox(clear, x - half, y)) canvas.put(x - half, y, '[', Pri.Hud, Role.Hud, STYLE.sel, bracketK(), 0, BRACKET);
+    if (!inBox(clear, x + half, y)) canvas.put(x + half, y, ']', Pri.Hud, Role.Hud, STYLE.sel, bracketK(), 0, BRACKET);
     // above the body, clear of the ship; under it where there is no room above
     const over = (half >> 1) + 1;
     row = y + over + 1 < rows ? y + over + 1 : y - over;

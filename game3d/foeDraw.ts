@@ -4,6 +4,7 @@
  *  cells (FoeHud): a red bracket round every hostile in reach (never smaller than MIN_BRACKET, so a far one is found),
  *  green round an ally, its kind and distance when near or targeted; the red edge flash and the arrow toward where a hit
  *  came from; the kill feed (the last lines, fading). Nothing is made per frame. */
+import { bracketK } from './holo';
 import type { LabelBoxes } from './labelBoxes';
 import { CRISP, type CellCanvas, COLOUR, DARK, NEVER_HIDDEN, Pri, type Projector, Role, type Rgb } from './dogCells';
 import { HazardPainter } from './hazardDraw';
@@ -220,7 +221,7 @@ export class FoeHud {
         continue;
       }
       if ((x - half < keepL && y < keepLR) || (x + half > cols - keepR && y < keepRR)) continue;
-      const rgb = hostile ? (chg ? AMBER : atk ? RED : DIM_RED) : ALLY, tgt = i === target, k = (tgt ? 1.4 : 1) * (chg ? 1.2 + pulse : atk || !hostile ? 1 : 0.55);
+      const rgb = hostile ? (chg ? AMBER : atk ? RED : DIM_RED) : ALLY, tgt = i === target, k = (tgt ? 1.4 * bracketK(t) : 1) * (chg ? 1.2 + pulse : atk || !hostile ? 1 : 0.55);
       const vh = Math.max(1, Math.round(half / 2.5));
       this.labels?.claim(x - half - 1, x + half + 1, y - vh, y + vh);
       ui.put(x - half, y + vh, '┌', Pri.Hud, Role.Hud, rgb, k, 0, FLAGS); ui.put(x + half, y + vh, '┐', Pri.Hud, Role.Hud, rgb, k, 0, FLAGS);

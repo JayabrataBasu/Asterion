@@ -6,6 +6,7 @@
  *  Amber is low, red critical; the words LOW and CRITICAL say it too, and nothing flashes (steady colours only).
  *  Pure model first (`FlightHud.update` builds the lines, and only when a rounded figure changed); `paint` writes
  *  them into a CellCanvas above the world and below the menu panels. Makes nothing per frame once the lines are built. */
+import { frameK } from './holo';
 import { COLOUR, CRISP, type CellCanvas, DARK, NEVER_HIDDEN, Pri, type Rgb, Role, SOLID } from './dogCells';
 import type { ShipState } from './flight';
 import { len } from './math';
@@ -150,16 +151,18 @@ export function paintBox(canvas: CellCanvas, x: number, w: number, h: number): v
   const b = border, P = Pri.Hud, R = Role.Hud;
   corner[0] = b[0] * 1.8; corner[1] = b[1] * 1.8; corner[2] = b[2] * 1.8;
   const c = corner;
-  canvas.put(x, h - 1, '╔', P, R, c, 1, 0, FLAGS); canvas.put(x + w - 1, h - 1, '╗', P, R, c, 1, 0, FLAGS);
-  canvas.put(x, 0, '╚', P, R, c, 1, 0, FLAGS); canvas.put(x + w - 1, 0, '╝', P, R, c, 1, 0, FLAGS);
+  const kt = frameK(h - 1, h), kb = frameK(0, h);   // P6b: a faint band of light down the frame (holo.ts)
+  canvas.put(x, h - 1, '╔', P, R, c, kt, 0, FLAGS); canvas.put(x + w - 1, h - 1, '╗', P, R, c, kt, 0, FLAGS);
+  canvas.put(x, 0, '╚', P, R, c, kb, 0, FLAGS); canvas.put(x + w - 1, 0, '╝', P, R, c, kb, 0, FLAGS);
   // the corners' arms: the border brightens over two cells either way, like a bracket
   for (let i = 1; i < w - 1; i++) {
     const arm = i <= 2 || i >= w - 3;
-    canvas.put(x + i, h - 1, '═', P, R, arm ? c : b, 1, 0, FLAGS); canvas.put(x + i, 0, '═', P, R, arm ? c : b, 1, 0, FLAGS);
+    canvas.put(x + i, h - 1, '═', P, R, arm ? c : b, kt, 0, FLAGS); canvas.put(x + i, 0, '═', P, R, arm ? c : b, kb, 0, FLAGS);
   }
   for (let y = 1; y < h - 1; y++) {
     const arm = y <= 1 || y >= h - 2;
-    canvas.put(x, y, '║', P, R, arm ? c : b, 1, 0, FLAGS); canvas.put(x + w - 1, y, '║', P, R, arm ? c : b, 1, 0, FLAGS);
+    const ky = frameK(y, h);
+    canvas.put(x, y, '║', P, R, arm ? c : b, ky, 0, FLAGS); canvas.put(x + w - 1, y, '║', P, R, arm ? c : b, ky, 0, FLAGS);
   }
 }
 

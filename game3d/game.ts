@@ -1,5 +1,6 @@
 /** The joined game without a browser: the flight through the star system, the camera, the target, and the dogfight
  *  when one is on. Jumps, starts, restarts and options all go through here; gamePage.ts binds it to the page. */
+import { holo } from './holo';
 import { ChaseCamera, swayCamera } from './camera';
 import type { Action, Controls } from './controls';
 import { Approach, manualInput } from './approach';
@@ -8,7 +9,7 @@ import { MODS, type Mods, PACE, TRAVEL_PACE } from './shipMods';
 import { parseSwish, type DogParams } from './dogConfig';
 import { CRISP, CellCanvas, DARK, NEVER_HIDDEN, Pri, Projector, Role, SOLID } from './dogCells';
 import { DogFlight } from './dogFlying';
-import { FLAGS as TAG_FLAGS, FlightHud, fromShip } from './flightHud';
+import { FLAGS as TAG_FLAGS, FlightHud, fromShip, motion as uiMotion } from './flightHud';
 import { type HintMode, HudExtras } from './hudExtras';
 import { easeFlare, newFlare, newSwish, resetSwish, stepSwish } from './flare';
 import { type DestId, type Destination, type StartId, parseStartId } from './gameDest';
@@ -533,6 +534,7 @@ export class Game {
     frame.props = props.n > 0 ? props : undefined;
     if (!dog) frame.ship = this.hideShip ? null : this.ship;
     { const b = this.approachHud.box, c = this.clear; c.bx = b.x; c.by = b.y; c.bw = b.w; c.bh = b.h; }   // the last frame's panel: the marker keeps off it
+    holo.t = this.stationClock; holo.calm = uiMotion.calm;   // P6b
     this.labels.reset();   // P6b: label priority: the target, the foes, the station, then the ships
     if (marked) this.mark();
     if (!dog && shown && hudOn) {
