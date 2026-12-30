@@ -466,6 +466,8 @@ void main(){
   vW = gl_Position.w;
 }`;
 
+/** P8: Blinn-Phong on every hull and station (FS_SHIP): the tight lobe's exponent and strength, and the broad sheen's. */
+export const SPEC_POW = 28, SPEC_K = 1.2, SHEEN_K = 0.1;
 export const FS_SHIP = `#version 300 es
 precision highp float; precision highp int;
 in vec3 vN; in vec3 vCol; in vec3 vRel; in float vW;
@@ -485,6 +487,10 @@ void main(){
     float diff = max(dot(n, L), 0.0);
     float rim = pow(1.0 - abs(dot(n, normalize(-vRel))), 2.0);
     col = vCol * (0.16 + 0.9 * diff) + uSky * (0.5 + 0.5 * n.y) * 0.1 + vec3(0.1) * rim;
+    // P8 Blinn-Phong: a tight highlight and a faint sheen, from the star, that slides over the plating as the ship turns
+    vec3 Ln = normalize(L), Hh = normalize(Ln - normalize(vRel));
+    float nh = max(dot(n, Hh), 0.0), lit = step(0.0, dot(n, Ln));
+    col += vec3(1.0, 0.93, 0.78) * (pow(nh, ${SPEC_POW.toFixed(1)}) * ${SPEC_K.toFixed(2)} + pow(nh, 5.0) * ${SHEEN_K.toFixed(2)}) * lit;
   }
   o = vec4(col, 1.0);
   gl_FragDepth = z;
