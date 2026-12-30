@@ -583,6 +583,8 @@ export const FS_ASCII3 = (() => {
     { float hl = dot(fg, vec3(0.2126, 0.7152, 0.0722)), hm = max(fg.r, max(fg.g, fg.b));
       if (g == uHG[0]) {
         if (hm <= 1.0 && fg.b > fg.r * 1.7 && fg.b > fg.g * 1.1 && hl > 0.12) g = uHG[4];                          // glass: a cool, lit pane
+        else if (hm <= 1.0 && hl > 0.4 && fg.b >= fg.r && fg.b > fg.g * 0.95 && hm - min(fg.r, min(fg.g, fg.b)) < 0.3) g = uHG[2];   // P6b ice: pale, cool, unsaturated: '=' (not the plate's solid)
+        else if (hm <= 1.0 && hl < 0.34 && fg.r >= fg.g && fg.g >= fg.b && hm - fg.b < 0.14) g = hl > 0.16 ? uHG[3] : uHG[1];     // P6b rock: dark, brown-grey: ': %', broken, not plate
         else if (hm <= 1.0) g = hl > 0.5 ? g : hl > 0.32 ? uHG[1] : hl > 0.18 ? uHG[2] : uHG[3];                  // plate, lit to dark: # % = :
       } else if (hm <= 1.0) fg *= ${RIM_K.toFixed(2)};                                                              // rim light on the strokes
     }
