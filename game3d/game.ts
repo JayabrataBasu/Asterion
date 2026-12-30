@@ -7,7 +7,7 @@ import type { Action, Controls } from './controls';
 import { Approach, manualInput } from './approach';
 import type { Input, ShipState } from './flight';
 import { MODS, type Mods, PACE, SHIP, TRAVEL_PACE, setShip } from './shipMods';
-import { hullIndex } from './hullMeshes';
+import { HULL_IDS, hullIndex, hullModel } from './hullMeshes';
 import { parseSwish, type DogParams } from './dogConfig';
 import { CRISP, CellCanvas, DARK, NEVER_HIDDEN, Pri, Projector, Role, SOLID } from './dogCells';
 import { DogFlight } from './dogFlying';
@@ -46,7 +46,7 @@ import { ApproachHud, forTarget, putDist, readApproach } from './approachHud';
 import { lookOf } from './stationLook';
 import { ScanDisplay } from './scanCard';
 import { ORBIT_RADII, orbitOf } from './moon';
-import { type Vec3, cross, len, qAxisAngle, qFromBasis, qIdentity, qMul, sub, v3 } from './math';
+import { type Vec3, cross, len, qAxisAngle, qFromBasis, qIdentity, qMul, qRotate, sub, v3 } from './math';
 import { FOV_Y, type Frame3 } from './render';
 import type { FlightSession } from './session';
 import { type SceneStatus, sceneStatus } from './status';
@@ -315,7 +315,9 @@ export class Game {
    *  of the docked one with that hull and turn; nothing moves. */
   previewHull = -1; spin = 0;
   private readonly previewShip: NonNullable<Frame3['ship']> = { pos: v3(), q: qIdentity() };
-  private readonly previewQ = qIdentity(); private readonly turnQ = qIdentity(); private static readonly UP = v3(0, 1, 0);
+  private readonly previewQ = qIdentity(); private readonly turnQ = qIdentity(); private readonly pvCam = qIdentity(); private readonly pvTurn = qIdentity(); private readonly pvPitch = qIdentity();
+  private readonly pvAt = v3();
+  private static readonly UP = v3(0, 1, 0); private static readonly RIGHT = v3(1, 0, 0); private static readonly AHEAD = { x: 0, y: 0, z: 0, set(x: number, y: number, z: number) { this.x = x; this.y = y; this.z = z; return this; } };
 
   toggleFight(): void { if (this.dog) this.endFight(); else this.startFight(); }
 
@@ -553,9 +555,14 @@ export class Game {
     this.ship.hull = dog ? 0 : hullIndex(this.hullId);
     if (!dog) {
       if (this.previewHull >= 0 && !this.hideShip) {
-        const p = this.previewShip, sh = this.ship;
-        p.pos = sh.pos; p.flare = sh.flare; p.swish = sh.swish; p.hull = this.previewHull;
-        qMul(this.previewQ, sh.q, qAxisAngle(this.turnQ, Game.UP, this.spin)); p.q = this.previewQ;
+        // the hangar: the view turned round to the open sky, the hull turning in front of it, to the right of the panel
+        const p = this.previewShip, sh = this.ship, h = hullModel(HULL_IDS[this.previewHull] ?? 'wren'), W = renderer.W, H = Math.max(1, renderer.H);
+        qMul(this.pvCam, frame.camQ, qAxisAngle(this.turnQ, Game.UP, Math.PI)); frame.camQ = this.pvCam;
+        const D = h.radius / (0.5 * TAN_Y), half = D * TAN_Y;
+        qRotate(this.pvAt, this.pvCam, Game.AHEAD.set(half * (W / H) * 0.3, half * 0.02, -D));
+        p.pos.x = frame.camPos.x + this.pvAt.x; p.pos.y = frame.camPos.y + this.pvAt.y; p.pos.z = frame.camPos.z + this.pvAt.z;
+        p.flare = sh.flare; p.swish = sh.swish; p.hull = this.previewHull;
+        qMul(this.previewQ, this.pvCam, qMul(this.pvTurn, qAxisAngle(this.pvPitch, Game.RIGHT, -0.62), qAxisAngle(this.turnQ, Game.UP, this.spin))); p.q = this.previewQ;
         frame.ship = p;
       } else frame.ship = this.hideShip ? null : this.ship;
     }

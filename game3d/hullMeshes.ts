@@ -180,7 +180,17 @@ const flame = (engines: readonly (readonly [number, number])[], w: number, hot: 
 /** Every hull, in the roster's order (ships.ts ROSTER). */
 export const HULL_IDS: readonly string[] = ['wren', 'needle', 'anvil', 'sextant', 'mule', 'shade', 'magpie', 'hive'];
 const built = new Map<string, HullModel>();
-function make(id: string): HullModel {
+/** How much each model is drawn smaller than it was built, so that the chase view (a fixed distance) is not covered by a wide hull: about 26 across at most. */
+const SCALE: Readonly<Record<string, number>> = { anvil: 0.82, sextant: 0.82, mule: 0.78, shade: 0.8, magpie: 0.88, hive: 0.72 };
+function shrunk(h: HullModel): HullModel {
+  const k = SCALE[h.id];
+  if (!k) return h;
+  const pos = Float32Array.from(h.mesh.pos, v => v * k), f = h.flame;
+  return { id: h.id, mesh: { pos, nrm: h.mesh.nrm, col: h.mesh.col }, back: h.back * k, radius: h.radius * k,
+    flame: { ...f, engines: f.engines.map(([x, y]) => [x * k, y * k] as const), w: f.w * k } };
+}
+function make(id: string): HullModel { return shrunk(build(id)); }
+function build(id: string): HullModel {
   switch (id) {
     case 'needle': { const m = needle(); return { id, mesh: m, flame: flame([[0, 0]], 1.05, [1.5, 1.6, 2.8], [0.8, 1.6, 3]), back: NEEDLE_BACK, radius: radiusOf(m) }; }
     case 'anvil': { const m = anvil(); return { id, mesh: m, flame: flame([[-4, 0], [4, 0]], 1.5, [2.8, 1.0, 0.2]), back: ANVIL_BACK, radius: radiusOf(m) }; }
