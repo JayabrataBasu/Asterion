@@ -25,8 +25,15 @@ export function patch(name: string, text: string, from: string, to: string): str
 /** Hit flash colours added at the screen's edge (hull, shield). */
 export const HIT_HULL = [0.12, 0.0, 0.0] as const, HIT_SHIELD = [0.0, 0.04, 0.13] as const;
 
+/** P6b: the composite with the colour grade (grade.ts) folded in before its filmic shoulder: no new pass. */
+export function withGrade(src: string): string {
+  let t = patch('FS_COMPOSITE', src, 'in vec2 vUv; out vec4 o;', 'uniform vec3 uGrade;\nin vec2 vUv; out vec4 o;');
+  return patch('FS_COMPOSITE', t, '  col = 1.0 - exp(-col * 1.25);', '  col *= uGrade;\n  col = 1.0 - exp(-col * 1.25);');
+}
+export const FS_COMPOSITE_G = withGrade(FS_COMPOSITE);
+
 export const FS_COMPOSITE_DOG = (() => {
-  let t = patch('FS_COMPOSITE', FS_COMPOSITE, 'uniform float uBloomK, uChroma, uCurve, uScan, uVig, uFlash, uHit, uGrain;',
+  let t = patch('FS_COMPOSITE', FS_COMPOSITE_G, 'uniform float uBloomK, uChroma, uCurve, uScan, uVig, uFlash, uHit, uGrain;',
     'uniform float uBloomK, uChroma, uCurve, uScan, uVig, uFlash, uHit, uGrain;\nuniform vec2 uHitDir; uniform vec3 uHitCol;');
   t = patch('FS_COMPOSITE', t,
     '  col = mix(col, col * vec3(1.4, 0.55, 0.55) + vec3(0.12, 0.0, 0.0), uHit * smoothstep(0.1, 0.8, length(cc) * 1.4) * 0.7);',

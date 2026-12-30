@@ -4,7 +4,7 @@ import { Renderer3 } from './render';
 
 export type GameRenderer = Pick<Renderer3,
   'render' | 'resize' | 'resetHistory' | 'settled' | 'cols' | 'rows' | 'stats' | 'hasTimer' | 'profile' | 'passNames' |
-  'passMs' | 'warmSky' | 'gl' | 'debug' | 'rockDir' |
+  'passMs' | 'warmSky' | 'setGrade' | 'gl' | 'debug' | 'rockDir' |
   // the grid in device pixels: where the mouse is among the cells (uiPanel.ts cellAt)
   'W' | 'H' | 'cwPx' | 'chPx' | 'ox' | 'oy' |
   // the interface's own grid (uiSize.ts): its cells, in device pixels, and the level

@@ -223,6 +223,7 @@ function play(): void {
     const el = document.getElementById('card'); if (!el) return;
     const sys = game.system, tier = dangerTier(active?.galaxy.st.sys[sys.id]?.piracy ?? 0);
     const l = cardLines(sys.name, sys.starName, tier, nebulaSpec(sys.skySeed).type);
+    renderer.setGrade(tier);
     el.className = `t${tier}`; el.innerHTML = `<b>${l[0]}</b>${l[1]}\n${l[2]}`;
     void el.offsetWidth; el.classList.add('show');
   }
