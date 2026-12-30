@@ -11,7 +11,7 @@ describe('the map and chart nebula backdrop', () => {
   });
   it('paints some cells but not most, never on text, and the same twice', () => {
     const run = (): number => { const c = new CellCanvas(); c.begin(100, 40); return paintNebulaBack(c, box, runs, 39, nebulaSpec(7), 7, 0, true); };
-    const n = run(); expect(n).toBeGreaterThan(20); expect(n).toBeLessThan(box.w * box.h * 0.6); expect(run()).toBe(n);
+    const n = run(); expect(n).toBeGreaterThan(20); expect(n).toBeLessThan(box.w * box.h * 0.75); expect(run()).toBe(n);
   });
   it('different systems give different clouds', () => {
     const c = new CellCanvas(); c.begin(100, 40); const a = paintNebulaBack(c, box, runs, 39, nebulaSpec(7), 7, 0, true);

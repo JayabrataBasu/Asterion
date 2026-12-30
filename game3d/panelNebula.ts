@@ -39,7 +39,7 @@ export function paintNebulaBack(canvas: CellCanvas, box: Box, runs: readonly Run
   for (let y = 0; y < box.h; y++) for (let x = 0; x < box.w; x++) {
     if (scratch[y * box.w + x]) continue;
     const gx = box.x + x, gy = box.y + y, d = nebulaAt(gx, gy, seed);
-    const k = (d - 0.46) / 0.3;   // 0 at the threshold, 1 well inside
+    const k = (d - 0.52) / 0.26;   // 0 at the threshold, 1 well inside
     if (k > 0.04) {
       const q = Math.min(1, k), c = spec.colours, t = nebulaAt(gx + 31, gy + 17, seed + 7);
       const a = t < 0.5 ? c[0] : c[1], b = t < 0.5 ? c[1] : c[2], m = t < 0.5 ? t * 2 : (t - 0.5) * 2;
