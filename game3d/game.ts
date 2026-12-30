@@ -50,6 +50,7 @@ import { type SceneStatus, sceneStatus } from './status';
 import { type LocalSystem, makeSystem, parseBodyStart } from './system';
 import { SystemFlight } from './systemFlight';
 import { type Chart, chartOf } from './systemMap';
+import { LabelBoxes, tagRank } from './labelBoxes';
 import { type Clear, newTarget, nextTarget, paintTarget, reached, setTarget, settleTarget } from './target';
 import { type Painted, STYLE, paintPanel } from './uiPanel';
 
@@ -532,6 +533,7 @@ export class Game {
     frame.props = props.n > 0 ? props : undefined;
     if (!dog) frame.ship = this.hideShip ? null : this.ship;
     { const b = this.approachHud.box, c = this.clear; c.bx = b.x; c.by = b.y; c.bw = b.w; c.bh = b.h; }   // the last frame's panel: the marker keeps off it
+    this.labels.reset();   // P6b: label priority: the target, the foes, the station, then the ships
     if (marked) this.mark();
     if (!dog && shown && hudOn) {
       this.hud.paint(ui); this.clear.cols = this.hud.cols + 1; this.clear.rows = this.hud.rows + 1;
@@ -543,9 +545,6 @@ export class Game {
     if (!dog && st.shown && st.def) readApproach(ap.input, session.ship.pos, session.ship.vel, session.ship.q, st);
     ap.model.update(ap.input, !dog && !this.title && !this.holding && !covered && hudOn && st.shown && forTarget(this.target.index, this.stationIndex), st.canDock, session.ship.cruising);
     if (!dog && shown && hudOn) ap.paint(ui, st, this.approach.state, this.hud.cols, this.hud.rows, this.nav.cols, this.nav.rows);
-    this.tagW = 0;
-    if (!dog && shown && hudOn && st.shown && !this.holding && this.target.index !== this.stationIndex) this.stationTag();
-    if (!dog && shown && hudOn && !this.holding && this.traffic.enabled) this.trafficTags();
     { const hi = this.hud.input, fh = this.foeHud, w = this.weapon, shipv = session.ship.vel;
       fh.update(this.holding || this.controls.paused ? 0 : seconds, this.foes, hi.shieldMax > 0 ? hi.shield : -1, hi.hullMax > 0 ? hi.hull : -1, hi.hullMax);
       fh.shipVel.x = shipv.x; fh.shipVel.y = shipv.y; fh.shipVel.z = shipv.z;
@@ -555,8 +554,11 @@ export class Game {
     if (!dog && shown && hudOn && !this.holding && this.foes.enabled) {
       this.proj.set(camera.pos, camera.q, renderer.uiCols, renderer.uiRows, TAN_Y);
       const c = this.clear;
-      this.foeHud.paint(ui, this.proj, this.foes, session.ship.pos, this.target.index - this.foeIndex, c.cols, c.rows, c.rcols ?? 0, c.rrows ?? 0, this.stationClock);
+      this.foeHud.labels = this.labels; this.foeHud.paint(ui, this.proj, this.foes, session.ship.pos, this.target.index - this.foeIndex, c.cols, c.rows, c.rcols ?? 0, c.rrows ?? 0, this.stationClock);
     }
+    this.tagW = 0;
+    if (!dog && shown && hudOn && st.shown && !this.holding && this.target.index !== this.stationIndex) this.stationTag();
+    if (!dog && shown && hudOn && !this.holding && this.traffic.enabled) this.trafficTags();
     if (!dog && shown && hudOn) this.scanned.paint(ui, this.nav.rows);
     if (this.panel) paintPanel(frame.ui!, this.panel);
     if (this.uiNote && frame.ui) paintNote(frame.ui, this.uiNote, !!this.panel);
@@ -681,6 +683,7 @@ export class Game {
     if (x0 + w > cols - (this.clear.rcols ?? 0) && y < (this.clear.rrows ?? 0)) return;
     const b = this.approachHud.box;
     if (b.w > 0 && x0 < b.x + b.w && x0 + w > b.x && y >= b.y - 1 && y < b.y + b.h) return;   // not over the approach panel
+    if (!this.labels.take(x0 - 1, x0 + w, y, y)) return;   // P6b: the target's and the foes' marks come first
     this.tagX = x0; this.tagY = y; this.tagW = w;
     ui.put(x0, y, look.glyph, Pri.Hud, Role.Hud, look.tag, 1.2, 0, TAG_FLAGS);
     for (let i = 0; i < name.length; i++) if (name[i] !== ' ') ui.put(x0 + 2 + i, y, name[i], Pri.Hud, Role.Hud, look.tag, 0.95, 0, TAG_FLAGS);
@@ -689,23 +692,19 @@ export class Game {
 
   /** The ambient ships near enough to spot, in the interface grid: a grey bracket pair round each within TAG_RANGE (not the target:
    *  its own marker says it), and a thin name and role under it within NAME_RANGE. Keeps off the HUD's blocks. Allocates nothing. */
-  private readonly tagBox = new Int16Array(4 * 2 * TRAFFIC_CAP); private tagN = 0; private readonly tagOrder = new Uint8Array(TRAFFIC_CAP); private readonly tagD = new Float64Array(TRAFFIC_CAP);
-  /** Whether nothing marked so far this frame lies in columns x0..x1 of rows y0..y1; it is then noted as taken (P2b: ships' marks do not fall on each other). */
-  private tagFree(x0: number, x1: number, y0: number, y1: number): boolean {
-    const b = this.tagBox; for (let i = 0; i < this.tagN; i++) { const o = 4 * i; if (x0 <= b[o + 1] && x1 >= b[o] && y0 <= b[o + 3] && y1 >= b[o + 2]) return false; }
-    if (this.tagN < 2 * TRAFFIC_CAP) { const o = 4 * this.tagN++; b[o] = x0; b[o + 1] = x1; b[o + 2] = y0; b[o + 3] = y1; }
-    return true;
-  }
+  private readonly labels = new LabelBoxes(); private readonly tagShown = new Uint8Array(TRAFFIC_CAP); private readonly tagNow = new Uint8Array(TRAFFIC_CAP);
+  private readonly tagOrder = new Uint8Array(TRAFFIC_CAP); private readonly tagD = new Float64Array(TRAFFIC_CAP);
+  private tagFree(x0: number, x1: number, y0: number, y1: number): boolean { return this.labels.take(x0, x1, y0, y1); }
   private trafficTags(): void {
     const { proj, camera, renderer, traffic, clear } = this, ui = this.uiCells, cols = renderer.uiCols, rows = renderer.uiRows, ti = this.target.index - this.stationIndex - 1;
     proj.set(camera.pos, camera.q, cols, rows, TAN_Y);
     const cam = camera.pos, ab = this.approachHud.box;
     // the nearest first: it is the one that keeps its mark where two would fall on each other
-    const ord = this.tagOrder, far = this.tagD; let m = 0; this.tagN = 0;
+    const ord = this.tagOrder, far = this.tagD; let m = 0; this.tagNow.fill(0);
     for (let k = 0; k < TRAFFIC_CAP; k++) {
       if (!traffic.isShown(k) || k === ti || traffic.fade[k] < 0.3) continue;
-      const c = traffic.rel[k], dx = c.x - cam.x, dy = c.y - cam.y, dz = c.z - cam.z, d = dx * dx + dy * dy + dz * dz; far[k] = d;
-      let q = m++; while (q > 0 && far[ord[q - 1]] > d) { ord[q] = ord[q - 1]; q--; } ord[q] = k;
+      const c = traffic.rel[k], dx = c.x - cam.x, dy = c.y - cam.y, dz = c.z - cam.z, d = dx * dx + dy * dy + dz * dz; far[k] = tagRank(d, this.tagShown[k] === 1);
+      let q = m++; while (q > 0 && far[ord[q - 1]] > far[k]) { ord[q] = ord[q - 1]; q--; } ord[q] = k;
     }
     for (let i = 0; i < m; i++) {
       const k = ord[i];
@@ -718,6 +717,7 @@ export class Game {
       if (x + half > cols - (clear.rcols ?? 0) && y < (clear.rrows ?? 0)) continue;
       if (ab.w > 0 && x - half < ab.x + ab.w && x + half > ab.x && y >= ab.y - 2 && y < ab.y + ab.h) continue;
       if (!this.tagFree(x - half, x + half, y, y)) continue;
+      this.tagNow[k] = 1;
       const near = dist < NAME_RANGE, k0 = near ? 0.8 : 0.5;
       ui.put(x - half, y, '[', Pri.Hud, Role.Hud, TAG_GREY, k0, 0, TAG_FLAGS); ui.put(x + half, y, ']', Pri.Hud, Role.Hud, TAG_GREY, k0, 0, TAG_FLAGS);
       if (!near) continue;
@@ -728,6 +728,7 @@ export class Game {
       for (let i = 0; i < name.length; i++) ui.put(x0 + i, ty, name[i], Pri.Hud, Role.Hud, TAG_GREY, 0.85, 0, TAG_FLAGS);
       for (let i = 0; i < word.length; i++) ui.put(x0 + name.length + 1 + i, ty, word[i], Pri.Hud, Role.Hud, TAG_DIM, 0.7, 0, TAG_FLAGS);
     }
+    this.tagShown.set(this.tagNow);   // P6b: a tag shown keeps its place against a rival of nearly equal distance
   }
 
   /** The target's marker into this frame's cells. */
@@ -737,7 +738,7 @@ export class Game {
     // from the ship to the datum, as the altitude is read
     const away = Math.hypot(centre.x - at.x, centre.y - at.y, centre.z - at.z) - radius;
     proj.set(camera.pos, camera.q, renderer.uiCols, renderer.uiRows, TAN_Y);   // the marker's text is the interface's
-    paintTarget(this.uiCells, proj, centre, radius, this.names[i], Math.max(0, Math.round(away)), this.clear);
+    paintTarget(this.uiCells, proj, centre, radius, this.names[i], Math.max(0, Math.round(away)), this.clear, this.labels);
   }
 
   /** The flight has changed its active body (or several, since the last frame): the renderer goes over to the new

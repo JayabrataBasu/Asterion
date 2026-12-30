@@ -4,6 +4,7 @@
  *  cells (FoeHud): a red bracket round every hostile in reach (never smaller than MIN_BRACKET, so a far one is found),
  *  green round an ally, its kind and distance when near or targeted; the red edge flash and the arrow toward where a hit
  *  came from; the kill feed (the last lines, fading). Nothing is made per frame. */
+import type { LabelBoxes } from './labelBoxes';
 import { CRISP, type CellCanvas, COLOUR, DARK, NEVER_HIDDEN, Pri, type Projector, Role, type Rgb } from './dogCells';
 import { HazardPainter } from './hazardDraw';
 import { type Vec3, v3 } from './math';
@@ -194,6 +195,8 @@ export class FoeHud {
 
   /** `proj` set for the interface grid; `ship` the pilot's place (active body's coordinates); `target` the targeted foe's
    *  slot (-1 none); `keep` the HUD blocks' corners (cells from the bottom-left and bottom-right) the brackets keep off. */
+  /** P6b: the page's label boxes (labelBoxes.ts): a foe's bracket and name claim cells here. */
+  labels: LabelBoxes | null = null;
   paint(ui: CellCanvas, proj: Projector, fs: Foes, ship: Readonly<Vec3>, target: number, keepL: number, keepLR: number, keepR: number, keepRR: number, t: number): void {
     const cols = proj.cols, rows = proj.rows, cam = proj.camPos, cx = cols / 2, cy = rows / 2;
     const pulse = 0.65 + 0.35 * Math.sin(t * 15);   // 2.4 a second: under the 3 Hz limit
@@ -219,6 +222,7 @@ export class FoeHud {
       if ((x - half < keepL && y < keepLR) || (x + half > cols - keepR && y < keepRR)) continue;
       const rgb = hostile ? (chg ? AMBER : atk ? RED : DIM_RED) : ALLY, tgt = i === target, k = (tgt ? 1.4 : 1) * (chg ? 1.2 + pulse : atk || !hostile ? 1 : 0.55);
       const vh = Math.max(1, Math.round(half / 2.5));
+      this.labels?.claim(x - half - 1, x + half + 1, y - vh, y + vh);
       ui.put(x - half, y + vh, '┌', Pri.Hud, Role.Hud, rgb, k, 0, FLAGS); ui.put(x + half, y + vh, '┐', Pri.Hud, Role.Hud, rgb, k, 0, FLAGS);
       ui.put(x - half, y - vh, '└', Pri.Hud, Role.Hud, rgb, k, 0, FLAGS); ui.put(x + half, y - vh, '┘', Pri.Hud, Role.Hud, rgb, k, 0, FLAGS);
       if (atk && !chg) ui.put(x, y + vh + 1, '▼', Pri.Hud, Role.Hud, RED, 1.6, 0, FLAGS);   // one of the two on its run: a mark over the bracket
@@ -242,6 +246,7 @@ export class FoeHud {
       if (ty < 2) continue;
       const x0 = x - (word.length >> 1);
       if (x0 < 1 || x0 + word.length + 8 >= cols) continue;
+      if (this.labels && !this.labels.take(x0, x0 + word.length + 7, ty, ty)) continue;   // P6b: not over another mark
       ui.text(x0, ty, word, Pri.Hud, Role.Hud, hostile ? (atk ? RED : DIM_RED) : ALLY, 0.95, FLAGS);
       const hp = fs.hp[i], frac = Math.max(0, Math.min(1, hp.hull / d.hull)), cells = 5, n = Math.ceil(frac * cells);
       for (let q = 0; q < cells; q++) ui.put(x0 + word.length + 1 + q, ty, q < n ? '■' : '□', Pri.Hud, Role.Hud, hp.shield > 0 ? [0.5, 1.4, 2.2] : rgb, 0.9, 0, FLAGS);

@@ -1,5 +1,6 @@
 /** The body a free flight is headed for: which one T picks, when it is dropped, and its marker in characters (name and
  *  distance: bracketed in view, else an arrow at the screen's edge). Pure; nothing here allocates per frame. */
+import type { LabelBoxes } from './labelBoxes';
 import { CRISP, type CellCanvas, DARK, INK, NEVER_HIDDEN, Pri, type Projector, Role } from './dogCells';
 import { arrowCell, digitCount } from './dogHud';
 import { type Quat, type Vec3, qRotate, v3 } from './math';
@@ -95,7 +96,7 @@ function label(canvas: CellCanvas, col: number, row: number, w: number, name: st
 
 /** Paints the marker of a body of `radius` at `centre` (the projector's coordinates), `distance` away. */
 export function paintTarget(canvas: CellCanvas, proj: Projector, centre: Vec3, radius: number, name: string,
-  distance: number, clear: Readonly<Clear>): void {
+  distance: number, clear: Readonly<Clear>, labels?: LabelBoxes): void {
   const { cols, rows } = proj, w = Math.max(name.length, digitCount(distance)), rc = clear.rcols ?? 0, rr = clear.rrows ?? 0;
   const seen = proj.project(centre, at) && at.x >= EDGE_COLS && at.x < cols - EDGE_COLS &&
     at.y >= EDGE_ROWS && at.y < rows - EDGE_ROWS && !(at.x < clear.cols && at.y < clear.rows) && !(at.x >= cols - rc && at.y < rr);
@@ -132,5 +133,6 @@ export function paintTarget(canvas: CellCanvas, proj: Projector, centre: Vec3, r
     row = clear.by! + clear.bh! + 1;   // over the box (the label is two rows: the name over the distance)
     if (row >= rows) row = rows - 1;
   }
+  labels?.claim(col - 1, col + w, row - 1, row);   // P6b: the highest priority: every other tag keeps off it
   label(canvas, col, row, w, name, distance);
 }
