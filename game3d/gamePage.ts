@@ -142,7 +142,7 @@ function play(): void {
   let store: VoyageStorage | null = null;
   try { store = window.localStorage; } catch { /* storage refused: no voyage can be saved */ }
   try { audioPrefs.attach(window.localStorage); } catch { /* no stored volumes: the defaults */ }
-  hook({ asterionAudio: () => { const b = director.bus; return { live: b.live, state: b.ctx?.state ?? 'none', made: b.made, voices: b.voices, peak: b.peak, refused: b.refused, worstMs: director.worstMs, sumMs: director.sumMs, frames: director.frames, fx: Array.from(director.sfx.count), chords: director.music.chords, notes: director.music.notes, pulses: director.music.pulses, tension: director.music.tension, engineHz: director.engine.target.hz }; }, asterionAudioReset: () => { director.worstMs = director.sumMs = director.frames = 0; }, asterionAudioUnlock: () => director.unlock() });
+  hook({ asterionAudio: () => { const b = director.bus; return { live: b.live, state: b.ctx?.state ?? 'none', made: b.made, voices: b.voices, peak: b.peak, refused: b.refused, worstMs: director.worstMs, p95: director.p95(), sumMs: director.sumMs, frames: director.frames, fx: Array.from(director.sfx.count), chords: director.music.chords, notes: director.music.notes, pulses: director.music.pulses, tension: director.music.tension, engineHz: director.engine.target.hz }; }, asterionAudioReset: () => { director.worstMs = director.sumMs = director.frames = 0; }, asterionAudioUnlock: () => director.unlock() });
   let asideSave = false, uncopied = false;
   let kept: Voyage | null = null, voyageNote: string | null = null;
   /** The Voyage being flown, or null in Free flight and at the title. */

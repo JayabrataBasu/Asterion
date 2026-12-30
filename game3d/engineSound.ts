@@ -55,7 +55,7 @@ export class EngineSound {
     const gain = (): GainNode => { const g = ctx.createGain(); g.gain.value = 0; return g; };
     const filt = (type: BiquadFilterType, f: number, q = 0.7): BiquadFilterNode => { const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; return b; };
     // hum: a saw and a detuned sub through a lowpass
-    this.hum = mk('sawtooth', ENGINE.hz); this.sub = mk('sine', ENGINE.hz / 2); this.humG = gain();
+    this.hum = mk('sawtooth', ENGINE.hz); this.sub = mk('sine', ENGINE.hz); this.humG = gain();
     const hf = filt('lowpass', 260); this.hum.connect(hf); this.sub.connect(hf); hf.connect(this.humG); this.humG.connect(out);
     // cabin rumble: a very low sine with slow wobble
     this.rumbleO = mk('sine', 31); this.rumbleG = gain(); this.rumbleO.connect(this.rumbleG); this.rumbleG.connect(out);
@@ -74,7 +74,7 @@ export class EngineSound {
     if (!ctx) return;
     if (!this.built) this.build();
     const t = engineTarget(i, this.target), now = ctx.currentTime, e = ENGINE.ease;
-    this.hum.frequency.setTargetAtTime(t.hz, now, e); this.sub.frequency.setTargetAtTime(t.hz * 0.5, now, e);
+    this.hum.frequency.setTargetAtTime(t.hz, now, e); this.sub.frequency.setTargetAtTime(t.hz, now, e);
     this.humG.gain.setTargetAtTime(t.hum, now, e);
     this.whooshG.gain.setTargetAtTime(t.whoosh, now, 0.25);
     this.whooshF.frequency.setTargetAtTime(500 + 900 * (i.burn >= 2 ? 1 : 0), now, 0.4);

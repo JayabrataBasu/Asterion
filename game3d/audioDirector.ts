@@ -48,6 +48,7 @@ export class AudioDirector {
   private spent = 0;
   /** Milliseconds `feed` took (the harness reads the worst and the sum). */
   worstMs = 0; sumMs = 0; frames = 0;
+  private readonly ring = new Float32Array(2048); private ringAt = 0; private readonly sorted = new Float32Array(2048);
 
   constructor(readonly bus: AudioBus = sharedBus) {
     this.sfx = new Sfx(bus); this.engine = new EngineSound(bus); this.music = new Music(bus); this.hum = new StationHum(bus);
@@ -125,11 +126,14 @@ export class AudioDirector {
       m.tension = paused ? this.music.tension : t;
       this.music.update(m, dt);
     }
-    const ms = performance.now() - t0; this.sumMs += ms; this.frames++; if (ms > this.worstMs) this.worstMs = ms; this.spent = ms;
+    const ms = performance.now() - t0; this.sumMs += ms; this.frames++; this.ring[this.ringAt++ & 2047] = ms; if (ms > this.worstMs) this.worstMs = ms; this.spent = ms;
   }
 
   /** UI sounds from the menu (the page's key and click handlers): a move, a confirm, a refusal. */
   ui(kind: 'tick' | 'confirm' | 'deny'): void { this.fx(kind === 'tick' ? Fx.UiTick : kind === 'confirm' ? Fx.UiConfirm : Fx.UiDeny); }
+
+  /** The 95th percentile of the last 2048 `feed` times (ms); the harness reads it (sorts a copy: not for the frame loop). */
+  p95(): number { const n = Math.min(this.frames, 2048); if (n === 0) return 0; this.sorted.set(this.ring); const a = this.sorted.subarray(0, n).sort(); return a[Math.floor(n * 0.95)]; }
 
   /** Test hook. */
   get lastMs(): number { return this.spent; }
