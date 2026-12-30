@@ -859,6 +859,12 @@ void main(){
     vec3 e = uGxC[i] / (1.0 + q / (R * R));
     light += e * (0.35 + 0.65 * max(dot(n, normalize(d)), 0.0)); glow += e * 0.12;
   }
+  if (uBiome == ${BIOME_ID.terran} && vMat != 1) {   // P8: city lights on the night side of a Terran world's land: clusters of warm points, finer lights only where a cell can show them
+    float cl = smoothstep(0.58, 0.74, tn3(wp * 0.0011 + 17.0) * 0.6 + tn3(wp * 0.0035 + 3.0) * 0.4);
+    float pts = smoothstep(0.5, 0.78, tn3(wp * 0.055 + 5.0)), grid = smoothstep(0.5, 0.58, tn3(wp * 0.013 + 11.0));
+    float fineC = 1.0 - smoothstep(0.25, 0.6, cell / 17.0);
+    emit += vec3(2.0, 1.3, 0.6) * cl * mix(0.55 * grid, pts, fineC) * (1.0 - day) * (1.0 - 0.7 * smoothstep(0.0, 1.0, vH / hs / 300.0));
+  }
   vec3 c = alb * light + vec3(spec * sun * day) + glow + emit;
   oC = vec4(c, float(mat) / 255.0);
   float lb = dot(SUN_C, vec3(0.2126, 0.7152, 0.0722)) * max(dot(n0, L), 0.0) * sun * day + dot(SKY_C, vec3(0.2126, 0.7152, 0.0722)) * 0.5 * (0.62 + 0.38 * dot(n0, vRad)) * day;

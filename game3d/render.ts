@@ -1332,7 +1332,7 @@ export class Renderer3 {
       gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
       if (props) { // the station and the ambient ships, as the raiders
         const dens = atmoDensity(p, f.camPos);
-        tris += this.propLayer!.draw(props, f.camPos, this.vp, fc, this.worldDep!, 0.05 + 0.25 * dens, 0.06 + 0.4 * dens, 0.09 + 0.7 * dens, this.fx);
+        tris += this.propLayer!.draw(props, f.camPos, this.vp, fc, this.worldDep!, 0.05 + 0.25 * dens, 0.06 + 0.4 * dens, 0.09 + 0.7 * dens, this.fx, f.time);
       }
       if (f.ship) {
         if (dog) { gl.useProgram(this.pShipDog); u = this.uShipDog; } else { gl.useProgram(this.pShip); u = this.uShip; }

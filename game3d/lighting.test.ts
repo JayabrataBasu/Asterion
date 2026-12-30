@@ -50,9 +50,26 @@ describe('P8 effect lights', () => {
   });
   it('allocates nothing per frame', () => {
     const l = new FxLights(), w = armed();
-    l.gather(w, 0, 0, 0);
-    const before = pr.memoryUsage().heapUsed;
-    for (let i = 0; i < 20000; i++) l.gather(w, i, 0, 0, 1, 0, 0, 1);
-    expect(pr.memoryUsage().heapUsed - before).toBeLessThan(1.5e6);
+    for (let i = 0; i < 5000; i++) l.gather(w, i, 0, 0, 1, 0, 0, 1);   // warm up the optimiser
+    const before = pr.memoryUsage().heapUsed, N = 200000;
+    for (let i = 0; i < N; i++) l.gather(w, i, 0, 0, 1, 0, 0, 1);
+    expect((pr.memoryUsage().heapUsed - before) / N).toBeLessThan(8);   // bytes a frame
+  });
+});
+
+import { FS_PROP, WINDOWS_GLSL, WINDOW_CELL, WINDOW_FAR } from './propLayer';
+import { FS_TERRAIN } from './shaders';
+
+describe('P8 emissive detail', () => {
+  it("a station's windows are in the prop shader, fade out before they would shimmer, and only on station plating", () => {
+    expect(FS_PROP).toContain('windows(vObj, vNo');
+    expect(FS_PROP).toContain('uLift < 0.5');
+    expect(WINDOWS_GLSL).toContain('smoothstep');
+    expect(WINDOW_FAR).toBeLessThanOrEqual(5000);
+    expect(WINDOW_CELL).toBeGreaterThan(10);
+  });
+  it('city lights are only on Terran land, and only where it is night', () => {
+    expect(FS_TERRAIN).toContain('(1.0 - day)');
+    expect(FS_TERRAIN).toMatch(/uBiome == 0 && vMat != 1/);
   });
 });

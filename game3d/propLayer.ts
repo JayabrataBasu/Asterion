@@ -13,7 +13,9 @@ export const VS_PROP = `#version 300 es
 layout(location = 0) in vec3 aPos; layout(location = 1) in vec3 aNrm; layout(location = 2) in vec3 aCol;
 uniform mat4 uVP; uniform mat3 uRot; uniform vec3 uOff; uniform vec3 uLivery; uniform float uGlow;
 out vec3 vN; out vec3 vCol; out vec3 vRel; out float vW; flat out int vLit;
+out vec3 vObj; out vec3 vNo;   // P8: the hull's own position and normal, for lit windows
 void main(){
+  vObj = aPos; vNo = aNrm;
   vec3 p = uRot * aPos + uOff;
   vN = uRot * aNrm; vRel = p;
   if (aCol.g < 0.0) { vCol = abs(aCol) * uGlow; vLit = 0; }                       // pulse: glows at the prop's level
@@ -24,9 +26,31 @@ void main(){
   vW = gl_Position.w;
 }`;
 
+/** P8 lit windows on a station's plating: a grid in the face's own plane, each cell lit or dark by a hash, slowly
+ *  switching, stronger on the shadow side, gone beyond WINDOW_FAR (units) where they would only shimmer. Cells are WINDOW_CELL wide. */
+export const WINDOW_CELL = 30, WINDOW_FAR = 3000;
+export const WINDOWS_GLSL = `
+float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+vec3 windows(vec3 po, vec3 no, float diff, float w, float t){
+  float fade = 1.0 - smoothstep(${(WINDOW_FAR * 0.25).toFixed(0)}.0, ${WINDOW_FAR.toFixed(0)}.0, w);
+  if (fade <= 0.0) return vec3(0.0);
+  vec3 a = abs(no);
+  float ax = a.y > a.x && a.y > a.z ? 1.0 : a.x > a.z ? 2.0 : 3.0;
+  vec2 uv = ax == 1.0 ? po.xz : ax == 2.0 ? po.zy : po.xy;
+  vec2 g = uv / ${WINDOW_CELL.toFixed(1)}, id = floor(g), f = fract(g);
+  float h = h21(id + ax * 17.3 + (no.x + no.y + no.z > 0.0 ? 0.0 : 31.7));
+  float on = step(0.5 + 0.1 * sin(t * 0.15 + h * 40.0), h);
+  float box = step(0.22, f.x) * step(f.x, 0.78) * step(0.3, f.y) * step(f.y, 0.7);
+  vec3 c = h > 0.8 ? vec3(0.9, 1.15, 1.5) : vec3(1.5, 1.1, 0.55);
+  return c * on * box * fade * (0.35 + 0.65 * (1.0 - diff)) * 0.9;
+}
+`;
+
 export const FS_PROP = `#version 300 es
 precision highp float; precision highp int;
 in vec3 vN; in vec3 vCol; in vec3 vRel; in float vW; flat in int vLit;
+in vec3 vObj; in vec3 vNo;
+uniform float uT;
 uniform sampler2D uDep;
 uniform vec3 uSky;
 uniform float uFC;
@@ -34,6 +58,7 @@ uniform float uLift;
 out vec4 o;
 ${sunGlsl(SUN.join(', '))}
 ${HULL_LIGHT_GLSL}
+${WINDOWS_GLSL}
 void main(){
   float z = log2(1.0 + max(vW, 0.0)) * uFC;
   if (texelFetch(uDep, ivec2(gl_FragCoord.xy) / 2, 0).r < z) discard;
@@ -42,6 +67,7 @@ void main(){
     float diff = max(dot(n, normalize(L)), 0.0);
     float rim = pow(1.0 - abs(dot(n, normalize(-vRel))), 2.0);
     col = vCol * (0.13 + 0.32 * uLift + (0.95 - 0.1 * uLift) * diff) + uSky * (0.5 + 0.5 * n.y) * 0.1 + vec3(0.07 + 0.22 * uLift) * rim + hullSpec(n, vRel) * (1.0 - 0.5 * uLift) + fxLight(vRel, n);   // P8: highlight, effect lights
+    if (uLift < 0.5) col += windows(vObj, vNo, diff, vW, uT);                          // P8: a station's lit windows
   }
   float dens = clamp((uSky.b - 0.09) / 0.7, 0.0, 1.0);                             // in air (uSky: the sky's light where the camera is) a far hull goes into the haze
   col = mix(col, uSky * 1.1, dens * (1.0 - exp(-vW / 7000.0)));
@@ -61,7 +87,7 @@ export class PropLayer {
 
   constructor(private readonly gl: WebGL2RenderingContext, prog: (vs: string, fs: string) => WebGLProgram) {
     this.prog = prog(VS_PROP, FS_PROP);
-    for (const n of ['uVP', 'uRot', 'uOff', 'uLivery', 'uGlow', 'uDep', 'uSky', 'uFC', 'uLift', 'uFxP', 'uFxC']) this.u[n] = gl.getUniformLocation(this.prog, n);
+    for (const n of ['uVP', 'uRot', 'uOff', 'uLivery', 'uGlow', 'uDep', 'uSky', 'uFC', 'uLift', 'uFxP', 'uFxC', 'uT']) this.u[n] = gl.getUniformLocation(this.prog, n);
     let verts = 0;
     this.first = new Int32Array(PROP_MESHES.length); this.count = new Int32Array(PROP_MESHES.length);
     PROP_MESHES.forEach((m, i) => { this.first[i] = verts; this.count[i] = m.pos.length / 3; verts += m.pos.length / 3; });
@@ -77,13 +103,14 @@ export class PropLayer {
   }
 
   /** The props of `p` (positions relative to `cam`), into the bound ships' target (depth test on). Returns the triangles. */
-  draw(p: Props, cam: Readonly<Vec3>, vp: Float32Array, fc: number, worldDepth: WebGLTexture, skyR: number, skyG: number, skyB: number, fx?: FxLights): number {
+  draw(p: Props, cam: Readonly<Vec3>, vp: Float32Array, fc: number, worldDepth: WebGLTexture, skyR: number, skyG: number, skyB: number, fx?: FxLights, time = 0): number {
     const gl = this.gl, u = this.u, m = this.m;
     this.tris = 0;
     if (p.n === 0) return 0;
     gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, worldDepth);
     gl.useProgram(this.prog);
     gl.uniformMatrix4fv(u.uVP, false, vp); gl.uniform1f(u.uFC, fc); gl.uniform1i(u.uDep, 6); gl.uniform3f(u.uSky, skyR, skyG, skyB);
+    gl.uniform1f(u.uT, time);
     if (fx) { gl.uniform4fv(u.uFxP, fx.pos); gl.uniform3fv(u.uFxC, fx.col); }
     gl.bindVertexArray(this.vao);
     for (let i = 0; i < p.n; i++) {
