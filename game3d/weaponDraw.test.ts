@@ -150,3 +150,13 @@ describe('no hits on what is not hostile', () => {
     expect(w.count).toBe(1); expect(w.hits).toBe(0);
   });
 });
+
+describe('P6b staged explosion look', () => {
+  it('the fireball is ragged (many glyphs, not one disc) and the smoke has no block glyphs', () => {
+    const { w, sh, proj, cv, p } = rig(); w.boom(0, 0, -260, 40, false, false);
+    w.bt[0] = 1.3 - 0.2; cv.begin(COLS, ROWS); p.paintWeaponAlone(cv, proj, w, sh);
+    const early = glyphs(cv); expect([...early].filter(g => '█▓▒░·'.includes(g)).length).toBeGreaterThanOrEqual(3);
+    w.bt[0] = 1.3 - 0.9; cv.begin(COLS, ROWS); p.paintWeaponAlone(cv, proj, w, sh);
+    const late = glyphs(cv); expect(late.has('█')).toBe(false); expect(late.has('░') || late.has('·')).toBe(true);   // no solid fire left, soft smoke
+  });
+});

@@ -129,15 +129,17 @@ export class WeaponPainter extends SignalPainter {
         const k = a / 0.12;
         this.blob(PT, r * (0.2 + 0.35 * k), 6, '█', '▓', BOOM_IN, 4.5 - 2 * k, Pri.Blast, Role.Flare, CRISP);
       }
-      if (a < 0.6) {   // the fireball: lumps that swell apart, orange to red, so the shape is not a disc
+      if (a < 0.6) {   // the fireball: many lumps of different sizes that swell apart, white-orange to red, ragged at the rim (not a disc)
         const k = a / 0.6, sw = 0.3 + 0.7 * Math.sqrt(k), fade = 1 - k * k;
-        for (let j = 0; j < 5; j++) {
-          const o = D6[(i + j * 3) % 16];
-          const bx = PT.x, by = PT.y, bz = PT.z, m = r * 0.85 * sw * (j ? 1 : 0);
-          PT.x = bx + o[0] * m; PT.y = by + o[1] * m; PT.z = bz + o[2] * m;
-          this.blob(PT, r * (j ? 0.42 : 0.5) * sw, 7, j ? '▓' : '█', '▒', j ? BOOM_OUT : BOOM_IN, (j ? 0.8 : 1.2) + 2.4 * fade, Pri.Blast, Role.Flare, CRISP);
-          PT.x = bx; PT.y = by; PT.z = bz;
+        const bx = PT.x, by = PT.y, bz = PT.z;
+        for (let j = 0; j < 9; j++) {
+          const o = D6[(i * 3 + j * 5) % 16], q = D6[(j * 7 + i + 3) % 16];
+          const lump = 0.6 + 0.7 * Math.abs(q[1]) + 0.3 * Math.abs(q[0]);   // 0.6 .. 1.6 of a lump's radius, fixed per lump
+          const m = r * 0.8 * sw * (j ? 0.45 + 0.55 * Math.abs(q[2]) : 0);
+          PT.x = bx + o[0] * m; PT.y = by + o[1] * m * 0.8; PT.z = bz + o[2] * m;
+          this.blob(PT, r * 0.3 * lump * sw, 6, j && j < 6 ? '▓' : '▒', j < 6 ? '▒' : '░', j < 2 ? BOOM_IN : BOOM_OUT, (j < 3 ? 1.0 : 0.6 + 0.3 * Math.abs(q[0])) + 2.2 * fade, Pri.Blast, Role.Flare, CRISP);
         }
+        PT.x = bx; PT.y = by; PT.z = bz;
       }
       if (a > 0.08 && a < 1.15) {   // debris: pieces fly out, slowing, and cool
         const t = a - 0.08, k = t / 1.07, dist = r * 1.6 * (1 - Math.exp(-3 * t));
@@ -149,14 +151,14 @@ export class WeaponPainter extends SignalPainter {
         }
         PT.x = bx; PT.y = by; PT.z = bz;
       }
-      if (a > 0.25 && a < 1.2) {   // the smoke ring: puffs on a circle that widens and greys
+      if (a > 0.25 && a < 1.2) {   // the smoke: soft dim puffs on a widening ring, dark and thin, never block glyphs
         const t = a - 0.25, k = t / 0.95, rad = r * (0.5 + 1.3 * Math.sqrt(k));
         const bx = PT.x, by = PT.y, bz = PT.z;
-        for (let j = 0; j < 10; j++) {
-          const ang = j * 0.6283 + i * 0.7, ca = Math.cos(ang), sa = Math.sin(ang);
-          PT.x = bx + ca * rad; PT.y = by + sa * rad * 0.35; PT.z = bz + sa * rad * 0.94;
-          smk[0] = 0.9 - 0.4 * k; smk[1] = 0.8 - 0.3 * k; smk[2] = 0.7 - 0.1 * k;
-          this.blob(PT, r * 0.07 * (1 + k), 3, '▒', '░', smkRgb, 0.9 * (1 - k) + 0.1, Pri.Trail, Role.Smoke, CRISP);
+        for (let j = 0; j < 12; j++) {
+          const ang = j * 0.5236 + i * 0.7, ca = Math.cos(ang), sa = Math.sin(ang), q = D6[(j * 3 + i) % 16], jit = 1 + 0.25 * q[0];
+          PT.x = bx + ca * rad * jit; PT.y = by + sa * rad * 0.35 + q[1] * r * 0.1; PT.z = bz + sa * rad * 0.94 * jit;
+          smk[0] = 0.42 - 0.12 * k; smk[1] = 0.36 - 0.1 * k; smk[2] = 0.32 - 0.04 * k;
+          this.blob(PT, r * 0.16 * (1 + 1.2 * k), 3, '░', '·', smkRgb, 0.5 * (1 - k) + 0.04, Pri.Trail, Role.Smoke, CRISP);
         }
         PT.x = bx; PT.y = by; PT.z = bz;
       }
