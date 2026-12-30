@@ -809,7 +809,7 @@ function play(): void {
       return i;
     },
     /** Harness only (P6): the system's sky as that sky seed's (a nebula type shown by `hook`), the ship turned to look at its centre, `off` radians aside. */
-    asterionNebula: (seed: number, off = 0, pitch = 0.22) => {
+    asterionNebula: (seed: number, off = 0, pitch = 0) => {
       const sys = game.system as { skySeed: number }; sys.skySeed = seed;
       const nb = nebulaSpec(seed), ship = game.session.ship;
       const f = v3(nb.c[0], nb.c[1], nb.c[2]), bk = v3(-f.x, -f.y, -f.z), upw = Math.abs(bk.y) < 0.95 ? v3(0, 1, 0) : v3(1, 0, 0), right = cross(v3(), upw, bk), rl = len(right) || 1;
