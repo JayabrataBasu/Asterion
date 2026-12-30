@@ -21,7 +21,7 @@ import { SCALE } from './scale';
 import { starterTarget } from './starter';
 import { HOME_SYSTEM, type LocalSystem, makeSystem } from './system';
 import { hasStation, nameOf, stationTypeOf } from './stations';
-import { HOLD_CAP, type Voyage } from './voyage';
+import type { Voyage } from './voyage';
 
 export { MAX_JOBS, JOB_DELIVER, JOB_HUNT, JOB_SURVEY };
 /** The board refreshes every this many seconds of the Voyage clock. */
@@ -190,7 +190,7 @@ export function whyNot(v: Voyage, j: Job): string {
 /** The jobs finished or turned away before a delivery's goods stop being issued free. */
 export const CONSIGN_JOBS = 2;
 /** Whether a delivery offer is issued on consignment: one of a voyage's first two jobs, and the hold has room. */
-export const consigns = (v: Voyage, j: Job): boolean => j.kind === JOB_DELIVER && v.done.length < CONSIGN_JOBS && v.cargo.reduce((a, b) => a + b, 0) + j.units <= HOLD_CAP;
+export const consigns = (v: Voyage, j: Job): boolean => j.kind === JOB_DELIVER && v.done.length < CONSIGN_JOBS && v.cargo.reduce((a, b) => a + b, 0) + j.units <= v.holdCap;
 
 /** Takes an offer of the current board. Returns the reason it was refused, or '' (kept). */
 export function acceptJob(v: Voyage, key: string): string {

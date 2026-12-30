@@ -2,8 +2,9 @@
  *  visited / known fog are its state), the fuel, the ship and the pilot clock. Saved under its own key; the 2D save is
  *  never read or written. Serialising and parsing are pure; the storage is passed in. */
 import { Galaxy, COMMODITIES } from '../src/sim/galaxy';
-import { WREN } from '../src/sim/ships';
+import { WREN, shipById } from '../src/sim/ships';
 import { type Hull, HULL_MAX, SHIELD_MAX, newHull, relaunch } from './voyageHull';
+import { cleanAch } from './achievements';
 import { NAME_MAX, cleanName, nameId } from './naming';
 import { type Lots, cleanLots, newLots } from './lots';
 import { type Job, cleanDone, cleanJobs, cleanRep, newRep } from './jobSave';
@@ -16,7 +17,7 @@ export const SAVE_KEY = 'asterion3d.voyage.v1';
 export const BACKUP_PREFIX = 'asterion3d.voyage.v1.bak.';
 /** 2: data, scrap, hull and shield (M4 D1); a version 1 save has none and loads with 0 and a whole ship. 3: the names given
  *  to discoveries and the order systems were last scanned in (M4 D3); an older save has none and loads with none. */
-export const SAVE_VERSION = 13;
+export const SAVE_VERSION = 14;
 /** (Version 4, M4 F: per site progress that outlives a visit, `Voyage.taken`: derelict pieces 'p', belt scrap 'b'; an
  *  older save loads with none.) (Version 5, M5 E2: `docked` at the current system's station and `docks`, the systems
  *  whose station was docked at; an older save loads flying, with none.) */
@@ -26,6 +27,8 @@ export const SAVE_VERSION = 13;
  *  older save has none and loads with 0.) */
 /** (Version 8, M5 E5: `cargo`, the units held of each of the six goods, and `paid`, the scrap paid for what is held (for the average price shown);
  *  an older save has none and loads with an empty hold.) */
+/** (Version 14, P7a: `owned`, the hulls bought (the Wren always), `ship` is now the one flown, `ach`, the achievements unlocked, and the lifetime stats gain
+ *  `distance`, `trades`, `deaths` and `earned`; an older save owns the Wren, has none of the new figures, and its already earned achievements are marked seen silently.) */
 /** (Version 13, P5: `guide`, the first-hour guide's steps seen done, tips shown and switch (onboard.ts); an older save of a pilot who has played gets all of them done, a fresh one starts the guide.) */
 /** (Version 12, M6 I3: `missiles`, the missiles in the magazine; an older save has none and loads with 0 (its weapon modules were at level
  *  0, as they were not for sale). It is cut to the magazine the module levels give.) */
@@ -40,7 +43,7 @@ export const NAMES_MAX = 500;
 export const TAKEN_MAX = 2000;
 /** The Wren's tank: the 2D value (src/sim/ships.ts WREN.fuelMax, pinned by a test). */
 export const WREN_FUEL = 100;
-export const SHIPS: readonly string[] = ['wren'];
+export const SHIPS: readonly string[] = ['wren', 'needle', 'anvil', 'sextant', 'mule', 'shade', 'magpie', 'hive'];
 /** The most one stretch between two stamps adds to the pilot clock (a sleeping tab does not count), seconds. */
 export const CLOCK_STRETCH = 120;
 /** The galaxy a new voyage has unless the page asks for another. */
@@ -59,7 +62,12 @@ export function parseSeed(text: string): number | null {
 }
 
 /** The lifetime stats of a Voyage (economy.ts) and the jumps made. */
-export type VoyageStats = LifeStats & { jumps: number };
+export type VoyageStats = LifeStats & {
+  jumps: number;
+  /** P7a: world units flown, goods units bought and sold, ships lost, and every scrap that came in (gross: found, sold, paid). */
+  distance: number; trades: number; deaths: number; earned: number;
+};
+export const newVoyageStats = (): VoyageStats => ({ ...newLifeStats(), systems: 1, jumps: 0, distance: 0, trades: 0, deaths: 0, earned: 0 });
 const pos0 = (n: unknown): number => (typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.min(1e9, Math.floor(n)) : 0);
 
 /** The hold of the Wren (src/sim/ships.ts cargo). */
@@ -77,7 +85,12 @@ export class Voyage {
   clock = 0;
   /** Unsold survey data (lost on destruction) and scrap (kept); both spent or sold in M5. */
   data = 0;
-  scrap = 0;
+  /** Scrap held; every rise is counted into `stats.earned` (a gross figure: found, sold, paid, refunded). */
+  get scrap(): number { return this.scrapHeld; }
+  set scrap(n: number) { if (n > this.scrapHeld && this.counting) this.stats.earned += Math.floor(n - this.scrapHeld); this.scrapHeld = n; }
+  private scrapHeld = 0;
+  /** False while a save is being read, so that loading counts no income. */
+  counting = true;
   /** Ore from shattered rocks (M6 I1): sold at a station, kept on destruction. */
   ore = 0;
   /** The missiles in the magazine (M6 I3): refilled at a station for scrap, cut to the magazine the Missiles module gives. */
@@ -115,7 +128,10 @@ export class Voyage {
   /** The level 0-5 of each module (economy.ts MODULE_DEFS order). */
   readonly levels: number[] = newLevels();
   /** Lifetime figures (scans, survey data sold, scrap collected, systems visited, jumps): kept and saved. */
-  readonly stats: VoyageStats = { ...newLifeStats(), systems: 1, jumps: 0 };
+  readonly stats: VoyageStats = newVoyageStats();
+  /** The hulls owned (the Wren always, first) and the achievements unlocked (achievements.ts ids, in the order earned). */
+  owned: string[] = ['wren'];
+  ach: string[] = [];
   /** The first-hour guide's progress (onboard.ts). */
   guide: GuideSave = newGuide();
   /** Counts the changes of `names`, for the page's flight to see (not saved). */
@@ -125,9 +141,12 @@ export class Voyage {
   constructor(seed: number, saved?: unknown) { this.galaxy = new Galaxy(seed, saved); }
 
   /** The most fuel the tank holds with the fuel tanks installed. */
-  get fuelMax(): number { return Math.round(WREN_FUEL * moduleMult(TANKS, this.levels[TANKS])); }
+  get fuelMax(): number { return Math.round(shipById(this.ship).fuelMax * moduleMult(TANKS, this.levels[TANKS])); }
   /** The most hull with the hull plating installed. */
-  get hullMax(): number { return Math.round(HULL_MAX * moduleMult(HULL_PLATING, this.levels[HULL_PLATING])); }
+  get hullMax(): number { return Math.round(shipById(this.ship).hullMax * moduleMult(HULL_PLATING, this.levels[HULL_PLATING])); }
+  /** The shield of the hull flown, and its hold. */
+  get shieldMax(): number { return shipById(this.ship).shieldMax; }
+  get holdCap(): number { return shipById(this.ship).cargo; }
 
   /** Salvage parts found: added. */
   findParts(n: number): void { if (n > 0 && Number.isFinite(n)) this.parts += Math.floor(n); }
@@ -193,11 +212,11 @@ export class Voyage {
 /** A new voyage begins docked at HELIX's station (blueprint A4). */
 /** Scrap a new voyage starts with (enough for fuel and a first cargo; a save keeps its own). */
 export const START_SCRAP = 60;
-export function newVoyage(seed = DEFAULT_SEED): Voyage { const v = new Voyage(seed); v.scrap = START_SCRAP; v.dock(); return v; }
+export function newVoyage(seed = DEFAULT_SEED): Voyage { const v = new Voyage(seed); v.counting = false; v.scrap = START_SCRAP; v.counting = true; v.dock(); return v; }
 
 export function serialiseVoyage(v: Voyage): string {
   return JSON.stringify({ v: SAVE_VERSION, seed: v.galaxy.seed, galaxy: v.galaxy.state(), fuel: v.fuel, ship: v.ship, clock: v.clock,
-    data: v.data, scrap: v.scrap, ore: v.ore, missiles: v.missiles, rich: Object.fromEntries(v.rich), hull: v.hull.hull, shield: v.hull.shield, names: Object.fromEntries(v.names), recent: v.recent, taken: Object.fromEntries(v.taken),
+    data: v.data, scrap: v.scrap, owned: v.owned, ach: v.ach, ore: v.ore, missiles: v.missiles, rich: Object.fromEntries(v.rich), hull: v.hull.hull, shield: v.hull.shield, names: Object.fromEntries(v.names), recent: v.recent, taken: Object.fromEntries(v.taken),
     docked: v.docked, docks: v.docks, stats: v.stats, levels: v.levels, parts: v.parts, cargo: v.cargo, paid: v.paid, lots: v.lots, rep: v.rep, jobs: v.jobs, done: v.done, guide: v.guide });
 }
 
@@ -218,7 +237,16 @@ function migrate(old: Record<string, unknown>): Record<string, unknown> {
   if (o.v === 10) o = { ...o, v: 11, ore: 0, rich: null };
   if (o.v === 11) o = { ...o, v: 12, missiles: 0 };
   if (o.v === 12) o = { ...o, v: 13, guide: null };
+  if (o.v === 13) o = { ...o, v: 14, owned: null, ach: null };
   return o;
+}
+
+/** The hulls of a save: known ids, once each, the Wren first, and the hull flown is always among them. */
+function cleanOwned(raw: unknown, flown: string): string[] {
+  const out = ['wren'];
+  if (Array.isArray(raw)) for (const id of raw) if (typeof id === 'string' && SHIPS.includes(id) && !out.includes(id)) out.push(id);
+  if (!out.includes(flown)) out.push(flown);
+  return out;
 }
 
 const stock = (x: unknown): number => (typeof x === 'number' && Number.isFinite(x) ? Math.max(0, x) : 0);
@@ -232,7 +260,7 @@ function loadLevels(v: Voyage, raw: unknown): void {
 /** The hold of a save: whole counts, the whole hold within HOLD_CAP (filled in order); the price paid only where goods are held. */
 function loadCargo(v: Voyage, raw: unknown, paid: unknown): void {
   if (!Array.isArray(raw)) return;
-  let room = HOLD_CAP;
+  let room = v.holdCap;
   for (let i = 0; i < GOODS; i++) {
     const n = Math.min(room, pos0(raw[i])), p = Array.isArray(paid) ? pos0(paid[i]) : 0;
     v.cargo[i] = n; room -= n; v.paid[i] = n > 0 ? p : 0;
@@ -292,7 +320,10 @@ export function parseVoyage(text: string): Parsed {
   if (typeof ship !== 'string' || !SHIPS.includes(ship) || typeof fuel !== 'number' || typeof clock !== 'number') return { kind: 'corrupt' };
   if (!Number.isFinite(fuel) || !Number.isFinite(clock)) return { kind: 'corrupt' };
   const v = new Voyage(seed, galaxy);
+  v.counting = false;
   v.ship = ship;
+  v.owned = cleanOwned(m.owned, ship);
+  v.hull.hull = v.hullMax; v.hull.shield = v.shieldMax;
   v.rep = cleanRep(m.rep); v.jobs = cleanJobs(m.jobs, v.galaxy.systems.length, GOODS); v.done = cleanDone(m.done);
   loadLevels(v, m.levels); v.parts = pos0(m.parts); loadCargo(v, m.cargo, m.paid); v.lots = cleanLots(m.lots, v.cargo, v.galaxy.systems.length);
   v.fuel = Math.min(v.fuelMax, Math.max(0, fuel));
@@ -301,19 +332,22 @@ export function parseVoyage(text: string): Parsed {
   v.missiles = Math.min(loadoutFor(v.levels).missile.cap, Math.floor(stock(m.missiles)));
   // a hull of 0 was never saved (a destruction relaunches at once); a hand-made one is made live
   v.hull.hull = typeof m.hull === 'number' && Number.isFinite(m.hull) ? Math.min(v.hullMax, Math.max(1, m.hull)) : v.hullMax;
-  v.hull.shield = typeof m.shield === 'number' && Number.isFinite(m.shield) ? Math.min(SHIELD_MAX, Math.max(0, m.shield)) : SHIELD_MAX;
+  v.hull.shield = typeof m.shield === 'number' && Number.isFinite(m.shield) ? Math.min(v.shieldMax, Math.max(0, m.shield)) : v.shieldMax;
   v.hull.calm = 0; // loading heals nothing: the waits start again
   loadNames(v, m.names); loadRecent(v, m.recent); loadTaken(v, m.taken);
   v.docked = m.docked === true;
   if (Array.isArray(m.docks)) for (const id of m.docks) if (Number.isInteger(id) && id >= 0 && id < v.galaxy.systems.length && !v.docks.includes(id)) v.docks.push(id);
   // stats: as saved; a version 5 save (none) has them worked out from what it holds
   const st = m.stats && typeof m.stats === 'object' && !Array.isArray(m.stats) ? m.stats : null;
-  Object.assign(v.stats, parseLifeStats(st), { jumps: pos0((st as Record<string, unknown> | null)?.jumps) });
+  const sr = st as Record<string, unknown> | null;
+  Object.assign(v.stats, parseLifeStats(st), { jumps: pos0(sr?.jumps), distance: pos0(sr?.distance), trades: pos0(sr?.trades), deaths: pos0(sr?.deaths), earned: pos0(sr?.earned) });
   if (!st) {
     v.stats.systems = v.galaxy.st.visited.length;
     v.stats.scans = Object.values(v.galaxy.st.scanned).reduce((n, a) => n + a.length, 0);
   } else v.stats.systems = Math.max(1, v.stats.systems);
   v.guide = m.guide === null || m.guide === undefined ? guideForOld(v) : cleanGuide(m.guide);
+  v.ach = cleanAch(m.ach, v);
+  v.counting = true;
   return { kind: 'ok', voyage: v };
 }
 
@@ -383,8 +417,9 @@ export function onLeave(v: Voyage, s: VoyageStorage, nowMs: number): boolean { v
 /** The ship is destroyed: unsold data is lost (scrap and everything else stay), the ship is back at HELIX, docked at its
  *  station, with hull and shield refilled and a reserve tank, and the voyage is saved at once. */
 export function onDestroyed(v: Voyage, s: VoyageStorage, nowMs: number): boolean {
+  v.stats.deaths++;
   v.data = 0; v.cargo.fill(0); v.paid.fill(0); v.lots = newLots(GOODS);
-  v.fuel = relaunch(v.hull, v.fuel, v.hullMax);
+  v.fuel = relaunch(v.hull, v.fuel, v.hullMax, v.fuelMax);
   v.galaxy.arrive(0); // HELIX (system.ts HOME_SYSTEM, not imported to keep this module light)
   v.dock();
   v.stamp(nowMs);

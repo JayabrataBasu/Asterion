@@ -9,7 +9,6 @@
  *  Zoom and territory shading are not on the chart. */
 import { CHART, COMMODITIES, Galaxy, Poi, POI_NAME, STAR_NAME } from '../src/sim/galaxy';
 import { repLabel } from '../src/game/contracts';
-import { WREN } from '../src/sim/ships';
 import { reserveTarget } from './hyperdrive';
 import { bodiesIn, surveyOf } from './scan';
 import { makeSystem } from './system';
@@ -20,7 +19,7 @@ import { BASE_PRICE, midPrice } from './economy';
 import { type Filter, type Route, FILTERS, FILTER_LABEL, isDanger, passes } from './chartRoute';
 import { type Box, type Painted, type PanelKey, type Rgb, type Run, STYLE, UI } from './uiPanel';
 import type { Voyage } from './voyage';
-import { MODS } from './shipMods';
+import { DRIVE, MODS } from './shipMods';
 
 /** 0 unknown, 1 known (a signal), 2 visited. */
 export type Fog = 0 | 1 | 2;
@@ -88,7 +87,7 @@ function hintsOf(g: Galaxy, id: number): { cheap: string; dear: string } {
 
 /** The chart of a Voyage as it stands (the Wren's range and burn). Changes nothing in it. */
 export function galaxyChartOf(voyage: Voyage): GalaxyChart {
-  const g = voyage.galaxy, here = g.st.current, range = WREN.jumpRange;
+  const g = voyage.galaxy, here = g.st.current, range = DRIVE.range;
   const links = wormLinksKnown(g), worm = (id: number): number => links.find(l => l[0] === id)?.[1] ?? -1;
   const systems = g.systems.map((s): ChartSystem => {
     const fog = g.known(s.id), d = g.dist(here, s.id);
@@ -96,7 +95,7 @@ export function galaxyChartOf(voyage: Voyage): GalaxyChart {
     return {
       id: s.id, fog, x: s.x, y: s.y,
       name: seen ? s.name : '', star: seen ? STAR_NAME[s.star] : '', faction: seen ? g.factions[s.faction] : '',
-      distance: d, cost: Galaxy.jumpFuel(d, WREN.fuelBurn), inRange: d <= range,
+      distance: d, cost: Galaxy.jumpFuel(d, DRIVE.burn), inRange: d <= range,
       piracy: g.st.sys[s.id].piracy,
       surveyed: seen ? surveyOf(g, s.id, bodiesIn(makeSystem(s, g.seed))) : 0,
       sites: seen ? standingIn(g, s.id) : 0, unresolved: seen ? unresolvedIn(g, s.id) : 0, worm: worm(s.id),
@@ -112,7 +111,7 @@ export function galaxyChartOf(voyage: Voyage): GalaxyChart {
     };
   });
   const news = g.st.news.length ? g.st.news[g.st.news.length - 1] : null;
-  return { systems, current: here, range, fuel: voyage.fuel, fuelMax: MODS.fuelMax, news, links, scrap: voyage.scrap, burn: WREN.fuelBurn };
+  return { systems, current: here, range, fuel: voyage.fuel, fuelMax: MODS.fuelMax, news, links, scrap: voyage.scrap, burn: DRIVE.burn };
 }
 
 /** The wormhole links a Voyage knows: a wormhole scanned or flown through (its scan list's -1 - i or -1000 - i). */

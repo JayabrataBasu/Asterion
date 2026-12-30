@@ -1,6 +1,7 @@
 /** Arcade flight: the Wren's 2D handling (Sim.updateShip) in 3D, with cruise and ground contact. */
 import { clamp } from '../src/core/util';
 import { FLIGHT, WREN } from '../src/sim/ships';
+
 import { DT } from '../src/sim/sim';
 import { CRUSH_TICK, crushRadius, cloudAltitude, cruiseDatum } from './gas';
 import type { Burn } from './flare';
@@ -12,12 +13,13 @@ import type { Ring } from './ring';
 import { type Planet, altitude, atmoDensity, isDry } from './planet';
 import { SCALE } from './scale';
 import { slopeKOf, surfaceAt } from './terrain/surface';
-import { MODS, PACE, TRAVEL_REGEN } from './shipMods';
+import { MODS, PACE, SHIP, TRAVEL_REGEN, turnLag } from './shipMods';
 
 export const SHIP_R = 5;
 /** Over the default planet the nose (the hull reaches 16 forward) is a second sphere, NOSE_R round, NOSE_AT ahead. */
 export const NOSE_AT = 12, NOSE_R = 4;
 
+const WREN_TURN = WREN.turnRate;
 const ROLL_RATE = 3.5, DEAD_ZONE = 0.05, GRAVITY = 9.5, LEVEL_RATE = 1.5;
 const LEVEL_LIMIT = Math.cos(10 * Math.PI / 180); // nose closer than this to straight up or down: no auto-level
 const CRUISE_EXIT = 1.5; // times the atmosphere height
@@ -61,13 +63,17 @@ export interface ShipState {
   alt: number;
   /** How hard the engines burned in the last step: what the flare shows. */
   burn: Burn;
+  /** The turn rate now about the ship's own axes (x pitch, y yaw, z roll), rad/s: a heavy hull (P7a, `turnLag`) reaches the
+   *  stick's rate over a moment; the Wren's own is at once. */
+  spin: Vec3;
 }
+
 
 /** A ship at rest at the origin: the caller places it before the first step. */
 export function newShip(): ShipState {
   return {
     pos: v3(), prevPos: v3(), q: qIdentity(), prevQ: qIdentity(), vel: v3(),
-    boostE: MODS.boostCap, cruising: false, level: true, hits: 0, hitExcess: 0, crushTime: 0, crushDamage: 0, chips: 0, alt: 0, burn: 0,
+    boostE: MODS.boostCap, cruising: false, level: true, hits: 0, hitExcess: 0, crushTime: 0, crushDamage: 0, chips: 0, alt: 0, burn: 0, spin: v3(),
   };
 }
 
@@ -90,8 +96,14 @@ function turn(s: ShipState, about: Vec3, rad: number): void {
 }
 
 function steer(s: ShipState, input: Input, planet: Planet, dt: number): void {
-  const live = Math.hypot(input.mx, input.my) >= DEAD_ZONE ? WREN.turnRate : 0;
-  axis.x = input.my * live; axis.y = -input.mx * live; axis.z = -input.roll * ROLL_RATE;
+  const live = Math.hypot(input.mx, input.my) >= DEAD_ZONE ? SHIP.turnRate : 0;
+  axis.x = input.my * live; axis.y = -input.mx * live; axis.z = -input.roll * ROLL_RATE * (SHIP.turnRate / WREN_TURN);
+  const lag = turnLag(SHIP.mass);
+  if (lag > 0) {   // a heavy hull follows the stick over a moment
+    const k = 1 - Math.exp(-dt / lag), sp = s.spin;
+    sp.x += (axis.x - sp.x) * k; sp.y += (axis.y - sp.y) * k; sp.z += (axis.z - sp.z) * k;
+    axis.x = sp.x; axis.y = sp.y; axis.z = sp.z;
+  } else { s.spin.x = axis.x; s.spin.y = axis.y; s.spin.z = axis.z; }
   const rate = len(axis);
   if (rate > 0) turn(s, axis, rate * dt);
   if (!s.level || input.roll !== 0) return;
@@ -107,29 +119,29 @@ function steer(s: ShipState, input: Input, planet: Planet, dt: number): void {
 /** Everything that changes velocity outside cruise, in the order of the 2D rules. `fwd` holds the nose direction. */
 function accelerate(s: ShipState, input: Input, planet: Planet, boosting: boolean, dt: number): void {
   const vel = s.vel;
-  if (input.thrust) addScaled(vel, vel, fwd, WREN.thrustFwd * MODS.accel * PACE.k / WREN.mass * (boosting ? WREN.boostMult : 1) * dt);
-  const strafe = WREN.thrustLat / WREN.mass * dt;
+  if (input.thrust) addScaled(vel, vel, fwd, SHIP.thrustFwd * MODS.accel * PACE.k / SHIP.mass * (boosting ? SHIP.boostMult : 1) * dt);
+  const strafe = SHIP.thrustLat / SHIP.mass * dt;
   if (input.strafeX !== 0) addScaled(vel, vel, qRotate(side, s.q, RIGHT), input.strafeX * strafe);
   if (input.strafeY !== 0) addScaled(vel, vel, qRotate(up, s.q, UP), input.strafeY * strafe);
 
   // grip: bleed sideways velocity (both axes) and hand part of it to the nose, so turns bend the path
   const along = dot(vel, fwd);
   addScaled(side, vel, fwd, -along);
-  const keep = Math.exp(-(input.thrust ? WREN.grip : WREN.grip * FLIGHT.GRIP_COAST_K) * dt);
+  const keep = Math.exp(-(input.thrust ? SHIP.grip : SHIP.grip * FLIGHT.GRIP_COAST_K) * dt);
   scale(vel, fwd, along + len(side) * (1 - keep) * FLIGHT.GRIP_FWD);
   addScaled(vel, vel, side, keep);
 
-  if (!input.thrust) scale(vel, vel, Math.exp(-WREN.assist * dt));
+  if (!input.thrust) scale(vel, vel, Math.exp(-SHIP.assist * dt));
   if (input.brake) {
-    scale(vel, vel, Math.exp(-WREN.brake * dt));
-    if (WREN.thrustRev > 0 && dot(vel, vel) < 16) addScaled(vel, vel, fwd, -WREN.thrustRev / WREN.mass * dt);
+    scale(vel, vel, Math.exp(-SHIP.brake * dt));
+    if (SHIP.thrustRev > 0 && dot(vel, vel) < 16) addScaled(vel, vel, fwd, -SHIP.thrustRev / SHIP.mass * dt);
   }
   scale(vel, vel, Math.exp(-FLIGHT.DRAG * dt));
 
   const pull = GRAVITY * atmoDensity(planet, s.pos);
   if (pull > 0) addScaled(vel, vel, norm(radial, sub(radial, planet.center, s.pos)), pull * dt);
 
-  const speed = len(vel), cap = WREN.maxSpeed * MODS.top * PACE.k, top = boosting ? cap * FLIGHT.BOOST_TOP_K : cap;
+  const speed = len(vel), cap = SHIP.maxSpeed * MODS.top * PACE.k, top = boosting ? cap * FLIGHT.BOOST_TOP_K : cap;
   // the min only matters for steps over 0.4 s, where the 2D formula would overshoot the cap
   if (speed > top) scale(vel, vel, 1 - Math.min(1, FLIGHT.SPEED_CAP_K * dt) * (1 - top / speed));
 }
@@ -245,7 +257,7 @@ function strike(s: ShipState, ring: Ring): void {
   if (!s.cruising) return;
   s.cruising = false;
   const speed = len(s.vel);
-  const top = WREN.maxSpeed * MODS.top * PACE.k;
+  const top = SHIP.maxSpeed * MODS.top * PACE.k;
   if (speed > top) scale(s.vel, s.vel, top / speed);
 }
 
@@ -273,14 +285,14 @@ export function stepShip(s: ShipState, input: Input, planet: Planet, dt = DT, ne
   qRotate(fwd, s.q, NOSE);
 
   const boosting = input.thrust && input.boost && !s.cruising && s.boostE > 1;
-  if (boosting) s.boostE -= WREN.boostDrain * dt;
-  else s.boostE = Math.min(MODS.boostCap, s.boostE + WREN.boostRegen * (PACE.k > 1 ? TRAVEL_REGEN : 1) * dt);
+  if (boosting) s.boostE -= SHIP.boostDrain * dt;
+  else s.boostE = Math.min(MODS.boostCap, s.boostE + SHIP.boostRegen * (PACE.k > 1 ? TRAVEL_REGEN : 1) * dt);
   s.burn = s.cruising || boosting ? 2 : input.thrust ? 1 : 0;
 
   if (s.cruising) {
     // the nearer body sets the pace
     const above = Math.min(overDatum - cruiseDatum(planet) - planet.atmo, overMoon - (near?.moon?.body.atmo ?? 0));
-    scale(s.vel, fwd, clamp(above * SCALE.cruiseGain, WREN.maxSpeed * PACE.k, SCALE.cruiseMax));
+    scale(s.vel, fwd, clamp(above * SCALE.cruiseGain, SHIP.maxSpeed * PACE.k, SCALE.cruiseMax));
   } else accelerate(s, input, planet, boosting, dt);
 
   move(s, planet, dt, near);

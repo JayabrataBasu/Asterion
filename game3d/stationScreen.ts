@@ -6,6 +6,9 @@ import { GOODS, holdCap, holdUsed, sellOre } from './trade';
 import { loadoutFor, rearmQuote } from './weaponTable';
 import { stationFactor } from './economy';
 import type { Voyage } from './voyage';
+import { shipById } from '../src/sim/ships';
+import { HULL_IDS } from './hulls';
+const HULL_COUNT = HULL_IDS.length;
 
 /** The wealth of the system the ship is in (it moves with trade, as in 2D). */
 export const wealthHere = (v: Voyage): number => v.galaxy.st.sys[v.galaxy.st.current]?.wealth ?? 0.5;
@@ -41,7 +44,7 @@ export function doRefuel(v: Voyage, fuelMax: number): { units: number; cost: num
   return { units: q.units, cost: q.cost };
 }
 
-export interface StationRow { id: 'modules' | 'trade' | 'jobs' | 'sell' | 'refuel' | 'rearm' | 'undock'; label: string }
+export interface StationRow { id: 'modules' | 'hangar' | 'trade' | 'jobs' | 'sell' | 'refuel' | 'rearm' | 'undock'; label: string }
 const pad = (s: string, n: number): string => s.padEnd(n);
 /** The rows of the station screen that exist in this build (TRADE and CONTRACTS are built; the HANGAR comes later). */
 /** The columns of a row (M5b F4): the service, its quantity, its price or state, each starting at the same cell. */
@@ -52,6 +55,7 @@ export function stationRows(v: Voyage, fuelMax: number, type = 0): StationRow[] 
   const rm = ld.missiles ? rearmQuote(v.missiles, ld.missile.cap, v.scrap, stationFactor(type)) : null;
   return [
     { id: 'modules', label: row3('MODULES', 'install and upgrade') },
+    { id: 'hangar', label: row3('HANGAR', `${v.owned.length} OF ${HULL_COUNT} HULLS`, `FLYING ${shipById(v.ship).name}`) },
     { id: 'trade', label: row3('TRADE', `${GOODS} goods`, `HOLD ${holdUsed(v)}/${holdCap(v)}`) },
     { id: 'jobs', label: row3('CONTRACTS', `${boardFor(v).length} offers`, `ACTIVE ${v.jobs.length}/${MAX_JOBS}`) },
     { id: 'sell', label: q.dataUnits > 0 && q.oreUnits > 0 ? row3('SELL', `${q.dataUnits} DATA ${q.oreUnits} ORE`, `-> ${q.dataScrap + q.oreScrap} scrap`)

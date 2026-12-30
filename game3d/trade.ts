@@ -6,6 +6,7 @@ import { hash2 } from '../src/core/util';
 import { type Wallet, buyGood, buyPrice, sellGood, sellPrice } from './economy';
 import { repHere } from './jobs';
 import { addLot, removeSome } from './lots';
+import { shipById } from '../src/sim/ships';
 import { GOODS, HOLD_CAP, type Voyage } from './voyage';
 
 export { HOLD_CAP, GOODS };
@@ -13,10 +14,10 @@ export const GOOD_NAMES: readonly string[] = COMMODITIES;
 /** Standing that changes no price (kept for tests); buying uses the standing with the faction of the system (jobs.ts repHere). */
 export const REP_NEUTRAL = 0;
 
-/** The hold of the ship (the Wren's; hulls come with the hangar). */
-export const holdCap = (_v?: Pick<Voyage, 'ship'>): number => HOLD_CAP;
+/** The hold of the hull flown (hulls.ts: the Wren's 20, the Mule's 80). */
+export const holdCap = (v?: Pick<Voyage, 'ship'>): number => (v ? shipById(v.ship).cargo : HOLD_CAP);
 export const holdUsed = (v: Pick<Voyage, 'cargo'>): number => v.cargo.reduce((a, b) => a + b, 0);
-export const holdFree = (v: Pick<Voyage, 'cargo'>): number => Math.max(0, HOLD_CAP - holdUsed(v));
+export const holdFree = (v: Pick<Voyage, 'cargo' | 'ship'>): number => Math.max(0, holdCap(v) - holdUsed(v));
 
 /** `n` units for `total` scrap (n 0: not possible). */
 export interface Opt { n: number; total: number }
@@ -46,6 +47,7 @@ function run(v: Voyage, com: number, want: number, buy: boolean, commit: boolean
   }
   if (keep) marketBack(v, keep);
   else if (n > 0) {
+    v.stats.trades += n;
     if (buy) { v.scrap = w.scrap; v.cargo[com] += n; v.paid[com] += total; addLot(v.lots, com, v.galaxy.st.current, n); }
     else {
       const had = v.cargo[com];

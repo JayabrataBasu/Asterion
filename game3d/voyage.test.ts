@@ -283,7 +283,7 @@ describe('names and scan order in the save (v3)', () => {
   };
 
   it('is version 3, and loads a version 2 save (no names, no order) with none, its scans untouched', () => {
-    expect(SAVE_VERSION).toBe(13);
+    expect(SAVE_VERSION).toBe(14);
     const o = JSON.parse(serialiseVoyage(made()));
     delete o.names; delete o.recent; o.v = 2;
     const r = parseVoyage(JSON.stringify(o));
@@ -394,7 +394,7 @@ describe('stations (version 5)', () => {
 describe('lifetime stats (save v6)', () => {
   it('a new voyage has all zeros and they round trip', () => {
     const v = newVoyage(1);
-    expect(v.stats).toEqual({ scans: 0, survey: 0, delivered: 0, systems: 1, kills: 0, bosses: 0, scrap: 0, maxTier: 0, jumps: 0 });
+    expect(v.stats).toEqual({ scans: 0, survey: 0, delivered: 0, systems: 1, kills: 0, bosses: 0, scrap: 0, maxTier: 0, jumps: 0, distance: 0, trades: 0, deaths: 0, earned: 0 });
     v.stats.scans = 7; v.stats.survey = 40; v.stats.jumps = 3;
     const p = parseVoyage(serialiseVoyage(v));
     if (p.kind !== 'ok') throw new Error('bad');

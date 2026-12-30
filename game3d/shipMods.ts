@@ -1,7 +1,7 @@
 /** The ship's module effects as the flight reads them (M5 E4). One shared record: 1 everywhere (the Wren's own numbers)
  *  unless a Voyage is flown, when the page sets it from the Voyage's module levels (modules.ts `modsFor`). Free flight
  *  sets it back to the plain Wren, so nothing a Voyage bought reaches it. Light on purpose: flight code imports it. */
-import { WREN } from '../src/sim/ships';
+import { type ShipDef, WREN, assignShip, cloneShip, shipById } from '../src/sim/ships';
 
 export interface Mods {
   /** Max hull, boost capacity, fuel capacity (absolute). */
@@ -20,6 +20,16 @@ export const MODS: Mods = { ...PLAIN };
 /** The hyperdrive's tank as the Voyage has it (hyperdrive.ts `Drive` with a live fuel max). */
 export const DRIVE = { fuelMax: WREN.fuelMax, burn: WREN.fuelBurn, range: WREN.jumpRange, charge: WREN.jumpCharge };
 
+/** The hull flown now (P7a): a live copy of the ship's definition, which the flight, the HUD and the hull read where they read the
+ *  Wren. The Wren until the page says otherwise (`setShip`); the dogfight sets the Wren back for its length, as its own flight is the
+ *  Wren's. Never replaced, so a reference stays good. */
+export const SHIP: ShipDef = cloneShip(WREN);
+/** Makes `id` the hull flown (an unknown id: the Wren); the hyperdrive's range, burn and charge follow. */
+export function setShip(id: string): void {
+  assignShip(SHIP, shipById(id));
+  DRIVE.burn = SHIP.fuelBurn; DRIVE.range = SHIP.jumpRange; DRIVE.charge = SHIP.jumpCharge;
+}
+
 /** Sets the record (null: the plain Wren, as Free flight and the title have it). */
 export function setMods(m: Readonly<Mods> | null): void {
   Object.assign(MODS, m ?? PLAIN);
@@ -37,3 +47,7 @@ export const TRAVEL_PACE = 1.75, TRAVEL_REGEN = 1.7;
 export function paceTable(k: number): { thrust: number; top: number; hit: number; regen: number } {
   return { thrust: k, top: k, hit: k, regen: k <= 1 ? 1 : TRAVEL_REGEN };
 }
+
+/** Seconds a hull takes to follow the stick: none for the Wren and lighter, 0.22 s per 100 mass over it (Anvil 0.15, Mule 0.26,
+ *  Hive 0.35). Time constant of an exponential approach. */
+export const turnLag = (mass: number): number => Math.max(0, (mass - 100) / 100) * 0.22;

@@ -11,7 +11,7 @@ import { COLOUR, CRISP, type CellCanvas, DARK, NEVER_HIDDEN, Pri, type Rgb, Role
 import type { ShipState } from './flight';
 import { len } from './math';
 import { STYLE } from './uiPanel';
-import { MODS, PACE } from './shipMods';
+import { MODS, PACE, SHIP } from './shipMods';
 import { FLIGHT, WREN } from '../src/sim/ships';
 import { PRIMARY_NAMES } from './weaponTable';
 import { GAUGE_RGB, type Gauge, ICON, type Level, type MRgb, type Mood, barGlyph, barK, borderRgb, gaugeRgb, labelOn, worse } from './hudLook';
@@ -43,6 +43,8 @@ export interface FlightHudInput {
   speed: number; alt: number;
   /** The ship's name and role (the block's header), the speed the bar is full at, and whether the drive is cruising. */
   ship: string; speedMax: number; cruise: boolean;
+  /** P7a: how the hull handles (hulls.ts handlingOf: AGILE, BALANCED, HEAVY ...), its thrust (acceleration) and turn rate: a row under the speed. '' none. */
+  handling: string; thrust: number; turn: number;
   /** A hazard site's warning line (hazards.ts ALERT; '' none) and how loud it is: the warnings line shows it first. */
   alert: string; alertLevel: 'low' | 'critical';
   /** Hostiles within 5 km (M6 I4, foeTable.ts dangerState): the border goes red and the header says DANGER. */
@@ -51,14 +53,14 @@ export interface FlightHudInput {
 export function newFlightHudInput(): FlightHudInput {
   return {
     hull: 0, hullMax: 0, shield: 0, shieldMax: 0, boost: 0, boostMax: 0,
-    fuel: 0, fuelMax: 0, jump: -1, scoop: 0, charge: -1, reserve: false, data: 0, scrap: 0, parts: 0, cargo: 0, cargoCap: 0, ore: 0, depleted: false, heat: 0, heatLocked: false, gunOn: false, weapon: 0, missiles: -1, lock: 0, speed: 0, alt: 0, ship: `${WREN.name} - ${WREN.role}`, speedMax: 0, cruise: false, alert: '', alertLevel: 'low', danger: false,
+    fuel: 0, fuelMax: 0, jump: -1, scoop: 0, charge: -1, reserve: false, data: 0, scrap: 0, parts: 0, cargo: 0, cargoCap: 0, ore: 0, depleted: false, heat: 0, heatLocked: false, gunOn: false, weapon: 0, missiles: -1, lock: 0, speed: 0, alt: 0, ship: `${WREN.name} - ${WREN.role}`, speedMax: 0, cruise: false, handling: '', thrust: 0, turn: 0, alert: '', alertLevel: 'low', danger: false,
   };
 }
 
 /** Boost, speed and altitude from the ship (every flight mode has them). */
 export function fromShip(i: FlightHudInput, s: Readonly<Pick<ShipState, 'boostE' | 'vel' | 'alt'> & { cruising?: boolean }>): void {
   i.boost = Math.max(0, s.boostE); i.boostMax = MODS.boostCap; i.speed = len(s.vel); i.alt = s.alt;
-  i.speedMax = WREN.maxSpeed * MODS.top * PACE.k * FLIGHT.BOOST_TOP_K; i.cruise = !!s.cruising;
+  i.speedMax = SHIP.maxSpeed * MODS.top * PACE.k * FLIGHT.BOOST_TOP_K; i.cruise = !!s.cruising;
 }
 
 export const BAR_CELLS = 10;
@@ -130,6 +132,7 @@ export function linesOf(i: Readonly<FlightHudInput>): HudLine[] {
   else if (oreShown) out.push({ label: 'ORE', gauge: 'ore', bar: -1, level: 'ok', value: oreAt.value, note: '' });
   if (i.fuelMax > 0 || i.parts > 0) out.push({ label: 'RELICS', gauge: 'relics', bar: -1, level: 'ok', value: String(Math.round(i.parts)), note: '' });
   if (i.cargoCap > 0) out.push({ label: 'CARGO', gauge: 'cargo', bar: filled(i.cargo, i.cargoCap), level: 'ok', value: `${Math.round(i.cargo)}/${Math.round(i.cargoCap)}`, note: '' });
+  if (i.handling) out.push({ label: 'HANDLING', gauge: 'speed', bar: -1, level: 'ok', value: `${i.handling}  THRUST ${Math.round(i.thrust)}  TURN ${i.turn.toFixed(1)}`, note: '' });
   out.push({ label: 'SPEED', gauge: 'speed', bar: i.speedMax > 0 ? 0 : -1, level: 'ok', value: speedText(i), note: '' });
   const hot = i.heatLocked || i.heat >= 0.85, level: Level = hot ? 'critical' : i.heat >= 0.6 ? 'low' : 'ok';
   out.push({ label: 'ALTITUDE', gauge: 'alt', bar: -1, level: 'ok', value: String(Math.round(i.alt)), note: '',
@@ -181,8 +184,8 @@ const FLASH_S = 0.5, BOOST_HOLD_S = 0.25;
 export class FlightHud {
   readonly input = newFlightHudInput();
   private lines: HudLine[] = [];
-  private readonly key = new Float64Array(28).fill(NaN);
-  private readonly now = new Float64Array(28);
+  private readonly key = new Float64Array(30).fill(NaN);
+  private readonly now = new Float64Array(30);
   /** The block's size in cells, box included. */
   cols = 0; rows = 0;
   /** The header strip (in the top border): the ship, and the state word at its right ('' calm). */
@@ -203,8 +206,9 @@ export class FlightHud {
     n[14] = Math.round(i.data); n[15] = Math.round(i.scrap); n[16] = Math.round(i.parts); n[17] = Math.round(i.cargo); n[18] = Math.round(i.cargoCap);
     n[19] = i.cruise ? 1 : 0;
     n[20] = Math.round(i.ore); n[21] = Math.round(Math.min(1, Math.max(0, i.heat)) * GUN_CELLS); n[22] = (i.heatLocked ? 1 : 0) | (i.depleted ? 2 : 0); n[23] = i.gunOn ? 1 : 0; n[24] = i.weapon; n[25] = i.missiles; n[26] = i.lock;
+    n[27] = Math.round(i.thrust); n[28] = Math.round(i.turn * 10); n[29] = i.handling.length * 31 + (i.handling.charCodeAt(0) || 0);
     let same = true, shape = false;
-    for (let j = 0; j < 27; j++) if (k[j] !== n[j]) { same = false; if (j !== 12 && j !== 13) shape = true; k[j] = n[j]; }
+    for (let j = 0; j < 30; j++) if (k[j] !== n[j]) { same = false; if (j !== 12 && j !== 13) shape = true; k[j] = n[j]; }
     if (same) return false;
     if (shape || this.lines.length < 2) {
       this.lines = linesOf(i);

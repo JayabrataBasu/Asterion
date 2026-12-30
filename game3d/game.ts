@@ -6,7 +6,8 @@ import { ChaseCamera, swayCamera } from './camera';
 import type { Action, Controls } from './controls';
 import { Approach, manualInput } from './approach';
 import type { Input, ShipState } from './flight';
-import { MODS, type Mods, PACE, TRAVEL_PACE } from './shipMods';
+import { MODS, type Mods, PACE, SHIP, TRAVEL_PACE, setShip } from './shipMods';
+import { hullIndex } from './hullMeshes';
 import { parseSwish, type DogParams } from './dogConfig';
 import { CRISP, CellCanvas, DARK, NEVER_HIDDEN, Pri, Projector, Role, SOLID } from './dogCells';
 import { DogFlight } from './dogFlying';
@@ -24,7 +25,7 @@ import { Large } from './largeSites';
 import { PickKind, Pickups } from './pickups';
 import { HOSTILE_SITE, Shatter } from './shatter';
 import { GUN, Weapon, inSafeZone } from './weapon';
-import { PRIMARY_NAMES, SPREAD_GUN, loadoutOfWeap } from './weaponTable';
+import { PRIMARY_NAMES, SPREAD_GUN, loadoutOfWeap, withHull } from './weaponTable';
 import { WeaponSound } from './weaponSound';
 import { WeaponPainter, paintLock, paintMarker } from './weaponDraw';
 import { noseOf } from './dogMath';
@@ -45,7 +46,7 @@ import { ApproachHud, forTarget, putDist, readApproach } from './approachHud';
 import { lookOf } from './stationLook';
 import { ScanDisplay } from './scanCard';
 import { ORBIT_RADII, orbitOf } from './moon';
-import { type Vec3, cross, len, qFromBasis, qIdentity, sub, v3 } from './math';
+import { type Vec3, cross, len, qAxisAngle, qFromBasis, qIdentity, qMul, sub, v3 } from './math';
 import { FOV_Y, type Frame3 } from './render';
 import type { FlightSession } from './session';
 import { type SceneStatus, sceneStatus } from './status';
@@ -213,6 +214,7 @@ export class Game {
     for (let k = 0; k < FOE_CAP; k++) this.names.push('');       // and the foes'
     this.flight = new SystemFlight(system, dest, startOf(system, dest, start), {
       beforeStep: (ship, input) => {
+        this.flies();
         PACE.k = this.dog ? 1 : TRAVEL_PACE;   // the dogfight keeps its own tuning (shipMods.ts PACE)
         if (this.dog) this.dog.beforeStep(ship, input); else this.assist(ship, input);
       },
@@ -301,6 +303,19 @@ export class Game {
 
   /** Harness only (M5c G2): leave the player's ship out of the picture (shots of what is in front of it). */
   hideShip = false;
+  /** The hull the player flies (hullMeshes.ts / ships.ts id; the page sets it; a fight draws and flies the Wren). */
+  hullId = 'wren';
+  private shipSet = ''; private weapShip = '';
+  /** Makes the live ship (shipMods.ts SHIP) the hull flown, or the Wren in a fight; only when it changes. */
+  private flies(): void {
+    const id = this.dog ? 'wren' : this.hullId;
+    if (id !== this.shipSet) { setShip(id); this.shipSet = id; }
+  }
+  /** The hangar's preview (P7a): the hull shown (-1: none), turning about its up axis `spin` radians. The ship drawn is then a copy
+   *  of the docked one with that hull and turn; nothing moves. */
+  previewHull = -1; spin = 0;
+  private readonly previewShip: NonNullable<Frame3['ship']> = { pos: v3(), q: qIdentity() };
+  private readonly previewQ = qIdentity(); private readonly turnQ = qIdentity(); private static readonly UP = v3(0, 1, 0);
 
   toggleFight(): void { if (this.dog) this.endFight(); else this.startFight(); }
 
@@ -535,7 +550,15 @@ export class Game {
       props.addFoes(this.foes, frame.camPos, renderer.rows, TAN_Y, this.stationClock);
     }
     frame.props = props.n > 0 ? props : undefined;
-    if (!dog) frame.ship = this.hideShip ? null : this.ship;
+    this.ship.hull = dog ? 0 : hullIndex(this.hullId);
+    if (!dog) {
+      if (this.previewHull >= 0 && !this.hideShip) {
+        const p = this.previewShip, sh = this.ship;
+        p.pos = sh.pos; p.flare = sh.flare; p.swish = sh.swish; p.hull = this.previewHull;
+        qMul(this.previewQ, sh.q, qAxisAngle(this.turnQ, Game.UP, this.spin)); p.q = this.previewQ;
+        frame.ship = p;
+      } else frame.ship = this.hideShip ? null : this.ship;
+    }
     { const b = this.approachHud.box, c = this.clear; c.bx = b.x; c.by = b.y; c.bw = b.w; c.bh = b.h; }   // the last frame's panel: the marker keeps off it
     holo.t = this.stationClock; holo.calm = uiMotion.calm;   // P6b
     this.labels.reset();   // P6b: label priority: the target, the foes, the station, then the ships
@@ -579,9 +602,10 @@ export class Game {
     const armed = !this.title && !this.holding && !this.panel && !this.controls.paused;
     const dt = armed ? Math.min(seconds, 0.1) : 0, safe = this.station.shown && inSafeZone(this.station.distance);
     // the module levels (a Voyage's own, or the plain Wren's free full loadout in Free flight); Free flight keeps its own magazine
-    if (this.weap !== MODS.weap) {
+    this.flies();
+    if (this.weap !== MODS.weap || this.weapShip !== this.shipSet) {
       const first = this.weap === null;
-      this.weap = MODS.weap; w.setLoadout(loadoutOfWeap(MODS.weap));
+      this.weap = MODS.weap; this.weapShip = this.shipSet; w.setLoadout(withHull(loadoutOfWeap(MODS.weap), SHIP));
       if (first && w.loadout.has[keepSel]) { w.sel = keepSel; w.setLoadout(w.loadout); }
     }
     w.free = i.fuelMax <= 0;

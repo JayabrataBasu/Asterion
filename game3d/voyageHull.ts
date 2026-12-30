@@ -3,6 +3,7 @@
  *  of 100 and a shield of 20 are the same figures in both). The flight's counters (flight.ts: `hits` above 22 u/s,
  *  ring-rock `chips`, gas giant `crushDamage`) are routed into it by `intake`. Free flight has none of this. */
 import { WREN } from '../src/sim/ships';
+import { SHIP } from './shipMods';
 
 export const HULL_MAX = WREN.hullMax;
 export const SHIELD_MAX = WREN.shieldMax;
@@ -21,7 +22,8 @@ export const RELAUNCH_FUEL = WREN.fuelMax * 0.25;
 const IDLE = 1e9;
 export interface Hull { hull: number; shield: number; /** Seconds since the last damage. */ calm: number }
 
-export function newHull(): Hull { return { hull: HULL_MAX, shield: SHIELD_MAX, calm: IDLE }; }
+/** A whole hull of the ship flown (shipMods.ts SHIP: the Wren's until the page sets another). */
+export function newHull(): Hull { return { hull: SHIP.hullMax, shield: SHIP.shieldMax, calm: IDLE }; }
 export const destroyed = (h: Readonly<Hull>): boolean => h.hull <= 0;
 
 /** Damage: the shield first, then the hull; `through`: the hull only. */
@@ -34,11 +36,11 @@ export function hurt(h: Hull, amount: number, through = false): void {
 
 /** Recovery over `dt` seconds. The hull mends by itself up to `limit` only (a station in the Voyage: 25%, economy.ts
  *  selfRepairLimit: limp home); a hull above the limit is not lowered. */
-export function step(h: Hull, dt: number, limit = HULL_MAX): void {
+export function step(h: Hull, dt: number, limit = SHIP.hullMax): void {
   if (destroyed(h)) return;
   const before = h.calm;
   h.calm += dt;
-  if (h.calm > WREN.shieldDelay) h.shield = Math.min(SHIELD_MAX, h.shield + WREN.shieldRegen * Math.min(dt, h.calm - WREN.shieldDelay));
+  if (h.calm > SHIP.shieldDelay) h.shield = Math.min(SHIP.shieldMax, h.shield + SHIP.shieldRegen * Math.min(dt, h.calm - SHIP.shieldDelay));
   if (h.calm > REPAIR_AFTER) h.hull = Math.max(h.hull, Math.min(limit, h.hull + REPAIR_RATE * Math.min(dt, h.calm - Math.max(REPAIR_AFTER, before))));
 }
 
@@ -81,7 +83,7 @@ export function afterFight(h: Hull, dogHull: number, dogShield: number): void {
 }
 
 /** After a destruction: hull and shield full, the tank no less than a reserve. Returns the new fuel. */
-export function relaunch(h: Hull, fuel: number, hullMax = HULL_MAX): number {
-  h.hull = hullMax; h.shield = SHIELD_MAX; h.calm = IDLE;
-  return Math.max(fuel, RELAUNCH_FUEL);
+export function relaunch(h: Hull, fuel: number, hullMax = SHIP.hullMax, fuelMax = WREN.fuelMax): number {
+  h.hull = hullMax; h.shield = SHIP.shieldMax; h.calm = IDLE;
+  return Math.max(fuel, Math.min(fuelMax, fuelMax * 0.25));
 }

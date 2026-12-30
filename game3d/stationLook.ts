@@ -53,6 +53,8 @@ export const ROW_INFO: Readonly<Record<string, RowInfo>> = {
   sell: { cat: 'money', glyph: '$', desc: 'Sell your survey data for scrap at this system\'s price.' },
   refuel: { cat: 'ship', glyph: '■', desc: 'Fill the jump tank with fuel bought for scrap.' },
   rearm: { cat: 'ship', glyph: '▲', desc: 'Refill the missile magazine, a missile for scrap.' },
+  hangar: { cat: 'ship', glyph: '◆', desc: 'See, buy and fly hulls; cargo and modules come along.' },
+  progress: { cat: 'menu', glyph: '·', desc: 'Achievements and lifetime stats.' },
   undock: { cat: 'leave', glyph: '»', desc: 'Launch from the bay and fly on.' },
   options: { cat: 'menu', glyph: '·', desc: 'Sound, view, UI size and other settings.' },
   help: { cat: 'menu', glyph: '·', desc: 'The keys and how to fly.' },

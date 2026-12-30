@@ -2,6 +2,8 @@
  *  character panels (uiPanel.ts) and the system map (systemMap.ts), and what keys and the mouse do on them. Pure:
  *  gamePage.ts gives it what the game is at (`MenuView`) and carries out the commands it gives back. */
 import { STYLE } from './uiPanel';
+import { type HullRow } from './hangar';
+import { barText } from './hulls';
 import { CAT_RGB, lookOf, rowInfo, standingRgb } from './stationLook';
 import { type Codex, entryLabel, entryLines, findEntry, findSite, findWorld, siteLabel, siteLines, worldFindsLabel, worldFindsLines } from './codex';
 import { wrap } from './scanCard';
@@ -35,7 +37,7 @@ function reserveNote(g: GalaxyChart, id: number): string {
 }
 
 /** The screens that are panels of rows. */
-export type PanelScreen = 'title' | 'pause' | 'places' | 'options' | 'help' | 'erase' | 'nochart' | 'destroyed' | 'docked' | 'sell' | 'modules' | 'modbuy' | 'trade' | 'tradegood' | 'jobs' | 'jobview'
+export type PanelScreen = 'title' | 'pause' | 'places' | 'options' | 'help' | 'erase' | 'nochart' | 'destroyed' | 'docked' | 'sell' | 'modules' | 'modbuy' | 'hangar' | 'hullview' | 'achievements' | 'stats' | 'trade' | 'tradegood' | 'jobs' | 'jobview'
   | 'codex' | 'entry' | 'naming' | 'nocodex' | 'lore';
 /** The codex's screens: the list, one discovery, the name being typed, the note Free flight gets, and a site, lane
  *  fragment or ship log read. */
@@ -87,12 +89,18 @@ export interface MenuView {
   docked?: { name: string; repaired: boolean; scrap: number; rows: readonly { id: string; label: string }[]; note: string; sell: { units: number; scrap: number; ore?: number; oreScrap?: number };
     /** Salvage parts held, and the modules the station lists (modules.ts moduleRows) for the MODULES screen. */
     parts?: number; ore?: number; modules?: readonly ModuleRow[];
+    /** The hulls for the HANGAR screen (hangar.ts): the eight, with their state, bars and prices. */
+    hangar?: readonly HullRow[];
     /** The hold and the six goods for the TRADE screen (trade.ts). */
     trade?: { used: number; cap: number; goods: readonly GoodRow[] };
     /** The standing line, and the CONTRACTS screen's offers and active jobs (jobs.ts). */
     guide?: string; standing?: string; jobs?: { offers: readonly JobRow[]; active: readonly JobRow[] };
     /** The header (M5b F4): the station type (stations.ts StationType), the system's name, the standing's word. */
     type?: number; system?: string; standingWord?: string };
+  /** A Voyage's achievements and lifetime figures (achievements.ts), for their screens; absent in Free flight. */
+  progress?: { stats: readonly (readonly [string, string])[]; ach: readonly { id: string; name: string; group: string; desc: string; done: boolean; pct: number }[]; done: number };
+  /** Free flight's hull choice (the title and the free flight pause screen): the hull and every hull's name. */
+  hullPick?: { value: string; values: readonly (readonly [string, string])[] };
   /** The active contracts, one line each, for the pause screen (a Voyage only). */
   jobLines?: readonly string[];
   /** The systems other than HELIX the Voyage save has visited (read only): Free flight can fly to their bodies. At the
@@ -139,6 +147,10 @@ export type Command =
   | { type: 'sell' } | { type: 'refuel' } | { type: 'rearm' }
   /** The MODULES screen's, confirmed: install the next level of module `i` (economy.ts index). */
   | { type: 'module'; i: number }
+  /** The HANGAR's, confirmed: buy a hull, fly an owned one, or trade one in. */
+  | { type: 'hangar'; op: 'buy' | 'fly' | 'sell'; id: string }
+  /** Free flight's choice of hull (practice: nothing is bought or saved). */
+  | { type: 'hull'; id: string }
   /** The TRADE screen's: buy or sell `qty` units (-1: as many as possible) of good `com`. */
   | { type: 'trade'; com: number; buy: boolean; qty: number }
   /** The CONTRACTS screen's, confirmed: take an offer, or walk away from an active job (by its key). */
@@ -345,6 +357,7 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
         { kind: 'choice', id: 'start', label: 'Start (free flight)', value: far ? far.start : pick.start,
           values: far ? (farBody?.starts ?? []).map(st => [st.id, st.label] as const)
             : DESTS[pick.dest].starts.map(id => [id, startLabel(pick.dest, id)] as const) },
+        ...(view.hullPick ? [{ kind: 'choice', id: 'hull', label: 'Ship (free flight)', value: view.hullPick.value, values: view.hullPick.values } as Row] : []),
         BLANK,
         action('options', 'Options'),
         action('help', 'Controls'),
@@ -364,6 +377,8 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
         fighting ? text('No system map in a dogfight.') : action('map', 'System map (Tab)'),
         ...(!view.voyaging ? [] : [fighting ? text('No galaxy chart in a dogfight.') : action('chart', 'Galaxy chart (M)')]),
         ...(!view.voyaging ? [] : [action('codex', 'Codex (N)')]),
+        ...(!view.voyaging || !view.progress ? [] : [action('achievements', `Achievements (${view.progress.done} of ${view.progress.ach.length})`), action('stats', 'Lifetime stats')]),
+        ...(view.voyaging || fighting || !view.hullPick ? [] : [{ kind: 'choice', id: 'hull', label: 'Practice ship (restarts the place)', value: view.hullPick.value, values: view.hullPick.values } as Row]),
         ...(view.voyaging && view.jobLines?.length ? [BLANK, text('CONTRACTS'), ...view.jobLines.map(l => text('  ' + l)), BLANK] : []),
         action('places', 'Jump to a place'),
         action('options', 'Options'),
@@ -547,6 +562,7 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
           BLANK,
           ...(d?.rows ?? [{ id: 'undock', label: 'UNDOCK' }]).map(r => svc(r.id, r.label)),
           BLANK,
+          ...(view.progress ? [svc('achievements', `Achievements (${view.progress.done} of ${view.progress.ach.length})`), svc('stats', 'Lifetime stats')] : []),
           svc('options', 'Options'),
           svc('help', 'Controls'),
           svc('savequit', 'Save and quit'),
@@ -583,6 +599,58 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
         ],
         footer: `${MOVE}   Esc back`,
       };
+    }
+    case 'hangar': {
+      const d = view.docked, hulls = d?.hangar ?? [], flying = hulls.find(h => h.state === 'flying');
+      const status = (h: HullRow): string => h.state === 'flying' ? 'FLYING' : h.state === 'owned' ? 'OWNED' : h.state === 'locked' ? 'LOCKED' : `${h.price} SCRAP`;
+      return {
+        title: `HANGAR   SCRAP ${d?.scrap ?? 0}   FLYING ${flying?.name ?? '?'}`, side: 'dock',
+        rows: [
+          text(d?.note || 'Select a hull to see it turn in the bay. Modules, scrap and cargo come with you; the hold must fit.'),
+          BLANK,
+          ...hulls.map(h => action(`hull:${h.id}`, `${h.name.padEnd(8)}${h.role.padEnd(13)}${status(h)}`)),
+          BLANK,
+          BACK,
+        ],
+        footer: `${MOVE}   Esc back`,
+      };
+    }
+    case 'hullview': {
+      const d = view.docked, h = d?.hangar?.find(x => x.id === arg);
+      if (!h) return { title: 'HANGAR', side: 'dock', rows: [text('That hull is gone.'), BLANK, BACK], footer: `${MOVE}   Esc back` };
+      const flying = d?.hangar?.find(x => x.state === 'flying');
+      return {
+        title: `${h.name}  ${h.role}   ${h.state === 'flying' ? 'FLYING' : h.state === 'owned' ? 'OWNED' : `${h.price} SCRAP`}`, side: 'dock',
+        rows: [
+          text(`${h.quirk}.  HANDLING ${h.handling}.`),
+          BLANK,
+          ...h.bars.map(b => text(`${b.label.padEnd(7)}${barText(b.frac)}  ${b.text}`)),
+          BLANK,
+          ...(h.state === 'locked' ? [text(`LOCKED: ${h.goal}`), text(`PROGRESS ${pct(h.progress)}`)]
+            : h.state === 'scrap' ? [text(`You need ${h.price} scrap, you have ${d?.scrap ?? 0}.`)] : []),
+          ...(h.state === 'buy' ? [action('hull-buy', `Buy for ${h.price} scrap`)] : []),
+          ...(h.state === 'owned' ? [action('hull-fly', `Fly the ${h.name} (hold ${h.hold})`)] : []),
+          ...(h.state === 'owned' && h.trade > 0 ? [action('hull-sell', `Trade in for ${h.trade} scrap`)] : []),
+          ...(h.state === 'flying' ? [text(flying && h.id === 'wren' ? 'You are flying the Wren.' : `You are flying the ${h.name}.`)] : []),
+          BACK,
+        ],
+        footer: `${MOVE}   Esc back`,
+      };
+    }
+    case 'achievements': {
+      const p = view.progress;
+      if (!p) return { title: 'ACHIEVEMENTS', rows: [text('A voyage keeps achievements.'), BLANK, BACK], footer: `${MOVE}   Esc back` };
+      const rows: Row[] = [text(`${p.done} OF ${p.ach.length} UNLOCKED`), BLANK];
+      let group = '';
+      for (const a of p.ach) {
+        if (a.group !== group) { group = a.group; if (rows.length > 2) rows.push(BLANK); rows.push({ kind: 'text', text: group, rgb: STYLE.title }); }
+        rows.push({ kind: 'text', text: `${a.done ? '[X]' : '[ ]'} ${a.name.padEnd(20)}${a.done ? a.desc : `${a.desc}  ${pct(a.pct)}`}`, rgb: a.done ? [0.55, 1.9, 0.7] : undefined });
+      }
+      return { title: 'ACHIEVEMENTS', rows: [...rows, BLANK, BACK], footer: `${MOVE}   Esc back` };
+    }
+    case 'stats': {
+      const p = view.progress;
+      return { title: 'LIFETIME STATS', rows: [...(p?.stats.map(([k, v]) => text(`${k.padEnd(22)}${v}`)) ?? [text('A voyage keeps stats.')]), BLANK, BACK], footer: `${MOVE}   Esc back` };
     }
     case 'trade': {
       const d = view.docked, t = d?.trade;
@@ -721,6 +789,12 @@ export class Menu {
   get root(): Root { return this.stack[0].screen as Root; }
   get screen(): Screen { return this.top.screen; }
   /** The system selected on the galaxy chart while it is up, else null. */
+  /** The hull the hangar shows: the selected row of the list, or the hull being looked at; null when the hangar is not up. */
+  hangarHull(): string | null {
+    const t = this.top;
+    if (t.screen === 'hullview') return t.arg ?? null;
+    return t.screen === 'hangar' && t.state.sel.startsWith('hull:') ? t.state.sel.slice(5) : null;
+  }
   chartSystem(): number | null { return this.top.screen === 'chart' ? Number(this.top.state.sel) : null; }
   private get top(): { screen: Screen; state: PanelState; arg?: string; buf?: string } { return this.stack[this.stack.length - 1]; }
 
@@ -1039,6 +1113,7 @@ export class Menu {
         return { type: 'pickFar', system: far.system, dest: far.dest, start: b?.starts.find(st => st.id === event.value)?.id ?? far.start };
       }
       if (event.id === 'start') return { type: 'pick', dest: view.pick.dest, start: parseStartId(view.pick.dest, event.value) };
+      if (event.id === 'hull') return { type: 'hull', id: event.value };
       if (event.id === 'ui') return { type: 'ui', level: parseUi(event.value) };
       if (event.id === 'radio') return { type: 'radio', on: event.value === '1' };
       if (event.id === 'hints') return { type: 'hints', on: event.value === '1' };
@@ -1061,6 +1136,18 @@ export class Menu {
       this.stack.push({ screen: 'modbuy', state: newState(view.docked?.modules?.find(m => `mod:${m.i}` === id)?.why === '' ? 'modyes' : 'back'), arg: id.slice(4) });
       this.invalidate();
       return null;
+    }
+    if (id.startsWith('hull:') && this.screen === 'hangar') {
+      const h = view.docked?.hangar?.find(x => `hull:${x.id}` === id);
+      this.stack.push({ screen: 'hullview', state: newState(h?.state === 'buy' ? 'hull-buy' : h?.state === 'owned' ? 'hull-fly' : 'back'), arg: id.slice(5) });
+      this.invalidate();
+      return null;
+    }
+    if ((id === 'hull-buy' || id === 'hull-fly' || id === 'hull-sell') && this.screen === 'hullview') {
+      const hid = this.top.arg ?? '';
+      this.invalidate();
+      if (id === 'hull-sell' && this.stack.length > 1) this.stack.pop();
+      return { type: 'hangar', op: id === 'hull-buy' ? 'buy' : id === 'hull-fly' ? 'fly' : 'sell', id: hid };
     }
     if ((id.startsWith('act:') || id.startsWith('off:')) && this.screen === 'jobs') {
       const a = id[0] === 'a', i = Number(id.slice(4)), r = (a ? view.docked?.jobs?.active : view.docked?.jobs?.offers)?.[i];
@@ -1117,6 +1204,16 @@ export class Menu {
       case 'modules': {
         const first = view.docked?.modules?.[0];
         this.stack.push({ screen: 'modules', state: newState(first ? `mod:${first.i}` : 'back') });
+        this.invalidate();
+        return null;
+      }
+      case 'hangar': {
+        this.stack.push({ screen: 'hangar', state: newState(`hull:${view.docked?.hangar?.find(h => h.state === 'flying')?.id ?? 'wren'}`) });
+        this.invalidate();
+        return null;
+      }
+      case 'achievements': case 'stats': {
+        this.stack.push({ screen: id, state: newState('back') });
         this.invalidate();
         return null;
       }

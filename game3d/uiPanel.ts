@@ -26,7 +26,8 @@ export type Row =
   | { readonly kind: 'toggle'; readonly id: string; readonly label: string; readonly on: boolean };
 
 export interface Panel { readonly title: string; readonly rows: readonly Row[]; readonly footer?: string;
-  /** 'left': at the left edge, below `top` rows (the title's logo), instead of centred (the title shows a ship and a planet behind). */ readonly side?: 'left' }
+  /** 'left': at the left edge, below `top` rows (the title's logo), instead of centred (the title shows a ship and a planet behind).
+   *  'dock': at the left edge, centred up and down, without the logo (the hangar: a hull turns in the bay on the right). */ readonly side?: 'left' | 'dock' }
 
 /** What a panel remembers between layouts. `sel`: the selected row's id. `top`: the first body line shown. `free`:
  *  the view stays where it is, even with the selected row outside it (after scrolling by hand). */
@@ -175,8 +176,8 @@ export function layoutPanel(panel: Panel, state: PanelState, cols: number, rows:
   const chrome = bodyAt + (descH ? descH + (roomy ? 1 : 0) : 0) + (foot.length ? foot.length + (roomy ? 1 : 0) : 0) + 1;
   const view = clamp(maxH - chrome, 0, n);
   const h = Math.min(maxH, chrome + view);
-  const left = panel.side === 'left', clear = left ? Math.min(logoRows(cols, rows), Math.max(0, rows - h)) : 0;
-  const box: Box = left ? { x: Math.min(3, Math.max(0, cols - w)), y: Math.max(clear, Math.min(clear + 1, rows - h)), w, h } : { x: (cols - w) >> 1, y: (rows - h) >> 1, w, h };
+  const left = panel.side === 'left' || panel.side === 'dock', clear = panel.side === 'left' ? Math.min(logoRows(cols, rows), Math.max(0, rows - h)) : 0;
+  const box: Box = panel.side === 'dock' ? { x: Math.min(3, Math.max(0, cols - w)), y: (rows - h) >> 1, w, h } : left ? { x: Math.min(3, Math.max(0, cols - w)), y: Math.max(clear, Math.min(clear + 1, rows - h)), w, h } : { x: (cols - w) >> 1, y: (rows - h) >> 1, w, h };
 
   const spans: { id: string; from: number; to: number }[] = [];
   body.forEach((line, i) => {
@@ -247,7 +248,7 @@ export function layoutPanel(panel: Panel, state: PanelState, cols: number, rows:
     wrap(d, width).slice(0, descH).forEach((t, i) => { if (at0 + i > 1) put(textAt, at0 + i, t, DESC); });
   }
 
-  return { panel, cols, rows, box, state: { sel, top, free }, lines: n, view, spans, runs, hits, logo: left && clear > 0 ? 2 : undefined };
+  return { panel, cols, rows, box, state: { sel, top, free }, lines: n, view, spans, runs, hits, logo: panel.side === 'left' && clear > 0 ? 2 : undefined };
 }
 
 // ------------------------------------------------------------------ painting

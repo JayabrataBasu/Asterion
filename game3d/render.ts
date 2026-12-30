@@ -28,7 +28,8 @@ import { type Grade, easeGrade, gradeFor } from './grade';
 import { FS_COMPOSITE_DOG, FS_COMPOSITE_G, FS_DOG_SHIP, HIT_HULL, HIT_SHIELD, VS_DOG_SHIP } from './dogShaders';
 import { FLARE_REACH, type Flare, type Swish, bendFlame } from './flare';
 import { type Quat, type Vec3, add, len, qRotate, scale, sub, v3, viewProj } from './math';
-import { ENGINE_BACK, type Mesh, flameMesh, rockMesh, treeMesh, wrenMesh } from './meshes';
+import { type Mesh, flameMesh, rockMesh, treeMesh } from './meshes';
+import { HULL_IDS, hullModel } from './hullMeshes';
 import { GroundScatter, TREE } from './scatter';
 import { type Planet, atmoDensity, sharedLayout } from './planet';
 import { SCALE } from './scale';
@@ -54,7 +55,7 @@ export interface Frame3 {
   camPos: Vec3; camQ: Quat;
   /** The player's ship; without a flare its engines show only their glowing backs, without a swish it burns
    *  straight back. */
-  ship: { pos: Vec3; q: Quat; flare?: Flare; swish?: Swish } | null;
+  ship: { pos: Vec3; q: Quat; flare?: Flare; swish?: Swish; /** Which hull's model (hullMeshes.ts HULL_IDS order); the Wren's when absent. */ hull?: number } | null;
   planet: Planet; time: number;
   /** Other ships, bolts and particles; only for a renderer made with room for them. */
   swarm?: Swarm;
@@ -292,9 +293,8 @@ export class Renderer3 {
   private readonly sceneryInst: WebGLBuffer; private readonly sceneryVao: WebGLVertexArrayObject[] = [];
   private readonly sceneryVerts: number[] = []; private readonly sceneryData = new Float32Array((TREE + 1) * SCENERY_MAX * 8);
   private readonly sceneryCount = new Int32Array(TREE + 1); private scatter: GroundScatter | null = null;
-  private shipVao: WebGLVertexArrayObject; private readonly shipVerts: number;
-  private flameVao: WebGLVertexArrayObject[]; private readonly flameVerts: number; // thrust, boost
-  private flameBuf: WebGLBuffer[] = []; private readonly flameBase: Float32Array[]; private readonly flameBent: Float32Array;
+  /** The player's hull models (P7a), one set per hull: the model, and its flames for thrust and boost (corners in a buffer of their own, rewritten to swish). */
+  private readonly hulls: { vao: WebGLVertexArrayObject; verts: number; back: number; flameVao: WebGLVertexArrayObject[]; flameVerts: number; flameBuf: WebGLBuffer[]; flameBase: Float32Array[]; flameBent: Float32Array }[] = [];
   private atlasTex: WebGLTexture; private rampTex: WebGLTexture; private sigTex: WebGLTexture;
   private atlas!: AtlasInfo; private readonly atlasCache = new Map<string, AtlasInfo>();
   private readonly rampLut = new Uint8Array(256);
@@ -478,16 +478,16 @@ export class Renderer3 {
       for (let i = 0; i < m.pos.length; i += 3) r2 = Math.max(r2, m.pos[i] ** 2 + m.pos[i + 1] ** 2 + m.pos[i + 2] ** 2);
       this.rockR.push(Math.sqrt(r2));
     }
-    const wren = wrenMesh();
-    this.shipVao = this.meshVao(wren); this.shipVerts = wren.pos.length / 3;
-    const flames = [flameMesh(false), flameMesh(true)];
-    this.flameVao = flames.map(m => this.meshVao(m, () => { // corners in a buffer of their own, rewritten to swish
-      const b = gl.createBuffer()!; gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, m.pos, gl.DYNAMIC_DRAW);
-      this.attr(0, b, 3, gl.FLOAT, 0, 0, 0);
-      this.flameBuf.push(b);
-    }));
-    this.flameVerts = flames[0].pos.length / 3;
-    this.flameBase = flames.map(m => m.pos); this.flameBent = new Float32Array(flames[0].pos.length);
+    for (const id of HULL_IDS) {
+      const model = hullModel(id), flames = [flameMesh(false, model.flame), flameMesh(true, model.flame)], flameBuf: WebGLBuffer[] = [];
+      const flameVao = flames.map(m => this.meshVao(m, () => { // corners in a buffer of their own, rewritten to swish
+        const b = gl.createBuffer()!; gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, m.pos, gl.DYNAMIC_DRAW);
+        this.attr(0, b, 3, gl.FLOAT, 0, 0, 0);
+        flameBuf.push(b);
+      }));
+      this.hulls.push({ vao: this.meshVao(model.mesh), verts: model.mesh.pos.length / 3, back: model.back, flameVao, flameVerts: flames[0].pos.length / 3, flameBuf,
+        flameBase: flames.map(m => m.pos), flameBent: new Float32Array(flames[0].pos.length) });
+    }
 
     this.atlasTex = this.tex2d(); this.rampTex = this.tex2d(); this.sigTex = this.tex2d();
     this.G.set(GLYPHS3.map(c => gi(c) / 255));
@@ -1339,23 +1339,24 @@ export class Renderer3 {
           const g = dog.gunLight, k = g[3] > 0 ? Math.min(1, g[3]) : 0;
           gl.uniform4f(u.uGun, this.rel.x + g[0], this.rel.y + g[1], this.rel.z + g[2], k);
         }
-        gl.bindVertexArray(this.shipVao);
-        gl.drawArrays(gl.TRIANGLES, 0, this.shipVerts);
-        tris += this.shipVerts / 3;
+        const hull = this.hulls[f.ship.hull ?? 0] ?? this.hulls[0];
+        gl.bindVertexArray(hull.vao);
+        gl.drawArrays(gl.TRIANGLES, 0, hull.verts);
+        tris += hull.verts / 3;
         const flare = f.ship.flare;
         if (flare) { // the same frame, moved back to the engine exits and stretched to the flare's length
           const long = flare.level * FLARE_REACH * flameFlicker(f.time, flare.level), kind = flare.boost ? 1 : 0, swish = f.ship.swish;
           if (swish) {
-            bendFlame(this.flameBent, this.flameBase[kind], swish, flare.level);
-            gl.bindBuffer(gl.ARRAY_BUFFER, this.flameBuf[kind]); gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.flameBent);
+            bendFlame(hull.flameBent, hull.flameBase[kind], swish, flare.level);
+            gl.bindBuffer(gl.ARRAY_BUFFER, hull.flameBuf[kind]); gl.bufferSubData(gl.ARRAY_BUFFER, 0, hull.flameBent);
           }
           m[6] *= long; m[7] *= long; m[8] *= long;
           gl.uniformMatrix3fv(u.uRot, false, m);
-          gl.uniform3f(u.uOff, this.rel.x + this.axZ.x * ENGINE_BACK, this.rel.y + this.axZ.y * ENGINE_BACK,
-            this.rel.z + this.axZ.z * ENGINE_BACK);
-          gl.bindVertexArray(this.flameVao[kind]);
-          gl.drawArrays(gl.TRIANGLES, 0, this.flameVerts);
-          tris += this.flameVerts / 3;
+          gl.uniform3f(u.uOff, this.rel.x + this.axZ.x * hull.back, this.rel.y + this.axZ.y * hull.back,
+            this.rel.z + this.axZ.z * hull.back);
+          gl.bindVertexArray(hull.flameVao[kind]);
+          gl.drawArrays(gl.TRIANGLES, 0, hull.flameVerts);
+          tris += hull.flameVerts / 3;
         }
       }
       gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);

@@ -2,16 +2,19 @@
  *  the purchase, the parts a find gives, and the ship numbers the flight reads (shipMods.ts). Pure over a Voyage; prices
  *  come from economy.ts only, so the quote on the screen is the charge. */
 import { type Wallet, MODULE_MAX, buyModule, listedModules, moduleDef, moduleMult, moduleQuote } from './economy';
+import { shipById } from '../src/sim/ships';
 import { type Mods, PLAIN } from './shipMods';
 import type { Voyage } from './voyage';
 import { weaponNext } from './weaponTable';
 
-/** The ship numbers a set of module levels gives (null levels: the plain Wren). */
-export function modsFor(levels: readonly number[] | null): Mods {
-  if (!levels) return { ...PLAIN };
+/** The ship numbers a set of module levels gives on hull `ship` (null levels: the plain hull with the free full loadout, as Free flight has it;
+ *  the Wren by default). */
+export function modsFor(levels: readonly number[] | null, ship = 'wren'): Mods {
+  const d = shipById(ship);
+  if (!levels) return ship === 'wren' ? { ...PLAIN } : { ...PLAIN, hullMax: d.hullMax, boostCap: d.boostCap, fuelMax: d.fuelMax };
   const m = (i: number): number => moduleMult(i, levels[i] ?? 0);
   return {
-    hullMax: Math.round(PLAIN.hullMax * m(1)), boostCap: Math.round(PLAIN.boostCap * m(2)), fuelMax: Math.round(PLAIN.fuelMax * m(9)),
+    hullMax: Math.round(d.hullMax * m(1)), boostCap: Math.round(d.boostCap * m(2)), fuelMax: Math.round(d.fuelMax * m(9)),
     accel: m(3), top: m(3), sensor: m(8), magnet: m(4),
     weap: [levels[0] ?? 0, levels[5] ?? 0, levels[6] ?? 0, levels[7] ?? 0],
   };

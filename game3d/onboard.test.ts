@@ -27,10 +27,10 @@ describe('first-hour guide state', () => {
     old.v = 12; delete old.guide;
     const m = parseVoyage(JSON.stringify(old));
     expect(m.kind).toBe('ok'); if (m.kind === 'ok') expect(m.voyage.guide).toEqual(newGuide());
-    expect(SAVE_VERSION).toBe(13);
+    expect(SAVE_VERSION).toBe(14);
   });
   it('a corrupt or newer save is never taken for a guide', () => {
-    expect(parseVoyage('{"v":14}').kind).toBe('newer');
+    expect(parseVoyage('{"v":15}').kind).toBe('newer');
     expect(parseVoyage('nope').kind).toBe('corrupt');
   });
 });

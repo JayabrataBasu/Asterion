@@ -55,6 +55,14 @@ export function loadoutFor(levels: readonly number[] | null): Loadout {
   };
 }
 
+/** A loadout as a hull fires it (P7a, 2D ships.ts: the cooldown is 0.105 s x 2 / hardpoints / fireRateMult, so the rate goes with the guns and the
+ *  hull's own rate, and the damage with `damageMult`). The Wren's two guns and 1 and 1: unchanged. */
+export function withHull(l: Loadout, d: { hardpoints: readonly unknown[]; fireRateMult: number; damageMult: number }): Loadout {
+  const rate = d.hardpoints.length / 2 * d.fireRateMult, dm = d.damageMult;
+  if (rate === 1 && dm === 1) return l;
+  return { ...l, pulse: { ...l.pulse, dmg: l.pulse.dmg * dm, every: l.pulse.every / rate }, spread: { ...l.spread, dmg: l.spread.dmg * dm, every: l.spread.every / rate } };
+}
+
 /** The same from the flight's weapon levels (shipMods.ts `weap`: cannons, spread, missiles, reactor). */
 export const loadoutOfWeap = (w: readonly number[]): Loadout => loadoutFor([w[0], 0, 0, 0, 0, w[1], w[2], w[3]]);
 
