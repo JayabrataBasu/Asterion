@@ -1,0 +1,87 @@
+/** P8 lighting that hulls, stations and the ground share (all inside existing passes: no new GPU pass).
+ *  1. Blinn-Phong from the star (hullSpec): a tight lobe and a faint sheen, so a highlight slides over plating as a
+ *     ship turns; the matcher turns the lit cells into the bright glyph.
+ *  2. A few point lights from effects (FxLights): explosions, muzzle flashes, missile heads and the pilot's own
+ *     engines, as a uniform array (FX_LIGHTS) read by fxLight in the hull shaders and (the two strongest) the terrain.
+ *  Pure scalars and fixed typed arrays: a frame allocates nothing. */
+import type { Weapon } from './weapon';
+import { BOOM_T, MAX_BOOMS } from './weapon';
+
+/** The tight lobe's exponent and strength, and the broad sheen's. */
+export const SPEC_POW = 28, SPEC_K = 1.2, SHEEN_K = 0.1;
+/** Lights at once in a hull shader, and in the terrain's. */
+export const FX_LIGHTS = 5, FX_GROUND = 2;
+
+/** GLSL for a hull shader: uniforms, `hullSpec(n, rel)` (needs L) and `fxLight(rel, n)`. rel: the point relative to the camera. */
+export const HULL_LIGHT_GLSL = `
+uniform vec4 uFxP[${FX_LIGHTS}];   // P8 effect lights: camera-relative position, reach (units)
+uniform vec3 uFxC[${FX_LIGHTS}];   // colour times strength (0: unused)
+vec3 hullSpec(vec3 n, vec3 rel){
+  vec3 Ln = normalize(L), Hh = normalize(Ln - normalize(rel));
+  float nh = max(dot(n, Hh), 0.0), lit = step(0.0, dot(n, Ln));
+  return vec3(1.0, 0.93, 0.78) * (pow(nh, ${SPEC_POW.toFixed(1)}) * ${SPEC_K.toFixed(2)} + pow(nh, 5.0) * ${SHEEN_K.toFixed(2)}) * lit;
+}
+vec3 fxLight(vec3 rel, vec3 n){
+  vec3 s = vec3(0.0);
+  for (int i = 0; i < ${FX_LIGHTS}; i++) {
+    vec3 d = uFxP[i].xyz - rel; float q = dot(d, d), R = max(uFxP[i].w, 1.0);
+    s += uFxC[i] * (0.35 + 0.65 * max(dot(n, d * inversesqrt(q + 1e-3)), 0.0)) / (1.0 + q / (R * R));
+  }
+  return s;
+}
+`;
+
+/** Effect colours (linear, before strength). */
+const BOOM_C = [1.0, 0.6, 0.26], MUZ_C = [1.0, 0.86, 0.5], MSL_C = [1.0, 0.5, 0.2], ENG_C = [0.35, 0.55, 1.0];
+
+export class FxLights {
+  /** xyz relative to the camera, reach; as the uniform arrays. */
+  readonly pos = new Float32Array(FX_LIGHTS * 4);
+  readonly col = new Float32Array(FX_LIGHTS * 3);
+  private readonly score = new Float32Array(FX_LIGHTS);
+  /** Lights in use. */
+  n = 0;
+
+  clear(): void { this.n = 0; this.pos.fill(0); this.col.fill(0); this.score.fill(0); for (let i = 0; i < FX_LIGHTS; i++) this.pos[i * 4 + 3] = 1; }
+
+  /** Offer a light at a point relative to the camera; it keeps the strongest FX_LIGHTS by their pull on the camera. */
+  add(x: number, y: number, z: number, reach: number, c: readonly number[], k: number): void {
+    if (k <= 0.01) return;
+    const d2 = x * x + y * y + z * z, s = k * reach * reach / (d2 + reach * reach);
+    let slot = -1;
+    if (this.n < FX_LIGHTS) slot = this.n++;
+    else { let w = 0; for (let i = 1; i < FX_LIGHTS; i++) if (this.score[i] < this.score[w]) w = i; if (this.score[w] < s) slot = w; }
+    if (slot < 0) return;
+    this.score[slot] = s;
+    this.pos[slot * 4] = x; this.pos[slot * 4 + 1] = y; this.pos[slot * 4 + 2] = z; this.pos[slot * 4 + 3] = reach;
+    this.col[slot * 3] = c[0] * k; this.col[slot * 3 + 1] = c[1] * k; this.col[slot * 3 + 2] = c[2] * k;
+  }
+
+  /** One frame: the gun's explosions, muzzle flash and missiles, then the pilot's engines (`engine` 0..1 at `ex, ey, ez`, camera-relative). */
+  gather(w: Weapon | null, cx: number, cy: number, cz: number, engine = 0, ex = 0, ey = 0, ez = 0): void {
+    this.clear();
+    if (w) {
+      for (let i = 0; i < MAX_BOOMS; i++) {
+        const bt = w.bt[i];
+        if (bt <= 0) continue;
+        const a = BOOM_T - bt, r = w.br[i];
+        this.add(w.bx[i] - cx, w.by[i] - cy, w.bz[i] - cz, Math.max(10, r * 3.2), BOOM_C, 3.2 * Math.exp(-a * 3.2) * (a < 0.06 ? 0.6 + 6 * a : 1));
+      }
+      if (w.flashT > 0) this.add(w.muzzle.x - cx, w.muzzle.y - cy, w.muzzle.z - cz, 14, MUZ_C, 1.6 * Math.min(1, w.flashT / 0.04));
+      for (let i = 0; i < w.mc; i++) this.add(w.mx[i] - cx, w.my[i] - cy, w.mz[i] - cz, 16, MSL_C, 1.2);
+    }
+    if (engine > 0.05) this.add(ex, ey, ez, 16, ENG_C, 0.7 * engine);
+    this.sort();
+  }
+
+  /** Strongest first, so that the terrain (FX_GROUND lights) takes the best. */
+  private sort(): void {
+    const P = this.pos, C = this.col, S = this.score;
+    for (let i = 1; i < this.n; i++) for (let j = i; j > 0 && S[j] > S[j - 1]; j--) {
+      const a = j * 4, b = a - 4, c = j * 3, d = c - 3;
+      for (let k = 0; k < 4; k++) { const t = P[a + k]; P[a + k] = P[b + k]; P[b + k] = t; }
+      for (let k = 0; k < 3; k++) { const t = C[c + k]; C[c + k] = C[d + k]; C[d + k] = t; }
+      const t = S[j]; S[j] = S[j - 1]; S[j - 1] = t;
+    }
+  }
+}

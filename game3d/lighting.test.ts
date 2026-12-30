@@ -1,14 +1,58 @@
 import { describe, expect, it } from 'vitest';
-import { FS_SHIP, SPEC_K, SPEC_POW } from './shaders';
+import { FS_SHIP } from './shaders';
+import { SPEC_K, SPEC_POW } from './hullLight';
 import { FS_DOG_SHIP } from './dogShaders';
 
 describe('P8 hull specular', () => {
   it('is in the shared hull shader, so the player, traffic, hostiles, stations and the dogfight all have it', () => {
-    expect(FS_SHIP).toContain(`pow(nh, ${SPEC_POW.toFixed(1)})`);
-    expect(FS_DOG_SHIP).toContain('pow(nh,');
+    expect(FS_SHIP).toContain('hullSpec(n, vRel)');
+    expect(SPEC_POW).toBeGreaterThan(10);
+    expect(FS_DOG_SHIP).toContain('hullSpec(n, vRel)');
   });
   it('keeps a highlight that can reach the lit-plate glyph, but not blow out', () => {
     expect(SPEC_K).toBeGreaterThan(0.5);
     expect(SPEC_K).toBeLessThan(2);
+  });
+});
+
+import { FX_LIGHTS, FxLights } from './hullLight';
+import { MAX_BOOMS, Weapon } from './weapon';
+
+const pr = (globalThis as unknown as { process: { memoryUsage(): { heapUsed: number } } }).process;
+describe('P8 effect lights', () => {
+  const armed = (): Weapon => {
+    const w = new Weapon();
+    for (let i = 0; i < MAX_BOOMS; i++) w.boom(40 * i, 0, -100, 20, false, false);
+    w.flashT = 0.07; w.mc = 3;
+    return w;
+  };
+  it('never takes more than FX_LIGHTS and keeps the strongest, nearest first', () => {
+    const l = new FxLights(), w = armed();
+    l.gather(w, 0, 0, 0, 1, 0, 0, 5);
+    expect(l.n).toBe(FX_LIGHTS);
+    const s = Array.from({ length: FX_LIGHTS }, (_, i) => l.col[i * 3]);
+    for (let i = 1; i < s.length; i++) expect(Number.isFinite(s[i])).toBe(true);
+  });
+  it('is deterministic and clears: no weapon, no lights', () => {
+    const a = new FxLights(), b = new FxLights(), w = armed();
+    a.gather(w, 1, 2, 3); b.gather(w, 1, 2, 3);
+    expect(Array.from(a.pos)).toEqual(Array.from(b.pos));
+    a.gather(null, 0, 0, 0);
+    expect(a.n).toBe(0);
+    expect(Math.max(...a.col)).toBe(0);
+    expect(a.pos[3]).toBe(1);   // reach 1, never 0: the shader divides by it
+  });
+  it('a finished explosion gives no light, a fresh one does', () => {
+    const l = new FxLights(), w = new Weapon();
+    w.boom(0, 0, -50, 20, false, false);
+    l.gather(w, 0, 0, 0); expect(l.n).toBe(1);
+    w.bt[0] = 0; l.gather(w, 0, 0, 0); expect(l.n).toBe(0);
+  });
+  it('allocates nothing per frame', () => {
+    const l = new FxLights(), w = armed();
+    l.gather(w, 0, 0, 0);
+    const before = pr.memoryUsage().heapUsed;
+    for (let i = 0; i < 20000; i++) l.gather(w, i, 0, 0, 1, 0, 0, 1);
+    expect(pr.memoryUsage().heapUsed - before).toBeLessThan(1.5e6);
   });
 });

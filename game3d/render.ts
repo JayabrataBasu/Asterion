@@ -16,6 +16,8 @@ import { FILL_CHARS, MATCH_IDX, MATCH_N, buildAtlas, buildRampLut, gi, type Atla
 import { FS_BLOOM_DOWN, FS_BLOOM_UP, VS_FULLSCREEN } from '../src/gfx/shaders';
 import { FS_MATCH } from '../src/gfx/spriteShaders';
 import type { Capacity, Swarm } from './combat';
+import { FX_GROUND, FxLights } from './hullLight';
+import type { Weapon } from './weapon';
 import type { SwarmCounts, SwarmView } from './combatDraw';
 import { type LayerFrame, SwarmLayer } from './combatLayer';
 import { beyondHorizon, inView } from './cull';
@@ -72,6 +74,8 @@ export interface Frame3 {
    *  material and band only; 2 held, as plain, a cell changing band only once its luminance passes the edge by HOLD
    *  (see keepsHistory). */
   stab: 0 | 1 | 2;
+  /** P8: the gun, whose explosions, muzzle flash and missiles light nearby hulls and the ground (hullLight.ts). */
+  fx?: Weapon;
 }
 
 /** Vertical field of view, fixed. */
@@ -226,6 +230,7 @@ export class Renderer3 {
   private readonly dogLayer: DogLayer | null;
   /** The station's and the ambient ships' meshes (`game` only). */
   private readonly propLayer: PropLayer | null;
+  private readonly fx = new FxLights();
   private readonly pCompDog: WebGLProgram | null = null;
   private readonly pShipDog: WebGLProgram | null = null;
   private readonly uCompDog: Loc = {}; private readonly uShipDog: Loc = {};
@@ -388,7 +393,7 @@ export class Renderer3 {
     this.uComp = this.locs(this.pComp, COMP_UNIFORMS);
     this.uGlyphs = this.locs(this.pGlyphs, ['uScene', 'uMA', 'uRamp', 'uExposure']);
     this.uHalo = this.locs(this.pHalo, ['uMA', 'uCells']);
-    this.uTerrain = this.locs(this.pTerrain, [...world, 'uGain', 'uMorphR', 'uSunFade', 'uNoise', 'uShipS', 'uShipR', 'uShipF', 'uTime', 'uEngine']);
+    this.uTerrain = this.locs(this.pTerrain, [...world, 'uGain', 'uMorphR', 'uSunFade', 'uNoise', 'uShipS', 'uShipR', 'uShipF', 'uTime', 'uEngine', 'uGxP', 'uGxC']);
     this.uResolveT = this.locs(this.pResolveT, T_RESOLVE_UNIFORMS);
     this.uRockT = this.locs(this.pRockT, world);
     this.vaoEmpty = gl.createVertexArray()!;
@@ -1142,6 +1147,11 @@ export class Renderer3 {
     const sw = f.swarm ? this.swarmLayer : null;
     this.shown = sw;
     const dog = f.dog ?? null, dl = this.dogLayer;
+    { // P8: the frame's effect lights, camera-relative, shared by the hull passes and the terrain
+      const sp = f.ship, fl = sp?.flare;
+      if (sp && fl && fl.level > 0.05) { sub(this.rel, sp.pos, f.camPos); qRotate(this.axZ, sp.q, v3z); }
+      this.fx.gather(dog ? null : f.fx ?? null, f.camPos.x, f.camPos.y, f.camPos.z, sp && fl ? fl.level : 0, this.rel.x + this.axZ.x * 6, this.rel.y + this.axZ.y * 6, this.rel.z + this.axZ.z * 6);
+    }
     if (dog && !this.pShipDog) throw new Error('this renderer was made without room for the dogfight');
     if (f.overlay && !dl) throw new Error('this renderer was made without room for cells');
     this.frameNo++;
@@ -1195,6 +1205,7 @@ export class Renderer3 {
         const fl = f.ship.flare, k = fl ? fl.level * (fl.boost ? -ENGINE_LIGHT * 1.15 : ENGINE_LIGHT) : 0;
         gl.uniform4f(u.uEngine, this.rel.x - this.axZ.x * ENGINE_AHEAD, this.rel.y - this.axZ.y * ENGINE_AHEAD, this.rel.z - this.axZ.z * ENGINE_AHEAD, k);
       } else { gl.uniform4f(u.uShipS, 0, 0, 0, 0); gl.uniform4f(u.uEngine, 0, 0, 0, 0); }
+      gl.uniform4fv(u.uGxP, this.fx.pos, 0, FX_GROUND * 4); gl.uniform3fv(u.uGxC, this.fx.col, 0, FX_GROUND * 3);
       gl.uniform1f(u.uTime, f.time);
     }
     let tiles = 0;
@@ -1321,7 +1332,7 @@ export class Renderer3 {
       gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
       if (props) { // the station and the ambient ships, as the raiders
         const dens = atmoDensity(p, f.camPos);
-        tris += this.propLayer!.draw(props, f.camPos, this.vp, fc, this.worldDep!, 0.05 + 0.25 * dens, 0.06 + 0.4 * dens, 0.09 + 0.7 * dens);
+        tris += this.propLayer!.draw(props, f.camPos, this.vp, fc, this.worldDep!, 0.05 + 0.25 * dens, 0.06 + 0.4 * dens, 0.09 + 0.7 * dens, this.fx);
       }
       if (f.ship) {
         if (dog) { gl.useProgram(this.pShipDog); u = this.uShipDog; } else { gl.useProgram(this.pShip); u = this.uShip; }
@@ -1335,6 +1346,7 @@ export class Renderer3 {
         gl.uniform3f(u.uOff, this.rel.x, this.rel.y, this.rel.z); gl.uniform1f(u.uFC, fc); gl.uniform1i(u.uDep, 6);
         const dens = atmoDensity(p, f.camPos);
         gl.uniform3f(u.uSky, 0.05 + 0.25 * dens, 0.06 + 0.4 * dens, 0.09 + 0.7 * dens);
+        if (!dog) { gl.uniform4fv(u.uFxP, this.fx.pos); gl.uniform3fv(u.uFxC, this.fx.col); }
         if (dog) {
           const g = dog.gunLight, k = g[3] > 0 ? Math.min(1, g[3]) : 0;
           gl.uniform4f(u.uGun, this.rel.x + g[0], this.rel.y + g[1], this.rel.z + g[2], k);
@@ -1695,6 +1707,6 @@ const never = (): boolean => false;
 const v3x = v3(1, 0, 0), v3y = v3(0, 1, 0), v3z = v3(0, 0, 1);
 const QZ_NONE = new Float32Array(64);
 const NO_MORPH: [number, number] = [1e9, 2e9];
-const SHIP_UNIFORMS = ['uVP', 'uRot', 'uOff', 'uFC', 'uDep', 'uSky'];
+const SHIP_UNIFORMS = ['uVP', 'uRot', 'uOff', 'uFC', 'uDep', 'uSky', 'uFxP', 'uFxC'];
 const COMP_UNIFORMS = ['uGrade', 'uScene', 'uBloom', 'uCanvas', 'uTime', 'uBloomK', 'uChroma', 'uCurve', 'uScan', 'uVig', 'uFlash', 'uHit', 'uGrain', 'uWarp'];
 const WARP_NONE = new Float32Array(24);

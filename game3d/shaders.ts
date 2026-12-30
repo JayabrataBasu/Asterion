@@ -5,6 +5,7 @@ import { FS_ASCII, NOISE } from '../src/gfx/shaders';
 import { NEBULA_GLSL } from './nebulaShaders';
 import { AO_K, AO_STEP, BAND_EDGES, BIOME_ID, FAMILIES, LIGHT_SCALE, SKY_TAIL, SKY_TAIL_H, SKY_TOP, TIER_FOG, TIER_HOLD, TMAT, familyChars } from './terrain/look';
 import { SUN, sunGlsl } from './terrain/sun';
+import { HULL_LIGHT_GLSL } from './hullLight';
 import { AIR_BODIES } from './bodyLook';
 
 /** Sun direction, as FS_SCENE's L (terrain/sun.ts holds the numbers). */
@@ -466,8 +467,6 @@ void main(){
   vW = gl_Position.w;
 }`;
 
-/** P8: Blinn-Phong on every hull and station (FS_SHIP): the tight lobe's exponent and strength, and the broad sheen's. */
-export const SPEC_POW = 28, SPEC_K = 1.2, SHEEN_K = 0.1;
 export const FS_SHIP = `#version 300 es
 precision highp float; precision highp int;
 in vec3 vN; in vec3 vCol; in vec3 vRel; in float vW;
@@ -476,6 +475,7 @@ uniform vec3 uSky;      // light from the sky / planet below, for the shadow sid
 out vec4 o;
 ${LOGDEPTH}
 ${sunGlsl(SUN.join(', '))}
+${HULL_LIGHT_GLSL}
 void main(){
   float z = logDepth(vW);
   float world = texelFetch(uDep, ivec2(gl_FragCoord.xy) / 2, 0).r;
@@ -487,10 +487,7 @@ void main(){
     float diff = max(dot(n, L), 0.0);
     float rim = pow(1.0 - abs(dot(n, normalize(-vRel))), 2.0);
     col = vCol * (0.16 + 0.9 * diff) + uSky * (0.5 + 0.5 * n.y) * 0.1 + vec3(0.1) * rim;
-    // P8 Blinn-Phong: a tight highlight and a faint sheen, from the star, that slides over the plating as the ship turns
-    vec3 Ln = normalize(L), Hh = normalize(Ln - normalize(vRel));
-    float nh = max(dot(n, Hh), 0.0), lit = step(0.0, dot(n, Ln));
-    col += vec3(1.0, 0.93, 0.78) * (pow(nh, ${SPEC_POW.toFixed(1)}) * ${SPEC_K.toFixed(2)} + pow(nh, 5.0) * ${SHEEN_K.toFixed(2)}) * lit;
+    col += hullSpec(n, vRel) + fxLight(vRel, n);   // P8: the star's highlight, and light from nearby effects (hullLight.ts)
   }
   o = vec4(col, 1.0);
   gl_FragDepth = z;
@@ -669,6 +666,7 @@ uniform float uSpacing, uCellK, uRelief, uR, uGain, uTime;
 uniform highp sampler3D uNoise;   // NOISE_N^3 lattice of hash13 (FS_NOISE3), wrapping
 uniform vec4 uShipS;              // the ship relative to the camera; w 0: no ship
 uniform vec3 uShipR, uShipF;      // its right and back axes
+uniform vec4 uGxP[2]; uniform vec3 uGxC[2];   // P8: the two strongest effect lights (hullLight.ts FxLights): position relative to the camera and reach; colour times strength
 uniform vec4 uEngine;             // the engines' glow: its centre relative to the camera; w its strength (0: none),
                                   // below 0 while boosting (the blue flame)
 uniform int uBiome;   // the kind of world (BIOME_ID): 0 Terran, 1 ice, 2 desert, 3 lava
@@ -855,6 +853,11 @@ void main(){
     vec3 e = (uEngine.w < 0.0 ? BOOST_C : ENGINE_C) * abs(uEngine.w) * fall;
     light += e * (0.35 + 0.65 * max(dot(n, normalize(de)), 0.0));
     glow = e * ENGINE_HAZE;   // and a share whatever the ground's own colour: on grass the light alone does not show
+  }
+  for (int i = 0; i < 2; i++) {   // P8: explosions, muzzle flashes and missiles light the ground
+    vec3 d = uGxP[i].xyz - vRel; float q = dot(d, d), R = max(uGxP[i].w, 1.0);
+    vec3 e = uGxC[i] / (1.0 + q / (R * R));
+    light += e * (0.35 + 0.65 * max(dot(n, normalize(d)), 0.0)); glow += e * 0.12;
   }
   vec3 c = alb * light + vec3(spec * sun * day) + glow + emit;
   oC = vec4(c, float(mat) / 255.0);

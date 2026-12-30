@@ -818,7 +818,7 @@ export class Game {
     };
     this.frame = {
       camPos: this.camera.pos, camQ: this.camera.q, ship: this.ship, planet: world.planet, time: this.session.time,
-      stab: this.frame?.stab ?? stabOf(this.params),
+      stab: this.frame?.stab ?? stabOf(this.params), fx: this.weapon,
     };
     this.snap();
   }
