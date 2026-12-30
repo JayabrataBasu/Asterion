@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { FoeKind } from './foeTable';
 import { FOE_CAP, Foes } from './foes';
 import { type Vec3, v3 } from './math';
-import { PickKind } from './pickups';
 import { COMBO_MAX, type Fx, HARD_MULT, Obj, OBJ_NAME, PTS, STAGES, SortieRun, T, dailySeed, dateKey, packKinds, planSortie, runKey } from './sortie';
 import { SORTIE_ACH, SORTIE_BACKUP, SORTIE_KEY, SORTIE_VERSION, TOP_MAX, emptyData, earned, loadSortie, parseSortie, recordRun, runOf, saveSortie, serialiseSortie } from './sortieSave';
 
@@ -210,4 +209,4 @@ describe('the Sortie record', () => {
     expect(serialiseSortie({ ...emptyData(), top: [run] })).toContain('"v":1');
   });
 });
-void PickKind; void T;
+void T;

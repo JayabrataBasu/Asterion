@@ -60,7 +60,7 @@ describe('the title screen', () => {
     const t = setup();
     expect(t.menu.screen).toBe('title');
     expect(t.at().panel.title).toBe('ASTERION');
-    expect(t.ids()).toEqual(['new', 'fly', 'dogfight', 'dest', 'start', 'options', 'help']);
+    expect(t.ids()).toEqual(['new', 'sortie', 'fly', 'dogfight', 'dest', 'start', 'options', 'help']);
     expect(t.at().state.sel).toBe('new');
     expect(t.words()).toContain('FREE FLIGHT (nothing is saved)');
   });
@@ -85,7 +85,7 @@ describe('the title screen', () => {
   it('with a save offers Continue first and selected, and asks before a new voyage erases it', () => {
     const t = setup();
     t.view.voyage = { saved: true, note: null }; t.menu.open('title', 0);
-    expect(t.ids()).toEqual(['continue', 'new', 'fly', 'dogfight', 'dest', 'start', 'options', 'help']);
+    expect(t.ids()).toEqual(['continue', 'new', 'sortie', 'fly', 'dogfight', 'dest', 'start', 'options', 'help']);
     expect(t.at().state.sel).toBe('continue');
     expect(t.key('Enter')).toEqual({ type: 'voyage', mode: 'continue' });
     expect(t.enter('new')).toBeNull();
@@ -303,11 +303,11 @@ describe('keys the menu takes', () => {
   it('moves with arrows and WASD; a held letter does not run on, a held arrow does', () => {
     const t = setup();
     t.key('KeyS');
-    expect(t.at().state.sel).toBe('fly');
+    expect(t.at().state.sel).toBe('sortie');
     t.key('KeyS', true);
-    expect(t.at().state.sel).toBe('fly');
+    expect(t.at().state.sel).toBe('sortie');
     t.key('ArrowDown', true);
-    expect(t.at().state.sel).toBe('dogfight');
+    expect(t.at().state.sel).toBe('fly');
     expect(t.menu.key('Enter', true, false, false, LATE)).toEqual({ taken: true, command: null });
   });
 
@@ -1305,5 +1305,36 @@ describe('the first hour in the screens (P5)', () => {
     for (let i = 0; i < 20 && t.at().state.sel !== 'guide'; i++) t.key('ArrowDown');
     expect(t.at().state.sel).toBe('guide');
     expect(t.key('ArrowLeft')).toEqual({ type: 'guide', on: false });
+  });
+});
+
+describe('the Sortie screens (P7b)', () => {
+  const sv = (extra: Partial<NonNullable<MenuView['sortie']>> = {}): NonNullable<MenuView['sortie']> => ({
+    hull: 'wren', hulls: [['wren', 'WREN'], ['needle', 'NEEDLE']], hard: false, seedMode: 'random', seed: 12, date: '2026-12-30', typed: false, best: 'NO RUN ON THIS SEED YET', top: [], ach: 'ACHIEVEMENTS 0 OF 8', note: '', ...extra });
+  it('the title offers Sortie; its screen lists ship, difficulty, seed, a typed seed, the launch; the launch starts a run', () => {
+    const t = setup();
+    t.view.sortie = sv();
+    const p = panelOf('sortie', t.view);
+    expect(p.rows.filter(r => r.kind === 'choice' || r.kind === 'action').map(r => (r as { id: string }).id)).toEqual(['shull', 'sdiff', 'sseed', 'sortieseed', 'sortiego', 'back']);
+    t.enter('sortie');
+    expect(t.menu.screen).toBe('sortie');
+    expect(t.at().state.sel).toBe('sortiego');
+    expect(t.key('Enter')).toEqual({ type: 'sortie', op: 'start' });
+  });
+  it('a choice becomes a pick command', () => {
+    const t = setup();
+    t.view.sortie = sv();
+    t.enter('sortie');
+    t.select('sdiff');
+    expect(t.key('ArrowRight')).toEqual({ type: 'sortiepick', field: 'diff', value: 'hard' });
+  });
+  it('the pause screen of a run abandons it; the end screen flies again, picks a new seed or leaves', () => {
+    const t = setup();
+    t.view.sortie = sv({ run: { stage: 'STAGE 2 OF 8  ESCORT', score: '1200' } });
+    expect(panelOf('pause', t.view).rows.some(r => r.kind === 'action' && r.id === 'abandon')).toBe(true);
+    t.view.sortie = sv({ end: { victory: true, head: 'h', lines: [['KILLS', '100']], beat: [], ach: [] } });
+    const p = panelOf('destroyed', t.view, 'destroyed');
+    expect(p.title).toBe('SORTIE COMPLETE');
+    expect(p.rows.filter(r => r.kind === 'action').map(r => (r as { id: string }).id)).toEqual(['relaunch', 'sortienext', 'menu']);
   });
 });

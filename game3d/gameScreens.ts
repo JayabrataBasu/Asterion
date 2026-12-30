@@ -38,7 +38,7 @@ function reserveNote(g: GalaxyChart, id: number): string {
 
 /** The screens that are panels of rows. */
 export type PanelScreen = 'title' | 'pause' | 'places' | 'options' | 'help' | 'erase' | 'nochart' | 'destroyed' | 'docked' | 'sell' | 'modules' | 'modbuy' | 'hangar' | 'hullview' | 'achievements' | 'stats' | 'trade' | 'tradegood' | 'jobs' | 'jobview'
-  | 'codex' | 'entry' | 'naming' | 'nocodex' | 'lore';
+  | 'codex' | 'entry' | 'naming' | 'nocodex' | 'lore' | 'sortie';
 /** The codex's screens: the list, one discovery, the name being typed, the note Free flight gets, and a site, lane
  *  fragment or ship log read. */
 const CODEX_SCREENS: ReadonlySet<Screen> = new Set<Screen>(['codex', 'entry', 'naming', 'nocodex', 'lore']);
@@ -99,6 +99,8 @@ export interface MenuView {
     type?: number; system?: string; standingWord?: string };
   /** A Voyage's achievements and lifetime figures (achievements.ts), for their screens; absent in Free flight. */
   progress?: { stats: readonly (readonly [string, string])[]; ach: readonly { id: string; name: string; group: string; desc: string; done: boolean; pct: number }[]; done: number };
+  /** The Sortie (P7b): its pre-run choices at the title; while a run is flown `run`; when it is over `end` (the result screen). */
+  sortie?: SortieView;
   /** Free flight's hull choice (the title and the free flight pause screen): the hull and every hull's name. */
   hullPick?: { value: string; values: readonly (readonly [string, string])[] };
   /** The active contracts, one line each, for the pause screen (a Voyage only). */
@@ -108,6 +110,17 @@ export interface MenuView {
   visited?: readonly SystemPlaces[];
   /** The title's choice when it is a body of a visited system (not remembered across visits): else HELIX's `pick`. */
   far?: FarPick | null;
+}
+
+/** What the Sortie screens show (sortie.ts, sortieSave.ts; made by the page): all words, no logic. */
+export interface SortieView {
+  hull: string; hulls: readonly (readonly [string, string])[]; hard: boolean; seedMode: 'random' | 'daily' | 'typed'; seed: number; date: string; typed: boolean;
+  /** The best on the seed picked, the top runs, the achievements line, a note (the record was set aside, or is read only). */
+  best: string; top: readonly string[]; ach: string; note: string;
+  /** A run is being flown: its stage and score words (the pause screen). */
+  run?: { stage: string; score: string };
+  /** The run is over: the result screen. */
+  end?: { victory: boolean; head: string; lines: readonly (readonly [string, string])[]; beat: readonly string[]; ach: readonly string[] };
 }
 
 /** A body (by index) of a system the Voyage save has visited, and the start there, picked at the title. */
@@ -167,7 +180,11 @@ export type Command =
   /** The first-hour guide on (restarted) or off. */
   | { type: 'guide'; on: boolean }
   | { type: 'radio'; on: boolean }
-  | { type: 'ui'; level: UiLevel };
+  | { type: 'ui'; level: UiLevel }
+  /** The Sortie's: a choice on the pre-run screen (`hull`, `diff`, `seed`), a typed seed, and start / fly again (same seed) / a new random seed / abandon. */
+  | { type: 'sortiepick'; field: 'hull' | 'diff' | 'seed'; value: string }
+  | { type: 'sortieseed'; text: string }
+  | { type: 'sortie'; op: 'start' | 'again' | 'next' | 'abandon' };
 
 /** The places of a system flown other than HELIX (HELIX: undefined, its destinations are the places). */
 export function placesOf(system: LocalSystem, body: number, start: StartId): SystemPlaces | undefined {
@@ -349,6 +366,9 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
         action('new', saved ? 'New voyage (replaces the saved one)' : 'New voyage'),
         ...(view.voyage?.next !== undefined ? [text(`   galaxy seed ${view.voyage.next}${saved && view.voyage.seed !== undefined ? `   (saved voyage: ${view.voyage.seed})` : ''}`), action('seed', '   Enter a seed for the new voyage')] : []),
         BLANK,
+        text('SORTIE (a scored run, saved apart from the voyage)'),
+        action('sortie', 'Sortie'),
+        BLANK,
         text('FREE FLIGHT (nothing is saved)'),
         action('fly', 'Fly'),
         action('dogfight', 'Dogfight (open space)'),
@@ -364,7 +384,19 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
       ],
       footer: MOVE,
     };
-    case 'pause': return {
+    case 'pause': if (view.sortie?.run) return {
+      title: 'SORTIE PAUSED',
+      rows: [
+        text(`${view.sortie.run.stage}   SCORE ${view.sortie.run.score}`),
+        BLANK,
+        action('resume', 'Resume'),
+        action('abandon', 'Abandon the sortie (ends the run, the score stands)'),
+        action('options', 'Options'),
+        action('help', 'Controls'),
+      ],
+      footer: `${MOVE}   Esc fly`,
+    };
+    else return {
       title: 'PAUSED',
       rows: [
         text(pauseHeader(view)),
@@ -461,10 +493,10 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
       };
     }
     case 'naming': {
-      if (arg === 'seed') return {
-        title: 'GALAXY SEED',
+      if (arg === 'seed' || arg === 'sortieseed') return {
+        title: arg === 'seed' ? 'GALAXY SEED' : 'SORTIE SEED',
         rows: [
-          text('A number or a word: the same seed always makes the same galaxy.'),
+          text(arg === 'seed' ? 'A number or a word: the same seed always makes the same galaxy.' : 'A number or a word: the same seed always makes the same sortie.'),
           BLANK,
           text(`SEED  ${buf}_   ${buf.length}/${NAME_MAX}`),
           BLANK,
@@ -485,6 +517,32 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
           action('back', 'Keep the catalogue name'),
         ],
         footer: 'Type A-Z 0-9 space -   Enter confirm   Esc keep',
+      };
+    }
+    case 'sortie': {
+      const so = view.sortie;
+      if (!so) return { title: 'SORTIE', rows: [text('Not available.'), BLANK, BACK], footer: 'Enter or Esc back' };
+      return {
+        title: 'SORTIE',
+        rows: [
+          text('Eight stages, six objectives, one score. Every ship is open'),
+          text('with a standard loadout. Your voyage is not touched.'),
+          text('Hard: tougher raiders, fewer pickups, no shield regen, x1.5.'),
+          BLANK,
+          { kind: 'choice', id: 'shull', label: 'Ship', value: so.hull, values: so.hulls } as Row,
+          { kind: 'choice', id: 'sdiff', label: 'Difficulty', value: so.hard ? 'hard' : 'normal', values: [['normal', 'Normal'], ['hard', 'Hard']] } as Row,
+          { kind: 'choice', id: 'sseed', label: 'Seed', value: so.seedMode, values: [['random', `Random  ${so.seedMode === 'random' ? so.seed : ''}`], ['daily', `Daily ${so.date}  ${so.seedMode === 'daily' ? so.seed : ''}`], ...(so.typed ? [['typed', `Typed  ${so.seedMode === 'typed' ? so.seed : ''}`] as const] : [])] } as Row,
+          action('sortieseed', '   Type a seed'),
+          BLANK,
+          text(so.best),
+          ...(so.top.length ? [text('TOP RUNS'), ...so.top.map(l => text('  ' + l))] : []),
+          text(so.ach),
+          ...(so.note ? [text(so.note)] : []),
+          BLANK,
+          action('sortiego', 'Launch the sortie'),
+          BACK,
+        ],
+        footer: `${MOVE}   Esc back`,
       };
     }
     case 'places': return {
@@ -533,7 +591,23 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
       ],
       footer: 'Arrows or WASD move and change   Esc back',
     };
-    case 'destroyed': return {
+    case 'destroyed': if (view.sortie?.end) {
+      const e = view.sortie.end;
+      return {
+        title: e.victory ? 'SORTIE COMPLETE' : 'SORTIE LOST',
+        rows: [
+          text(e.head), BLANK,
+          ...e.lines.map(([a, b]) => text(`${a.padEnd(24)}${b.padStart(10)}`)),
+          ...(e.beat.length ? [BLANK, ...e.beat.map(text)] : []),
+          ...(e.ach.length ? e.ach.map(text) : []),
+          BLANK,
+          action('relaunch', 'Fly again (same seed)'),
+          action('sortienext', 'New random seed'),
+          action('menu', 'Main menu'),
+        ],
+        footer: MOVE,
+      };
+    } else return {
       title: 'DESTROYED',
       rows: [
         text(view.lost?.by ? `Your ship was destroyed by a ${view.lost.by}.` : 'Your ship was lost: a collision, a hazard or too long under fire.'),
@@ -1037,6 +1111,7 @@ export class Menu {
     const top = this.top, name = (top.buf ?? '').trim(), id = top.arg ?? '';
     this.stack.pop(); this.invalidate();
     if (id === 'seed') return name ? { type: 'seed', text: name } : null;
+    if (id === 'sortieseed') return name ? { type: 'sortieseed', text: name } : null;
     const [system, key] = id.split(':').map(Number);
     return name && Number.isInteger(system) && Number.isInteger(key) ? { type: 'name', system, key, name } : null;
   }
@@ -1114,6 +1189,9 @@ export class Menu {
       }
       if (event.id === 'start') return { type: 'pick', dest: view.pick.dest, start: parseStartId(view.pick.dest, event.value) };
       if (event.id === 'hull') return { type: 'hull', id: event.value };
+      if (event.id === 'shull') return { type: 'sortiepick', field: 'hull', value: event.value };
+      if (event.id === 'sdiff') return { type: 'sortiepick', field: 'diff', value: event.value };
+      if (event.id === 'sseed') return { type: 'sortiepick', field: 'seed', value: event.value };
       if (event.id === 'ui') return { type: 'ui', level: parseUi(event.value) };
       if (event.id === 'radio') return { type: 'radio', on: event.value === '1' };
       if (event.id === 'hints') return { type: 'hints', on: event.value === '1' };
@@ -1173,6 +1251,11 @@ export class Menu {
     switch (id) {
       case 'continue': return { type: 'voyage', mode: 'continue' };
       case 'seed': this.stack.push({ screen: 'naming', state: newState('confirm'), arg: 'seed', buf: '' }); this.invalidate(); return null;
+      case 'sortie': this.stack.push({ screen: 'sortie', state: newState('sortiego') }); this.invalidate(); return null;
+      case 'sortieseed': this.stack.push({ screen: 'naming', state: newState('confirm'), arg: 'sortieseed', buf: '' }); this.invalidate(); return null;
+      case 'sortiego': this.stack = [{ screen: this.root, state: newState('sortie') }]; this.invalidate(); return { type: 'sortie', op: 'start' };
+      case 'sortienext': return { type: 'sortie', op: 'next' };
+      case 'abandon': return { type: 'sortie', op: 'abandon' };
       case 'new':
         if (!view.voyage?.saved && !view.voyage?.aside) return { type: 'voyage', mode: 'new' };
         this.stack.push({ screen: 'erase', state: newState('back') });

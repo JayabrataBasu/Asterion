@@ -109,7 +109,7 @@ export function recordRun(d: SortieData, run: Run): Beat {
     beat.previousDay = p; beat.day = run.score > p;
     if (beat.day) put(dk);
   }
-  d.top.push(run); d.top.sort((a, b) => b.score - a.score || a.time - b.time);
+  if (run.score > 0) { d.top.push(run); d.top.sort((a, b) => b.score - a.score || a.time - b.time); }
   beat.top = d.top.indexOf(run);
   if (d.top.length > TOP_MAX) d.top.length = TOP_MAX;
   if (beat.top >= TOP_MAX) beat.top = -1;

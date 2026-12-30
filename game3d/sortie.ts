@@ -114,7 +114,7 @@ export class SortieRun {
   readonly outcome = new Uint8Array(STAGES);
   // ---- the objective in play
   /** Progress 0..1 and the words of the HUD's line (made once a second or on a change, not per frame). */
-  progress = 0; line = ''; sub = '';
+  progress = 0; line = ''; sub = ''; private skey = -1;
   waves = 0; waveCap = 0; private nextWave = 0; private stageWaves = 0;
   /** A wave on its way: seconds left (0: none), its pack's size, the bearing (a unit vector) and the point it comes to (system coordinates). */
   incoming = 0; incomingN = 0; readonly bearing: Vec3 = { x: 0, y: 0, z: 1 }; readonly at: Vec3 = { x: 0, y: 0, z: 0 };
@@ -166,7 +166,7 @@ export class SortieRun {
     if (fx.lost > 0) { this.damage += fx.lost; this.stageDamage += fx.lost; fx.lost = 0; }
     if (this.phase === 'brief') {
       this.phaseT -= dt;
-      if (this.phaseT <= 0) this.beginStage(fs, p, v, fx);
+      if (this.phaseT <= 0) this.beginStage(fs, p);
       return;
     }
     if (this.phase === 'withdraw') {
@@ -193,7 +193,7 @@ export class SortieRun {
   }
 
   // ---- stage start
-  private beginStage(fs: Foes, p: Readonly<Vec3>, v: Readonly<Vec3>, fx: Fx): void {
+  private beginStage(fs: Foes, p: Readonly<Vec3>): void {
     const st = this.cur;
     this.phase = 'live'; this.stageT = 0; this.stageDamage = 0; this.waves = 0; this.nextWave = 0; this.flag = -1; this.beaconOn = false; this.convoyOn = false; this.podN = 0; this.podGot = 0;
     this.progress = 0; this.inRing = false; this.far = 0; this.convoyGo = false; this.roadT = 0;
@@ -225,10 +225,8 @@ export class SortieRun {
       }
       default: break;
     }
-    this.progress = 0;
+    this.progress = 0; this.skey = -1;
     this.nextWave = st.obj === Obj.Eliminate || st.obj === Obj.Retrieve || st.obj === Obj.Assassinate ? 0.5 : 1.5;
-    fx.say(`STAGE ${st.index + 1}: ${OBJ_NAME[st.obj]}`);
-    void v;
   }
 
   // ---- waves: telegraphed (the warning, its bearing and where it comes to), then deployed
@@ -320,13 +318,15 @@ export class SortieRun {
   private doEliminate(fs: Foes, st: Stage): void {
     const left = fs.hostiles + (this.incoming > 0 ? this.incomingN : 0) + Math.max(0, st.size - this.waves - (this.incoming > 0 ? 1 : 0)) * 3;
     this.progress = Math.min(1, this.waves / st.size * (this.waves >= st.size ? 1 - Math.min(1, fs.hostiles / 8) : 1) * 0.999);
-    this.sub = `WAVE ${Math.min(this.waves + (this.incoming > 0 ? 1 : 0), st.size)} OF ${st.size}   ${fs.hostiles} HOSTILE${fs.hostiles === 1 ? '' : 'S'}`;
+    const k = (this.waves + (this.incoming > 0 ? 100 : 0)) * 100 + fs.hostiles;
+    if (k !== this.skey) { this.skey = k; this.sub = `WAVE ${Math.min(this.waves + (this.incoming > 0 ? 1 : 0), st.size)} OF ${st.size}   ${fs.hostiles} HOSTILE${fs.hostiles === 1 ? '' : 'S'}`; }
     void left;
     if (this.waves >= st.size && this.incoming <= 0 && fs.hostiles === 0) this.endStage(true);
   }
   private doSurvive(st: Stage): void {
     this.progress = Math.min(1, this.stageT / st.size);
-    this.sub = `${Math.max(0, Math.ceil(st.size - this.stageT))} S TO HOLD`;
+    const k = Math.max(0, Math.ceil(st.size - this.stageT));
+    if (k !== this.skey) { this.skey = k; this.sub = `${k} S TO HOLD`; }
     if (this.stageT >= st.size) this.endStage(true);
   }
   private doAssassinate(fs: Foes, st: Stage): void {
@@ -335,8 +335,9 @@ export class SortieRun {
       if (i < 0) { this.flag = -1; this.progress = 1; this.endStage(true); return; }
       const d = FOES[fs.kind[i]], h = fs.hp[i];
       this.progress = 1 - (h.hull + h.shield) / ((d.hull + d.shield) * (st.finale ? this.hpm() : FLAG_HP * this.hpm()));
-      this.sub = `${st.finale ? 'DREADNOUGHT' : 'FLAGSHIP'}  HULL ${Math.ceil(h.hull)}${h.shield > 0 ? `  SHIELD ${Math.ceil(h.shield)}` : ''}`;
-    } else this.sub = 'THE FLAGSHIP IS COMING';
+      const k = Math.ceil(h.hull) * 8192 + Math.ceil(h.shield);
+      if (k !== this.skey) { this.skey = k; this.sub = `${st.finale ? 'DREADNOUGHT' : 'FLAGSHIP'}  HULL ${Math.ceil(h.hull)}${h.shield > 0 ? `  SHIELD ${Math.ceil(h.shield)}` : ''}`; }
+    } else if (this.skey !== -2) { this.skey = -2; this.sub = 'THE FLAGSHIP IS COMING'; }
   }
   private hpm(): number { return this.hard ? HARD_HP : 1; }
   private doRetrieve(p: Readonly<Vec3>, st: Stage): void {
@@ -346,7 +347,7 @@ export class SortieRun {
       if (dx * dx + dy * dy + dz * dz < POD_R * POD_R) { this.podTaken[i] = 1; this.podGot++; this.score += 75; this.objPts += 75; this.nObjective += 0; }
     }
     this.progress = this.podGot / Math.max(1, this.podN);
-    this.sub = `PODS ${this.podGot} OF ${this.podN}`;
+    if (this.skey !== this.podGot) { this.skey = this.podGot; this.sub = `PODS ${this.podGot} OF ${this.podN}`; }
     if (this.podGot >= this.podN) this.endStage(true);
     void st;
   }
@@ -355,7 +356,8 @@ export class SortieRun {
     this.inRing = dx * dx + dy * dy + dz * dz < RING_R * RING_R;
     if (this.inRing) this.roadT += dt;
     this.progress = Math.min(1, this.roadT / st.size);
-    this.sub = this.inRing ? `BEACON ${Math.round(this.progress * 100)}%` : 'GET INTO THE RING';
+    const k = Math.round(this.progress * 100) * 2 + (this.inRing ? 1 : 0);
+    if (k !== this.skey) { this.skey = k; this.sub = this.inRing ? `BEACON ${Math.round(this.progress * 100)}%` : 'GET INTO THE RING'; }
     if (this.roadT >= st.size) this.endStage(true);
   }
   private doEscort(dt: number, fs: Foes, p: Readonly<Vec3>, st: Stage): void {
@@ -368,7 +370,8 @@ export class SortieRun {
     for (let i = 0; i < FOE_CAP; i++) if (fs.live[i] && fs.side[i] === 0) { const s = fs.pos[i]; const ex = s.x - c.x, ey = s.y - c.y, ez = s.z - c.z; if (ex * ex + ey * ey + ez * ez < CONVOY_BITE_R * CONVOY_BITE_R) biters++; }
     this.convoyHull -= biters * CONVOY_BITE * dt;
     this.progress = Math.min(1, this.roadT / st.size);
-    this.sub = `CONVOY ${Math.round(this.progress * 100)}%  HULL ${Math.max(0, Math.ceil(this.convoyHull))}${this.convoyGo ? '' : '  WAITING FOR YOU'}`;
+    const k = (Math.round(this.progress * 100) * 1024 + Math.max(0, Math.ceil(this.convoyHull))) * 2 + (this.convoyGo ? 1 : 0);
+    if (k !== this.skey) { this.skey = k; this.sub = `CONVOY ${Math.round(this.progress * 100)}%  HULL ${Math.max(0, Math.ceil(this.convoyHull))}${this.convoyGo ? '' : '  WAITING FOR YOU'}`; }
     if (this.convoyHull <= 0 || this.far > CONVOY_LOST_S) { this.convoyOn = false; this.endStage(false); return; }
     if (this.roadT >= st.size) this.endStage(true);
   }

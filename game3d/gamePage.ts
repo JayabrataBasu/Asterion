@@ -47,9 +47,11 @@ import { HOME_SYSTEM, type LocalSystem, bodyName, bodyStartLabel, makeSystem } f
 import { cellAt } from './uiPanel';
 import { NEED_HUD, UI_K, type UiLevel, levelFor, shrunkNote } from './uiSize';
 import {
-  type Voyage, type VoyageStorage, eraseVoyage, loadVoyage, newVoyage, parseSeed, onArrive, onDestroyed, onJump, onLeave, onPause, onScan,
+  type Voyage, type VoyageStorage, eraseVoyage, loadVoyage, newVoyage, parseSeed, randomSeed, saveVoyage, onArrive, onDestroyed, onJump, onLeave, onPause, onScan,
 } from './voyage';
 import { BLASTS, DEATH_S, dueBlasts } from './deathSeq';
+import { type Fx, OBJ_NAME, STAGES, SortieRun, dailySeed, dateKey, runKey, dayKey } from './sortie';
+import { SORTIE_ACH, type SortieData, earned, emptyData, loadSortie, recordRun, runOf, saveSortie } from './sortieSave';
 import { PickKind, PickupToast, killRepair, killScrap, mend, newDrops, WRECK_REPAIR, WRECK_REPAIR_BELOW } from './pickups';
 import { FightHazards } from './dogHazards';
 import { STORM_BOOST_K, STORM_LEVEL, cometOffset } from './hazards';
@@ -88,6 +90,13 @@ interface Jump { dest: DestId | number; /** The galaxy system the body (by index
  *  callback and the longest time between frames. */
 interface JumpStats { to: number; swapMs: number; buildMs: number; tunnelS: number; arriveWorstMs: number; arriveGapMs: number; frames: number }
 const ARRIVAL_FRAMES = 120;
+
+/** A Sortie flown or just finished (P7b, sortie.ts): the director, its seed and choices, the director's gifts to the page, and the end screen's words. */
+interface SortieLive {
+  run: SortieRun; seed: number; hard: boolean; hull: string; daily: string; ended: boolean;
+  fx: Fx & { hs: number };
+  end?: NonNullable<NonNullable<MenuView['sortie']>['end']>;
+}
 
 function play(): void {
   const canvas = element<HTMLCanvasElement>('c'), info = element<HTMLPreElement>('info'), warn = element('warn');
@@ -138,6 +147,8 @@ function play(): void {
   // ---- the Voyage (voyage.ts): saved only while one is being flown; Free flight touches nothing of it
   let store: VoyageStorage | null = null;
   try { store = window.localStorage; } catch { /* storage refused: no voyage can be saved */ }
+  /** The real storage, kept while a Sortie runs with `store` null (so nothing of the Voyage is written, by any path). */
+  const realStore = store;
   let asideSave = false, uncopied = false;
   let kept: Voyage | null = null, voyageNote: string | null = null;
   /** The Voyage being flown, or null in Free flight and at the title. */
@@ -348,6 +359,7 @@ function play(): void {
     i.fuel = active.fuel; i.fuelMax = DRIVE.fuelMax;
     i.data = active.data; i.scrap = active.scrap; i.parts = active.parts; i.cargo = holdUsed(active); i.cargoCap = active.holdCap; hullHud(i);
     if (!game.dog) { i.hull = active.hull.hull; i.hullMax = MODS.hullMax; i.shield = active.hull.shield; i.shieldMax = SHIP.shieldMax; }
+    if (sortie) { i.fuelMax = 0; i.fuel = 0; i.cargoCap = 0; i.data = 0; i.scrap = 0; i.parts = 0; i.ore = 0; }   // a sortie has no fuel, hold or stocks to show
     i.jump = selSystem >= 0 ? jumpCost(DRIVE, active.galaxy.dist(active.galaxy.st.current, selSystem)) : -1;
     i.scoop = scooping ? SCOOP_RATE : 0;
     i.charge = charge.kind === 'charging' ? charge.left : -1;
@@ -369,6 +381,8 @@ function play(): void {
   const fought = { on: false, hull: 0, shield: 0 };   // one object, reused: no allocation per frame of a fight
   /** The ship is destroyed and the DESTROYED screen is up; `lostData`: the unsold data it cost. */
   let dead = false, lostData = 0, lostBy = -1;
+  /** The Sortie being flown or just finished (P7b), or null. While it is set `store` is null. */
+  let sortie: SortieLive | null = null;
   /** A fight is on: the Voyage's hull takes the fight's damage so far (before any save; the fight's end applies it again). */
   function settleFight(): void {
     if (active && game.dog) { const p = game.dog.sim.player; afterFight(active.hull, p.hull, p.shield); }
@@ -387,7 +401,7 @@ function play(): void {
     if (dying >= DEATH_S) { dying = -1; destroy(); }   // the hull stays hidden behind the DESTROYED screen (dead = false shows it again)
   }
   function hullTick(seconds: number): void {
-    if (active && !game.title) { achClock += seconds; if (achClock > 1) { achClock = 0; checkAch(); } }
+    if (active && !sortie && !game.title) { achClock += seconds; if (achClock > 1) { achClock = 0; checkAch(); } }
     if (active && !dead && !controls.paused && (cover.up || hyperBusy(hyper) || docking || active.docked) && game.pickups.count > 0) bankPickups();
     if (!active || dead || game.title || controls.paused || cover.up || hyperBusy(hyper) || docking || launching || active.docked) { game.pickups.idle(); game.hazards.idle(); game.salvage.idle(); game.large.idle(); return; }
     const ship = game.session.ship;
@@ -410,7 +424,8 @@ function play(): void {
     intake(active.hull, ship, seen);
     active.stats.distance += len(ship.vel) * Math.min(seconds, 0.1);
     hazardTick(seconds, ship);
-    stepHull(active.hull, seconds, selfRepairLimit(MODS.hullMax, true));   // a station exists in every Voyage: the hull mends to 25% only, the station does the rest
+    if (sortie) { const sh0 = active.hull.shield; stepHull(active.hull, seconds, 0); if (sortie.hard) active.hull.shield = Math.min(active.hull.shield, sh0); }   // a sortie: no passive repair; hard: no shield regeneration
+    else stepHull(active.hull, seconds, selfRepairLimit(MODS.hullMax, true));   // a station exists in every Voyage: the hull mends to 25% only, the station does the rest
     if (destroyed(active.hull)) { dying = 0; game.hideShip = true; game.scanned.dismissNews(); dyingTick(0); }   // the hull is hidden at once; the screen comes after the blasts
   }
   // ---- the hazard sites (hazards.ts): the sky is a function of the Voyage's clock, which runs with the frames here
@@ -456,6 +471,7 @@ function play(): void {
   }
   function handPickups(seconds: number): void {
     const v = active!, pk = game.pickups, scrap = pk.scrap + pk.bankScrap, heal = pk.heal + pk.bankHeal, ore = pk.ore + pk.bankOre;
+    if (sortie) { sortiePickups(v, pk, heal, ore); return; }
     if (scrap > 0) v.collect(scrap);
     if (ore > 0) v.collectOre(ore);
     if (heal > 0) v.hull.hull = mend(v.hull.hull, heal, MODS.hullMax);
@@ -625,6 +641,7 @@ function play(): void {
   /** Saved at once in its relaunched state (a reload then continues at HELIX); the screen waits for the pilot. */
   function destroy(): void {
     if (!active) return;
+    if (sortie) { sortie.run.fail(); sortieFinish(); return; }
     bankPickups();
     dead = true; lostData = active.data; guideDeaths++;
     lostBy = deathBy >= 0 && active.clock - deathAt < 10 ? deathBy : -1;
@@ -731,6 +748,8 @@ function play(): void {
   function foeTick(seconds: number): void {
     const fs = game.foes, v = active;
     fs.ground = foeGround;
+    game.sortieRun = sortie && !sortie.ended ? sortie.run : null;
+    if (sortie) { sortieTick(seconds); return; }
     const here = !!v && !dead && game.system.id === v.galaxy.st.current;
     fs.enabled = here && !game.dog && !game.title && !foesOff && !safeStart();
     if (fs.enabled && !foesWere) fs.arrive();
@@ -792,6 +811,143 @@ function play(): void {
     const c = foeCard(fs.kind[i] as FoeKind, fs.name[i], fs.owner[i] < 0 ? 'PIRATE' : fs.factionWord, fs.hp[i], fs.side[i] === 0);
     game.scanned.showFind(c.name, c.body, c.lines, '◆', fs.side[i] === 0 ? [1.9, 0.3, 0.25] : [0.4, 1.7, 0.55], `SCANNED ${c.name}`);
   }
+  // ---- the Sortie (P7b): a scored run of this same flight and combat. `store` is null for its whole length, so no path of the Voyage writes; only
+  // sortieSave.ts's own key and, once at the end, the Needle's tier in the Voyage save (shareTier) are written. The ship is any hull at a fixed loadout.
+  let sdata: SortieData = emptyData(), sNote = '', sLoaded = false;
+  const spick = { hull: 'wren', hard: false, seedMode: 'random' as 'random' | 'daily' | 'typed', typed: 0, rnd: randomSeed() };
+  function sortieRecords(): SortieData {
+    if (sLoaded) return sdata;
+    sLoaded = true;
+    const l = realStore ? loadSortie(realStore) : { kind: 'none' as const, data: emptyData() };
+    sdata = l.data;
+    if (l.kind === 'aside') sNote = l.reason === 'newer' ? 'The sortie records are from a newer game: kept, and this session\'s scores are not saved.' : 'The sortie records could not be read; a copy is kept.';
+    return sdata;
+  }
+  const sortieSeed = (): number => (spick.seedMode === 'daily' ? dailySeed(dateKey()) : spick.seedMode === 'typed' && spick.typed > 0 ? spick.typed : spick.rnd);
+  const nameOf = (id: string): string => shipById(id).name;
+  const clock = (t: number): string => `${Math.floor(t / 60)}:${String(Math.floor(t) % 60).padStart(2, '0')}`;
+  function sortieView(): NonNullable<MenuView['sortie']> {
+    const d = sortieRecords(), S = sortie, seed = sortieSeed(), hard = spick.hard;
+    const b = d.best[runKey(seed, hard)], bd = spick.seedMode === 'daily' ? d.best[dayKey(dateKey(), hard)] : undefined;
+    const best = b ? `BEST ON THIS SEED ${b.score}  (${b.victory ? 'WON' : `${b.stage} OF ${STAGES}`}, ${nameOf(b.hull)})${bd ? `   TODAY ${bd.score}` : ''}` : 'NO RUN ON THIS SEED YET';
+    return {
+      hull: spick.hull, hulls: HULL_IDS.map(id => [id, nameOf(id)] as const), hard, seedMode: spick.seedMode, seed, date: dateKey(), typed: spick.typed > 0,
+      best, top: d.top.slice(0, 3).map((r, i) => `${i + 1}. ${r.score}  ${nameOf(r.hull)}  ${r.hard ? 'HARD' : 'NORMAL'}  ${r.victory ? 'WON' : `${r.stage} OF ${STAGES}`}  SEED ${r.seed}`),
+      ach: `ACHIEVEMENTS ${d.ach.length} OF ${SORTIE_ACH.length}`, note: sNote,
+      run: S && !S.ended ? { stage: `STAGE ${S.run.stage + 1} OF ${STAGES}  ${OBJ_NAME[S.run.cur.obj]}`, score: String(S.run.shown) } : undefined,
+      end: S?.ended ? S.end : undefined,
+    };
+  }
+  /** A new sortie: everything of a flight begun anew, in a system the seed picks, in deep space; the voyage save is not touched. */
+  function sortieBegin(seed: number, hard: boolean, hull: string, daily: string): void {
+    settleFight();
+    store = null;
+    const v = newVoyage(seed);
+    v.docked = false; v.docks.length = 0; v.ship = hull; v.owned = ['wren', hull].filter((x, i, a) => a.indexOf(x) === i);
+    v.levels.fill(2); for (const i of [0, 5, 6, 7]) v.levels[i] = 3;   // a standard loadout: every weapon open, the rest at level 2
+    v.scrap = 0; v.missiles = 6;
+    guide.save = v.guide; guide.setOff(true); guideFlown = 0; guideBoosted = false; guideDeaths = 0; deathBy = -1;
+    active = v; applyShip();
+    v.fuel = v.fuelMax; v.hull.hull = MODS.hullMax; v.hull.shield = SHIP.shieldMax; v.hull.calm = 1e9;
+    const run = new SortieRun(seed, hard), self = { lost: 0, hullFrac: 1, shieldFrac: 1, ammoFrac: 1, hs: -1 };
+    sortie = { run, seed, hard, hull, daily, ended: false, fx: Object.assign(self, {
+      say: (t: string): void => game.scanned.announce(t),
+      drop: (kind: PickKind, x: number, y: number, z: number, val: number): void => { const o = game.flight.origin; game.pickups.spawn(kind, x - o.x, y - o.y, z - o.z, val); },
+      restock: (h: boolean): void => {
+        const sp = game.session.ship.pos, pk = game.pickups;
+        if (!h) pk.spawn(PickKind.Repair, sp.x, sp.y + 90, sp.z + 40, 15);
+        pk.spawn(PickKind.Ammo, sp.x, sp.y - 90, sp.z - 40, h ? 1 : 2); pk.spawn(PickKind.Ore, sp.x + 60, sp.y, sp.z, 14);
+      },
+    }) };
+    charge = IDLE; crushSeen = 0;
+    dead = false; dying = -1; game.hideShip = false; fought.on = false; seenFor = null; ambush = -1; menu.forget(); game.foes.reset(); game.approach.reset(); game.salvage.reset(); game.traffic.reset(); shipScan.reset(); game.pickups.clear(); game.signals.reset(); game.hazards.dispose(); game.large.reset();
+    voyageNote = null; docking = null; launching = null; repairedNow = false; pendingDock = false;
+    game.foes.scripted = true; game.foes.hpMul = hard ? 1.4 : 1; foesWere = false;
+    game.title = false;
+    menu.open('pause', performance.now());
+    refresh();
+    const n = v.galaxy.systems.length, at = n > 1 ? 1 + Math.floor(hash4(seed, 77, 0, 0) * (n - 1)) : 0;
+    beginJump(at, false, true);
+    capture();
+  }
+  /** Each frame of a sortie in place of the Voyage's hostiles: the foes are configured and stepped, their damage goes to the hull, the director plays. */
+  function sortieTick(seconds: number): void {
+    const S = sortie!, run = S.run, fs = game.foes, v = active!, fx = S.fx;
+    const here = !!v && !dead && game.system.id === v.galaxy.st.current;
+    fs.enabled = here && !game.dog && !game.title && !run.over;
+    if (!fs.enabled) { fs.step(0, 0, foeAt, foeAt, null); game.nav.view.relation = 0; return; }
+    const g = v.galaxy, sid = game.system.id;
+    if (!fs.configured || fs.system !== sid) { fs.configure(g.seed, sid, 0.5, g.systems[sid]?.faction ?? 0, ''); fs.scripted = true; fs.hpMul = S.hard ? 1.4 : 1; }
+    fs.relation = 0; game.nav.view.relation = 0;
+    const frozen = v.docked || game.holding || controls.paused || hyperBusy(hyper) || cover.up;
+    const o = game.flight.origin, p = game.session.ship.pos;
+    foeAt.x = p.x + o.x; foeAt.y = p.y + o.y; foeAt.z = p.z + o.z;
+    const dt = frozen ? 0 : Math.min(seconds, 0.1);
+    fs.step(dt, run.time, foeAt, game.session.ship.vel, null);
+    if (fs.damage > 0 && !destroyed(v.hull)) hurt(v.hull, fs.damage);
+    if (fs.damage > 0) { deathBy = fs.lastBy; deathAt = v.clock; }
+    if (fs.news) fs.news = '';
+    if (fs.radio) fs.radio = '';
+    const hs = v.hull.hull + v.hull.shield;
+    if (fx.hs >= 0 && hs < fx.hs) fx.lost += fx.hs - hs;
+    fx.hs = hs; fx.hullFrac = v.hull.hull / Math.max(1, MODS.hullMax); fx.shieldFrac = v.hull.shield / Math.max(1, SHIP.shieldMax);
+    const w = game.weapon; fx.ammoFrac = w.loadout.missile.cap > 0 ? w.ammo / w.loadout.missile.cap : 1;
+    if (dt > 0) { run.gun(w.shots, w.hits, fx.hullFrac); run.step(dt, fs, foeAt, game.session.ship.vel, fx); }
+    if (run.phase === 'won' && !S.ended) sortieFinish();
+    else if (run.phase === 'lost' && !S.ended) sortieFinish();
+  }
+  /** What the pickups of a sortie give: a repair mends the hull, a shield cell the shield, ammunition the magazine. */
+  function sortiePickups(v: Voyage, pk: typeof game.pickups, heal: number, cells: number): void {
+    const ammo = pk.ammo + pk.bankAmmo;
+    if (heal > 0) { v.hull.hull = mend(v.hull.hull, heal, MODS.hullMax); game.scanned.announce(`REPAIR +${Math.round(heal)} HULL`); }
+    if (cells > 0) { v.hull.shield = Math.min(SHIP.shieldMax, v.hull.shield + cells); game.scanned.announce(`SHIELD CELL +${Math.round(cells)}`); }
+    if (ammo > 0) { const w = game.weapon; w.ammo = Math.min(w.loadout.missile.cap, w.ammo + ammo); game.scanned.announce(`MISSILES +${Math.round(ammo)}`); }
+    pk.flush();
+  }
+  /** The run is over (won, lost or abandoned): its record kept apart, the Sortie achievements earned, the Needle's tier shared, the end screen up. */
+  function sortieFinish(): void {
+    const S = sortie!;
+    if (S.ended) return;
+    S.ended = true;
+    if (!S.run.over) S.run.fail();
+    const r = S.run.result!, d = sortieRecords();
+    const rec = runOf(r, S.seed, S.hull, S.daily, Date.now());
+    const beat = recordRun(d, rec);
+    const got = earned(d.ach, r, !!S.daily);
+    for (const a of got) d.ach.push(a.id);
+    const kept = realStore ? saveSortie(realStore, d) : false;
+    if (realStore && r.objectives > 0) shareTier(r.objectives);
+    const lines: [string, string][] = r.lines.map(l => [l.label, l.value < 0 ? `-${-l.value}` : String(l.value)]);
+    lines.push(['TOTAL', String(r.total)]);
+    const bl: string[] = [];
+    if (beat.seed && beat.previous > 0) bl.push(`NEW BEST ON THIS SEED (was ${beat.previous})`); else if (beat.seed) bl.push('FIRST SCORE ON THIS SEED');
+    if (S.daily) bl.push(beat.day ? 'TODAY\'S BEST' : `TODAY'S BEST IS ${beat.previousDay}`);
+    if (beat.top >= 0) bl.push(`RANK ${beat.top + 1} OF YOUR TOP ${d.top.length}`);
+    if (!kept) bl.push(d.readOnly ? 'Not saved: the records are from a newer game.' : 'The score could not be saved.');
+    S.end = {
+      victory: r.victory,
+      head: `SEED ${S.seed}  ${S.hard ? 'HARD' : 'NORMAL'}  ${nameOf(S.hull).toUpperCase()}${S.daily ? '  DAILY ' + S.daily : ''}\n${r.objectives} OF ${STAGES} OBJECTIVES  ${r.kills} KILLS  ACCURACY ${Math.round(r.accuracy * 100)}%  ${clock(r.time)}  CHAIN ${r.bestCombo}`,
+      lines, beat: bl, ach: got.map(a => `ACHIEVEMENT: ${a.name}`),
+    };
+    dead = true; game.halt(); game.hideShip = false;
+    menu.open('destroyed', performance.now());
+    document.exitPointerLock?.();
+    menu.invalidate();
+  }
+  /** The Needle's goal (REACH SORTIE TIER 3): the most objectives cleared in one run, written to the Voyage save's lifetime stats and nothing else.
+   *  Read as the Voyage reads it (a record that cannot be read is copied aside by loadVoyage and left alone). */
+  function shareTier(n: number): void {
+    if (!realStore) return;
+    const got = loadVoyage(realStore);
+    if (got.kind !== 'ok' || got.voyage.stats.maxTier >= n) return;
+    got.voyage.stats.maxTier = n;
+    saveVoyage(realStore, got.voyage);
+  }
+  hook({ asterionSortie: () => { const S = sortie, r = S?.run; return S && r ? `phase ${r.phase} stage ${r.stage} obj ${OBJ_NAME[r.cur.obj]} t ${r.time.toFixed(1)} score ${r.shown} kills ${r.kills} combo ${r.combo} waves ${r.waves}/${r.waveCap} inc ${r.incoming.toFixed(1)} hostiles ${game.foes.hostiles} prog ${r.progress.toFixed(2)} sub '${r.sub}' ended ${S.ended} done ${r.objectives} failed ${r.failed} dmg ${r.damage.toFixed(0)} hull ${active?.hull.hull.toFixed(0)} sh ${active?.hull.shield.toFixed(0)} seed ${S.seed} ${S.hard ? 'hard' : 'normal'}` : 'none'; },
+    asterionSortieSkip: () => { const r = sortie?.run; if (!r) return 'none'; (r as unknown as { endStage(d: boolean): void }).endStage(true); return 'ok'; },
+    asterionSortieStart: (seed: number, hard: boolean, hull = 'wren') => { sortieBegin(seed, hard, hull, ''); return 'ok'; },
+    asterionSortieKill: () => { const fs = game.foes; let n = 0; for (let i = 0; i < FOE_CAP; i++) if (fs.live[i] && fs.side[i] === 0) { fs.damageFoe(i, 1e6, 0, true); n++; } return n; } });
+
   // for the harness: the foes' figures, a foe put ahead of the ship, the standing here set, the foes switched off
   hook({
     asterionFoes: () => { const fs = game.foes, v = active, f = fs.faction; return `en ${fs.enabled} conf ${fs.configured} sys ${fs.system} tier ${fs.tier} rel ${fs.relation} flagged ${fs.flagged} hostiles ${fs.hostiles} allies ${fs.allies} nearest ${fs.nearest.toFixed(0)} kills ${fs.kills} bolts ${fs.bc} debris ${fs.debris} turret ${fs.turretShots} hits ${fs.hits} pen ${fs.penalties} ms ${fs.lastMs.toFixed(3)} hull ${v?.hull.hull.toFixed(1)} shield ${v?.hull.shield.toFixed(1)} rep ${v?.rep[f]?.toFixed(3)} scrap ${v?.scrap} ore ${v?.ore} data ${v?.data} relics ${v?.parts} kills ${v?.stats.kills} bosses ${v?.stats.bosses} target ${game.target.index - game.foeIndex} danger ${game.hud.input.danger} feed '${game.foeHud.feed.lines[0]}' clock ${v?.clock.toFixed(1)}`; },
@@ -849,7 +1005,7 @@ function play(): void {
   function scanTick(seconds: number): void {
     const v = game.nav.view, sc = game.scan, sites = game.sites;
     // the sites (sites.ts) show in a Voyage of the system flown, as its record has them
-    const here = !!active && !dead && game.system.id === active.galaxy.st.current;
+    const here = !!active && !dead && !sortie && game.system.id === active.galaxy.st.current;   // a sortie: no sites, station, traffic or surface finds
     sites.enabled = here;
     game.station.enabled = here;
     // the ambient ships live in the system of the Voyage's record, not in a fight; their plan is made once a visit from the
@@ -871,7 +1027,7 @@ function play(): void {
       }
       sg.sync(active!.galaxy.scannedIn(game.system.id));
     }
-    if (!active || dead || game.title || game.holding || game.dog || controls.paused || cover.up || hyperBusy(hyper) ||
+    if (!active || dead || sortie || game.title || game.holding || game.dog || controls.paused || cover.up || hyperBusy(hyper) ||
       game.system.id !== active.galaxy.st.current) {
       sg.idle();
       if (sc.progress > 0 || sc.prompt) sc.reset();
@@ -1449,10 +1605,10 @@ function play(): void {
   let nextSeed = parseSeed(new URLSearchParams(location.search).get('seed') ?? '') ?? starterSeed();   // ?seed= fixes it (harness, shared galaxies)
   const menu = new Menu(() => ({
     debug: debugOn, hints: extras.showHints, guide: active ? !guide.off : undefined, radio: radioOn, ui: uiChosen, here: game.flight.body.dest ? { dest: game.flight.body.dest, start: game.start } : pick, pick, options, fighting: !!game.dog, refused,
-    system: placesOf(game.system, game.flight.active, game.start), voyaging: !!active, charging: charge.kind === 'charging', visited: visitedNow(), far,
-    lost: dead ? { data: lostData, by: lostBy >= 0 ? FOES[lostBy]?.name : undefined, hint: lostBy >= 0 ? FOES[lostBy]?.hint : undefined } : undefined, jobLines: active ? activeLines(active) : undefined, docked: active?.docked ? dockedView() : undefined,
-    progress: active ? progressView() : undefined, hullPick: active ? undefined : { value: freeHull, values: HULL_IDS.map(id => [id, shipById(id).name] as const) },
-    chart: () => game.chart(), galaxy: () => (active ? galaxyChartOf(active) : null), codex: () => (active ? codexOf(active, systemsOf()) : null), voyage: { saved: !!kept, note: voyageNote, aside: asideSave, uncopied, seed: kept?.galaxy.seed, next: nextSeed },
+    system: placesOf(game.system, game.flight.active, game.start), voyaging: !!active && !sortie, sortie: sortieView(), charging: charge.kind === 'charging', visited: visitedNow(), far,
+    lost: dead ? { data: lostData, by: lostBy >= 0 ? FOES[lostBy]?.name : undefined, hint: lostBy >= 0 ? FOES[lostBy]?.hint : undefined } : undefined, jobLines: active && !sortie ? activeLines(active) : undefined, docked: active?.docked ? dockedView() : undefined,
+    progress: active && !sortie ? progressView() : undefined, hullPick: active ? undefined : { value: freeHull, values: HULL_IDS.map(id => [id, shipById(id).name] as const) },
+    chart: () => game.chart(), galaxy: () => (active && !sortie ? galaxyChartOf(active) : null), codex: () => (active && !sortie ? codexOf(active, systemsOf()) : null), voyage: { saved: !!kept, note: voyageNote, aside: asideSave, uncopied, seed: kept?.galaxy.seed, next: nextSeed },
   }), titled ? 'title' : 'pause', performance.now());
 
   const cover = new Cover<Jump>();
@@ -1523,6 +1679,7 @@ function play(): void {
     if (dead && a !== 'readout') return;   // behind the DESTROYED screen only the readout key works
     if (game.title || ((cover.up || hyperBusy(hyper)) && a !== 'readout')) return; // one thing at a time
     if ((docking || active?.docked) && a !== 'readout' && a !== 'hud') return;   // docked: no fight, no map, no jump
+    if (sortie && (a === 'dock' || a === 'chart' || a === 'codex' || a === 'fight' || a === 'place' || a === 'restart')) return;   // a sortie is one flight: no station, chart, codex, dogfight or restart
     if (a === 'dock') { tryDock(); return; }
     if (a === 'map') { openMap(); return; }
     if (a === 'chart') { openMap(true); return; }
@@ -1588,7 +1745,23 @@ function play(): void {
         if (!pendingDock) capture();
         break;
       }
+      case 'sortiepick': {
+        if (command.field === 'hull' && HULL_IDS.includes(command.value)) spick.hull = command.value;
+        else if (command.field === 'diff') spick.hard = command.value === 'hard';
+        else if (command.field === 'seed' && (command.value === 'random' || command.value === 'daily' || (command.value === 'typed' && spick.typed > 0))) { spick.seedMode = command.value; if (command.value === 'random') spick.rnd = randomSeed(); }
+        break;
+      }
+      case 'sortieseed': { const n = parseSeed(command.text); if (n) { spick.typed = n; spick.seedMode = 'typed'; } break; }
+      case 'sortie': {
+        const S = sortie;
+        if (command.op === 'start') { const daily = spick.seedMode === 'daily' ? dateKey() : ''; sortieBegin(sortieSeed(), spick.hard, spick.hull, daily); if (spick.seedMode === 'random') spick.rnd = randomSeed(); }
+        else if (command.op === 'again' && S) sortieBegin(S.seed, S.hard, S.hull, S.daily);
+        else if (command.op === 'next' && S) sortieBegin(randomSeed(), S.hard, S.hull, '');
+        else if (command.op === 'abandon' && S && !S.ended) { S.run.fail(); sortieFinish(); }
+        break;
+      }
       case 'relaunch': {
+        if (sortie) { run({ type: 'sortie', op: 'again' }); break; }
         // after a destruction (already saved as relaunched): HELIX's orbit; the flight starts again as a Voyage's does
         if (!active) break;
         dead = false; dying = -1; game.hideShip = false; fought.on = false; seenFor = null; charge = IDLE; ambush = -1; game.foes.reset(); game.salvage.reset(); game.traffic.reset(); shipScan.reset(); game.pickups.clear(); game.signals.reset(); game.large.reset();
@@ -1636,7 +1809,8 @@ function play(): void {
       case 'restart': act('restart'); break;
       case 'savequit': case 'title': {
         settleFight();
-        const failed = !!active && (!store || !counted(onLeave));
+        const failed = !!active && !sortie && (!store || !counted(onLeave));
+        if (sortie) { sortie = null; game.sortieRun = null; store = realStore; }   // the sortie is over; the voyage save is read again below
         active = null; applyShip(); charge = IDLE; dead = false; dying = -1; game.hideShip = false; fought.on = false; docking = null; launching = null; pendingDock = false;
         readSave();
         if (failed) voyageNote = 'The voyage could not be saved.';

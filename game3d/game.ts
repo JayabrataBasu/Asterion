@@ -40,6 +40,8 @@ import { TrafficPainter } from './trafficDraw';
 import { Radio } from './trafficRadio';
 import { FOE_CAP, Foes } from './foes';
 import { FoeHud, FoePainter } from './foeDraw';
+import { SortieHud } from './sortieHud';
+import type { SortieRun } from './sortie';
 import { TARGET_FIRST, dangerState, nextHostile } from './foeTable';
 import { Props, sizeFoes, sizeTraffic } from './props';
 import { ApproachHud, forTarget, putDist, readApproach } from './approachHud';
@@ -136,6 +138,8 @@ export class Game {
   private readonly foePaint = new FoePainter();
   /** Their brackets, the hit marks and the kill feed (foeDraw.ts). */
   readonly foeHud = new FoeHud();
+  /** P7b: the Sortie flown (set by the page; null: none) and the HUD that paints it. */
+  sortieRun: SortieRun | null = null; private readonly sortieHud = new SortieHud();
   /** The first foe's index among the points T picks from. */
   get foeIndex(): number { return this.stationIndex + 1 + TRAFFIC_CAP; }
   /** The station's and the ships' meshes this frame (props.ts). */
@@ -591,6 +595,10 @@ export class Game {
       const c = this.clear;
       this.foeHud.labels = this.labels; this.foeHud.paint(ui, this.proj, this.foes, session.ship.pos, this.target.index - this.foeIndex, c.cols, c.rows, c.rcols ?? 0, c.rrows ?? 0, this.stationClock);
     }
+    if (this.sortieRun && !dog && shown && hudOn && !this.holding) {
+      this.proj.set(camera.pos, camera.q, renderer.uiCols, renderer.uiRows, TAN_Y);
+      this.sortieHud.paint(ui, this.proj, this.sortieRun, this.foes, this.flight.origin, session.ship.pos, renderer.uiCols, renderer.uiRows);
+    }
     this.tagW = 0;
     if (!dog && shown && hudOn && st.shown && !this.holding && this.target.index !== this.stationIndex) this.stationTag();
     if (!dog && shown && hudOn && !this.holding && this.traffic.enabled) this.trafficTags();
@@ -615,7 +623,7 @@ export class Game {
       this.weap = MODS.weap; this.weapShip = this.shipSet; w.setLoadout(withHull(loadoutOfWeap(MODS.weap), SHIP));
       if (first && w.loadout.has[keepSel]) { w.sel = keepSel; w.setLoadout(w.loadout); }
     }
-    w.free = i.fuelMax <= 0;
+    w.free = i.fuelMax <= 0 && !this.sortieRun;   // a sortie has no fuel, but its magazine is real
     if (!w.free) this.freeLoaded = false;
     if (w.free && !this.freeLoaded) { this.freeLoaded = true; w.ammo = w.loadout.missile.cap; }
     const nose = noseOf(this.gunNose, ship.q);

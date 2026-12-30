@@ -17,7 +17,7 @@ export const tradeValue = (id: string): number => (id === 'wren' ? 0 : Math.floo
 /** The goal that opens a hull's slip, in words, and whether the lifetime figures meet it. The 2D goals as they are, except the Needle's:
  *  its tier-3 run is the Sortie's (a later piece), so until then 25 hostiles destroyed (or the tier, once the Sortie records it) opens it. */
 export function goalText(id: string): string {
-  return id === 'needle' ? 'DESTROY 25 HOSTILES (OR REACH SORTIE TIER 3)' : UNLOCKS.find(u => u.id === id)?.need ?? '';
+  return id === 'needle' ? 'DESTROY 25 HOSTILES (OR CLEAR 3 SORTIE OBJECTIVES)' : UNLOCKS.find(u => u.id === id)?.need ?? '';
 }
 export function goalMet(id: string, s: LifeStats): boolean {
   const full = { ...s, jumps: 0, fragments: 0 };
