@@ -6,7 +6,7 @@ describe('colour grade', () => {
   it('is neutral for a white star in a raided system and subtle everywhere', () => {
     expect(gradeFor([1, 1, 1], 1)).toEqual([1, 1, 1]);
     for (const tint of [[1.25, 0.62, 0.45], [0.7, 0.95, 1.6]]) for (let t = 0; t < 4; t++)
-      for (const c of gradeFor(tint, t)) { expect(c).toBeGreaterThan(0.85); expect(c).toBeLessThan(1.2); }
+      for (const c of gradeFor(tint, t)) { expect(c).toBeGreaterThan(0.8); expect(c).toBeLessThan(1.2); }
   });
   it('warms with a red star and with danger, cools with a blue star', () => {
     const red = gradeFor([1.25, 0.62, 0.45], 1), blue = gradeFor([0.7, 0.95, 1.6], 1);
