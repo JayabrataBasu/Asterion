@@ -489,10 +489,11 @@ void main(){
   vec3 col;
   if (max(vCol.r, max(vCol.g, vCol.b)) > 1.0) col = vCol;        // glowing part
   else {
-    float diff = max(dot(n, L), 0.0);
+    float ecl = eclipse(vRel);
+    float diff = max(dot(n, L), 0.0) * ecl;
     float rim = pow(1.0 - abs(dot(n, normalize(-vRel))), 2.0);
     col = plating(vCol, vObj, vNo, vW, ${PLATE_P_SHIP.toFixed(1)}, diff) * (0.16 + 0.9 * diff) + uSky * (0.5 + 0.5 * n.y) * 0.1 + vec3(0.1) * rim;
-    col += hullSpec(n, vRel) + fxLight(vRel, n);   // P8: the star's highlight, and light from nearby effects (hullLight.ts)
+    col += hullSpec(n, vRel) * ecl + fxLight(vRel, n);   // P8: the star's highlight, and light from nearby effects (hullLight.ts)
   }
   o = vec4(col, 1.0);
   gl_FragDepth = z;

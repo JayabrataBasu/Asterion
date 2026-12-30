@@ -13,6 +13,8 @@ export const SPEC_POW = 28, SPEC_K = 1.2, SHEEN_K = 0.1;
 export const PANEL_NEAR = 25, PANEL_FAR = 50;
 /** Panel size (units) on the pilot's and other ships' hulls, and on a station's. */
 export const PLATE_P_SHIP = 3, PLATE_P_STATION = 14;
+/** How much of the star's light a hull keeps inside the planet's shadow. */
+export const ECLIPSE_DARK = 0.2;
 /** Lights at once in a hull shader, and in the terrain's. */
 export const FX_LIGHTS = 5, FX_GROUND = 2;
 
@@ -20,6 +22,13 @@ export const FX_LIGHTS = 5, FX_GROUND = 2;
 export const HULL_LIGHT_GLSL = `
 uniform vec4 uFxP[${FX_LIGHTS}];   // P8 effect lights: camera-relative position, reach (units)
 uniform vec3 uFxC[${FX_LIGHTS}];   // colour times strength (0: unused)
+uniform vec4 uPl;   // P8 eclipse: the active planet's centre relative to the camera, its radius (0: none)
+float eclipse(vec3 rel){   // 1 in the star's light, ${ECLIPSE_DARK.toFixed(2)} (not black) in the planet's shadow, soft over its rim
+  vec3 oc = rel - uPl.xyz; float b = dot(oc, normalize(L));
+  if (b >= 0.0 || uPl.w <= 0.0) return 1.0;
+  float d = sqrt(max(dot(oc, oc) - b * b, 0.0));
+  return mix(${ECLIPSE_DARK.toFixed(2)}, 1.0, smoothstep(0.96 * uPl.w, 1.04 * uPl.w, d));
+}
 vec3 hullSpec(vec3 n, vec3 rel){
   vec3 Ln = normalize(L), Hh = normalize(Ln - normalize(rel));
   float nh = max(dot(n, Hh), 0.0), lit = step(0.0, dot(n, Ln));

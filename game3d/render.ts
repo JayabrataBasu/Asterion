@@ -233,6 +233,8 @@ export class Renderer3 {
   /** The station's and the ambient ships' meshes (`game` only). */
   private readonly propLayer: PropLayer | null;
   private readonly fx = new FxLights();
+  /** P8: the active planet for the hulls' eclipse (uPl): its centre relative to the camera, and its radius. */
+  private readonly plShadow = new Float32Array(4);
   private readonly pCompDog: WebGLProgram | null = null;
   private readonly pShipDog: WebGLProgram | null = null;
   private readonly uCompDog: Loc = {}; private readonly uShipDog: Loc = {};
@@ -1149,6 +1151,7 @@ export class Renderer3 {
     const sw = f.swarm ? this.swarmLayer : null;
     this.shown = sw;
     const dog = f.dog ?? null, dl = this.dogLayer;
+    { const q = this.plShadow, pr = f.planet.radius; q[0] = f.planet.center.x - f.camPos.x; q[1] = f.planet.center.y - f.camPos.y; q[2] = f.planet.center.z - f.camPos.z; q[3] = f.planet.kind === 'gas' ? 0 : pr; }   // P8: eclipse: not a gas giant (its cloud tops are no solid shadow)
     { // P8: the frame's effect lights, camera-relative, shared by the hull passes and the terrain
       const sp = f.ship, fl = sp?.flare;
       if (sp && fl && fl.level > 0.05) { sub(this.rel, sp.pos, f.camPos); qRotate(this.axZ, sp.q, v3z); }
@@ -1334,7 +1337,7 @@ export class Renderer3 {
       gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
       if (props) { // the station and the ambient ships, as the raiders
         const dens = atmoDensity(p, f.camPos);
-        tris += this.propLayer!.draw(props, f.camPos, this.vp, fc, this.worldDep!, 0.05 + 0.25 * dens, 0.06 + 0.4 * dens, 0.09 + 0.7 * dens, this.fx, f.time);
+        tris += this.propLayer!.draw(props, f.camPos, this.vp, fc, this.worldDep!, 0.05 + 0.25 * dens, 0.06 + 0.4 * dens, 0.09 + 0.7 * dens, this.fx, f.time, this.plShadow);
       }
       if (f.ship) {
         if (dog) { gl.useProgram(this.pShipDog); u = this.uShipDog; } else { gl.useProgram(this.pShip); u = this.uShip; }
@@ -1348,7 +1351,7 @@ export class Renderer3 {
         gl.uniform3f(u.uOff, this.rel.x, this.rel.y, this.rel.z); gl.uniform1f(u.uFC, fc); gl.uniform1i(u.uDep, 6);
         const dens = atmoDensity(p, f.camPos);
         gl.uniform3f(u.uSky, 0.05 + 0.25 * dens, 0.06 + 0.4 * dens, 0.09 + 0.7 * dens);
-        if (!dog) { gl.uniform4fv(u.uFxP, this.fx.pos); gl.uniform3fv(u.uFxC, this.fx.col); }
+        if (!dog) { gl.uniform4fv(u.uPl, this.plShadow); gl.uniform4fv(u.uFxP, this.fx.pos); gl.uniform3fv(u.uFxC, this.fx.col); }
         if (dog) {
           const g = dog.gunLight, k = g[3] > 0 ? Math.min(1, g[3]) : 0;
           gl.uniform4f(u.uGun, this.rel.x + g[0], this.rel.y + g[1], this.rel.z + g[2], k);
@@ -1710,6 +1713,6 @@ const never = (): boolean => false;
 const v3x = v3(1, 0, 0), v3y = v3(0, 1, 0), v3z = v3(0, 0, 1);
 const QZ_NONE = new Float32Array(64);
 const NO_MORPH: [number, number] = [1e9, 2e9];
-const SHIP_UNIFORMS = ['uVP', 'uRot', 'uOff', 'uFC', 'uDep', 'uSky', 'uFxP', 'uFxC'];
+const SHIP_UNIFORMS = ['uVP', 'uRot', 'uOff', 'uFC', 'uDep', 'uSky', 'uFxP', 'uFxC', 'uPl'];
 const COMP_UNIFORMS = ['uGrade', 'uScene', 'uBloom', 'uCanvas', 'uTime', 'uBloomK', 'uChroma', 'uCurve', 'uScan', 'uVig', 'uFlash', 'uHit', 'uGrain', 'uWarp'];
 const WARP_NONE = new Float32Array(24);

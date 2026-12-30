@@ -64,9 +64,10 @@ void main(){
   if (texelFetch(uDep, ivec2(gl_FragCoord.xy) / 2, 0).r < z) discard;
   vec3 n = normalize(vN), col = vCol;
   if (vLit == 1) {
-    float diff = max(dot(n, normalize(L)), 0.0);
+    float ecl = eclipse(vRel);
+    float diff = max(dot(n, normalize(L)), 0.0) * ecl;
     float rim = pow(1.0 - abs(dot(n, normalize(-vRel))), 2.0);
-    col = plating(vCol, vObj, vNo, vW, uLift < 0.5 ? ${PLATE_P_STATION.toFixed(1)} : ${PLATE_P_SHIP.toFixed(1)}, diff) * (0.13 + 0.32 * uLift + (0.95 - 0.1 * uLift) * diff) + uSky * (0.5 + 0.5 * n.y) * 0.1 + vec3(0.07 + 0.22 * uLift) * rim + hullSpec(n, vRel) * (1.0 - 0.5 * uLift) + fxLight(vRel, n);   // P8: highlight, effect lights
+    col = plating(vCol, vObj, vNo, vW, uLift < 0.5 ? ${PLATE_P_STATION.toFixed(1)} : ${PLATE_P_SHIP.toFixed(1)}, diff) * (0.13 + 0.32 * uLift + (0.95 - 0.1 * uLift) * diff) + uSky * (0.5 + 0.5 * n.y) * 0.1 + vec3(0.07 + 0.22 * uLift) * rim + hullSpec(n, vRel) * (1.0 - 0.5 * uLift) * ecl + fxLight(vRel, n);   // P8: highlight, effect lights
     if (uLift < 0.5) col += windows(vObj, vNo, diff, vW, uT);                          // P8: a station's lit windows
   }
   float dens = clamp((uSky.b - 0.09) / 0.7, 0.0, 1.0);                             // in air (uSky: the sky's light where the camera is) a far hull goes into the haze
@@ -87,7 +88,7 @@ export class PropLayer {
 
   constructor(private readonly gl: WebGL2RenderingContext, prog: (vs: string, fs: string) => WebGLProgram) {
     this.prog = prog(VS_PROP, FS_PROP);
-    for (const n of ['uVP', 'uRot', 'uOff', 'uLivery', 'uGlow', 'uDep', 'uSky', 'uFC', 'uLift', 'uFxP', 'uFxC', 'uT']) this.u[n] = gl.getUniformLocation(this.prog, n);
+    for (const n of ['uVP', 'uRot', 'uOff', 'uLivery', 'uGlow', 'uDep', 'uSky', 'uFC', 'uLift', 'uFxP', 'uFxC', 'uT', 'uPl']) this.u[n] = gl.getUniformLocation(this.prog, n);
     let verts = 0;
     this.first = new Int32Array(PROP_MESHES.length); this.count = new Int32Array(PROP_MESHES.length);
     PROP_MESHES.forEach((m, i) => { this.first[i] = verts; this.count[i] = m.pos.length / 3; verts += m.pos.length / 3; });
@@ -103,14 +104,14 @@ export class PropLayer {
   }
 
   /** The props of `p` (positions relative to `cam`), into the bound ships' target (depth test on). Returns the triangles. */
-  draw(p: Props, cam: Readonly<Vec3>, vp: Float32Array, fc: number, worldDepth: WebGLTexture, skyR: number, skyG: number, skyB: number, fx?: FxLights, time = 0): number {
+  draw(p: Props, cam: Readonly<Vec3>, vp: Float32Array, fc: number, worldDepth: WebGLTexture, skyR: number, skyG: number, skyB: number, fx?: FxLights, time = 0, pl?: Float32Array): number {
     const gl = this.gl, u = this.u, m = this.m;
     this.tris = 0;
     if (p.n === 0) return 0;
     gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, worldDepth);
     gl.useProgram(this.prog);
     gl.uniformMatrix4fv(u.uVP, false, vp); gl.uniform1f(u.uFC, fc); gl.uniform1i(u.uDep, 6); gl.uniform3f(u.uSky, skyR, skyG, skyB);
-    gl.uniform1f(u.uT, time);
+    gl.uniform1f(u.uT, time); if (pl) gl.uniform4fv(u.uPl, pl);
     if (fx) { gl.uniform4fv(u.uFxP, fx.pos); gl.uniform3fv(u.uFxC, fx.col); }
     gl.bindVertexArray(this.vao);
     for (let i = 0; i < p.n; i++) {

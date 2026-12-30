@@ -127,3 +127,14 @@ describe('P8 animated phenomena', () => {
     expect(FS_FAR).toContain('(1.0 - day)');
   });
 });
+
+import { ECLIPSE_DARK } from './hullLight';
+describe('P8 eclipse', () => {
+  it('is in both hull shaders, leaves a hull some light, and is off without a planet', () => {
+    expect(FS_SHIP).toContain('eclipse(vRel)');
+    expect(FS_PROP).toContain('eclipse(vRel)');
+    expect(ECLIPSE_DARK).toBeGreaterThan(0.1);
+    expect(ECLIPSE_DARK).toBeLessThan(0.5);
+    expect(FS_SHIP).toContain('uPl.w <= 0.0');
+  });
+});
