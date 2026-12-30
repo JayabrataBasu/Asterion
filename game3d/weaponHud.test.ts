@@ -48,7 +48,7 @@ describe('the Voyage: missiles in the save and the station', () => {
   it('saves in version 12 with the magazine, and loads it back', () => {
     const v = newVoyage(1); v.levels[6] = 2; v.missiles = 5;
     const t = serialiseVoyage(v), o = JSON.parse(t);
-    expect(SAVE_VERSION).toBe(12); expect(o.v).toBe(12); expect(o.missiles).toBe(5);
+    expect(SAVE_VERSION).toBe(13); expect(o.v).toBe(13); expect(o.missiles).toBe(5);
     const w = parseVoyage(t); if (w.kind !== 'ok') throw new Error('no load');
     expect(w.voyage.missiles).toBe(5);
   });
@@ -69,12 +69,12 @@ describe('the Voyage: missiles in the save and the station', () => {
     o.levels[6] = 0; o.missiles = 5; expect((parseVoyage(JSON.stringify(o)) as { voyage: { missiles: number } }).voyage.missiles).toBe(0);
     o.levels[6] = 3; o.missiles = -4; expect((parseVoyage(JSON.stringify(o)) as { voyage: { missiles: number } }).voyage.missiles).toBe(0);
   });
-  it('buying Spread level 1 at 30 scrap opens the spread gun; Missiles level 1 the 4 magazine', () => {
+  it('buying Spread level 1 at 50 scrap opens the spread gun; Missiles level 1 the 4 magazine', () => {
     const v = newVoyage(1); v.scrap = 200;
     expect(loadoutFor(v.levels).has[1]).toBe(false);
-    expect(doBuyModule(v, 5, 0).ok).toBe(true); expect(v.scrap).toBe(170); expect(loadoutFor(v.levels).has[1]).toBe(true);
+    expect(doBuyModule(v, 5, 0).ok).toBe(true); expect(v.scrap).toBe(150); expect(loadoutFor(v.levels).has[1]).toBe(true);
     expect(doBuyModule(v, 6, 0).ok).toBe(true); expect(loadoutFor(v.levels).missile.cap).toBe(4);
-    const r = moduleRows(v, 0).find(x => x.id === 'spread')!; expect(r.scrap).toBe(55);
+    const r = moduleRows(v, 0).find(x => x.id === 'spread')!; expect(r.scrap).toBe(75);
   });
   it('the REARM row appears with the Missiles module, prices per missile at the station factor, and refills as the scrap allows', () => {
     const v = newVoyage(1); v.scrap = 100;
