@@ -941,16 +941,20 @@ function play(): void {
     asterionFace: (near = 0) => {
       const S = sortie, fs = game.foes, ship = game.session.ship, o = game.flight.origin, p = ship.pos;
       if (!S) return 'none';
-      let tx = 0, ty = 0, tz = 0, found = false;
-      const run = S.run;
-      if (fs.nearestSlot >= 0 && fs.hostiles > 0) { const q = fs.pos[fs.nearestSlot]; tx = q.x; ty = q.y; tz = q.z; found = true; near = 0; }
-      else if (run.cur.obj === 3) { for (let i = 0; i < run.podN; i++) if (!run.podTaken[i]) { tx = run.pods[i * 3]; ty = run.pods[i * 3 + 1]; tz = run.pods[i * 3 + 2]; found = true; break; } }
-      else if (run.cur.obj === 4 && run.beaconOn) { tx = run.beacon.x; ty = run.beacon.y; tz = run.beacon.z; found = true; }
-      else if (run.cur.obj === 5 && run.convoyOn) { tx = run.convoy.x; ty = run.convoy.y; tz = run.convoy.z; found = true; }
+      let tx = 0, ty = 0, tz = 0, found = false, go = 0;
+      const run = S.run, obj = run.cur.obj, live = run.phase === 'live';
+      const pt = (x: number, y: number, z: number, n: number): void => { tx = x; ty = y; tz = z; found = true; go = n; };
+      const dist = (x: number, y: number, z: number): number => Math.hypot(x - o.x - p.x, y - o.y - p.y, z - o.z - p.z);
+      if (live && obj === 3) { for (let i = 0; i < run.podN; i++) if (!run.podTaken[i]) { pt(run.pods[i * 3], run.pods[i * 3 + 1], run.pods[i * 3 + 2], 60); break; } }
+      else if (live && obj === 4 && run.beaconOn && !run.inRing) pt(run.beacon.x, run.beacon.y, run.beacon.z, 300);
+      else if (live && obj === 5 && run.convoyOn && dist(run.convoy.x, run.convoy.y, run.convoy.z) > 1400) pt(run.convoy.x, run.convoy.y, run.convoy.z, 500);
+      else if (live && obj === 2 && run.flag >= 0 && fs.slotOf(run.flag) >= 0) { const q = fs.pos[fs.slotOf(run.flag)]; pt(q.x, q.y, q.z, 600); }
+      else if (fs.nearestSlot >= 0 && fs.hostiles > 0) { const q = fs.pos[fs.nearestSlot]; pt(q.x, q.y, q.z, (obj === 4 && run.inRing) || obj === 5 ? 0 : 600); }
       if (!found) return 'idle';
+      void near;
       let dx = tx - o.x - p.x, dy = ty - o.y - p.y, dz = tz - o.z - p.z; const d = Math.hypot(dx, dy, dz) || 1;
       dx /= d; dy /= d; dz /= d;
-      if (near > 0 && d > near) { p.x += dx * (d - near); p.y += dy * (d - near); p.z += dz * (d - near); Object.assign(ship.prevPos, p); }
+      if (go > 0 && d > go) { p.x += dx * (d - go); p.y += dy * (d - go); p.z += dz * (d - go); Object.assign(ship.prevPos, p); }
       const back = v3(-dx, -dy, -dz), right = cross(v3(), v3(0, 1, 0), back), rl = Math.hypot(right.x, right.y, right.z) || 1;
       right.x /= rl; right.y /= rl; right.z /= rl;
       const up = cross(v3(), back, right);

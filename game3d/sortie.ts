@@ -39,7 +39,7 @@ export interface Stage {
   /** The flagship's kind (Assassinate) and whether this is the finale. */
   readonly flagship: FoeKind; readonly finale: boolean;
 }
-const FLAG_KINDS: readonly FoeKind[] = [FoeKind.Gunship, FoeKind.Sniper, FoeKind.Tender];
+const FLAG_KINDS: readonly FoeKind[] = [FoeKind.Gunship, FoeKind.Sniper, FoeKind.Gunship];   // not a tender: it mends the pack and the stage would drag
 
 /** The eight stages of a run. Stage 0 is always ELIMINATE (an easy start), the next five hold the other five objectives in a seeded order, stage 6 is
  *  one of ELIMINATE, SURVIVE or DEFEND again (harder), and stage 7 is the finale: ASSASSINATE a dreadnought. Hard mode: every tier one up. */
