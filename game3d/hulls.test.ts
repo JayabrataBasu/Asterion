@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { writeFileSync } from 'node:fs';
 import { ROSTER, shipById } from '../src/sim/ships';
 import { ACHIEVEMENTS, cleanAch, fresh, statLines, unlock } from './achievements';
 import { FOES } from './foeTable';
@@ -68,8 +67,6 @@ describe('the eight hulls', () => {
         expect(worse, `${o.id} dominates ${r.id}`).toBeGreaterThan(0);
       }
     }
-    if (process.env.BALANCE_OUT) writeFileSync(process.env.BALANCE_OUT, ['hull      dps  ttk-drone ttk-gunship turn speed hull+shield cargo accel',
-      ...rows.map(r => `${r.id.padEnd(8)} ${r.dps.toFixed(1).padStart(5)} ${r.drone.toFixed(2).padStart(9)} ${r.gunship.toFixed(2).padStart(11)} ${r.turn.toFixed(2).padStart(5)} ${String(r.speed).padStart(5)} ${String(r.hull).padStart(11)} ${String(r.cargo).padStart(5)} ${r.accel.toFixed(0).padStart(5)}`)].join('\n') + '\n');
   });
 });
 
