@@ -70,7 +70,7 @@ describe('P8 emissive detail', () => {
   });
   it('city lights are only on Terran land, and only where it is night', () => {
     expect(FS_TERRAIN).toContain('(1.0 - day)');
-    expect(FS_TERRAIN).toMatch(/uBiome == 0 && vMat != 1/);
+    expect(FS_TERRAIN).toMatch(/uBiome == 0 && vMat != 1 && day/);
   });
 });
 
@@ -106,5 +106,24 @@ describe('P8 plating', () => {
     expect(PANEL_NEAR).toBeGreaterThan(10);
     expect(PANEL_FAR).toBeGreaterThan(PANEL_NEAR);
     expect(PLATE_P_STATION).toBeGreaterThan(PLATE_P_SHIP);
+  });
+});
+
+import { pulsarPulse } from './hazardDraw';
+import { FS_GAS } from './sceneShaders';
+import { FS_FAR } from './farLayer';
+
+describe('P8 animated phenomena', () => {
+  it("the pulsar's beam throbs between 0.55 and 1.15, is deterministic, and is not constant", () => {
+    let lo = 9, hi = 0;
+    for (let t = 0; t < 2; t += 0.01) { const p = pulsarPulse(t, 7); lo = Math.min(lo, p); hi = Math.max(hi, p); expect(pulsarPulse(t, 7)).toBe(p); }
+    expect(lo).toBeGreaterThanOrEqual(0.55 - 1e-9); expect(hi).toBeLessThanOrEqual(1.15 + 1e-9);
+    expect(hi - lo).toBeGreaterThan(0.4);
+  });
+  it('aurora is only on Terran and ice worlds, only on the night side; lightning only on the night side of a gas giant', () => {
+    expect(FS_TERRAIN).toMatch(/uBiome == 0 \|\| uBiome == 1\) && uAurora > 0.0 && abs/);
+    expect(FS_TERRAIN).toContain('(1.0 - day) * 0.9 * uAurora');
+    expect(FS_GAS).toContain('(1.0 - smoothstep(-0.2, 0.05, sun))');
+    expect(FS_FAR).toContain('(1.0 - day)');
   });
 });

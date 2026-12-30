@@ -671,6 +671,7 @@ uniform float uSpacing, uCellK, uRelief, uR, uGain, uTime;
 uniform highp sampler3D uNoise;   // NOISE_N^3 lattice of hash13 (FS_NOISE3), wrapping
 uniform vec4 uShipS;              // the ship relative to the camera; w 0: no ship
 uniform vec3 uShipR, uShipF;      // its right and back axes
+uniform float uAurora;             // P8: aurora strength (0: none)
 uniform vec4 uGxP[2]; uniform vec3 uGxC[2];   // P8: the two strongest effect lights (hullLight.ts FxLights): position relative to the camera and reach; colour times strength
 uniform vec4 uEngine;             // the engines' glow: its centre relative to the camera; w its strength (0: none),
                                   // below 0 while boosting (the blue flame)
@@ -864,11 +865,17 @@ void main(){
     vec3 e = uGxC[i] / (1.0 + q / (R * R));
     light += e * (0.35 + 0.65 * max(dot(n, normalize(d)), 0.0)); glow += e * 0.12;
   }
-  if (uBiome == ${BIOME_ID.terran} && vMat != 1) {   // P8: city lights on the night side of a Terran world's land: clusters of warm points, finer lights only where a cell can show them
+  if (uBiome == ${BIOME_ID.terran} && vMat != 1 && day < 0.99) {   // P8: city lights on the night side of a Terran world's land: clusters of warm points, finer lights only where a cell can show them
     float cl = smoothstep(0.58, 0.74, tn3(wp * 0.0011 + 17.0) * 0.6 + tn3(wp * 0.0035 + 3.0) * 0.4);
     float pts = smoothstep(0.5, 0.78, tn3(wp * 0.055 + 5.0)), grid = smoothstep(0.5, 0.58, tn3(wp * 0.013 + 11.0));
     float fineC = 1.0 - smoothstep(0.25, 0.6, cell / 17.0);
     emit += vec3(2.0, 1.3, 0.6) * cl * mix(0.55 * grid, pts, fineC) * (1.0 - day) * (1.0 - 0.7 * smoothstep(0.0, 1.0, vH / hs / 300.0));
+  }
+  if ((uBiome == ${BIOME_ID.terran} || uBiome == ${BIOME_ID.ice}) && uAurora > 0.0 && abs(vRad.y) > 0.86 && day < 0.99) {   // P8: aurora: a ragged green and violet curtain in a ring round each pole, on the night side, swaying slowly
+    float lat = abs(vRad.y), lon = atan(vRad.z, vRad.x);
+    float ring = smoothstep(0.86, 0.915, lat) * (1.0 - smoothstep(0.945, 0.985, lat));
+    float cur = smoothstep(0.35, 0.8, tn3(vec3(lon * 14.0, lat * 40.0, uTime * 0.12)) * 0.65 + tn3(vec3(lon * 31.0 + uTime * 0.05, lat * 90.0, 3.0)) * 0.35);
+    emit += mix(vec3(0.1, 1.0, 0.45), vec3(0.55, 0.25, 1.0), smoothstep(0.915, 0.97, lat)) * ring * cur * (1.0 - day) * 0.9 * uAurora;
   }
   vec3 c = alb * light + vec3(spec * sun * day) + glow + emit;
   oC = vec4(c, float(mat) / 255.0);

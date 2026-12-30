@@ -107,6 +107,8 @@ const DOG_OVER = 0.5;
  *  streaks come in while boosting, and else (cruise). */
 /** Colour fringing of the composite, times the setting (was 3: red-blue fringes muddied the characters). */
 const CHROMA_K = 1.2;
+/** P8: the aurora's strength on Terran and ice worlds (FS_TERRAIN uAurora). */
+const AURORA = 1;
 const ENGINE_LIGHT = 1.4, ENGINE_AHEAD = 25, SHAFTS = 1, FLARE = 1;
 const CLOUD_BASE = 1.35, CLOUD_TOP = 1.75, CLOUD_COVER = 0.42;
 const smoothstep = (a: number, b: number, x: number): number => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -393,7 +395,7 @@ export class Renderer3 {
     this.uComp = this.locs(this.pComp, COMP_UNIFORMS);
     this.uGlyphs = this.locs(this.pGlyphs, ['uScene', 'uMA', 'uRamp', 'uExposure']);
     this.uHalo = this.locs(this.pHalo, ['uMA', 'uCells']);
-    this.uTerrain = this.locs(this.pTerrain, [...world, 'uGain', 'uMorphR', 'uSunFade', 'uNoise', 'uShipS', 'uShipR', 'uShipF', 'uTime', 'uEngine', 'uGxP', 'uGxC']);
+    this.uTerrain = this.locs(this.pTerrain, [...world, 'uGain', 'uMorphR', 'uSunFade', 'uNoise', 'uShipS', 'uShipR', 'uShipF', 'uTime', 'uEngine', 'uGxP', 'uGxC', 'uAurora']);
     this.uResolveT = this.locs(this.pResolveT, T_RESOLVE_UNIFORMS);
     this.uRockT = this.locs(this.pRockT, world);
     this.vaoEmpty = gl.createVertexArray()!;
@@ -1206,7 +1208,7 @@ export class Renderer3 {
         gl.uniform4f(u.uEngine, this.rel.x - this.axZ.x * ENGINE_AHEAD, this.rel.y - this.axZ.y * ENGINE_AHEAD, this.rel.z - this.axZ.z * ENGINE_AHEAD, k);
       } else { gl.uniform4f(u.uShipS, 0, 0, 0, 0); gl.uniform4f(u.uEngine, 0, 0, 0, 0); }
       gl.uniform4fv(u.uGxP, this.fx.pos, 0, FX_GROUND * 4); gl.uniform3fv(u.uGxC, this.fx.col, 0, FX_GROUND * 3);
-      gl.uniform1f(u.uTime, f.time);
+      gl.uniform1f(u.uTime, f.time); gl.uniform1f(u.uAurora, AURORA);
     }
     let tiles = 0;
     if (terrain) for (let rep = 0; rep < this.repeat; rep++)

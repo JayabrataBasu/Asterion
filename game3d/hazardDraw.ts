@@ -16,6 +16,9 @@ const HEAD: Rgb = [2.6, 3.0, 3.2], TAIL: Rgb = [0.9, 1.7, 2.7], ROCK: Rgb = [1.2
 
 const at = { x: 0, y: 0, depth: 0 }, at2 = { x: 0, y: 0, depth: 0 };
 
+/** P8: the pulsar's beam throbs: a steady pulse (about 1.5 Hz, its own phase) between 0.55 and 1.15 of its brightness. Pure. */
+export const pulsarPulse = (t: number, seed: number): number => 0.85 + 0.3 * Math.sin(t * 9.4 + (seed % 97) * 0.37);
+
 export class HazardPainter {
   protected used = 0;
   /** The most cells a frame takes (a station's painter has its own, stationDraw.ts). */
@@ -121,16 +124,16 @@ export class HazardPainter {
     axes(seed, 1, this.e1, this.e2);
     const n = this.n;   // the plane's normal: the cone's thickness
     n.x = this.e1.y * this.e2.z - this.e1.z * this.e2.y; n.y = this.e1.z * this.e2.x - this.e1.x * this.e2.z; n.z = this.e1.x * this.e2.y - this.e1.y * this.e2.x;
-    const c = Math.cos(BEAM_FULL), s = Math.sin(BEAM_FULL), L = PULSAR_JET;
+    const c = Math.cos(BEAM_FULL), s = Math.sin(BEAM_FULL), L = PULSAR_JET, pulse = pulsarPulse(t, seed);
     for (let sign = -1; sign <= 1; sign += 2) {
       const jx = j.x * sign, jy = j.y * sign, jz = j.z * sign;
-      this.line(r.x, r.y, r.z, r.x + jx * L, r.y + jy * L, r.z + jz * L, '*', '·', BEAM, 1.3, 0.35, Pri.Trail, Role.Flare, CRISP, true);
+      this.line(r.x, r.y, r.z, r.x + jx * L, r.y + jy * L, r.z + jz * L, '*', '·', BEAM, 1.3 * pulse, 0.35 * pulse, Pri.Trail, Role.Flare, CRISP, true);
       for (let side = -1; side <= 1; side += 2) {
         this.line(r.x, r.y, r.z, r.x + (jx * c + n.x * s * side) * L, r.y + (jy * c + n.y * s * side) * L, r.z + (jz * c + n.z * s * side) * L,
           '·', ' ', CONE, 0.55, 0.12, Pri.Trail, Role.Flare, CRISP, false);
       }
     }
-    if (this.p.project(r, at)) this.put(at.x, at.y, '✦', BEAM, 2.4, at.depth, Pri.Hull, Role.Flare, CRISP);
+    if (this.p.project(r, at)) this.put(at.x, at.y, '✦', BEAM, 2.4 * (0.75 + 0.25 * pulse), at.depth, Pri.Hull, Role.Flare, CRISP);
   }
 
   private storm(hz: Hazards, i: number, t: number): void {

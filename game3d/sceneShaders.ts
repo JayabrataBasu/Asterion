@@ -93,6 +93,12 @@ vec4 deck(int i, vec3 q, float t, out float zone, out float body){
   // from above, thick parts stand brighter; from below (a deck overhead) they are the dark ones
   float shade = uH < d.x * uR ? mix(0.80, 0.10, body) : mix(0.22, 1.30, body);
   col *= d.w * light * shade;
+  if (i == 1) {   // P8: storm lightning inside the clouds on the night side: a cell flashes blue-white now and then, and fades in about half a second
+    vec2 g = vec2(atan(q.z, q.x) * 11.0, q.y * 15.0), id = floor(g), fr = fract(g);
+    float hh = fract(sin(dot(id, vec2(127.1, 311.7))) * 43758.5453), ph = fract(fract(uTime * 0.4) + hh * 7.0);
+    float flash = hh > 0.7 ? max(0.0, 1.0 - ph * 4.0) * (0.65 + 0.35 * sin(ph * 90.0)) : 0.0;
+    col += vec3(0.85, 0.92, 1.3) * flash * (1.0 - smoothstep(0.0, 0.55, length(fr - 0.5))) * (1.0 - smoothstep(-0.2, 0.05, sun)) * 2.6;
+  }
   return vec4(col, alpha);
 }
 

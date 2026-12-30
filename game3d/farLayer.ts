@@ -130,6 +130,8 @@ uniform vec3 uC, uFwd, uCol, uRingN;
 uniform float uR, uPush, uFC, uMat;
 uniform vec3 uRing;      // inner, outer radius, 1 if drawn
 uniform int uShade, uSphere;
+uniform float uTime;   // P8: lightning on a gas giant's night side
+float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 layout(location = 0) out vec4 oC;
 layout(location = 1) out vec4 oN;
 ${sunGlsl(L_DIR)}
@@ -157,6 +159,14 @@ void main(){
         }
         c = alb * (0.02 + 1.05 * diff * day);
         v = diff + 0.27 * day;
+        if (uShade == ${SHADE.gas}) {                       // P8: storm lightning: now and then a cell of the night side flashes, blue-white, and fades in about a tenth of a second
+          vec2 g = vec2(atan(n.z, n.x) * 7.0, n.y * 9.0), id = floor(g), fr = fract(g);
+          float h = h21(id), ph = fract(fract(uTime * 0.4) + h * 7.0);
+          float flash = h > 0.7 ? max(0.0, 1.0 - ph * 4.0) : 0.0;
+          float blob = 1.0 - smoothstep(0.0, 0.55, length(fr - 0.5));
+          float lit = flash * blob * (1.0 - day);
+          c += vec3(0.85, 0.92, 1.3) * lit * 1.4; v += lit * 0.6;
+        }
       }
     }
   }
@@ -242,7 +252,7 @@ export class FarLayer {
   private make(): void {
     const gl = this.kit.gl;
     this.program = this.kit.prog(VS_FAR, FS_FAR);
-    this.u = this.kit.locs(this.program, ['uVP', 'uC', 'uBR', 'uCamR', 'uCamU', 'uFwd', 'uCol', 'uRingN', 'uR', 'uPush', 'uFC', 'uMat', 'uRing', 'uShade', 'uSphere']);
+    this.u = this.kit.locs(this.program, ['uVP', 'uC', 'uBR', 'uCamR', 'uCamU', 'uFwd', 'uCol', 'uRingN', 'uR', 'uPush', 'uFC', 'uMat', 'uRing', 'uShade', 'uSphere', 'uTime']);
     this.vaoEmpty = gl.createVertexArray()!;
     const idx = tileIndices(); this.nIdx = idx.length;
     this.ibo = gl.createBuffer()!;
@@ -439,7 +449,7 @@ export class FarLayer {
       gl.uniform3f(u.uC, c.x, c.y, c.z);
       // the square's half side: a sphere's outline seen from `dist` is a little wider than its radius
       gl.uniform1f(u.uBR, br * 1.05 * d.dist / Math.sqrt(Math.max(d.dist * d.dist - br * br, 1)));
-      gl.uniform1f(u.uR, d.radius); gl.uniform1i(u.uSphere, d.sphere ? 1 : 0);
+      gl.uniform1f(u.uTime, f.time); gl.uniform1f(u.uR, d.radius); gl.uniform1i(u.uSphere, d.sphere ? 1 : 0);
       gl.uniform1f(u.uPush, d.tiles || d.own ? d.radius : 0);
       gl.uniform3f(u.uCol, look.col[0], look.col[1], look.col[2]); gl.uniform1f(u.uMat, look.mat);
       gl.uniform1i(u.uShade, it.kind === 'gas' ? SHADE.gas : it.kind === 'moon' ? SHADE.moon : SHADE.land);
