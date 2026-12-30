@@ -10,6 +10,9 @@ import { CHOICES, load, reloadWhenRestored, remember } from './gameOptions';
 import { galaxyChartOf } from './chart';
 import { codexOf, givenNames, systemFrom } from './codex';
 import { Cover, Game } from './game';
+import { director } from './audioDirector';
+import { prefs as audioPrefs } from './audioBus';
+import { Fx } from './sfx';
 import {
   type Charge, IDLE, SCOOP_RATE, jumpCost, chargeRefusal, fuelAfter, inScoopBand, scoop, startCharge, stepCharge,
 } from './hyperdrive';
@@ -50,7 +53,7 @@ import {
   type Voyage, type VoyageStorage, eraseVoyage, loadVoyage, newVoyage, parseSeed, randomSeed, onArrive, onDestroyed, onJump, onLeave, onPause, onScan,
 } from './voyage';
 import { BLASTS, DEATH_S, dueBlasts } from './deathSeq';
-import { type Fx, OBJ_NAME, STAGES, SortieRun, dailySeed, dateKey, runKey, dayKey } from './sortie';
+import { type Fx as SortieFx, OBJ_NAME, STAGES, SortieRun, dailySeed, dateKey, runKey, dayKey } from './sortie';
 import { SORTIE_ACH, type SortieData, earned, shareTier, emptyData, loadSortie, recordRun, runOf, saveSortie } from './sortieSave';
 import { PickKind, PickupToast, killRepair, killScrap, mend, newDrops, WRECK_REPAIR, WRECK_REPAIR_BELOW } from './pickups';
 import { FightHazards } from './dogHazards';
@@ -94,7 +97,7 @@ const ARRIVAL_FRAMES = 120;
 /** A Sortie flown or just finished (P7b, sortie.ts): the director, its seed and choices, the director's gifts to the page, and the end screen's words. */
 interface SortieLive {
   run: SortieRun; seed: number; hard: boolean; hull: string; daily: string; ended: boolean;
-  fx: Fx & { hs: number };
+  fx: SortieFx & { hs: number };
   end?: NonNullable<NonNullable<MenuView['sortie']>['end']>;
 }
 
@@ -149,6 +152,8 @@ function play(): void {
   try { store = window.localStorage; } catch { /* storage refused: no voyage can be saved */ }
   /** The real storage, kept while a Sortie runs with `store` null (so nothing of the Voyage is written, by any path). */
   const realStore = store;
+  try { audioPrefs.attach(window.localStorage); } catch { /* no stored volumes: the defaults */ }
+  hook({ asterionAudio: () => { const b = director.bus; return { live: b.live, state: b.ctx?.state ?? 'none', made: b.made, voices: b.voices, peak: b.peak, refused: b.refused, worstMs: director.worstMs, p95: director.p95(), sumMs: director.sumMs, frames: director.frames, fx: Array.from(director.sfx.count), root: director.music.mood.root, chords: director.music.chords, notes: director.music.notes, pulses: director.music.pulses, tension: director.music.tension, engineHz: director.engine.target.hz }; }, asterionAudioReset: () => { director.worstMs = director.sumMs = director.frames = 0; }, asterionAudioUnlock: () => director.unlock() });
   let asideSave = false, uncopied = false;
   let kept: Voyage | null = null, voyageNote: string | null = null;
   /** The Voyage being flown, or null in Free flight and at the title. */
@@ -467,6 +472,7 @@ function play(): void {
   const pickToast = new PickupToast();
   function pickupTick(seconds: number, ship: typeof game.session.ship): void {
     game.pickups.step(seconds, ship.pos, MODS.magnet);
+    if (game.pickups.scrap + game.pickups.heal + game.pickups.ammo + game.pickups.ore > 0) director.fx(Fx.Pickup);
     handPickups(seconds);
   }
   function handPickups(seconds: number): void {
@@ -1100,7 +1106,7 @@ function play(): void {
     if (!r) return;
     active.noteScan(game.system.id);   // the codex lists the newest scans first
     addScan(active.stats);
-    game.scanned.show(r);
+    game.scanned.show(r); director.fx(Fx.ScanPing);
     if (r.site === Poi.Beacon) beaconScanned(id - SITE);
     if (r.site === Poi.Nomads) { const n = game.sites.list.find(x => x.kind === Poi.Nomads && Math.floor(x.seed * 0x7fffffff) === r.seed); if (n) game.scanned.announce(tradeStub(n.seed)); }
     if (r.fully) game.scanned.announce(`${game.system.name} FULLY SURVEYED`);
@@ -1846,6 +1852,9 @@ function play(): void {
         uiChosen = command.level;
         remember({ ui: uiChosen });
         break;
+      case 'audio':
+        menu.invalidate();
+        break;
       case 'radio':
         radioOn = game.radio.on = command.on; game.radio.reset();
         remember({ radio: command.on });
@@ -1898,6 +1907,7 @@ function play(): void {
         sync();
         if (!menuUp() || lost()) return false;
         const { taken, command } = menu.key(e.code, e.repeat, e.ctrlKey || e.metaKey || e.altKey, locked, performance.now(), e.key);
+        if (options.sound) director.unlock(); if (taken && !e.repeat) director.ui(command ? 'confirm' : 'tick');   // P10
         if (command) run(command);
         return taken;
       },
@@ -1905,6 +1915,7 @@ function play(): void {
         sync();
         if (!menuUp()) return game.title; // under the first cover too, the title does not fly
         const { col, row } = cellUnder(e), { taken, command } = menu.click(col, row);
+        if (options.sound) director.unlock(); if (taken) director.ui(command ? 'confirm' : 'tick');   // P10
         if (command) run(command);
         return taken;
       },
@@ -2006,6 +2017,7 @@ function play(): void {
     foeTick(seconds);
     applyNames();
     driveHud();
+    { const fl = director.flags; fl.docked = !!active?.docked; fl.docking = !!docking; fl.launching = !!launching; fl.charging = charge.kind === 'charging'; fl.hyper = hyperBusy(hyper); fl.dead = dead; }   // P10: what the Game cannot see
     if (draw) { game.tick(seconds); richTick(); }
     // flown to another body: the address, the menu and the remembered choice follow (a fight has ended with it)
     if (game.flight.switches !== switches) {

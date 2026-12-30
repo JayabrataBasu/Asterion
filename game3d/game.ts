@@ -27,6 +27,7 @@ import { HOSTILE_SITE, Shatter } from './shatter';
 import { GUN, Weapon, inSafeZone } from './weapon';
 import { PRIMARY_NAMES, SPREAD_GUN, loadoutOfWeap, withHull } from './weaponTable';
 import { WeaponSound } from './weaponSound';
+import { director } from './audioDirector';
 import { WeaponPainter, paintLock, paintMarker } from './weaponDraw';
 import { noseOf } from './dogMath';
 import { Salvage, isSalvageKind, placeCaches } from './salvage';
@@ -589,7 +590,8 @@ export class Game {
       fh.shipVel.x = shipv.x; fh.shipVel.y = shipv.y; fh.shipVel.z = shipv.z;
       fh.leadSpeed = w.sel === 0 ? GUN.speed : w.sel === 1 ? SPREAD_GUN.speed : 0;
       fh.lockState = w.lock.state; fh.lockProgress = w.lock.progress; fh.lockSlot = w.lock.state > 0 && w.lock.site === HOSTILE_SITE ? this.foes.slotOf(w.lock.rock) : -1;
-      gunSound?.fight(fh, !this.holding && !this.controls.paused && this.options.sound); }
+      gunSound?.fight(fh, !this.holding && !this.controls.paused && this.options.sound, this.hitPan());
+      director.feed(this, seconds, this.controls.paused || !this.options.sound); }   // P10: effects, engine, music
     if (!dog && shown && hudOn && !this.holding && this.foes.enabled) {
       this.proj.set(camera.pos, camera.q, renderer.uiCols, renderer.uiRows, TAN_Y);
       const c = this.clear;
@@ -647,7 +649,11 @@ export class Game {
     if (!this.options.sound) return;
     gunSound ??= new WeaponSound();
     gunSound.unlock();
+    director.unlock();
   }
+
+  /** The pan of a hit on the pilot: toward the shooter, from the camera's right (audioSpace.ts). */
+  private hitPan(): number { const h = this.foes.hitFrom, q = this.frame.camQ; return Math.max(-1, Math.min(1, ((1 - 2 * (q.y * q.y + q.z * q.z)) * h.x + 2 * (q.x * q.y + q.w * q.z) * h.y + 2 * (q.x * q.z - q.w * q.y) * h.z) * 0.9)); }
 
   /** The mode the key hints are for. */
   mode(): HintMode { return this.dog ? 'fight' : this.hud.input.fuelMax > 0 ? 'voyage' : 'free'; }

@@ -25,6 +25,7 @@ import { CHOICES, type Choice, choiceOf, withChoice } from './gameOptions';
 import { DEFAULT_UI, NEED, UI_LABEL, UI_LEVELS, type UiLevel, parseUi } from './uiSize';
 import { type Chart, type MapLayout, type MapResult, clickMap, layoutMap, pressMap } from './systemMap';
 import { type MapView, VIEW0, mapKeyOf, stepView } from './mapView';
+import { prefs as audioPrefs } from './audioBus';
 import {
   type Layout, type Painted, type Panel, type PanelEvent, type PanelState, type Row, click, hitAt, hover, keyOf,
   layoutPanel, newState, press, wheel,
@@ -180,6 +181,8 @@ export type Command =
   /** The first-hour guide on (restarted) or off. */
   | { type: 'guide'; on: boolean }
   | { type: 'radio'; on: boolean }
+  /** P10: an audio volume or the music switch changed (applied to audioBus.prefs by the screen itself; the page only redraws). */
+  | { type: 'audio' }
   | { type: 'ui'; level: UiLevel }
   /** The Sortie's: a choice on the pre-run screen (`hull`, `diff`, `seed`), a typed seed, and start / fly again (same seed) / a new random seed / abandon. */
   | { type: 'sortiepick'; field: 'hull' | 'diff' | 'seed'; value: string }
@@ -584,6 +587,8 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
         { kind: 'choice', id: 'ui', label: 'UI size', value: view.ui ?? DEFAULT_UI, values: UI_LEVELS.map(l => [l, UI_LABEL[l]] as const) },
         { kind: 'choice', id: 'radio', label: 'Ship radio chatter', value: view.radio === false ? '0' : '1', values: [['0', 'off'], ['1', 'on']] },
         ...(view.guide === undefined ? [] : [{ kind: 'choice', id: 'guide', label: 'First-hour guide (Voyage)', value: view.guide ? '1' : '0', values: [['0', 'off'], ['1', 'on']] } as Row]),
+        // ---- P10 audio block (audioBus.ts prefs, kept apart from the save)
+        ...AUDIO_ROWS(),
         { kind: 'choice', id: 'hints', label: 'Show key hints', value: view.hints === false ? '0' : '1', values: [['0', 'off'], ['1', 'on']] },
         { kind: 'choice', id: 'debug', label: 'Show debug readout', value: view.debug ? '1' : '0', values: [['0', 'off'], ['1', 'on']] },
         BLANK,
@@ -1193,6 +1198,7 @@ export class Menu {
       if (event.id === 'sdiff') return { type: 'sortiepick', field: 'diff', value: event.value };
       if (event.id === 'sseed') return { type: 'sortiepick', field: 'seed', value: event.value };
       if (event.id === 'ui') return { type: 'ui', level: parseUi(event.value) };
+      if (event.id === 'sfxVol' || event.id === 'musicVol' || event.id === 'musicOn') { applyAudio(event.id, event.value); return { type: 'audio' }; }
       if (event.id === 'radio') return { type: 'radio', on: event.value === '1' };
       if (event.id === 'hints') return { type: 'hints', on: event.value === '1' };
       if (event.id === 'guide') return { type: 'guide', on: event.value === '1' };
@@ -1364,4 +1370,21 @@ export class Menu {
     }
     return { type: 'jump', dest: parseDest(dest), start: parseStartId(parseDest(dest), start) };
   }
+}
+
+// ---- P10: the audio options block (volumes of effects and music, music on or off)
+const LEVELS: ReadonlyArray<readonly [string, string]> = [['0', 'off'], ['20', '20%'], ['40', '40%'], ['60', '60%'], ['80', '80%'], ['100', '100%']];
+const nearest = (v: number): string => LEVELS.reduce((a, b) => Math.abs(Number(b[0]) - v * 100) < Math.abs(Number(a[0]) - v * 100) ? b : a)[0];
+function AUDIO_ROWS(): Row[] {
+  return [
+    { kind: 'choice', id: 'sfxVol', label: 'Effects volume', value: nearest(audioPrefs.sfx), values: LEVELS },
+    { kind: 'choice', id: 'musicVol', label: 'Music volume', value: nearest(audioPrefs.music), values: LEVELS },
+    { kind: 'choice', id: 'musicOn', label: 'Music', value: audioPrefs.musicMuted ? '0' : '1', values: [['0', 'off'], ['1', 'on']] },
+  ];
+}
+function applyAudio(id: string, value: string): void {
+  const p = audioPrefs, v = Number(value) / 100;
+  if (id === 'sfxVol') p.set(v, p.music, p.musicMuted);
+  else if (id === 'musicVol') p.set(p.sfx, v, p.musicMuted);
+  else p.set(p.sfx, p.music, value === '0');
 }
