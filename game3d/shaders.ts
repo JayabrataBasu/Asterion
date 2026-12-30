@@ -1,6 +1,7 @@
 /** GLSL for the 3D passes: world geometry, the per-cell resolve (character choice and sky), the ship, and the glyph
  *  read-back. Everything is drawn relative to the camera; every geometry shader writes logarithmic depth,
  *  log2(1 + w) * uFC with w the view depth, so that near ships and far planets sort in one buffer. */
+import { SKY_GLSL } from './skyShaders';
 import { FS_ASCII, NOISE } from '../src/gfx/shaders';
 import { NEBULA_GLSL } from './nebulaShaders';
 import { AO_K, AO_STEP, BAND_EDGES, BIOME_ID, FAMILIES, LIGHT_SCALE, SKY_TAIL, SKY_TAIL_H, SKY_TOP, TIER_FOG, TIER_HOLD, TMAT, familyChars } from './terrain/look';
@@ -164,8 +165,6 @@ const vec3 SKY = vec3(0.30, 0.55, 1.0);
 const float STAR_N = 60.0;     // star direction cells per unit of cube face
 const float STAR_KEEP = 0.7;   // P4: the share of stars kept
 const float NEB_K = 0.7;       // P4: the nebulae's and Milky Way's light, so ships and rocks come first
-const vec3 GAL_N = vec3(-0.7479, 0.0000, 0.6638);   // the galaxy's pole
-const vec3 GAL_C = vec3(-0.1280, 0.9812, -0.1442);   // toward its core, in its plane
 const float EDGE_JUMP = 0.04;    // depth step, as a share of distance, that makes an edge
 const float FIGHT_DIM = ${FIGHT_DIM.toFixed(4)};   // how much a fight dims the nebulae
 
@@ -228,12 +227,6 @@ float banded(int fam, float lum, ivec2 cell){
   return g[b];
 }
 
-/** The Milky Way's density toward d: a band about the galaxy's plane, wider and brighter toward its core. */
-float galBand(vec3 d){
-  float b = dot(d, GAL_N), core = max(dot(d, GAL_C), 0.0);
-  float w = 0.12 + 0.14 * core * core;
-  return exp(-b * b / (w * w)) * (0.5 + 0.5 * core);
-}
 
 /** The star of direction cell gc on the cube face, if it shows in this character cell or beside it. Stars gather in
  *  clumps with gaps between, and more in the Milky Way; whether a star exists depends on its own direction only, so
@@ -243,7 +236,7 @@ float armG; vec3 armC;
 void star(vec2 gc, vec3 face, int axis, ivec2 cell, bool near, inout vec3 stars, inout float best){
   vec3 seed = vec3(gc, dot(face, vec3(1.0, 2.0, 3.0)) * 101.0);
   float h = hash13(seed);
-  if (h > 0.34) return;                                      // more than any spot holds (0.25 * 1.35)
+  if (h > 0.38) return;                                      // more than any spot holds (0.25 * 1.35)
   if (hash13(seed + 11.3) > STAR_KEEP) return;               // P4: a quieter sky, about 30% fewer stars (a direction's own hash: none crawls)
   float b = hash13(seed + 5.3);
   if (!near && b <= 0.965) return;                           // away from this cell only a bright one's arm can reach
@@ -255,9 +248,9 @@ void star(vec2 gc, vec3 face, int axis, ivec2 cell, bool near, inout vec3 stars,
   ivec2 ic = ivec2(floor((v.xy / -v.z / uTan * 0.5 + 0.5) * vec2(uCells))) - cell;
   if (abs(ic.x) > 2 || abs(ic.y) > 1) return;
   if (ic != ivec2(0) && (b <= 0.965 || (ic.y != 0 && ic.x != 0))) return;   // beside it: only a bright one's arm
-  vec3 kk = textureLod(uStarK, sd, 0.0).rgb;
+  vec4 kk = textureLod(uStarK, sd, 0.0);
   float clump = kk.r;                                        // rich lumps and empty gaps (FS_SKY_BAKE); kk.b: what a dark cloud lets through (P6)
-  if (h > (0.03 + 0.22 * clump) * (0.75 + 0.6 * galBand(sd))) return;
+  if (h > (0.03 + 0.22 * clump) * kk.a * 1.5) return;   // P9: kk.a the star density, from the system's Milky Way, mood and clusters
   float k = hash13(seed + 7.9);
   vec3 tint = k < 0.45 ? mix(vec3(0.55, 0.72, 1.0), vec3(0.92, 0.95, 1.0), k * 2.2)   // stellar class: blue-white,
     : k < 0.85 ? mix(vec3(1.0, 0.92, 0.70), vec3(1.0, 0.78, 0.50), (k - 0.45) * 2.5)    // yellow,
@@ -1417,7 +1410,7 @@ export const FS_ROCK_T = (() => {
 
 /** FS_SKY_BAKE for one nebula type only (a #define makes the other six branches dead code): the full shader took 35 s to compile in a
  *  headless Chromium, one type about a seventh of that. */
-export const skyBakeFor = (type: number): string => FS_SKY_BAKE.replace('uniform int uFace;', `#define NEB_TY ${type}\nuniform int uFace;`);
+export const skyBakeFor = (type: number, feature: number): string => FS_SKY_BAKE.replace('uniform int uFace;', `#define NEB_TY ${type}\n#define SKY_FT ${feature}\nuniform int uFace;`);
 /** Edge of each face of the sky's cube map (FS_SKY_BAKE), in texels: about a third of a character cell's width. */
 export const SKY_N = 256;
 /** The bake's noise fields (FS_SKY_BAKE uFields). */
@@ -1434,9 +1427,9 @@ uniform int uFields;   // SKY_FIELDS (a uniform, so that the loop over them stay
 layout(location = 0) out vec4 o;
 layout(location = 1) out vec4 oK;   // star clumps (FS_RESOLVE star): r
 ${NOISE}
-const vec3 GAL_N = vec3(-0.7479, 0.0000, 0.6638), GAL_C = vec3(-0.1280, 0.9812, -0.1442);
 ${sunGlsl(SUN.join(', '))}
 ${NEBULA_GLSL}
+${SKY_GLSL}
 // the noise fields: w (the warp), n, region, h2, h3, lane, rid, knot, clouds, glane, wisps
 const float FA[11] = float[11](1.0, 1.55, 0.0, 0.35, 0.30, 2.6, 2.3, 3.4, 0.0, 0.0, 4.5);
 const float FB[11] = float[11](0.0, 0.0, 1.1, 0.0, 0.0, 0.0, 0.0, 0.0, 4.0, 8.0, 0.0);
@@ -1454,6 +1447,8 @@ void main(){
   vec2 c = gl_FragCoord.xy / ${SKY_N}.0 * 2.0 - 1.0;   // the cube map's s, t on this face
   vec3 d = normalize(uFace == 0 ? vec3(1.0, -c.y, -c.x) : uFace == 1 ? vec3(-1.0, -c.y, c.x) : uFace == 2 ? vec3(c.x, 1.0, c.y)
     : uFace == 3 ? vec3(c.x, -1.0, -c.y) : uFace == 4 ? vec3(c.x, -c.y, 1.0) : vec3(-c.x, -c.y, -1.0));
+  vec3 dF = d;
+  if (SKY_FT == 5) d = lensBG(d);   // a black hole's lens bends the sky behind it
   vec3 q = d * 5.0 + uStyle.y * 13.7;
   // every noise field is fbm3(q * FA + d * FB + w * FC + FE + seed * FS), w being field 0: one fbm3 in a loop that
   // the compilers keep rolled (uFields), as fourteen inlined copies took about half a second to compile
@@ -1479,19 +1474,35 @@ void main(){
   res += hueRgb(uStyle.x + 0.12) * knot * dens * 1.05;
   res += rid * dens * mix(hueRgb(uStyle.x - 0.2) * 0.8 + 0.25, hueRgb(uStyle.x + 0.2) * 0.8 + 0.25, h3) * (0.25 + 0.8 * uStyle.w);
   float feat = clamp(knot * smoothstep(0.0, 0.25, dens) * 1.6, 0.0, 1.0) - clamp(rim * dens * (1.0 - knot) * 2.5, 0.0, 1.0);
-  // the Milky Way: star clouds in a band, dark dust lanes along its middle, a warm core
-  float coreG = pow(max(dot(d, GAL_C), 0.0), 8.0);
-  float b = dot(d, GAL_N);
-  float clouds = smoothstep(0.3, 0.75, F[8]);
-  float glane = smoothstep(0.48, 0.7, F[9]) * exp(-b * b / 0.0036);
-  float g = min((band * (0.25 + 0.75 * clouds) + coreG) * (1.0 - 0.85 * glane), 1.1);
-  res += mix(vec3(0.45, 0.52, 0.85), vec3(1.0, 0.80, 0.55), clamp(coreG * 2.0 + band * clouds * 0.3, 0.0, 1.0)) * g * 0.16;
-  res *= 1.0 - 0.8 * glane * band;
   res *= 0.65 + 0.7 * smoothstep(0.38, 0.62, F[10]);   // wisps: brighter and dimmer streaks
+  // P9: the Milky Way with its rifts, the far galaxies, the resolved ones, the clusters, the haze
+  float rift, prof;
+  vec3 mw = milkyWay(d, rift, prof);
+  res = res * (1.0 - 0.6 * rift) + mw;
+  feat = feat * (1.0 - rift);
+  float gk;
+  vec3 gl = galaxies(d, gk);
+  res += gl * (1.0 - 0.9 * rift) * (1.0 - 0.5 * prof * uSkyM.y);
+  float cdens = 0.0, cd;
+  for (int i = 0; i < uCluN; i++) {
+    if (uCluA[i].w <= 0.0) continue;
+    float cg = cluGlow(d, uCluA[i].xyz, uCluA[i].w, uCluB[i].w, cd);
+    res += uCluB[i].rgb * cg * (uCluB[i].w < 0.5 ? 1.1 : 0.7); cdens = max(cdens, cd);
+  }
+  float acg = acos(clamp(dot(d, GAL_C), -1.0, 1.0));
+  res += vec3(1.0, 0.72, 0.42) * exp(-acg * acg / 0.32) * 0.30 * uSkyM.z * (0.8 + 0.4 * vn3(d * 3.0)) * (1.0 - 0.5 * rift);   // the core's glow
+  float veil = uSkyS.w > 0.0 ? uSkyS.w * smoothstep(-0.35, 0.9, dot(d, uHazeAx)) * (0.3 + 0.7 * smoothstep(0.25, 0.8, vn3(d * 2.3 + 6.0))) : 0.0;
+  res = res * (1.0 - 0.45 * veil) + uHaze * veil * 0.7;
+  feat = clamp(feat + gk * 0.9, -1.0, 1.0);
   float occ, nf;
   vec3 nb = nebula(d, occ, nf);   // P6: the system's large nebula, over the soft background clouds
   res = res * occ + nb * 0.6;
   feat = clamp(feat * occ + nf, -1.0, 1.0);
+  float focc, ff; vec3 fr = feature(dF, focc, ff);   // P9: the huge feature, in front of all
+  res = res * focc + fr;
+  feat = clamp(feat * focc + ff, -1.0, 1.0);
+  res *= uSkyS.z;
+  float sdn = (0.75 + 0.6 * prof * uSkyM.y) * uSkyS.x * (1.0 - 0.35 * veil) + cdens;
   o = vec4(res * 0.5, feat * 0.5 + 0.5);
-  oK = vec4(smoothstep(0.3, 0.72, vn3(d * 9.0 + 5.0)), vn3(d * 70.0 + 11.0), occ, 1.0);
+  oK = vec4(smoothstep(0.3, 0.72, vn3(d * 9.0 + 5.0)), vn3(d * 70.0 + 11.0), occ * focc * (1.0 - 0.85 * rift) * (1.0 - 0.5 * veil), clamp(sdn / 1.5, 0.0, 1.0));
 }`;

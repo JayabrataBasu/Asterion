@@ -10,6 +10,8 @@
  *  shaders (dogShaders.ts); with `overlay` only the cell canvas; `game` has room for both. A dogfight frame calms the
  *  sky through the resolve's uFight. Frames without `dog` or `overlay` draw as before. */
 import { nebulaSpec } from './nebula';
+import { skySpec } from './skyField';
+import { setSkyUniforms } from './skyUniforms';
 import { terrainFailed } from './lost';
 import { settings } from '../src/core/config';
 import { FILL_CHARS, MATCH_IDX, MATCH_N, buildAtlas, buildRampLut, gi, type AtlasInfo } from '../src/gfx/atlas';
@@ -401,7 +403,7 @@ export class Renderer3 {
     this.uResolveT = this.locs(this.pResolveT, T_RESOLVE_UNIFORMS);
     this.uRockT = this.locs(this.pRockT, world);
     this.vaoEmpty = gl.createVertexArray()!;
-    this.skyBakeProg(nebulaSpec(1).typeId);   // the home sky's, compiled with the rest at start; others when a system needs them
+    this.skyBakeProg(nebulaSpec(1).typeId, skySpec(1).featureId);   // the home sky's, compiled with the rest at start; others when a system needs them
     this.noiseTex = this.makeNoise();
     // the ground scenery (scatter.ts): the rock shapes and a tree, instanced
     this.sceneryInst = this.buffer(this.sceneryData.byteLength);
@@ -652,10 +654,11 @@ export class Renderer3 {
   /** Compiles and links without waiting: the status is read when the program is first used (locs, checked), so
    *  the driver can compile the programs side by side. */
   /** Starts compiling the sky bake program a system will need (a jump's target), so that its first bake does not wait for it. */
-  warmSky(skySeed: number): void { this.skyBakeProg(nebulaSpec(skySeed).typeId); }
-  private skyBakeProg(type: number): WebGLProgram {
-    let p = this.skyBakes.get(type);
-    if (!p) this.skyBakes.set(type, p = this.prog(VS_FULLSCREEN, S.skyBakeFor(type)));
+  warmSky(skySeed: number): void { this.skyBakeProg(nebulaSpec(skySeed).typeId, skySpec(skySeed).featureId); }
+  private skyBakeProg(type: number, feature: number): WebGLProgram {
+    const key = type * 8 + feature;   // one program per nebula type and huge feature (P9): the others' branches are dead code
+    let p = this.skyBakes.get(key);
+    if (!p) this.skyBakes.set(key, p = this.prog(VS_FULLSCREEN, S.skyBakeFor(type, feature)));
     return p;
   }
   private prog(vs: string, fs: string): WebGLProgram {
@@ -763,8 +766,10 @@ export class Renderer3 {
   }
   /** Draws one face of the slow sky for star system `seed` into the sky cube map (made on first use): one face a
    *  frame while the planet loads, so that no single frame carries the whole bake (see settled). */
-  private bakeSky(seed: number, i: number): void {
-    const gl = this.gl, n = S.SKY_N, prog = this.checked(this.skyBakeProg(nebulaSpec(seed).typeId));
+  private bakeSky(seed: number, i: number): boolean {
+    const gl = this.gl, n = S.SKY_N, sk = skySpec(seed, this.system ? this.system.star : 0), prog0 = this.skyBakeProg(nebulaSpec(seed).typeId, sk.featureId);
+    if (this.parallel && !gl.getProgramParameter(prog0, this.parallel.COMPLETION_STATUS_KHR)) return false;   // P9: still compiling: the face waits, the frame does not
+    const prog = this.checked(prog0);
     const cube = (format: number): WebGLTexture => {
       const t = gl.createTexture()!;
       gl.bindTexture(gl.TEXTURE_CUBE_MAP, t);
@@ -781,19 +786,13 @@ export class Renderer3 {
     gl.useProgram(prog); gl.bindVertexArray(this.vaoEmpty);
     if (i === 0) { // a program keeps its uniforms: set once for the six faces
       this.uSkyFace = gl.getUniformLocation(prog, 'uFace');
-      gl.uniform1i(gl.getUniformLocation(prog, 'uFields'), S.SKY_FIELDS);
-      // the palette's hue turns with the seed (the golden ratio spreads neighbouring seeds apart); seed 1 is magenta-blue
-      gl.uniform4f(gl.getUniformLocation(prog, 'uStyle'), (0.85 + (seed - 1) * 0.618034) % 1, (seed * 0.37) % 1, 0.45, 0.5);
-      // P6: the system's large nebula (nebula.ts): type, place, palette
-      const nb = nebulaSpec(seed), u = (n: string): WebGLUniformLocation | null => gl.getUniformLocation(prog, n);
-      gl.uniform4f(u('uNeb'), nb.typeId, nb.size, nb.aspect, 0); gl.uniform3f(u('uNebC'), ...nb.c); gl.uniform3f(u('uNebU'), ...nb.u);
-      gl.uniform3f(u('uNebA'), ...nb.colours[0]); gl.uniform3f(u('uNebB'), ...nb.colours[1]); gl.uniform3f(u('uNebD'), ...nb.colours[2]);
-      gl.uniform4f(u('uNebL'), nb.light[0], nb.light[1], nb.offset[0], nb.offset[1]);
+      setSkyUniforms(gl, prog, seed, sk);
     }
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_CUBE_MAP_POSITIVE_X + i, this.skyTex, 0);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_CUBE_MAP_POSITIVE_X + i, this.starKTex, 0);
     gl.uniform1i(this.uSkyFace, i);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    return true;
   }
   private free(t: Target | null): void { if (t) { this.gl.deleteTexture(t.tex); this.gl.deleteFramebuffer(t.fbo); } }
 
@@ -1277,7 +1276,7 @@ export class Renderer3 {
     this.bandNow = 1 - this.bandNow;
     const skySeed = this.system ? this.system.skySeed : p.seed;   // a system's sky is the same from all its bodies
     if (this.skySeed !== skySeed) { this.skySeed = skySeed; this.skyFace = 0; }
-    if (this.skyFace < 6) this.bakeSky(skySeed, this.skyFace++);
+    if (this.skyFace < 6 && this.bakeSky(skySeed, this.skyFace)) this.skyFace++;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.resolveFbo[this.bandNow]); gl.viewport(0, 0, cols, rows);
     // one resolve for every world: each draws its air and ring wherever the body is (bodyLook.ts)
     gl.useProgram(this.pResolveT);
