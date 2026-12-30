@@ -23,6 +23,7 @@ or hostile), E dock, X hold to auto-approach a station, M galaxy chart (1-4 filt
 Tab system map (+ - zoom, I J K L pan, C centre, 0 whole system, arrows, Enter set course), N codex, J cancel a jump
 charge, [ ] radar range, V radar legend, F start/end a dogfight here, K next start place, B back to the start place.
 In a fight: T or middle click next target, M sound, B twice restart.
+F1 or ? help screen (in flight, pauses). Voyage only: a NEXT line and fading tips (the first-hour guide, `onboard.ts`; switch in Options or Controls).
 
 ## Modes
 - **Voyage** (the game): starts docked at HELIX; saved; galaxy of generated systems, fuel, stations, economy, combat.
@@ -39,6 +40,11 @@ In a fight: T or middle click next target, M sound, B twice restart.
 - M6: guns in Voyage (pulse, spread, beam, homing missiles, module levels), shootable belt rocks for ORE with a finite
   pool per system, living traffic that roams each system, eight hostile kinds plus faction patrols, standing-based
   hostility, station turrets, kill loot; the dogfight uses the Voyage bolt look (K1); K2 review, fixes and this file.
+
+- P5 first hour: `onboard.ts` (the guide: steps derived from the Voyage, tips once, state in the save), `starter.ts` (a new voyage's seed has a
+  tier 0-1 station in jump range; the first contract is offered at HELIX, jobs.ts `starterJob`), starter safety (`starterSafe`: no pack or ambush
+  before the second station is docked at or 20 min), F1 help, killer and hint on the DESTROYED screen (`Foes.lastBy`), module prices by impact
+  (`MODULE_BASE`, 25-60), NOW > NEXT and a FITS YOU mark. Not built: a wreck marker holding half the lost data (review P10).
 
 ## Not built / known gaps
 - Capital ships beyond the single pirate dreadnought; faction wars (deferred); living galaxy (M8: no ticks, prices and
@@ -72,7 +78,7 @@ In a fight: T or middle click next target, M sound, B twice restart.
 - Dogfight: `dog*.ts`. HUD and menus: `flightHud.ts`, `navHud.ts`, `hudExtras.ts`, `uiPanel.ts`, `gameScreens.ts`.
 
 ## Save format
-`localStorage['asterion3d.voyage.v1']`, JSON, version 12 (`voyage.ts` SAVE_VERSION; migrations 1 to 12 one step at a time).
+`localStorage['asterion3d.voyage.v1']`, JSON, version 13 (`voyage.ts` SAVE_VERSION; migrations 1 to 13 one step at a time; 13 adds `guide`).
 Options in `asterion3d.game`. Rule: a save that cannot be read (corrupt or from a newer game) is copied to
 `asterion3d.voyage.v1.bak.N` and never overwritten without that copy; an older version is copied before the first write.
 Free flight never writes. The 2D game's save is never touched.

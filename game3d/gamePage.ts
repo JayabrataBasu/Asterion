@@ -683,7 +683,9 @@ function play(): void {
     guideClock += seconds;
     if (guideClock < 0.25) return;
     guideClock = 0;
-    const c = gctx, g = v.galaxy, job = v.jobs.find(j => j.kind === 0);
+    const c = gctx, g = v.galaxy;
+    let job: (typeof v.jobs)[number] | undefined;
+    for (let i = 0; i < v.jobs.length; i++) if (v.jobs[i].kind === 0) { job = v.jobs[i]; break; }
     if (targetCache.seed !== g.seed) { targetCache.seed = g.seed; targetCache.id = starterTarget(g.seed)?.id ?? -1; }
     c.docked = v.docked; c.flying = flying; c.flown = guideFlown; c.here = g.st.current; c.hereName = game.system.name;
     c.target = job ? job.to : targetCache.id;

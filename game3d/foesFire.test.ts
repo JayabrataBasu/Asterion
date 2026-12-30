@@ -70,3 +70,21 @@ describe('the ground (B3)', () => {
     }
   });
 });
+
+describe('who hurt the pilot last (P10, for the DESTROYED screen)', () => {
+  function lastBy(kind: FoeKind): number {
+    const f = new Foes(); f.enabled = true; f.configure(7, 1, 0.9, 0, 'C');
+    const p = v3(0, 0, 0), pv = v3(0, 0, 0);
+    expect(f.lastBy).toBe(-1);
+    f.spawn(kind, 900, 0, 0, -1, 0, 0);
+    let t = 1000;
+    for (let k = 0; k < 40 / DT && f.hits === 0; k++) { f.step(DT, t, p, pv, null); f.look(v3()); t += DT; }
+    expect(f.hits).toBeGreaterThan(0);
+    return f.lastBy;
+  }
+  it('a bolt from the only hostile names its kind; a ram names the rammer; a mine the minelayer', () => {
+    expect(lastBy(FoeKind.Gunship)).toBe(FoeKind.Gunship);
+    expect(lastBy(FoeKind.Rammer)).toBe(FoeKind.Rammer);
+    expect(lastBy(FoeKind.Drone)).toBe(FoeKind.Drone);
+  });
+});

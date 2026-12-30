@@ -93,13 +93,13 @@ export class Guide {
   /** Set for a few seconds when the whole chain is done: "GUIDE COMPLETE". */
   private doneFor = 0;
   private tipAge = -1; private tipIdx = -1; private gap = 0;
-  private key = '';
+  private key = -1;
   constructor(public save: GuideSave = newGuide()) {}
 
   get off(): boolean { return this.save.off; }
-  setOff(off: boolean): void { this.save.off = off; if (off) { this.line = ''; this.tip = ''; this.tipK = 0; this.tipIdx = -1; this.step = -1; this.key = ''; } }
+  setOff(off: boolean): void { this.save.off = off; if (off) { this.line = ''; this.tip = ''; this.tipK = 0; this.tipIdx = -1; this.step = -1; this.key = -1; } }
   /** Starts the lessons again (the help screen's choice). */
-  restart(): void { this.save.steps = 0; this.save.tips = 0; this.save.off = false; this.doneFor = 0; this.key = ''; this.tipIdx = -1; }
+  restart(): void { this.save.steps = 0; this.save.tips = 0; this.save.off = false; this.doneFor = 0; this.key = -1; this.tipIdx = -1; }
 
   /** Which steps the Voyage shows done now (cheap reads, no allocation). */
   static stepsOf(v: Voyage, flying: boolean): number {
@@ -126,13 +126,13 @@ export class Guide {
     if (step < 0 && first !== ALL_STEPS && this.doneFor === 0) this.doneFor = 8;
     // an out-of-fuel pilot is told the way out before anything else
     const stuck = !c.docked && c.flying && c.fuelNeed > 0 && c.fuel < c.fuelNeed && !c.scooping;
-    const k = `${step}|${stuck ? 1 : 0}|${c.docked ? 1 : 0}|${v.scrap >= FIRST_MODULE_SCRAP ? 1 : 0}|${c.target}|${c.here}|${v.data > 0 ? 1 : 0}|${v.jobs.length}|${this.doneFor > 0 ? 1 : 0}`;
+    const k = ((((((((step + 1) * 2 + (stuck ? 1 : 0)) * 2 + (c.docked ? 1 : 0)) * 2 + (v.scrap >= FIRST_MODULE_SCRAP ? 1 : 0)) * 64 + (c.target + 1)) * 64 + c.here) * 2 + (v.data > 0 ? 1 : 0)) * 4 + Math.min(3, v.jobs.length)) * 2 + (this.doneFor > 0 ? 1 : 0);   // numbers, so a refresh makes no string unless the words change
     if (k !== this.key) {
       this.key = k; this.step = step;
       this.line = stuck ? 'OUT OF FUEL: PRESS M AND ENGAGE A RESERVE JUMP (IT COSTS SCRAP), OR DOCK (E) TO REFILL'
         : step >= 0 ? words(step, c, v) : this.doneFor > 0 ? 'FIRST HOUR DONE. F1 OPENS HELP. SOME GOODS AND CONTRACTS PAY BEST FARTHER OUT' : '';
     }
-    if (this.line && step < 0 && this.doneFor <= 0) { this.line = ''; this.key = ''; }
+    if (this.line && step < 0 && this.doneFor <= 0) { this.line = ''; this.key = -1; }
     // the tip: one at a time, once each
     if (this.tipIdx < 0 && this.gap <= 0 && c.flying) {
       const t = this.save.tips;
@@ -156,7 +156,7 @@ export class Guide {
 
   /** Time passes (every frame; nothing is made). */
   update(dt: number): void {
-    if (this.doneFor > 0) { this.doneFor -= dt; if (this.doneFor <= 0) { this.doneFor = -1; this.key = ''; } }
+    if (this.doneFor > 0) { this.doneFor -= dt; if (this.doneFor <= 0) { this.doneFor = -1; this.key = -1; } }
     if (this.gap > 0) this.gap -= dt;
     if (this.tipIdx >= 0) {
       this.tipAge += dt;
