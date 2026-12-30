@@ -2,6 +2,7 @@
  *  the title): the mouse and keys, the menu in the picture, the cover over a jump, the readout and the loop. The rules
  *  are in game.ts and the menu in gameScreens.ts. The document's title is 'ready' whenever the picture of the place is
  *  whole. */
+import { nebulaSpec } from './nebula';
 import { type Action, Controls, modeLabel } from './controls';
 import { legendShown } from './radarKinds';
 import { CHOICES, load, reloadWhenRestored, remember } from './gameOptions';
@@ -795,6 +796,16 @@ function play(): void {
       right.x /= rl; right.y /= rl; right.z /= rl;
       Object.assign(ship.q, qFromBasis(right, cross(v3(), bk, right), bk)); Object.assign(ship.prevQ, ship.q);
       return i;
+    },
+    /** Harness only (P6): the system's sky as that sky seed's (a nebula type shown by `hook`), the ship turned to look at its centre, `off` radians aside. */
+    asterionNebula: (seed: number, off = 0) => {
+      const sys = game.system as { skySeed: number }; sys.skySeed = seed;
+      const nb = nebulaSpec(seed), ship = game.session.ship;
+      const f = v3(nb.c[0], nb.c[1], nb.c[2]), bk = v3(-f.x, -f.y, -f.z), upw = Math.abs(bk.y) < 0.95 ? v3(0, 1, 0) : v3(1, 0, 0), right = cross(v3(), upw, bk), rl = len(right) || 1;
+      right.x /= rl; right.y /= rl; right.z /= rl;
+      Object.assign(ship.q, qFromBasis(right, cross(v3(), bk, right), bk)); Object.assign(ship.prevQ, ship.q);
+      if (off) { const d = qIdentity(); qMul(ship.q, ship.q, qAxisAngle(d, v3(0, 1, 0), off)); Object.assign(ship.prevQ, ship.q); }
+      return nb.type;
     },
     asterionHoldAt: (d: number) => { const fs = game.foes, ship = game.session.ship; const i = fs.nearestSlot; if (i < 0) return -1; const c = fs.rel[i], dx = ship.pos.x - c.x, dy = ship.pos.y - c.y, dz = ship.pos.z - c.z, l = Math.hypot(dx, dy, dz) || 1; ship.pos.x = c.x + dx / l * d; ship.pos.y = c.y + dy / l * d; ship.pos.z = c.z + dz / l * d; Object.assign(ship.prevPos, ship.pos); ship.vel.x = ship.vel.y = ship.vel.z = 0; game.session.moved(); return i; },
     asterionPiracy: (x: number) => { if (!active) return -1; const q = active.galaxy.st.sys[game.system.id]; if (q) q.piracy = x; game.foes.reset(); return game.system.id; },

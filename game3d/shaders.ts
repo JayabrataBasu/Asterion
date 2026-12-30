@@ -2,6 +2,7 @@
  *  read-back. Everything is drawn relative to the camera; every geometry shader writes logarithmic depth,
  *  log2(1 + w) * uFC with w the view depth, so that near ships and far planets sort in one buffer. */
 import { FS_ASCII, NOISE } from '../src/gfx/shaders';
+import { NEBULA_GLSL } from './nebulaShaders';
 import { AO_K, AO_STEP, BAND_EDGES, BIOME_ID, FAMILIES, LIGHT_SCALE, SKY_TAIL, SKY_TAIL_H, SKY_TOP, TIER_FOG, TIER_HOLD, TMAT, familyChars } from './terrain/look';
 import { SUN, sunGlsl } from './terrain/sun';
 import { AIR_BODIES } from './bodyLook';
@@ -251,7 +252,8 @@ void star(vec2 gc, vec3 face, int axis, ivec2 cell, bool near, inout vec3 stars,
   ivec2 ic = ivec2(floor((v.xy / -v.z / uTan * 0.5 + 0.5) * vec2(uCells))) - cell;
   if (abs(ic.x) > 2 || abs(ic.y) > 1) return;
   if (ic != ivec2(0) && (b <= 0.965 || (ic.y != 0 && ic.x != 0))) return;   // beside it: only a bright one's arm
-  float clump = textureLod(uStarK, sd, 0.0).r;               // rich lumps and empty gaps (FS_SKY_BAKE)
+  vec3 kk = textureLod(uStarK, sd, 0.0).rgb;
+  float clump = kk.r;                                        // rich lumps and empty gaps (FS_SKY_BAKE); kk.b: what a dark cloud lets through (P6)
   if (h > (0.03 + 0.22 * clump) * (0.75 + 0.6 * galBand(sd))) return;
   float k = hash13(seed + 7.9);
   vec3 tint = k < 0.45 ? mix(vec3(0.55, 0.72, 1.0), vec3(0.92, 0.95, 1.0), k * 2.2)   // stellar class: blue-white,
@@ -259,6 +261,7 @@ void star(vec2 gc, vec3 face, int axis, ivec2 cell, bool near, inout vec3 stars,
     : vec3(1.0, 0.52, 0.34);                                                             // orange-red
   // P4: three classes: about 70% faint dots, 25% medium, 5% bright (bloom and arms)
   float br = b > 0.965 ? 1.5 : b < 0.72 ? 0.05 + 0.05 * b : 0.12 + 0.26 * pow((b - 0.72) / 0.245, 2.0);
+  br *= kk.b * kk.b;
   if (ic == ivec2(0)) { if (br > best) { best = br; stars = tint * br; } return; }
   float s = ic.y != 0 ? 0.30 : abs(ic.x) == 1 ? 0.30 : 0.14;
   if (s > dot(armC, vec3(0.3333))) { armG = ic.y != 0 ? G_BAR : G_DASH; armC = tint * s; }
@@ -1374,6 +1377,7 @@ layout(location = 1) out vec4 oK;   // star clumps (FS_RESOLVE star): r
 ${NOISE}
 const vec3 GAL_N = vec3(-0.7479, 0.0000, 0.6638), GAL_C = vec3(-0.1280, 0.9812, -0.1442);
 ${sunGlsl(SUN.join(', '))}
+${NEBULA_GLSL}
 // the noise fields: w (the warp), n, region, h2, h3, lane, rid, knot, clouds, glane, wisps
 const float FA[11] = float[11](1.0, 1.55, 0.0, 0.35, 0.30, 2.6, 2.3, 3.4, 0.0, 0.0, 4.5);
 const float FB[11] = float[11](0.0, 0.0, 1.1, 0.0, 0.0, 0.0, 0.0, 0.0, 4.0, 8.0, 0.0);
@@ -1425,6 +1429,10 @@ void main(){
   res += mix(vec3(0.45, 0.52, 0.85), vec3(1.0, 0.80, 0.55), clamp(coreG * 2.0 + band * clouds * 0.3, 0.0, 1.0)) * g * 0.16;
   res *= 1.0 - 0.8 * glane * band;
   res *= 0.65 + 0.7 * smoothstep(0.38, 0.62, F[10]);   // wisps: brighter and dimmer streaks
+  float occ, nf;
+  vec3 nb = nebula(d, occ, nf);   // P6: the system's large nebula, over the soft background clouds
+  res = res * occ + nb * 0.6;
+  feat = clamp(feat * occ + nf, -1.0, 1.0);
   o = vec4(res * 0.5, feat * 0.5 + 0.5);
-  oK = vec4(smoothstep(0.3, 0.72, vn3(d * 9.0 + 5.0)), vn3(d * 70.0 + 11.0), 0.0, 1.0);
+  oK = vec4(smoothstep(0.3, 0.72, vn3(d * 9.0 + 5.0)), vn3(d * 70.0 + 11.0), occ, 1.0);
 }`;

@@ -9,6 +9,7 @@
  *  the raiders there instead, its own rocks, and a cell canvas between FS_ASCII and bloom, with patched copies of the
  *  shaders (dogShaders.ts); with `overlay` only the cell canvas; `game` has room for both. A dogfight frame calms the
  *  sky through the resolve's uFight. Frames without `dog` or `overlay` draw as before. */
+import { nebulaSpec } from './nebula';
 import { terrainFailed } from './lost';
 import { settings } from '../src/core/config';
 import { FILL_CHARS, MATCH_IDX, MATCH_N, buildAtlas, buildRampLut, gi, type AtlasInfo } from '../src/gfx/atlas';
@@ -751,7 +752,7 @@ export class Renderer3 {
       return t;
     };
     this.skyTex ??= cube(this.hdr ? gl.RGBA16F : gl.RGBA8);
-    this.starKTex ??= cube(gl.RG8);   // r star clumps, g the sky's grain
+    this.starKTex ??= cube(gl.RGBA8);   // r star clumps, g the sky's grain, b what a nebula's dark cloud lets the stars through
     this.skyFbo ??= gl.createFramebuffer()!;   // kept: the faces are drawn on six frames, which make no objects
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.skyFbo); gl.viewport(0, 0, n, n);
     gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
@@ -760,7 +761,12 @@ export class Renderer3 {
       this.uSkyFace = gl.getUniformLocation(prog, 'uFace');
       gl.uniform1i(gl.getUniformLocation(prog, 'uFields'), S.SKY_FIELDS);
       // the palette's hue turns with the seed (the golden ratio spreads neighbouring seeds apart); seed 1 is magenta-blue
-      gl.uniform4f(gl.getUniformLocation(prog, 'uStyle'), (0.85 + (seed - 1) * 0.618034) % 1, (seed * 0.37) % 1, 1, 0.5);
+      gl.uniform4f(gl.getUniformLocation(prog, 'uStyle'), (0.85 + (seed - 1) * 0.618034) % 1, (seed * 0.37) % 1, 0.45, 0.5);
+      // P6: the system's large nebula (nebula.ts): type, place, palette
+      const nb = nebulaSpec(seed), u = (n: string): WebGLUniformLocation | null => gl.getUniformLocation(prog, n);
+      gl.uniform4f(u('uNeb'), nb.typeId, nb.size, nb.aspect, 0); gl.uniform3f(u('uNebC'), ...nb.c); gl.uniform3f(u('uNebU'), ...nb.u);
+      gl.uniform3f(u('uNebA'), ...nb.colours[0]); gl.uniform3f(u('uNebB'), ...nb.colours[1]); gl.uniform3f(u('uNebD'), ...nb.colours[2]);
+      gl.uniform4f(u('uNebL'), nb.light[0], nb.light[1], nb.offset[0], nb.offset[1]);
     }
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_CUBE_MAP_POSITIVE_X + i, this.skyTex, 0);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_CUBE_MAP_POSITIVE_X + i, this.starKTex, 0);
