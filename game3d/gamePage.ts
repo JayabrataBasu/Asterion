@@ -14,7 +14,7 @@ import {
   type Charge, IDLE, SCOOP_RATE, jumpCost, chargeRefusal, fuelAfter, inScoopBand, scoop, startCharge, stepCharge,
 } from './hyperdrive';
 import {
-  HYPER_IDLE, type Hyper, type HyperKind, hyperBusy, hyperCovers, spendsFuel, startHyper, stepHyper, tunnelRows,
+  HYPER_IDLE, type Hyper, type HyperKind, hyperBusy, hyperCovers, spendsFuel, startHyper, stepHyper, tunnelRows, tunnelColours, warpAt, warpTime,
 } from './hyperspace';
 import { megaPieces, megaPoint, wormArrival, wormLink } from './largeSites';
 import { type DestId, type StartId, addressDest, parseDest } from './gameDest';
@@ -216,7 +216,10 @@ function play(): void {
     if (measuring) measuring.swapMs = performance.now() - t0;
     tunnelFrom = performance.now();
     fade.classList.remove('flash');
-    if (hyper.phase === 'tunnel' && !hyper.quiet) fade.classList.add('tunnel');
+    if (hyper.phase === 'tunnel' && !hyper.quiet) {
+      fade.classList.add('tunnel');
+      if (hyper.kind === 'jump') { const c = tunnelColours((next ?? game.system).tint); fade.style.color = c.fg; fade.style.textShadow = `0 0 6px ${c.glow}`; }   // P6b: the destination star's colour
+    }
   }
   /** P6: the arrival card for the system now flown (name, star class, nebula, danger), a CSS fade of 4.5 s. */
   function showCard(): void {
@@ -261,13 +264,14 @@ function play(): void {
       if (!nextGame) { nextPrepared = true; build(); }
       if (measuring) { measuring.tunnelS = (performance.now() - tunnelFrom) / 1000; jumps.push(measuring); }
       fade.classList.remove('on', 'flash'); // 'tunnel' stays until the fade is done
+      if (fade.classList.contains('tunnel')) { fade.classList.remove('burst'); void fade.offsetWidth; fade.classList.add('burst'); }   // P6b: the arrival flash
       document.title = 'ready';
       showCard();
       if (active && store) onArrive(active, store, performance.now());
       nextReadout = 0;
       menu.invalidate();
     }
-    if (hyper.phase === 'idle' && fade.classList.contains('tunnel')) { fade.classList.remove('tunnel', 'worm'); fade.textContent = ''; wormFrom = wormPartner = -1; }
+    if (hyper.phase === 'idle' && fade.classList.contains('tunnel')) { fade.classList.remove('tunnel', 'worm', 'burst'); fade.style.color = fade.style.textShadow = ''; fade.textContent = ''; wormFrom = wormPartner = -1; }
     return hyper.phase === 'flash' ? true : hyper.phase === 'exit' || !!nextGame;
   }
   const TUNNEL_PX = 14;
@@ -281,7 +285,7 @@ function play(): void {
     const cols = Math.floor(innerWidth / (TUNNEL_PX * 0.6)), rows = Math.floor(innerHeight / TUNNEL_PX);
     const there = active ? active.galaxy.systems[to].name : '';
     const name = kind === 'wormhole' ? `WORMHOLE  >  ${there}   NO FUEL SPENT` : there ? `HYPERSPACE  >  ${there}` : 'HYPERSPACE';
-    fade.textContent = tunnelRows(cols, rows, t, to + 1, name, kind === 'wormhole' ? WORM_TWIST : 0).join('\n');
+    fade.textContent = tunnelRows(cols, rows, warpTime(t), to + 1, name, kind === 'wormhole' ? WORM_TWIST : 0, warpAt(t)).join('\n');
   }
   /** Everything of the drive that follows flight time: the charge, the scoop. */
   function driveTick(seconds: number): void {

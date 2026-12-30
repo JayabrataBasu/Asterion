@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { dot, len } from './math';
 import {
   ARRIVE_RADII, EXIT_S, FLASH_S, HYPER_IDLE, type Hyper, TUNNEL_MAX_S, TUNNEL_MIN_S, arrivalPose, hyperBusy, hyperCovers,
-  staleWorlds, spendsFuel, startHyper, stepHyper, tunnelRows,
+  staleWorlds, spendsFuel, startHyper, stepHyper, tunnelRows, tunnelColours, warpAt, warpTime,
 } from './hyperspace';
 import { SUN_DIR } from './terrain/sun';
 
@@ -133,5 +133,22 @@ describe('a wormhole\'s throw (D7)', () => {
     expect(a).toEqual(b);
     expect(a).not.toEqual(tunnelRows(80, 30, 1.5, 4, 'WORMHOLE', 0));
     expect(a.join('')).toContain('WORMHOLE');
+  });
+});
+
+describe('P6b tunnel polish', () => {
+  it('speeds up smoothly and keeps its colour in range', () => {
+    expect(warpAt(0)).toBeCloseTo(0.35); expect(warpAt(5)).toBe(1); expect(warpAt(-3)).toBeCloseTo(0.35);
+    let prev = 0;
+    for (let t = 0; t < 4; t += 0.05) { const w = warpTime(t); expect(w).toBeGreaterThanOrEqual(prev); prev = w; }
+    expect(warpTime(1.2 + 1) - warpTime(1.2)).toBeCloseTo(1, 5);
+    for (const tint of [[1, 1, 1], [1.25, 0.62, 0.45], [0.7, 0.95, 1.6], [NaN, 0, 99]]) {
+      const c = tunnelColours(tint); expect(c.fg).toMatch(/^rgb\(\d+,\d+,\d+\)$/); expect(c.glow).toMatch(/^rgb\(\d+,\d+,\d+\)$/);
+    }
+    expect(tunnelColours([1.25, 0.62, 0.45]).fg).not.toEqual(tunnelColours([0.7, 0.95, 1.6]).fg);
+  });
+  it('draws shorter streaks while the drive spins up', () => {
+    const n = (w: number): number => tunnelRows(120, 40, 2, 9, '', 0, w).join('').replace(/ /g, '').length;
+    expect(n(0)).toBeLessThan(n(1));
   });
 });

@@ -96,7 +96,7 @@ let GRID = new Uint8Array(0);
 /** The tunnel at `t` seconds for a grid of `cols` x `rows` cells (each twice as tall as wide): star lines rushing out
  *  from the vanishing point, faster the further out, and `label` written across the middle. One string per row.
  *  `twist` (radians a second; a wormhole's): the lines wind round the vanishing point, more near it. */
-export function tunnelRows(cols: number, rows: number, t: number, seed: number, label = '', twist = 0): string[] {
+export function tunnelRows(cols: number, rows: number, t: number, seed: number, label = '', twist = 0, warp = 1): string[] {
   if (cols * rows > GRID.length) GRID = new Uint8Array(cols * rows);
   const grid = GRID.fill(0, 0, Math.max(0, cols * rows));
   const cx = cols / 2, cy = rows / 2, reach = Math.hypot(cx, cy * 2);
@@ -104,7 +104,7 @@ export function tunnelRows(cols: number, rows: number, t: number, seed: number, 
     const [a0, phase, speed] = streak(seed, i);
     const u = (phase + t * speed * 0.55) % 1, a = a0 + twist * t * (1.2 - u);
     // out from the middle ever faster: r grows as u squared, the line longer the further out
-    const r0 = 2 + u * u * reach, r1 = r0 + 1 + u * u * reach * 0.35;
+    const r0 = 2 + u * u * reach, r1 = r0 + 1 + u * u * reach * 0.35 * (0.3 + 0.7 * warp);   // P6b: short while the drive spins up
     const ca = Math.cos(a), sa = Math.sin(a);
     for (let r = r0; r < r1; r += 0.7) {
       const x = Math.floor(cx + ca * r), y = Math.floor(cy + sa * r / 2);
@@ -149,4 +149,23 @@ export function arrivalPose(radius: number, sun: Readonly<Vec3>): Arrival {
   pos.x *= k; pos.y *= k; pos.z *= k;
   const up = norm(v3(), cross(v3(), side, s));
   return { pos, fwd: s, up };
+}
+
+// ------------------------------------------------------------------ P6b: the tunnel's ease and colour
+
+/** Seconds the tunnel takes to reach full speed. */
+export const WARP_IN_S = 1.2;
+/** How far into its speed the tunnel is at `t` seconds: 0.35 at the start, 1 from WARP_IN_S on (a linear ramp). */
+export function warpAt(t: number): number { return 0.35 + 0.65 * Math.max(0, Math.min(1, t / WARP_IN_S)); }
+/** The tunnel's own clock: the integral of warpAt, so the lines speed up without a jump. */
+export function warpTime(t: number): number {
+  const x = Math.max(0, t);
+  return 0.35 * x + 0.65 * (x < WARP_IN_S ? x * x / (2 * WARP_IN_S) : x - WARP_IN_S / 2);
+}
+/** The tunnel's colour for a star tint (STAR_TINT): the 'r,g,b' text of the characters (bright) and of their glow,
+ *  pulled toward the star's colour from the default blue-white. */
+export function tunnelColours(tint: ArrayLike<number>): { fg: string; glow: string } {
+  const c = (i: number): number => Math.max(0.4, Math.min(1.6, tint[i] || 1));
+  const mix = (base: number, i: number, k: number): number => Math.max(0, Math.min(255, Math.round(base * (1 + (c(i) - 1) * k))));
+  return { fg: `rgb(${mix(170, 0, 0.9)},${mix(205, 1, 0.9)},${mix(255, 2, 0.9)})`, glow: `rgb(${mix(58, 0, 1.4)},${mix(92, 1, 1.4)},${mix(255, 2, 1.4)})` };
 }

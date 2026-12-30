@@ -42,6 +42,9 @@
   /* a wormhole's throw (largeSites.ts): the same tunnel, violet and winding */
   #fade.tunnel.worm{color:#d79bff;text-shadow:0 0 7px #a43cff}
   #fade.flash.worm{background:#e9d2ff}
+  /* P6b: the arrival flash, a white bloom from the middle that clears with the tunnel's fade */
+  #fade.burst::after{content:'';position:absolute;inset:0;background:radial-gradient(circle at 50% 50%,#fff 0,rgba(255,255,255,.55) 25%,rgba(255,255,255,0) 70%);animation:burst .5s ease-out forwards}
+  @keyframes burst{from{opacity:1}to{opacity:0}}
   /* P6: the arrival card (arrivalCard.ts): name, star, danger, for a few seconds */
   #card{position:fixed;left:0;right:0;top:22%;text-align:center;font:bold calc(18px * var(--ui, 1))/1.9 monospace;white-space:pre;
         color:#9fd0ff;text-shadow:0 0 8px #3a7cff,0 0 3px #000;pointer-events:none;z-index:2;opacity:0}
