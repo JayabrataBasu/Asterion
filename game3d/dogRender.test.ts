@@ -291,7 +291,7 @@ describe('the sun of another system', () => {
     expect(d.some(x => Math.abs(x) > 0.05)).toBe(true);
     s.log.length = 0;
     r.render(frames(w.planet)[1]);
-    expect(s.log.filter(l => l.includes('uSunD')).length).toBe(0);
+    expect(s.log.filter(l => l.includes('uSunD')).length).toBeLessThanOrEqual(1);   // P6: a first bake of another nebula type makes (and gives the sun to) one more program
     expect(s.log.filter(l => l.startsWith('compileShader')).length).toBe(0);
     // back to HELIX: every program set back to zero once
     r.setSystem(helix, helix.bodies.map(() => v3()), 0);
