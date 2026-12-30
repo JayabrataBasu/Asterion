@@ -6,6 +6,7 @@
  *  one voice per event kind per frame (the nearest), at most AUDIO.voices at once. While not active (paused, Esc,
  *  hidden tab) the context is suspended and events are passed over, so nothing plays late. Per frame no objects are
  *  made; each new voice makes its few audio nodes, as WebAudio requires. */
+import { sharedBus } from './audioBus';
 import type { Projector } from './dogCells';
 import { DogEv, type DogView, ROOM, evSlot } from './dogTypes';
 
@@ -21,11 +22,8 @@ export const AUDIO = Object.freeze({
 
 /** Makes the audio context; null when the browser has none. Tests pass a fake. */
 export type AudioOpen = () => AudioContext | null;
-const browserOpen: AudioOpen = () => {
-  const w = globalThis as unknown as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext };
-  const AC = w.AudioContext ?? w.webkitAudioContext;
-  return AC ? new AC() : null;
-};
+/** The page's one context (audioBus.ts): made there by the first click, shared so the guns go through its limiter and its SFX volume. */
+const browserOpen: AudioOpen = () => { sharedBus.unlock(); return sharedBus.ctx; };
 
 const KINDS = 10; // DogEv members
 const tT = { x: 0, y: 0, behind: false };
@@ -66,7 +64,7 @@ export class DogAudio {
     this.ctx = ctx;
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -14; comp.ratio.value = 6;
-    comp.connect(ctx.destination);
+    comp.connect(ctx === sharedBus.ctx ? sharedBus.sfx : ctx.destination);
     this.master = ctx.createGain();
     this.master.gain.setValueAtTime(this.muted ? 0 : AUDIO.volume, ctx.currentTime);
     this.master.connect(comp);
@@ -89,7 +87,7 @@ export class DogAudio {
     if (!ctx) return;
     this.ctx = null; this.engineLevel = 0; this.voices = 0; this.wasActive = true;
     this.engOsc.stop(); this.master.disconnect();
-    void ctx.close?.();
+    if (ctx !== sharedBus.ctx) void ctx.close?.();   // the shared context lives with the page
   }
 
   /** M: sound off or on again. Returns true when now muted. */
@@ -109,12 +107,12 @@ export class DogAudio {
       this.engineLevel = 0;
       if (ctx) {
         this.engGain.gain.setTargetAtTime(0, ctx.currentTime, AUDIO.engineEase);
-        if (this.wasActive && ctx.state === 'running') void ctx.suspend();
+        if (this.wasActive && ctx.state === 'running' && ctx !== sharedBus.ctx) void ctx.suspend();
       }
       this.wasActive = active;
       return;
     }
-    if (!this.wasActive || ctx.state === 'suspended') void ctx.resume();
+    if ((!this.wasActive || ctx.state === 'suspended') && ctx !== sharedBus.ctx) void ctx.resume();
     this.wasActive = true;
     const t = ctx.currentTime;
 

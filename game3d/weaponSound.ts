@@ -1,6 +1,7 @@
 /** The gun's sound in Voyage and Free flight (M6 I1): the dogfight's own voices (dogAudio.ts: the gun's saw, the hit's click,
  *  the explosion's thump) played from the weapon's counters, so there is one sound design. Its context is made by `unlock()`
  *  on the first fly click, as the fight's is, and suspended while paused. No engine hum. At most a few voices at once. */
+import { sharedBus } from './audioBus';
 import { DogAudio } from './dogAudio';
 import { Projector } from './dogCells';
 import type { Weapon } from './weapon';
@@ -29,8 +30,9 @@ export class WeaponSound extends DogAudio {
     this.shots = w.shots; this.hits = w.hits; this.kills = w.kills;
     const newWarn = warn && !this.warned; this.warned = warn;
     if (!ctx) return;
-    if (!active) { if (this.awake && ctx.state === 'running') void ctx.suspend(); this.awake = false; return; }
-    if (!this.awake || ctx.state === 'suspended') void ctx.resume();
+    const own = ctx !== sharedBus.ctx;   // the page's shared context also carries the music: only the bus suspends it
+    if (!active) { if (own && this.awake && ctx.state === 'running') void ctx.suspend(); this.awake = false; return; }
+    if (own && (!this.awake || ctx.state === 'suspended')) void ctx.resume();
     this.awake = true;
     if (this.voices >= MAX_VOICES) return;
     // a shot's voice by weapon: the pulse's saw; the spread a low blast with a hiss; a missile's launch a rising whoosh and a thump
@@ -49,13 +51,13 @@ export class WeaponSound extends DogAudio {
 
   /** The fight's own cues (P3), from the interface's counters: a rising two-tone before a big shot (11), a dull thump when the hull is hit (12), a falling
    *  sweep when the shield collapses (also 12), and a short bright tick for a kill of the pilot's (10; the boom is the weapon's). */
-  fight(c: FightCues, active: boolean): void {
+  fight(c: FightCues, active: boolean, pan = 0): void {
     const w = c.nWarn - this.cw, h = c.nHurt - this.ch, d = c.nDown - this.cd, k = c.nKill - this.ck;
     this.cw = c.nWarn; this.ch = c.nHurt; this.cd = c.nDown; this.ck = c.nKill;
     if (!this.ctx || !active || this.voices >= MAX_VOICES) return;
     if (w > 0) { this.voices++; this.played[11]++; this.tone(520, 880, 0.22, 'square', 0.04, 0, true); this.tone(520, 880, 0.22, 'square', 0.04, 0.26, false); }
-    if (d > 0) { this.voices++; this.played[12]++; this.tone(900, 160, 0.4, 'sawtooth', 0.06, 0, true); }
-    else if (h > 0) { this.voices++; this.played[12]++; this.tone(150, 70, 0.16, 'sine', 0.1, 0, true); this.burst(500, 0.1, 0.05, 'lowpass', 0, false); }
+    if (d > 0) { this.voices++; this.played[12]++; this.tone(900, 160, 0.4, 'sawtooth', 0.06, pan, true); }
+    else if (h > 0) { this.voices++; this.played[12]++; this.tone(150, 70, 0.16, 'sine', 0.1, pan, true); this.burst(500, 0.1, 0.05, 'lowpass', pan, false); }
     if (k > 0) { this.voices++; this.played[10]++; this.tone(1800, 2400, 0.08, 'triangle', 0.04, 0, false); }
   }
 }
