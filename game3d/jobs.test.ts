@@ -8,6 +8,7 @@ import { JOB_DELIVER, JOB_HUNT, JOB_SURVEY, cleanJobs, type Job } from './jobSav
 import {
   ABANDON_COST, ambushSources, deliverPay, huntCapacity, huntPay, BUCKET_S, MAX_JOBS, abandonJob, acceptJob, boardFor, bucketOf, creditKills, PRACTICE_PIRACY, destinations, factionOf, jobDetail, jobProgress, jobTitle,
   readyAt, repHere, settleJobs, standingLabel, unscannedWorlds, whyNot,
+  STARTER_KEY, starterJob,
 } from './jobs';
 import { hasStation } from './stations';
 import { foreignUnits } from './lots';
@@ -322,7 +323,7 @@ describe('standing', () => {
 
 describe('save version 9', () => {
   it('is version 9 with rep, jobs and done', () => {
-    expect(SAVE_VERSION).toBe(12);
+    expect(SAVE_VERSION).toBe(13);
     const v = at(1, 0); v.rep[2] = 0.4; v.jobs.push(job({ key: '0:3:1' })); v.done.push('0:2:0');
     const o = JSON.parse(serialiseVoyage(v));
     expect(o.rep[2]).toBeCloseTo(0.4); expect(o.jobs.length).toBe(1); expect(o.done).toEqual(['0:2:0']);
@@ -362,7 +363,7 @@ describe('pay (M5-T)', () => {
     let n = 0;
     for (const seed of [1, 2, 3, 4]) for (const id of stationed(seed)) for (const bucket of [0, 1, 2]) {
       const v = at(seed, id, bucket * BUCKET_S);
-      for (const j of boardFor(v)) if (j.kind === JOB_DELIVER) {
+      for (const j of boardFor(v)) if (j.kind === JOB_DELIVER && !j.key.endsWith(`:${STARTER_KEY}`)) {
         n++; const val = [12, 18, 15, 34, 26, 48][j.com] * j.units, x = j.reward / val / (j.tier ? 1.5 : 1);
         expect(x).toBeGreaterThanOrEqual(1.1); expect(x).toBeLessThanOrEqual(3); expect(j.reward).toBe(deliverPay(j.com, j.units, v.galaxy.dist(id, j.to), j.tier));
       }

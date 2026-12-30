@@ -122,6 +122,8 @@ export class Foes implements HostileHook {
   /** By the pilot's weapons (a station turret's or an ally's kill is not). */
   readonly killMine = new Uint8Array(KILL_RING);
   // ---- what happened to the pilot this step (the page takes `damage`): from where (unit, toward the shooter), a counter
+  /** The kind of the hostile that last hurt the pilot (a ram: exact; a bolt: the nearest hostile; a mine: the minelayer), -1 none yet. */
+  lastBy = -1;
   damage = 0; hits = 0; /** Bolts fired by hostiles and allies (a rising counter, for tests). */ fired = 0; readonly hitFrom = v3(0, 0, -1);
   /** Standing hits the pilot made on ships not at war (the page lowers the standing by them): a rising counter. */
   penalties = 0;
@@ -435,7 +437,7 @@ export class Foes implements HostileHook {
         }
         if (layer) this.layMines(i, dt, dist);
         if (ram && dist < pass && this.ramCd[i] <= 0 && this.side[i] === 0 && this.targetIsPlayer(T)) {
-          this.ramCd[i] = 1.5; this.hurtPlayer(RAM_DAMAGE, -tx / dist, -ty / dist, -tz / dist);
+          this.ramCd[i] = 1.5; this.hurtPlayer(RAM_DAMAGE, -tx / dist, -ty / dist, -tz / dist, this.kind[i]);
           this.damageFoe(i, RAM_SELF, Dmg.Kinetic, false);
           if (!this.live[i]) return;
           this.enter(i, St.Break); this.timer[i] = RUN.extend + 0.6 + this.rnd() * 0.8;   // recovery: on away, then round again
@@ -695,7 +697,7 @@ export class Foes implements HostileHook {
       this.mt[m] -= dt;
       if (Math.hypot(this.mx[m] - p.x, this.my[m] - p.y, this.mz[m] - p.z) < MINE_TRIGGER) {
         const dx = this.mx[m] - p.x, dy = this.my[m] - p.y, dz = this.mz[m] - p.z, l = Math.hypot(dx, dy, dz) || 1;
-        this.hurtPlayer(MINE_DAMAGE, dx / l, dy / l, dz / l);
+        this.hurtPlayer(MINE_DAMAGE, dx / l, dy / l, dz / l, FoeKind.Minelayer);
         this.mineBoom(m);
       }
     }
@@ -733,8 +735,10 @@ export class Foes implements HostileHook {
   }
 
   /** The pilot takes `dmg` from the way (x, y, z) (unit, toward the source). */
-  private hurtPlayer(dmg: number, x: number, y: number, z: number): void {
+  private hurtPlayer(dmg: number, x: number, y: number, z: number, by = -1): void {
     this.damage += dmg; this.hits++;
+    if (by < 0) { let best = 1e18; for (let i = 0; i < FOE_CAP; i++) if (this.live[i] && this.side[i] === 0) { const d = this.dist2Player(i); if (d < best) { best = d; by = this.kind[i]; } } }
+    if (by >= 0) this.lastBy = by;
     this.hitFrom.x = x; this.hitFrom.y = y; this.hitFrom.z = z;
   }
 

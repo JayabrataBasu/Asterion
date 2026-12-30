@@ -9,13 +9,14 @@ import { type Lots, cleanLots, newLots } from './lots';
 import { type Job, cleanDone, cleanJobs, cleanRep, newRep } from './jobSave';
 import { RICH_KEPT, richnessOf } from './richness';
 import { loadoutFor } from './weaponTable';
+import { type GuideSave, cleanGuide, guideForOld, newGuide } from './onboard';
 import { type LifeStats, MODULE_MAX, MODULE_N, moduleMult, newLevels, newLifeStats, parseLifeStats } from './economy';
 
 export const SAVE_KEY = 'asterion3d.voyage.v1';
 export const BACKUP_PREFIX = 'asterion3d.voyage.v1.bak.';
 /** 2: data, scrap, hull and shield (M4 D1); a version 1 save has none and loads with 0 and a whole ship. 3: the names given
  *  to discoveries and the order systems were last scanned in (M4 D3); an older save has none and loads with none. */
-export const SAVE_VERSION = 12;
+export const SAVE_VERSION = 13;
 /** (Version 4, M4 F: per site progress that outlives a visit, `Voyage.taken`: derelict pieces 'p', belt scrap 'b'; an
  *  older save loads with none.) (Version 5, M5 E2: `docked` at the current system's station and `docks`, the systems
  *  whose station was docked at; an older save loads flying, with none.) */
@@ -25,6 +26,7 @@ export const SAVE_VERSION = 12;
  *  older save has none and loads with 0.) */
 /** (Version 8, M5 E5: `cargo`, the units held of each of the six goods, and `paid`, the scrap paid for what is held (for the average price shown);
  *  an older save has none and loads with an empty hold.) */
+/** (Version 13, P5: `guide`, the first-hour guide's steps seen done, tips shown and switch (onboard.ts); an older save of a pilot who has played gets all of them done, a fresh one starts the guide.) */
 /** (Version 12, M6 I3: `missiles`, the missiles in the magazine; an older save has none and loads with 0 (its weapon modules were at level
  *  0, as they were not for sale). It is cut to the magazine the module levels give.) */
 /** (Version 11, M6 I1: `ore`, the ore held, and `rich`, the ore each system's rocks have already given (richness.ts); an older save has
@@ -114,6 +116,8 @@ export class Voyage {
   readonly levels: number[] = newLevels();
   /** Lifetime figures (scans, survey data sold, scrap collected, systems visited, jumps): kept and saved. */
   readonly stats: VoyageStats = { ...newLifeStats(), systems: 1, jumps: 0 };
+  /** The first-hour guide's progress (onboard.ts). */
+  guide: GuideSave = newGuide();
   /** Counts the changes of `names`, for the page's flight to see (not saved). */
   namesRev = 0;
   private last = -1;
@@ -194,7 +198,7 @@ export function newVoyage(seed = DEFAULT_SEED): Voyage { const v = new Voyage(se
 export function serialiseVoyage(v: Voyage): string {
   return JSON.stringify({ v: SAVE_VERSION, seed: v.galaxy.seed, galaxy: v.galaxy.state(), fuel: v.fuel, ship: v.ship, clock: v.clock,
     data: v.data, scrap: v.scrap, ore: v.ore, missiles: v.missiles, rich: Object.fromEntries(v.rich), hull: v.hull.hull, shield: v.hull.shield, names: Object.fromEntries(v.names), recent: v.recent, taken: Object.fromEntries(v.taken),
-    docked: v.docked, docks: v.docks, stats: v.stats, levels: v.levels, parts: v.parts, cargo: v.cargo, paid: v.paid, lots: v.lots, rep: v.rep, jobs: v.jobs, done: v.done });
+    docked: v.docked, docks: v.docks, stats: v.stats, levels: v.levels, parts: v.parts, cargo: v.cargo, paid: v.paid, lots: v.lots, rep: v.rep, jobs: v.jobs, done: v.done, guide: v.guide });
 }
 
 export type Parsed = { kind: 'ok'; voyage: Voyage } | { kind: 'corrupt' } | { kind: 'newer' };
@@ -213,6 +217,7 @@ function migrate(old: Record<string, unknown>): Record<string, unknown> {
   if (o.v === 9) o = { ...o, v: 10, lots: null };
   if (o.v === 10) o = { ...o, v: 11, ore: 0, rich: null };
   if (o.v === 11) o = { ...o, v: 12, missiles: 0 };
+  if (o.v === 12) o = { ...o, v: 13, guide: null };
   return o;
 }
 
@@ -308,6 +313,7 @@ export function parseVoyage(text: string): Parsed {
     v.stats.systems = v.galaxy.st.visited.length;
     v.stats.scans = Object.values(v.galaxy.st.scanned).reduce((n, a) => n + a.length, 0);
   } else v.stats.systems = Math.max(1, v.stats.systems);
+  v.guide = m.guide === null || m.guide === undefined ? guideForOld(v) : cleanGuide(m.guide);
   return { kind: 'ok', voyage: v };
 }
 

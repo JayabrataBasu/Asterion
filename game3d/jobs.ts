@@ -18,6 +18,7 @@ import { DONE_MAX, JOB_DELIVER, JOB_HUNT, JOB_SURVEY, MAX_JOBS, type Job } from 
 import { bodyKey } from './scan';
 import { AMBUSH_FOES, ambushAt, salvagedKey } from './salvage';
 import { SCALE } from './scale';
+import { starterTarget } from './starter';
 import { HOME_SYSTEM, type LocalSystem, makeSystem } from './system';
 import { hasStation, nameOf, stationTypeOf } from './stations';
 import { HOLD_CAP, type Voyage } from './voyage';
@@ -110,6 +111,23 @@ export function huntCapacity(g: Galaxy, system: number): number {
 
 const piracyOf = (v: Voyage): number => Math.round(Math.min(1, Math.max(0, v.galaxy.st.sys[v.galaxy.st.current]?.piracy ?? 0)) * 4) / 4;
 
+/** The first contract of a voyage (review P1: it teaches the loop): from the start station, six units of FOOD on consignment to
+ *  the nearest safe station in range (starter.ts), paid well enough to fit a first module on top of the scrap held. Offered
+ *  at the start station until the voyage has taken or done any job; null elsewhere or when no safe station is in range. */
+export const STARTER_KEY = 'S';
+export const STARTER_UNITS = 6, STARTER_COM = 0;
+export function starterJob(v: Voyage): Job | null {
+  const g = v.galaxy, here = g.st.current;
+  if (here !== HOME_SYSTEM || v.done.length > 0 || v.jobs.length > 0 || !hasStation(g.seed, here)) return null;
+  const t = starterTarget(g.seed);
+  if (!t) return null;
+  const key = `${here}:${STARTER_KEY}`;
+  if (v.done.includes(key)) return null;
+  return { key, kind: JOB_DELIVER, faction: factionOf(v, here), from: here, to: t.id, com: STARTER_COM, units: STARTER_UNITS, kills: 0, got: 0, bodyKey: 0, bodyName: '',
+    reward: deliverPay(STARTER_COM, STARTER_UNITS, t.ly, 0) + 25, rep: 0.05, tier: 0 };
+}
+const MAX_OFFERS = 3;
+
 /** Up to three offers at the station of the current system. Same Voyage state, same board; it changes with the clock bucket.
  *  Offers already taken or done are left out. No station here: none. */
 export function boardFor(v: Voyage): Job[] {
@@ -121,6 +139,8 @@ export function boardFor(v: Voyage): Job[] {
     piracy: piracyOf(v), unitValue: UNIT_VALUE, bucket, sector: LY, rep: v.rep[faction] ?? 0,
   });
   const out: Job[] = [], cap = huntCapacity(g, here);
+  const first = starterJob(v);
+  if (first) out.push(first);
   raw.forEach((c, slot) => {
     const key = `${here}:${bucket}:${slot}`;
     let j: Job | null = null;
@@ -137,7 +157,7 @@ export function boardFor(v: Voyage): Job[] {
     }
     if (!j) j = surveyOffer(v, key, faction, bucket, slot);   // nothing else fits here: a commission
     if (!j) return;
-    if (!v.jobs.some(a => a.key === key) && !v.done.includes(key)) out.push(j);
+    if (out.length < MAX_OFFERS && !v.jobs.some(a => a.key === key) && !v.done.includes(key)) out.push(j);
   });
   return out;
 }
