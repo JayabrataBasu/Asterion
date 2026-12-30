@@ -149,9 +149,13 @@ describe('score', () => {
     run.combo = 6; expect(run.mult).toBeCloseTo(1.5);
     run.combo = 99; expect(run.mult).toBe(COMBO_MAX);
   });
-  it('the end screen lines add up to the total (normal mode)', () => {
-    const run = fly(6, false).run, r = run.result!;
-    expect(r.lines.reduce((a, l) => a + l.value, 0)).toBe(Math.max(0, r.total) > 0 ? r.total : r.lines.reduce((a, l) => a + l.value, 0));
+  it('the end screen lines add up to the total (normal mode); hard mode ends in a line that makes up the multiplier', () => {
+    const r = fly(6, false).run.result!;
+    expect(r.total).toBeGreaterThan(0);
+    expect(r.lines.reduce((a, l) => a + l.value, 0)).toBe(r.total);
+    const h = fly(6, true).run.result!;
+    expect(h.lines[h.lines.length - 1].label).toMatch(/HARD MODE/);
+    expect(h.lines.reduce((a, l) => a + l.value, 0)).toBe(h.total);
     expect(PTS.objective).toBeGreaterThan(0);
   });
 });

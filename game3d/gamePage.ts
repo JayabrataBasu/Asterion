@@ -944,6 +944,36 @@ function play(): void {
     asterionSortieSkip: () => { const r = sortie?.run; if (!r) return 'none'; (r as unknown as { endStage(d: boolean): void }).endStage(true); return 'ok'; },
     asterionSortieStart: (seed: number, hard: boolean, hull = 'wren') => { sortieBegin(seed, hard, hull, ''); return 'ok'; },
     // harness: the nose turned to the nearest hostile (kind: 0), else to the objective's thing (1: pod, beacon, convoy, flagship); `near`: the ship also put that close to it
+    // harness: a pilot on the real stick (no teleport, real gun, real foes): turns toward the goal, thrusts, strafes. Hold Space for the gun.
+    asterionBot: (on = true) => {
+      if (!on) { game.bot = null; return 'off'; }
+      let t = 0, lastM = 0;
+      game.bot = (ship, input) => {
+        const S = sortie; if (!S) return;
+        t += 1 / 60;
+        const fs = game.foes, o = game.flight.origin, p = ship.pos, run = S.run, obj = run.cur.obj, live = run.phase === 'live';
+        const dist = (x: number, y: number, z: number): number => Math.hypot(x - o.x - p.x, y - o.y - p.y, z - o.z - p.z);
+        let tx = 0, ty = 0, tz = 0, found = false, want = 600;
+        const pt = (x: number, y: number, z: number, w: number): void => { tx = x; ty = y; tz = z; found = true; want = w; };
+        if (live && obj === 3) { for (let i = 0; i < run.podN; i++) if (!run.podTaken[i]) { pt(run.pods[i * 3], run.pods[i * 3 + 1], run.pods[i * 3 + 2], 40); break; } }
+        else if (live && obj === 4 && run.beaconOn && !run.inRing) pt(run.beacon.x, run.beacon.y, run.beacon.z, 300);
+        else if (live && obj === 5 && run.convoyOn && dist(run.convoy.x, run.convoy.y, run.convoy.z) > 1000) pt(run.convoy.x, run.convoy.y, run.convoy.z, 500);
+        if (!found && fs.nearestSlot >= 0 && fs.hostiles > 0) { const q = fs.pos[fs.nearestSlot]; pt(q.x, q.y, q.z, 380); if (t - lastM > 4 && dist(q.x, q.y, q.z) < 1800) { lastM = t; game.weapon.wantMissile = true; } }
+        else if (!found && live && obj === 4 && run.beaconOn) pt(run.beacon.x, run.beacon.y, run.beacon.z, 300);
+        else if (!found && live && obj === 5 && run.convoyOn) pt(run.convoy.x, run.convoy.y, run.convoy.z, 600);
+        if (!found) { input.thrust = false; input.mx = input.my = 0; return; }
+        const w = qRotate(v3(), { x: -ship.q.x, y: -ship.q.y, z: -ship.q.z, w: ship.q.w }, v3(tx - o.x - p.x, ty - o.y - p.y, tz - o.z - p.z));
+        const d = Math.hypot(w.x, w.y, w.z) || 1, fwd = -w.z;
+        const ax = Math.atan2(w.x, Math.max(fwd, 1e-3)), ay = Math.atan2(w.y, Math.max(fwd, 1e-3));
+        const flip = fwd < 0 ? 1 : 0;
+        input.mx = Math.max(-1, Math.min(1, flip ? (w.x >= 0 ? 1 : -1) : ax * 2.5));
+        input.my = Math.max(-1, Math.min(1, flip ? (w.y >= 0 ? 1 : -1) : ay * 2.5));
+        input.thrust = d > want && fwd > 0; input.brake = d < want * 0.5;
+        input.boost = d > want * 4 && fwd > 0;
+        input.strafeX = Math.sin(t * 1.3) * 0.6; input.strafeY = Math.cos(t * 0.9) * 0.4;
+      };
+      return 'on';
+    },
     asterionGoal: (near = 0) => {
       const S = sortie, fs = game.foes, ship = game.session.ship, o = game.flight.origin, p = ship.pos;
       if (!S) return 'none';

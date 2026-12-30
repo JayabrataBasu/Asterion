@@ -28,6 +28,14 @@ F1 or ? help screen (in flight, pauses). Voyage only: a NEXT line and fading tip
 ## Modes
 - **Voyage** (the game): starts docked at HELIX; saved; galaxy of generated systems, fuel, stations, economy, combat.
 - **Free flight** (practice): any visited body, every weapon free, never writes the save.
+- **Sortie** (title menu; P7b): a scored 8-stage run, every hull open, fixed loadout (modules 2, weapons 3, 6 missiles), normal or
+  hard (x1.5 score, foes 1.4x hull, fewer pickups, no shield regen), seed random / daily (UTC date) / typed. It is a mode inside
+  `gamePage.ts` (`sortie` live state, the `sortie*` blocks): `store` is null for the whole run so no Voyage save path writes, and
+  `realStore` is kept. Only `stats.maxTier` (objectives cleared in the best run; opens the Needle) is written to the Voyage save
+  (`sortieSave.shareTier`); everything else goes to `asterion3d.sortie.v1` (version 1, top 20, best per seed/daily, 8 achievements,
+  `.bak.N` copies of an unreadable or newer file, a newer one is read-only). `sortie.ts` is the pure director (`planSortie`,
+  `SortieRun`: telegraphed waves via `Foes.deploy`, six objectives, breathers, dreadnought finale, score/combo), `sortieHud.ts` the
+  HUD cells. Blocked inside it: dock, chart, codex, dogfight, place, restart, scanning; fuel/cargo rows hidden.
 - **Dogfight**: F anywhere (a fight against raiders where you are), or the standalone `?scene=dogfight` page.
 
 ## What is built
@@ -48,7 +56,7 @@ F1 or ? help screen (in flight, pauses). Voyage only: a NEXT line and fading tip
 
 ## Not built / known gaps
 - Capital ships beyond the single pirate dreadnought; faction wars (deferred); living galaxy (M8: no ticks, prices and
-  supply never recover); home base (M7b); Sortie mode and more hulls (M7); online rooms (M11).
+  supply never recover); home base (M7b); more hulls (M7); online rooms (M11).
 - Firefox untested; real speakers untested; damage and economy numbers untuned; hostile hulls are modest at ASCII
   resolution (they read as winged ships, not detailed ones), and far ones are drawn above true size (size floor).
 - Allocation is not zero: older paths (cull, hypot, render, traffic poses) churn about 3 MB/s; the heap stays flat.
@@ -89,7 +97,7 @@ new code (fixed pools, scratch at module level); deterministic from seeds; no ne
 
 ## Test hooks
 `game.html?menu=1&hooks=1` puts the harness's `window.asterion*` functions on the page (figures, teleports, stock and
-standing setters, spawns). Without `hooks=1` none exist. `?profile=1` adds graphics timing.
+standing setters, spawns). Sortie: `asterionSortieStart(seed,hard,hull)`, `asterionSortie()` (state string), `asterionSortieSkip/Kill`, `asterionGoal` (teleporting goal-chaser), `asterionBot(on)` (a pilot on the real stick; hold Space for the gun). Without `hooks=1` none exist. `?profile=1` adds graphics timing.
 
 ## Owner's standing rules
 No AI attribution in commits, docs or PRs. Reports, plans and screenshots live in the local, git-ignored `artifacts/`,

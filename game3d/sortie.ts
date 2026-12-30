@@ -22,7 +22,7 @@ export const OBJ_LINE = [
 ] as const;
 
 /** Seconds: the pause before stage 0, before the others, a wave's warning, a stage's cap, the run's par time. */
-export const T = Object.freeze({ first: 7, breather: 11, telegraph: 3.2, cap: 170, par: 600, withdraw: 3, comboWindow: 4 });
+export const T = Object.freeze({ first: 7, breather: 8, telegraph: 3.2, cap: 170, par: 600, withdraw: 3, comboWindow: 4 });
 /** Per kill: points, by FoeKind. */
 export const KILL_SCORE: readonly number[] = [100, 300, 250, 400, 150, 120, 350, 2500, 300];
 export const COMBO_STEP = 0.1, COMBO_MAX = 2;

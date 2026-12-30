@@ -140,6 +140,8 @@ export class Game {
   /** Their brackets, the hit marks and the kill feed (foeDraw.ts). */
   readonly foeHud = new FoeHud();
   /** P7b: the Sortie flown (set by the page; null: none) and the HUD that paints it. */
+  /** Test harness only (?hooks=1): a pilot that sets the stick, as a hand would (gamePage.ts asterionBot). */
+  bot: ((ship: ShipState, input: Input) => void) | null = null;
   sortieRun: SortieRun | null = null; private readonly sortieHud = new SortieHud();
   /** The first foe's index among the points T picks from. */
   get foeIndex(): number { return this.stationIndex + 1 + TRAFFIC_CAP; }
@@ -221,7 +223,7 @@ export class Game {
       beforeStep: (ship, input) => {
         this.flies();
         PACE.k = this.dog ? 1 : TRAVEL_PACE;   // the dogfight keeps its own tuning (shipMods.ts PACE)
-        if (this.dog) this.dog.beforeStep(ship, input); else this.assist(ship, input);
+        if (this.dog) this.dog.beforeStep(ship, input); else { this.assist(ship, input); this.bot?.(ship, input); }
       },
       afterStep: (ship, input, dt) => { if (this.dog) this.dog.afterStep(ship, input, dt); else this.station.afterStep(ship); },
       // no snap: the picture goes on through a change of body
