@@ -1223,7 +1223,7 @@ describe('the modules screen (M5 E4)', () => {
     t.enter('modules');
     expect(t.words()).toContain('FULLY UPGRADED');
     t.enter('mod:3');
-    expect(t.words()).toContain('Not enough scrap: it needs 30, you have 10.'); expect(t.ids()).toEqual(['back']);
+    expect(t.words()).toContain('Not enough scrap: it needs 40, you have 10.'); expect(t.ids()).toEqual(['back']);
     t.key('Escape');
     t.view.docked!.scrap = 500; t.view.docked!.modules = moduleRows({ levels: [0, 5, 3, 0, 0, 0, 0, 0, 0, 0], scrap: 500, parts: 0 }, 0); t.menu.invalidate();
     t.enter('mod:2');

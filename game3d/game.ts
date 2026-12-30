@@ -339,7 +339,7 @@ export class Game {
       case 'hud': this.extras.visible = !this.extras.visible; break;
       case 'fight': this.toggleFight(); break;
       // the page's own: the readout, the next start (jumpFor) and the map
-      case 'readout': case 'place': case 'map': case 'chart': case 'codex': case 'cancel': case 'dock': break;
+      case 'readout': case 'place': case 'map': case 'chart': case 'codex': case 'help': case 'cancel': case 'dock': break;
       // the radar's range: a step closer in or farther out (the keys [ and ]); its legend is the page's (remembered)
       case 'radarIn': this.nav.zoomBy(-1); break;
       case 'radarOut': this.nav.zoomBy(1); break;

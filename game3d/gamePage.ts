@@ -21,6 +21,8 @@ import { makeGameRenderer } from './gameRenderer';
 import { type Command, type FarPick, Menu, type MenuView, type Place, type SystemPlaces, placesOf, visitedPlaces } from './gameScreens';
 import { guardedFrame, noStartText } from './lost';
 import { HudExtras } from './hudExtras';
+import { Guide, newGuideCtx } from './onboard';
+import { starterSeed, starterTarget } from './starter';
 import { altitude } from './planet';
 import { type Vec3, cross, len, qAxisAngle, qFromBasis, qIdentity, qMul, qRotate, qSlerp, v3 } from './math';
 import { noseOf } from './dogMath';
@@ -43,7 +45,7 @@ import { HOME_SYSTEM, type LocalSystem, bodyName, bodyStartLabel, makeSystem } f
 import { cellAt } from './uiPanel';
 import { NEED_HUD, UI_K, type UiLevel, levelFor, shrunkNote } from './uiSize';
 import {
-  type Voyage, type VoyageStorage, eraseVoyage, loadVoyage, newVoyage, parseSeed, randomSeed, onArrive, onDestroyed, onJump, onLeave, onPause, onScan,
+  type Voyage, type VoyageStorage, eraseVoyage, loadVoyage, newVoyage, parseSeed, onArrive, onDestroyed, onJump, onLeave, onPause, onScan,
 } from './voyage';
 import { BLASTS, DEATH_S, dueBlasts } from './deathSeq';
 import { PickKind, PickupToast, killRepair, killScrap, mend, newDrops, WRECK_REPAIR, WRECK_REPAIR_BELOW } from './pickups';
@@ -111,6 +113,10 @@ function play(): void {
   /** The key hints, the warnings and the HUD's switch: one for the page, handed to each flight made. */
   const extras = new HudExtras(undefined, saved.hintsUsed);
   extras.showHints = saved.hints;
+  /** The first-hour guide (onboard.ts): its progress is the active Voyage's (`guide.save`); a Voyage only. */
+  const guide = new Guide(), gctx = newGuideCtx();
+  extras.guide = guide;
+  let guideOnNew = saved.guide;
   /** Ship radio lines (trafficRadio.ts): an option, remembered; each game made is given it. */
   let radioOn = saved.radio;
   // the radar's legend: shown for the first sessions, then as the player chose (V); this session is counted
@@ -336,7 +342,7 @@ function play(): void {
   let fightHaz: FightHazards | null = null;   // one per Game (a jump makes a new Hazards)
   const fought = { on: false, hull: 0, shield: 0 };   // one object, reused: no allocation per frame of a fight
   /** The ship is destroyed and the DESTROYED screen is up; `lostData`: the unsold data it cost. */
-  let dead = false, lostData = 0;
+  let dead = false, lostData = 0, lostBy = -1;
   /** A fight is on: the Voyage's hull takes the fight's damage so far (before any save; the fight's end applies it again). */
   function settleFight(): void {
     if (active && game.dog) { const p = game.dog.sim.player; afterFight(active.hull, p.hull, p.shield); }
@@ -513,7 +519,7 @@ function play(): void {
   function beaconReached(i: number): void {
     const v = active!, first = v.galaxy.recordScan(salvagedKey(i)), idle = !game.dog;
     if (first) v.collect(BEACON_SCRAP);
-    if (first && ambushAt(game.sites.list[i].seed) && idle) {
+    if (first && ambushAt(game.sites.list[i].seed) && idle && !starterSafe()) {
       // half the time the beacon was bait: raiders, by the existing fight (F's own start)
       const t0 = performance.now();
       game.startFight(); const t1 = performance.now(); game.dog?.audio?.unlock(); const t2 = performance.now(); refresh();
@@ -592,7 +598,8 @@ function play(): void {
   function destroy(): void {
     if (!active) return;
     bankPickups();
-    dead = true; lostData = active.data;
+    dead = true; lostData = active.data; guideDeaths++;
+    lostBy = deathBy >= 0 && active.clock - deathAt < 10 ? deathBy : -1;
     abandon();
     onDestroyed(active, store ?? { getItem: () => null, setItem: () => { /* no store */ }, removeItem: () => { /* no store */ } }, performance.now());
     game.halt();
@@ -660,11 +667,42 @@ function play(): void {
     up.x = dx / d; up.y = dy / d; up.z = dz / d;
     return altitude(pl, gpos);
   };
+  // ---- the first-hour guide (onboard.ts): what the pilot is told to do next, a few times a second
+  let guideFlown = 0, guideBoosted = false, guideDeaths = 0, guideClock = 0, guideSteps = 0, guideTips = 0;
+  /** The kind of hostile that last hurt the pilot and when (Voyage clock): the DESTROYED screen names it. */
+  let deathBy = -1, deathAt = -99;
+  const targetCache = { seed: -1, id: -1 };
+  /** The first hour is safe: no pack and no ambush before the second station is docked at (or 20 minutes), review P1/P3. */
+  const starterSafe = (): boolean => !!active && active.docks.length < 2 && active.clock < 1200;
+  function guideTick(seconds: number): void {
+    const v = active;
+    guide.update(controls.paused ? 0 : seconds);
+    if (!v || guide.off || game.title || dead) return;
+    const flying = !controls.paused && !cover.up && !hyperBusy(hyper) && !docking && !launching && !v.docked && !game.dog;
+    if (flying) guideFlown += seconds;
+    guideClock += seconds;
+    if (guideClock < 0.25) return;
+    guideClock = 0;
+    const c = gctx, g = v.galaxy, job = v.jobs.find(j => j.kind === 0);
+    if (targetCache.seed !== g.seed) { targetCache.seed = g.seed; targetCache.id = starterTarget(g.seed)?.id ?? -1; }
+    c.docked = v.docked; c.flying = flying; c.flown = guideFlown; c.here = g.st.current; c.hereName = game.system.name;
+    c.target = job ? job.to : targetCache.id;
+    const ts = g.systems[c.target];
+    c.targetName = ts ? ts.name : ''; c.stationName = game.station.shown ? game.station.name : '';
+    c.stationDist = game.station.shown ? game.approachHud.input.distance : Infinity;
+    c.hostiles = game.foes.hostiles; c.charging = charge.kind === 'charging'; c.boosted = guideBoosted;
+    c.fuel = v.fuel; c.scooping = scooping; c.relaunched = guideDeaths > 0;
+    let need = 0;
+    for (let i = 0; i < g.systems.length; i++) if (i !== g.st.current) { const d = g.dist(g.st.current, i); if (d <= DRIVE.range) { const f = jumpCost(DRIVE, d); if (need === 0 || f < need) need = f; } }
+    c.fuelNeed = need;
+    guide.refresh(v, c);
+    if (guide.save.steps !== guideSteps || guide.save.tips !== guideTips) { guideSteps = guide.save.steps; guideTips = guide.save.tips; saveNow(); }
+  }
   function foeTick(seconds: number): void {
     const fs = game.foes, v = active;
     fs.ground = foeGround;
     const here = !!v && !dead && game.system.id === v.galaxy.st.current;
-    fs.enabled = here && !game.dog && !game.title && !foesOff;
+    fs.enabled = here && !game.dog && !game.title && !foesOff && !starterSafe();
     if (fs.enabled && !foesWere) fs.arrive();
     foesWere = fs.enabled;
     if (!fs.enabled || !v) { fs.step(0, 0, foeAt, foeAt, null); game.nav.view.relation = 0; return; }
@@ -679,6 +717,7 @@ function play(): void {
     if (st) { stationAt.x = st.x + o.x; stationAt.y = st.y + o.y; stationAt.z = st.z + o.z; }
     fs.step(frozen ? 0 : Math.min(seconds, 0.1), v.clock, foeAt, game.session.ship.vel, st ? stationAt : null);
     if (fs.damage > 0 && !destroyed(v.hull)) hurt(v.hull, fs.damage);
+    if (fs.damage > 0) { deathBy = fs.lastBy; deathAt = v.clock; }
     if (fs.damage > 0 || fs.kills > killSeen) game.scanned.dismissNews();   // a fight clears the travel messages (B6)
     if (fs.news) { game.scanned.announce(fs.news); fs.news = ''; }
     if (fs.radio) { game.scanned.radio(fs.radio); fs.radio = ''; }
@@ -1136,13 +1175,13 @@ function play(): void {
   let stationNote = '';
   let dockedMemo: NonNullable<MenuView['docked']> | null = null, dockedKey = '';
   function dockedView(): NonNullable<MenuView['docked']> {
-    const v = active!, key = `${game.station.name}|${repairedNow}|${v.scrap}|${v.data}|${Math.floor(v.ore)}|${v.fuel}|${v.parts}|${v.levels.join('')}|${v.missiles}|${v.cargo.join(',')}|${v.jobs.map(j => j.key + j.got).join(',')}|${v.rep.map(r => r.toFixed(2)).join(',')}|${bucketOf(v.clock)}|${v.done.length}|${v.galaxy.st.sys[v.galaxy.st.current].supply.join(',')}|${stationNote}`;
+    const v = active!, key = `${game.station.name}|${repairedNow}|${v.scrap}|${v.data}|${Math.floor(v.ore)}|${v.fuel}|${v.parts}|${v.levels.join('')}|${v.missiles}|${v.cargo.join(',')}|${v.jobs.map(j => j.key + j.got).join(',')}|${v.rep.map(r => r.toFixed(2)).join(',')}|${bucketOf(v.clock)}|${v.done.length}|${v.galaxy.st.sys[v.galaxy.st.current].supply.join(',')}|${stationNote}|${guide.lit ? guide.line : ''}`;
     if (dockedMemo && key === dockedKey) return dockedMemo;
     const q = quoteOf(v, DRIVE.fuelMax);
     dockedKey = key;
     return dockedMemo = { name: game.station.name, repaired: repairedNow, scrap: Math.floor(v.scrap), rows: stationRows(v, DRIVE.fuelMax, game.station.def?.type ?? 0), ore: Math.floor(v.ore), note: stationNote, sell: { units: q.dataUnits, scrap: q.dataScrap, ore: q.oreUnits, oreScrap: q.oreScrap },
       parts: v.parts, modules: moduleRows(v, game.station.def?.type ?? 0), trade: { used: holdUsed(v), cap: HOLD_CAP, goods: goodRows(v) },
-      standing: standingLine(v), standingWord: standingLabel(v), type: game.station.def?.type ?? 0, system: game.system.name, jobs: { offers: boardFor(v).map(j => ({ key: j.key, title: jobTitle(v, j), progress: '', detail: jobDetail(v, j), why: whyNot(v, j) })),
+      guide: guide.lit ? guide.line : undefined, standing: standingLine(v), standingWord: standingLabel(v), type: game.station.def?.type ?? 0, system: game.system.name, jobs: { offers: boardFor(v).map(j => ({ key: j.key, title: jobTitle(v, j), progress: '', detail: jobDetail(v, j), why: whyNot(v, j) })),
         active: v.jobs.map(j => ({ key: j.key, title: jobTitle(v, j), progress: jobProgress(v, j), detail: jobDetail(v, j), why: '' })) } };
   }
   /** Pays the jobs that are ready here (job removed, scrap and standing given, saved at once so a reload cannot pay twice). */
@@ -1314,11 +1353,11 @@ function play(): void {
   /** The title's choice when it is a body of a visited system (not remembered; the save is only read). */
   let far: FarPick | null = null;
   /** The galaxy seed of the next new voyage: random each time (a typed seed replaces it); shown on the title. */
-  let nextSeed = parseSeed(new URLSearchParams(location.search).get('seed') ?? '') ?? randomSeed();   // ?seed= fixes it (harness, shared galaxies)
+  let nextSeed = parseSeed(new URLSearchParams(location.search).get('seed') ?? '') ?? starterSeed();   // ?seed= fixes it (harness, shared galaxies)
   const menu = new Menu(() => ({
-    debug: debugOn, hints: extras.showHints, radio: radioOn, ui: uiChosen, here: game.flight.body.dest ? { dest: game.flight.body.dest, start: game.start } : pick, pick, options, fighting: !!game.dog, refused,
+    debug: debugOn, hints: extras.showHints, guide: active ? !guide.off : undefined, radio: radioOn, ui: uiChosen, here: game.flight.body.dest ? { dest: game.flight.body.dest, start: game.start } : pick, pick, options, fighting: !!game.dog, refused,
     system: placesOf(game.system, game.flight.active, game.start), voyaging: !!active, charging: charge.kind === 'charging', visited: visitedNow(), far,
-    lost: dead ? { data: lostData } : undefined, jobLines: active ? activeLines(active) : undefined, docked: active?.docked ? dockedView() : undefined,
+    lost: dead ? { data: lostData, by: lostBy >= 0 ? FOES[lostBy]?.name : undefined, hint: lostBy >= 0 ? FOES[lostBy]?.hint : undefined } : undefined, jobLines: active ? activeLines(active) : undefined, docked: active?.docked ? dockedView() : undefined,
     chart: () => game.chart(), galaxy: () => (active ? galaxyChartOf(active) : null), codex: () => (active ? codexOf(active, systemsOf()) : null), voyage: { saved: !!kept, note: voyageNote, aside: asideSave, uncopied, seed: kept?.galaxy.seed, next: nextSeed },
   }), titled ? 'title' : 'pause', performance.now());
 
@@ -1377,6 +1416,15 @@ function play(): void {
     if (codex) menu.openCodex(performance.now()); else if (galaxy) menu.openChart(performance.now()); else menu.openMap(performance.now());
   }
 
+  /** F1: the help screen straight from flight (paused first, as the maps are). */
+  function openHelp(): void {
+    if (controls.paused) return;
+    game.halt();
+    if (document.pointerLockElement) document.exitPointerLock();
+    sync();
+    menu.openHelp(performance.now());
+  }
+
   function act(a: Action): void {
     if (dead && a !== 'readout') return;   // behind the DESTROYED screen only the readout key works
     if (game.title || ((cover.up || hyperBusy(hyper)) && a !== 'readout')) return; // one thing at a time
@@ -1385,6 +1433,7 @@ function play(): void {
     if (a === 'map') { openMap(); return; }
     if (a === 'chart') { openMap(true); return; }
     if (a === 'codex') { openMap(false, true); return; }
+    if (a === 'help') { openHelp(); return; }
     if (a === 'cancel') { abandon(); nextReadout = 0; return; }
     const to = game.jumpFor(a);
     if (to) { jump(to); return; }
@@ -1426,7 +1475,8 @@ function play(): void {
         // space at the first body of another system (made ready under the cover as a jump's is), its fuel and fog
         // as saved
         const v = command.mode === 'new' ? newVoyage(nextSeed) : kept ?? newVoyage();
-        if (command.mode === 'new') nextSeed = randomSeed();
+        if (command.mode === 'new') nextSeed = starterSeed();
+        guide.save = v.guide; if (command.mode === 'new') guide.setOff(!guideOnNew); guideFlown = 0; guideBoosted = false; guideDeaths = 0; deathBy = -1;
         if (command.mode === 'new' && store) eraseVoyage(store);
         active = v; setMods(modsFor(v.levels));
         charge = IDLE; crushSeen = 0;
@@ -1514,6 +1564,12 @@ function play(): void {
         radioOn = game.radio.on = command.on; game.radio.reset();
         remember({ radio: command.on });
         break;
+      case 'guide':
+        if (command.on) guide.restart(); else guide.setOff(true);
+        guideOnNew = command.on; remember({ guide: command.on });
+        if (active) { guide.save = active.guide; saveNow(); }
+        menu.invalidate();
+        break;
       case 'hints':
         extras.showHints = command.on;
         if (command.on) extras.hints.reset();   // shown again: all of them, as for a new player
@@ -1546,6 +1602,7 @@ function play(): void {
     },
     halt: () => game.halt(),
     keyed: code => {   // a key pressed in flight: its hint has done its work
+      if (code === 'ShiftLeft' || code === 'ShiftRight') guideBoosted = true;
       if (!game.title && !controls.paused && !cover.up && extras.hints.use(code)) remember({ hintsUsed: extras.hints.usedCodes() });
     },
     clicked: () => { game.dog?.audio?.unlock(); game.unlockSound(); },
@@ -1654,6 +1711,7 @@ function play(): void {
     ambushTick();
     killTick();
     hullTick(seconds);
+    guideTick(seconds);
     scanTick(seconds);
     trafficTick(seconds);
     foeTick(seconds);

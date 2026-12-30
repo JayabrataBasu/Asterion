@@ -24,6 +24,8 @@ export interface Saved {
   legend: LegendChoice; runs: number;
   /** `radio`: nearby ships' radio lines show on the HUD (on unless switched off). */
   radio: boolean;
+  /** `guide`: a new voyage starts with the first-hour guide (on unless switched off; the voyage's own save holds its progress). */
+  guide: boolean;
 }
 
 const KEYS = ['steer', 'cam', 'lag', 'hud', 'foes', 'assist', 'blast', 'sound', 'seed'] as const;
@@ -73,7 +75,7 @@ export function parseSaved(raw: string | null, old: string | null = null, url = 
   const dest = parseDest(url.get('game') ?? stored.dest);
   return { options: parseDog(q)!, dest, start: parseStartId(dest, url.get('start') ?? stored.start), debug: (url.get('debug') ?? stored.debug) === '1',
     hints: (url.get('hints') ?? stored.hints) !== '0', hintsUsed: usedOf(stored.hintsUsed), ui: parseUi(url.get('ui') ?? stored.ui),
-    legend: parseLegend(url.get('legend') ?? stored.legend), runs: runsOf(stored.runs), radio: (url.get('radio') ?? stored.radio) !== '0' };
+    legend: parseLegend(url.get('legend') ?? stored.legend), runs: runsOf(stored.runs), radio: (url.get('radio') ?? stored.radio) !== '0', guide: (url.get('guide') ?? stored.guide) !== '0' };
 }
 
 /** The sessions counted: a whole number from 0 to 9999, else none. */
@@ -84,7 +86,7 @@ function usedOf(v: string | undefined): string[] { return (v ?? '').split(',').f
 
 export function serialise(s: Saved): string {
   const { seed: _seed, ...options } = s.options; // the seed is only ever the address's
-  return JSON.stringify({ ...options, dest: s.dest, start: s.start, debug: s.debug, hints: s.hints, hintsUsed: s.hintsUsed.join(','), ui: s.ui, legend: s.legend, runs: s.runs });
+  return JSON.stringify({ ...options, dest: s.dest, start: s.start, debug: s.debug, hints: s.hints, hintsUsed: s.hintsUsed.join(','), ui: s.ui, legend: s.legend, runs: s.runs, radio: s.radio, guide: s.guide });
 }
 
 export function load(url = new URLSearchParams()): Saved {

@@ -8,7 +8,7 @@ import { JOB_DELIVER, JOB_HUNT, JOB_SURVEY, cleanJobs, type Job } from './jobSav
 import {
   ABANDON_COST, ambushSources, deliverPay, huntCapacity, huntPay, BUCKET_S, MAX_JOBS, abandonJob, acceptJob, boardFor, bucketOf, creditKills, PRACTICE_PIRACY, destinations, factionOf, jobDetail, jobProgress, jobTitle,
   readyAt, repHere, settleJobs, standingLabel, unscannedWorlds, whyNot,
-  STARTER_KEY, starterJob,
+  STARTER_KEY,
 } from './jobs';
 import { hasStation } from './stations';
 import { foreignUnits } from './lots';

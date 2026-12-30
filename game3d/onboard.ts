@@ -17,7 +17,7 @@ export const ALL_TIPS = (1 << TIP_N) - 1;
 /** Seconds a tip stays and takes to fade; the pause between two tips. */
 export const TIP_S = 9, TIP_FADE = 1.5, TIP_GAP = 2.5;
 /** The cheapest first module (economy.ts: level 1 at a depot); the objective says what is missing for it. */
-export const FIRST_MODULE_SCRAP = 30;
+export const FIRST_MODULE_SCRAP = 25;
 
 export interface GuideSave { steps: number; tips: number; off: boolean }
 export const newGuide = (): GuideSave => ({ steps: 0, tips: 0, off: false });
@@ -69,7 +69,7 @@ function words(step: number, c: GuideCtx, v: Pick<Voyage, 'scrap' | 'data' | 'jo
   switch (step) {
     case Step.Job: return D ? 'SERVICES > JOBS: TAKE THE FIRST CONTRACT (ITS GOODS COME FREE)' : 'FLY TO THE STATION AND DOCK (E): TAKE A CONTRACT FROM ITS JOB BOARD';
     case Step.Fit: return v.scrap >= FIRST_MODULE_SCRAP
-      ? (D ? `SERVICES > MODULES: FIT YOUR FIRST MODULE (${FIRST_MODULE_SCRAP} SCRAP)` : 'DOCK (E) TO FIT A MODULE: YOU CAN AFFORD ONE')
+      ? (D ? `SERVICES > MODULES: FIT YOUR FIRST MODULE (FROM ${FIRST_MODULE_SCRAP} SCRAP)` : 'DOCK (E) TO FIT A MODULE: YOU CAN AFFORD ONE')
       : `EARN ${FIRST_MODULE_SCRAP} SCRAP FOR A MODULE: SCAN WORLDS (HOLD Q) AND SELL THE DATA`;
     case Step.Launch: return D ? 'UNDOCK: SERVICES > LAUNCH' : 'FLY ON';
     case Step.Scan: return 'HOLD Q ON A PLANET TO SCAN IT: SURVEY DATA SELLS FOR SCRAP AT A STATION';

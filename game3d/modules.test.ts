@@ -11,11 +11,11 @@ describe('the modules screen', () => {
     expect(moduleRows(v, 0).map(r => r.id)).toEqual(['cannons', 'hull', 'boost', 'engines', 'magnet', 'spread', 'missiles', 'reactor', 'sensors', 'tanks']);
     expect(listedModules().length).toBe(10);
   });
-  it('prices are (30 + 25 x level) x the station factor, and levels 4 and 5 want 1 and 2 parts', () => {
+  it('prices are by module (economy.ts MODULE_BASE) + 25 a level, x the station factor, and levels 4 and 5 want 1 and 2 parts', () => {
     expect(moduleQuote(0, 0)).toEqual({ scrap: 30, parts: 0, target: 1, ore: 0 });
     expect(moduleQuote(0, 1)!.scrap).toBe(24); expect(moduleQuote(0, 2)!.scrap).toBe(41);
     expect(moduleQuote(3, 0)).toEqual({ scrap: 105, parts: 1, target: 4, ore: 0 });
-    expect(moduleQuote(3, 0, 5)).toEqual({ scrap: 105, parts: 1, target: 4, ore: 20 });
+    expect(moduleQuote(3, 0, 5)).toEqual({ scrap: 125, parts: 1, target: 4, ore: 20 });
     expect(moduleQuote(4, 0)).toEqual({ scrap: 130, parts: 2, target: 5, ore: 0 });
     expect(moduleQuote(5, 0)).toBeNull();
     const v = newVoyage(1); v.levels[1] = 3;
@@ -36,7 +36,7 @@ describe('the modules screen', () => {
     expect(doBuyModule(v, 2, 0)).toEqual({ ok: false, why: 'parts' }); expect(v.levels[2]).toBe(3); expect(v.scrap).toBe(500);
     expect(moduleRows(v, 0).find(r => r.id === 'boost')!.why).toBe('parts');
     v.parts = 1;
-    expect(doBuyModule(v, 2, 0).ok).toBe(true); expect(v.levels[2]).toBe(4); expect(v.parts).toBe(0); expect(v.scrap).toBe(500 - 105);
+    expect(doBuyModule(v, 2, 0).ok).toBe(true); expect(v.levels[2]).toBe(4); expect(v.parts).toBe(0); expect(v.scrap).toBe(500 - 100);
   });
   it('weapon modules need ore for their frame from level 3 and say so; others never', () => {
     const v = newVoyage(1); v.scrap = 9999; v.parts = 9; v.levels[5] = 2; v.ore = 5;
@@ -46,11 +46,11 @@ describe('the modules screen', () => {
     v.ore = 14; expect(doBuyModule(v, 5, 0).ok).toBe(true); expect(v.levels[5]).toBe(3); expect(v.ore).toBe(4);
     expect(moduleRows(v, 0).find(x => x.id === 'hull')!.ore).toBe(0);
   });
-  it('level 1 of spread and missiles costs scrap only, (30 + 25 x level) x the station factor', () => {
+  it('level 1 of spread and missiles costs scrap only, by module (economy.ts MODULE_BASE) + 25 a level, x the station factor', () => {
     const v = newVoyage(1); v.scrap = 100;
-    expect(moduleRows(v, 1).find(x => x.id === 'spread')!.scrap).toBe(24);
-    expect(doBuyModule(v, 5, 1).ok).toBe(true); expect(v.scrap).toBe(76); expect(v.levels[5]).toBe(1);
-    expect(doBuyModule(v, 6, 0).ok).toBe(true); expect(v.scrap).toBe(46);
+    expect(moduleRows(v, 1).find(x => x.id === 'spread')!.scrap).toBe(40);
+    expect(doBuyModule(v, 5, 1).ok).toBe(true); expect(v.scrap).toBe(60); expect(v.levels[5]).toBe(1);
+    expect(doBuyModule(v, 6, 0).ok).toBe(true); expect(v.scrap).toBe(5);
   });
   it('cannot go over level 5', () => {
     const v = newVoyage(1); v.scrap = 9999; v.parts = 9; v.levels[9] = 5;
@@ -59,8 +59,8 @@ describe('the modules screen', () => {
     expect(v.scrap).toBe(9999);
   });
   it('the next level is described in plain words', () => {
-    expect(nextEffect(1, 0)).toBe('MAX HULL +12% (TOTAL +12%)');
-    expect(nextEffect(9, 2)).toBe('FUEL CAPACITY +15% (TOTAL +45%)');
+    expect(nextEffect(1, 0)).toBe('MAX HULL +12% (NOW +0% > +12%)');
+    expect(nextEffect(9, 2)).toBe('FUEL CAPACITY +15% (NOW +30% > +45%)');
     expect(nextEffect(1, 5)).toBe('');
     expect(nextEffect(5, 0)).toBe('OPENS THE SPREAD GUN: 3 PELLETS'); expect(nextEffect(6, 0)).toBe('OPENS HOMING MISSILES: MAGAZINE 4');
   });
@@ -113,5 +113,19 @@ describe('relics', () => {
     const v = newVoyage(1);
     v.findParts(2); v.findParts(-1); v.findParts(NaN); v.findParts(1.9);
     expect(v.parts).toBe(3);
+  });
+});
+
+describe('the modules advice (review P7)', () => {
+  it('prices differ by module: 25 to 60 at level 1 and the cheapest is a first buy', () => {
+    const v = newVoyage(1), rows = moduleRows(v, 0);
+    expect(Math.min(...rows.map(r => r.scrap))).toBe(25); expect(Math.max(...rows.map(r => r.scrap))).toBe(60);
+  });
+  it('marks one module that fits: the hull for a new pilot, the guns after kills, the tanks after a jump', () => {
+    const v = newVoyage(1);
+    expect(moduleRows(v, 0).filter(r => r.fit).map(r => r.id)).toEqual(['hull']);
+    v.stats.jumps = 1; expect(moduleRows(v, 0).filter(r => r.fit).map(r => r.id)).toEqual(['tanks']);
+    v.stats.kills = 3; expect(moduleRows(v, 0).filter(r => r.fit).map(r => r.id)).toEqual(['cannons']);
+    expect(rowLabel(moduleRows(v, 0).find(r => r.fit)!)).toContain('FITS YOU');
   });
 });

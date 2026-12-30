@@ -36,7 +36,6 @@ describe('first-hour guide state', () => {
 });
 
 describe('the objective chain', () => {
-  const ctx = newGuideCtx();
   it('starts at the contract, then walks the steps in order and ends', () => {
     const v = fresh(), g = new Guide(), c = newGuideCtx();
     c.docked = true;
@@ -66,7 +65,7 @@ describe('the objective chain', () => {
   it('says what is missing for the first module', () => {
     const v = fresh(), g = new Guide(), c = newGuideCtx();
     g.save.steps = 1 << Step.Job; v.scrap = 5;
-    g.refresh(v, c); expect(g.line).toMatch(/EARN 30 SCRAP/);
+    g.refresh(v, c); expect(g.line).toMatch(/EARN 25 SCRAP/);
     v.scrap = 60; g.refresh(v, c); expect(g.line).toMatch(/FIT YOUR FIRST MODULE/);
   });
   it('off shows nothing and restart shows it again', () => {

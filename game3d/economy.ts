@@ -59,12 +59,19 @@ export function moduleMult(i: number, level: number): number {
 
 /** Salvage parts a purchase of `target` level needs besides scrap: levels 4 and 5 cost 1 and 2. */
 export const partsFor = (target: number): number => (target >= 5 ? 2 : target >= 4 ? 1 : 0);
+/** The level 1 price of each module by what it does for a pilot (review P7; the 2D game's flat 30 applies to an unknown module): the cheap
+ *  ones are the safe first buys, the weapons and the reactor cost more. Each level after adds 25, as the 2D `upCost` does. Index = `up`. */
+export const MODULE_BASE: readonly number[] = [45, 30, 25, 40, 25, 50, 55, 60, 30, 30];
+/** The scrap of level `l` + 1 of module `i`, before the station's factor. */
+export const modulePrice = (i: number, l: number): number => i >= 0 && i < MODULE_BASE.length ? MODULE_BASE[i] + (upCost(l) - upCost(0)) : upCost(l);
+/** The cheapest first module's price at a depot (the guide quotes it). */
+export const CHEAPEST_MODULE = Math.min(...MODULE_BASE);
 export interface Quote { scrap: number; parts: number; target: number; /** Ore for a weapon module's frame (levels 3 and up; weaponTable.ts oreFor). */ ore: number }
 /** The price of the next level, from the current level: the 2D `price(u)`, round(upCost(level) x station factor). */
 export function moduleQuote(level: number, type: number, i = -1): Quote | null {
   if (!(level >= 0) || level >= MODULE_MAX) return null;
   const l = Math.floor(level);
-  return { scrap: Math.round(upCost(l) * stationFactor(type)), parts: partsFor(l + 1), target: l + 1, ore: oreFor(i, l + 1) };
+  return { scrap: Math.round(modulePrice(i, l) * stationFactor(type)), parts: partsFor(l + 1), target: l + 1, ore: oreFor(i, l + 1) };
 }
 export type Buy = { ok: true; paid: Quote } | { ok: false; why: 'max' | 'scrap' | 'parts' | 'ore' | 'later' | 'bad' };
 /** Buys the next level: spends scrap and parts, raises the level by one. Nothing changes on a refusal. */

@@ -30,6 +30,15 @@ export interface ModuleRow {
   pips: string; next: string; scrap: number; parts: number; ore: number; max: boolean;
   /** Why it cannot be bought now ('' it can). */
   why: '' | 'max' | 'scrap' | 'parts' | 'ore';
+  /** The module that fits how this pilot flies (`fitsYou`): marked on the screen. */
+  fit: boolean;
+}
+
+/** The one module to suggest (review P7): the guns after a few kills, the tanks once jumping, else the hull. Index in the economy's list. */
+export function fitsYou(v: { levels: readonly number[]; stats?: { kills: number; jumps: number } }): number {
+  const order = (v.stats?.kills ?? 0) >= 3 ? [0, 1, 9] : (v.stats?.jumps ?? 0) >= 1 ? [9, 1, 3] : [1, 9, 3];
+  for (const i of order) if ((v.levels[i] ?? 0) < MODULE_MAX) return i;
+  return -1;
 }
 
 /** `**---` for level 2 of 5. */
@@ -43,15 +52,18 @@ export function nextEffect(i: number, level: number): string {
   if (wn) return wn;
   const pct = (n: number): string => `+${Math.round(n * 100)}%`;
   const to = Math.round((moduleMult(i, level + 1) - 1) * 100);
-  return `${d.effect.toUpperCase()} ${pct(d.per)} (TOTAL +${to}%)`;
+  const now = Math.round((moduleMult(i, level) - 1) * 100);
+  return `${d.effect.toUpperCase()} ${pct(d.per)} (NOW +${now}% > +${to}%)`;
 }
 
 /** The six listed modules with their level, next effect and price at a station of `type`; what the Voyage can afford. */
-export function moduleRows(v: Pick<Voyage, 'levels' | 'scrap' | 'parts'> & { ore?: number }, type: number): ModuleRow[] {
+export function moduleRows(v: Pick<Voyage, 'levels' | 'scrap' | 'parts'> & { ore?: number; stats?: { kills: number; jumps: number } }, type: number): ModuleRow[] {
+  const fit = fitsYou(v);
   return listedModules().map(i => {
     const d = moduleDef(i)!, level = v.levels[i] ?? 0, q = moduleQuote(level, type, i);
     return {
       i, id: d.id, name: d.name, level, pips: pipsOf(level), next: nextEffect(i, level), scrap: q?.scrap ?? 0, parts: q?.parts ?? 0, ore: q?.ore ?? 0, max: !q,
+      fit: i === fit,
       why: !q ? 'max' : v.scrap < q.scrap ? 'scrap' : v.parts < q.parts ? 'parts' : Math.floor(v.ore ?? 0) < q.ore ? 'ore' : '',
     };
   });
@@ -60,7 +72,7 @@ export function moduleRows(v: Pick<Voyage, 'levels' | 'scrap' | 'parts'> & { ore
 /** The row's one line: `HULL PLATING  [**---]  2/5  NEXT 60 SCRAP`. */
 export function rowLabel(r: ModuleRow): string {
   const price = r.max ? 'MAX' : `${r.scrap} SCRAP${r.ore ? ` +${r.ore} ORE` : ''}${r.parts ? ` +${r.parts} PART${r.parts > 1 ? 'S' : ''}` : ''}`;
-  return `${r.name.padEnd(13)}[${r.pips}] ${r.level}/${MODULE_MAX}  ${price}`;
+  return `${r.name.padEnd(13)}[${r.pips}] ${r.level}/${MODULE_MAX}  ${price}${r.fit && !r.max ? '  < FITS YOU' : ''}`;
 }
 
 /** Buys the next level of module `i` at a station of `type`: spends the scrap and parts of the Voyage (nothing on a refusal). */

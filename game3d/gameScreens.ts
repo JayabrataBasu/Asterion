@@ -1,6 +1,7 @@
 /** The joined game's menu (blueprint A13): the title, the pause screen, the jumps, the options and the controls as
  *  character panels (uiPanel.ts) and the system map (systemMap.ts), and what keys and the mouse do on them. Pure:
  *  gamePage.ts gives it what the game is at (`MenuView`) and carries out the commands it gives back. */
+import { STYLE } from './uiPanel';
 import { CAT_RGB, lookOf, rowInfo, standingRgb } from './stationLook';
 import { type Codex, entryLabel, entryLines, findEntry, findSite, findWorld, siteLabel, siteLines, worldFindsLabel, worldFindsLines } from './codex';
 import { wrap } from './scanCard';
@@ -55,6 +56,8 @@ export interface MenuView {
   debug?: boolean;
   /** The key hints are shown (an option; on for a new player). */
   hints?: boolean;
+  /** The first-hour guide is on (a Voyage's option; absent: no Voyage, no row). */
+  guide?: boolean;
   /** Nearby ships' radio lines are shown (an option; on by default). */
   radio?: boolean;
   /** The UI SIZE chosen (uiSize.ts; Large when absent). */
@@ -78,7 +81,7 @@ export interface MenuView {
   /** A Voyage is being flown: the pause screen has its chart and SAVE AND QUIT, and the places are the system's. */
   voyaging?: boolean;
   /** The Voyage ship was destroyed (voyageHull.ts): the DESTROYED screen says what was lost; `data` the unsold survey data. */
-  lost?: { data: number };
+  lost?: { data: number; by?: string; hint?: string };
   /** Docked at a station (stations.ts): its name, what docking did, the scrap held, the services' rows (stationScreen.ts) and
    *  the line about the last thing done there. `sell`: the data held and what it would fetch here. */
   docked?: { name: string; repaired: boolean; scrap: number; rows: readonly { id: string; label: string }[]; note: string; sell: { units: number; scrap: number; ore?: number; oreScrap?: number };
@@ -87,7 +90,7 @@ export interface MenuView {
     /** The hold and the six goods for the TRADE screen (trade.ts). */
     trade?: { used: number; cap: number; goods: readonly GoodRow[] };
     /** The standing line, and the CONTRACTS screen's offers and active jobs (jobs.ts). */
-    standing?: string; jobs?: { offers: readonly JobRow[]; active: readonly JobRow[] };
+    guide?: string; standing?: string; jobs?: { offers: readonly JobRow[]; active: readonly JobRow[] };
     /** The header (M5b F4): the station type (stations.ts StationType), the system's name, the standing's word. */
     type?: number; system?: string; standingWord?: string };
   /** The active contracts, one line each, for the pause screen (a Voyage only). */
@@ -149,6 +152,8 @@ export type Command =
   | { type: 'options'; options: DogParams }
   | { type: 'debug'; on: boolean }
   | { type: 'hints'; on: boolean }
+  /** The first-hour guide on (restarted) or off. */
+  | { type: 'guide'; on: boolean }
   | { type: 'radio'; on: boolean }
   | { type: 'ui'; level: UiLevel };
 
@@ -196,6 +201,20 @@ const NOT_UNDER_MAP: ReadonlySet<string> = new Set(['KeyF', 'KeyB', 'KeyK']);
 
 /** The pause screen ignores Esc this long after it opens: the Esc that freed the mouse may still arrive. */
 export const ESC_GUARD_MS = 400;
+
+/** The Voyage's first hour in a few lines (the help screen of a Voyage; Free flight and the dogfight have no goals to teach). */
+export const FIRST_HOUR = `YOUR FIRST HOUR (a Voyage)
+1  At the station: SERVICES > JOBS, take the first contract: its goods are free,
+   it pays on delivery at another station.
+2  SERVICES > MODULES: fit a first upgrade (from 25 scrap).  Then LAUNCH.
+3  Hold Q on a planet to scan it: survey data sells for scrap at a station.
+4  Press M, pick a star marked as a station, ENGAGE (G). A jump burns fuel; it
+   refills at a station and by scooping near a star or low over a gas giant.
+5  Fly to the station (hold X), dock (E), deliver, SELL data, trade goods.
+Destroyed: you relaunch at HELIX; scrap, modules and discoveries are kept; unsold
+data and cargo are lost. Out of fuel: M, ENGAGE a reserve jump (costs scrap).
+F1 opens this screen in flight.   Everything below is every key.
+`;
 
 const FLIGHT_HELP = `Mouse   steer: move the + away from the centre and the ship
         turns that way; bring it back to fly straight
@@ -488,6 +507,7 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
           value: choiceOf(options, c.field), values: c.choices })),
         { kind: 'choice', id: 'ui', label: 'UI size', value: view.ui ?? DEFAULT_UI, values: UI_LEVELS.map(l => [l, UI_LABEL[l]] as const) },
         { kind: 'choice', id: 'radio', label: 'Ship radio chatter', value: view.radio === false ? '0' : '1', values: [['0', 'off'], ['1', 'on']] },
+        ...(view.guide === undefined ? [] : [{ kind: 'choice', id: 'guide', label: 'First-hour guide (Voyage)', value: view.guide ? '1' : '0', values: [['0', 'off'], ['1', 'on']] } as Row]),
         { kind: 'choice', id: 'hints', label: 'Show key hints', value: view.hints === false ? '0' : '1', values: [['0', 'off'], ['1', 'on']] },
         { kind: 'choice', id: 'debug', label: 'Show debug readout', value: view.debug ? '1' : '0', values: [['0', 'off'], ['1', 'on']] },
         BLANK,
@@ -498,7 +518,8 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
     case 'destroyed': return {
       title: 'DESTROYED',
       rows: [
-        text('Your ship was lost.'),
+        text(view.lost?.by ? `Your ship was destroyed by a ${view.lost.by}.` : 'Your ship was lost: a collision, a hazard or too long under fire.'),
+        text(view.lost?.hint ? `Next time: ${view.lost.hint.toLowerCase()}.` : 'Next time: watch the HULL bar, fly away from trouble and dock (free repair).'),
         text(view.lost?.data ? `${Math.round(view.lost.data)} of unsold survey data and your cargo are gone.` : 'Unsold survey data and cargo are gone.'),
         text('Scrap, your discoveries and your ship systems are kept.'),
         text('You relaunch from the HELIX station with a reserve tank and a whole hull.'),
@@ -516,6 +537,7 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
         rows: [
           ...(d?.type !== undefined ? look.emblem.map((l): Row => ({ kind: 'text', text: l, rgb: look.accent, centre: true })) : []),
           ...(d?.type !== undefined ? [{ kind: 'text', text: `${look.word}  ·  ${d.system ?? '?'} SYSTEM  ·  ${look.blurb}`, rgb: look.tag, centre: true } as Row] : []),
+          ...(d?.guide ? [{ kind: 'text', text: `NEXT  ${d.guide}`, rgb: STYLE.sel, centre: d.type !== undefined } as Row] : []),
           ...(d?.standing ? [{ kind: 'text', text: d.standing, rgb: d.standingWord ? standingRgb(d.standingWord) : undefined, centre: d.type !== undefined } as Row] : []),
           ...(d?.type !== undefined ? [BLANK] : []),
           text(d?.note || (d?.repaired ? 'Hull and shield repaired, boost refilled. No charge.' : 'Hull, shield and boost are whole. Voyage saved.')),
@@ -660,7 +682,10 @@ export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause
     };
     case 'help': return {
       title: 'CONTROLS',
-      rows: [text(root === 'title' ? HELP.title : fighting ? HELP.fight : HELP.free), BLANK, BACK],
+      rows: [
+        ...(view.voyaging && !fighting ? [text(FIRST_HOUR), BLANK,
+          ...(view.guide === undefined ? [] : [{ kind: 'choice', id: 'guide', label: 'First-hour guide', value: view.guide ? '1' : '0', values: [['0', 'off'], ['1', 'on (starts again)']] } as Row, BLANK])] : []),
+        text(root === 'title' ? HELP.title : fighting ? HELP.fight : HELP.free), BLANK, BACK],
       footer: 'Up and down read on   Esc back',
     };
   }
@@ -700,6 +725,13 @@ export class Menu {
   open(root: Root, now: number): void {
     this.stack = [{ screen: root, state: newState(root === 'title' ? (this.view().voyage?.saved ? 'continue' : 'new') : root === 'destroyed' ? 'relaunch' : root === 'docked' ? 'undock' : 'resume') }];
     this.openedAt = now;
+    this.invalidate();
+  }
+
+  /** The help screen straight from flight (just paused), over the pause screen. */
+  openHelp(now: number): void {
+    this.open('pause', now);
+    this.stack.push({ screen: 'help', state: newState('') });
     this.invalidate();
   }
 
@@ -1007,6 +1039,7 @@ export class Menu {
       if (event.id === 'ui') return { type: 'ui', level: parseUi(event.value) };
       if (event.id === 'radio') return { type: 'radio', on: event.value === '1' };
       if (event.id === 'hints') return { type: 'hints', on: event.value === '1' };
+      if (event.id === 'guide') return { type: 'guide', on: event.value === '1' };
       if (event.id === 'debug') return { type: 'debug', on: event.value === '1' };
       return { type: 'options', options: withChoice(view.options, event.id as Choice['field'], event.value) };
     }

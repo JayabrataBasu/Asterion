@@ -6,6 +6,7 @@
 import { COLOUR, type CellCanvas, Pri, Role } from './dogCells';
 import { FLAGS, type FlightHudInput, MARGIN, HUD_RGB, LEVELS, type Level, levelOf, newFlightHudInput } from './flightHud';
 import { STYLE } from './uiPanel';
+import type { Guide } from './onboard';
 
 export type HintMode = 'voyage' | 'free' | 'fight';
 /** The seconds a hint takes to fade out once its key has been used. */
@@ -24,6 +25,7 @@ const DEFS: readonly Def[] = [
   def('KeyF', 'F', 'fight', VOYAGE | FREE),
   def('KeyF', 'F', 'end fight', FIGHT),
   def('KeyH', 'H', 'hide HUD', ALL),
+  def('F1', 'F1', 'help', ALL),
   def('Escape', 'Esc', 'menu', ALL),
 ];
 const BIT: Record<HintMode, number> = { voyage: VOYAGE, free: FREE, fight: FIGHT };
@@ -96,6 +98,30 @@ export class Warnings {
   }
 }
 
+// ------------------------------------------------------------------ the guide's lines
+
+/** Words cut to rows of at most `w` cells (at a space), at most `n` rows; the last row ends in '...' if more is left. Cold: used when the text or the width changes. */
+export function wrapWords(text: string, w: number, n: number): string[] {
+  const out: string[] = [];
+  let rest = text;
+  while (rest && out.length < n) {
+    if (rest.length <= w) { out.push(rest); rest = ''; break; }
+    let cut = rest.lastIndexOf(' ', w); if (cut < w / 2) cut = w;
+    out.push(rest.slice(0, cut).trimEnd()); rest = rest.slice(cut).trimStart();
+  }
+  if (rest && out.length) { const l = out[out.length - 1]; out[out.length - 1] = (l.length > w - 3 ? l.slice(0, w - 3) : l) + '...'; }
+  return out;
+}
+/** The guide's text kept as rows for one width: made again only when the text or the width changes, so a frame makes nothing. */
+class Rows {
+  private text = '\u0000'; private w = -1; rows: string[] = [];
+  of(text: string, w: number, n: number): string[] {
+    if (text !== this.text || w !== this.w) { this.text = text; this.w = w; this.rows = text ? wrapWords(text, w, n) : []; }
+    return this.rows;
+  }
+}
+const NEXT = 'NEXT  ';
+
 // ------------------------------------------------------------------ the painter
 
 export class HudExtras {
@@ -107,6 +133,9 @@ export class HudExtras {
   legend = true;
   readonly hints: KeyHints;
   readonly warn = new Warnings();
+  /** The first-hour guide (a Voyage only: Free flight and the dogfight have none, so `paint` draws it for mode 'voyage' alone). */
+  guide: Guide | null = null;
+  private readonly objRows = new Rows(); private readonly tipRows = new Rows();
 
   /** `input`: the status block's figures, which the warnings read. */
   constructor(public input: FlightHudInput = newFlightHudInput(), used: Iterable<string> = []) { this.hints = new KeyHints(used); }
@@ -134,6 +163,27 @@ export class HudExtras {
         canvas.text(x, y, text, P, R, HUD_RGB[w.level], 1, FLAGS);
         for (let j = 0; j < text.length + (n < W.length - 1 ? GAP : 0); j++) canvas.gap(x + j, y, P, R, FLAGS);
         x += text.length + GAP;
+      }
+    }
+    const gd = this.guide;
+    if (gd && mode === 'voyage' && this.visible && !gd.off && rows >= 14) {
+      const w = Math.min(cols - 6, 96);
+      if (gd.line) {
+        const L = this.objRows.of(NEXT + gd.line, w, 2);
+        for (let n = 0; n < L.length; n++) {
+          const t = L[n], x = (cols - t.length) >> 1, y = 1 + n;
+          if (n === 0) { canvas.text(x, y, NEXT, P, R, STYLE.title, 1, FLAGS); canvas.text(x + NEXT.length, y, t.slice(NEXT.length), P, R, STYLE.sel, 1, FLAGS); }
+          else canvas.text(x, y, t, P, R, STYLE.sel, 1, FLAGS);
+          for (let j = -1; j <= t.length; j++) canvas.gap(x + j, y, P, R, FLAGS);
+        }
+      }
+      if (gd.tip && gd.tipK > 0) {
+        const L = this.tipRows.of(gd.tip, w, 2), y0 = 1 + (gd.line ? this.objRows.rows.length : 0) + 1;
+        for (let n = 0; n < L.length; n++) {
+          const t = L[n], x = (cols - t.length) >> 1, y = y0 + n;
+          canvas.text(x, y, t, P, R, COLOUR.hud, gd.tipK * 0.9, FLAGS);
+          for (let j = -1; j <= t.length; j++) canvas.gap(x + j, y, P, R, FLAGS);
+        }
       }
     }
     if (!this.visible || !this.showHints || rows < 3) return;

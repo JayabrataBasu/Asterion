@@ -241,7 +241,7 @@ describe('the whole economy cannot be looped for profit', () => {
     let spent = 0;
     for (let k = 0; k < 10; k++) { const b = w.scrap; if (buyModule(w, lv, 3, 1).ok) spent += b - w.scrap; }
     expect(lv[3]).toBe(3);          // levels 4-5 need parts it does not have
-    expect(spent).toBe(24 + 44 + 64);
+    expect(spent).toBe(32 + 52 + 72);
     expect(w.scrap).toBe(afterSale - spent);
   });
 });
