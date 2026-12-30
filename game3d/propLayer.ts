@@ -7,7 +7,7 @@
 import type { Vec3 } from './math';
 import { PROP_MESHES, type Props } from './props';
 import { SUN, sunGlsl } from './terrain/sun';
-import { HULL_LIGHT_GLSL, type FxLights } from './hullLight';
+import { HULL_LIGHT_GLSL, PLATE_P_SHIP, PLATE_P_STATION, type FxLights } from './hullLight';
 
 export const VS_PROP = `#version 300 es
 layout(location = 0) in vec3 aPos; layout(location = 1) in vec3 aNrm; layout(location = 2) in vec3 aCol;
@@ -66,7 +66,7 @@ void main(){
   if (vLit == 1) {
     float diff = max(dot(n, normalize(L)), 0.0);
     float rim = pow(1.0 - abs(dot(n, normalize(-vRel))), 2.0);
-    col = vCol * (0.13 + 0.32 * uLift + (0.95 - 0.1 * uLift) * diff) + uSky * (0.5 + 0.5 * n.y) * 0.1 + vec3(0.07 + 0.22 * uLift) * rim + hullSpec(n, vRel) * (1.0 - 0.5 * uLift) + fxLight(vRel, n);   // P8: highlight, effect lights
+    col = plating(vCol, vObj, vNo, vW, uLift < 0.5 ? ${PLATE_P_STATION.toFixed(1)} : ${PLATE_P_SHIP.toFixed(1)}, diff) * (0.13 + 0.32 * uLift + (0.95 - 0.1 * uLift) * diff) + uSky * (0.5 + 0.5 * n.y) * 0.1 + vec3(0.07 + 0.22 * uLift) * rim + hullSpec(n, vRel) * (1.0 - 0.5 * uLift) + fxLight(vRel, n);   // P8: highlight, effect lights
     if (uLift < 0.5) col += windows(vObj, vNo, diff, vW, uT);                          // P8: a station's lit windows
   }
   float dens = clamp((uSky.b - 0.09) / 0.7, 0.0, 1.0);                             // in air (uSky: the sky's light where the camera is) a far hull goes into the haze

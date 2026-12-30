@@ -5,7 +5,7 @@ import { FS_ASCII, NOISE } from '../src/gfx/shaders';
 import { NEBULA_GLSL } from './nebulaShaders';
 import { AO_K, AO_STEP, BAND_EDGES, BIOME_ID, FAMILIES, LIGHT_SCALE, SKY_TAIL, SKY_TAIL_H, SKY_TOP, TIER_FOG, TIER_HOLD, TMAT, familyChars } from './terrain/look';
 import { SUN, sunGlsl } from './terrain/sun';
-import { HULL_LIGHT_GLSL } from './hullLight';
+import { HULL_LIGHT_GLSL, PLATE_P_SHIP } from './hullLight';
 import { AIR_BODIES } from './bodyLook';
 
 /** Sun direction, as FS_SCENE's L (terrain/sun.ts holds the numbers). */
@@ -462,7 +462,9 @@ export const VS_SHIP = `#version 300 es
 layout(location = 0) in vec3 aPos; layout(location = 1) in vec3 aNrm; layout(location = 2) in vec3 aCol;
 uniform mat4 uVP; uniform mat3 uRot; uniform vec3 uOff;
 out vec3 vN; out vec3 vCol; out vec3 vRel; out float vW;
+out vec3 vObj; out vec3 vNo;   // P8: the hull's own position and normal (plating)
 void main(){
+  vObj = aPos; vNo = aNrm;
   vec3 p = uRot * aPos + uOff;
   vN = uRot * aNrm; vCol = aCol; vRel = p;
   gl_Position = uVP * vec4(p, 1.0);
@@ -472,6 +474,7 @@ void main(){
 export const FS_SHIP = `#version 300 es
 precision highp float; precision highp int;
 in vec3 vN; in vec3 vCol; in vec3 vRel; in float vW;
+in vec3 vObj; in vec3 vNo;
 uniform sampler2D uDep;
 uniform vec3 uSky;      // light from the sky / planet below, for the shadow side
 out vec4 o;
@@ -488,7 +491,7 @@ void main(){
   else {
     float diff = max(dot(n, L), 0.0);
     float rim = pow(1.0 - abs(dot(n, normalize(-vRel))), 2.0);
-    col = vCol * (0.16 + 0.9 * diff) + uSky * (0.5 + 0.5 * n.y) * 0.1 + vec3(0.1) * rim;
+    col = plating(vCol, vObj, vNo, vW, ${PLATE_P_SHIP.toFixed(1)}, diff) * (0.16 + 0.9 * diff) + uSky * (0.5 + 0.5 * n.y) * 0.1 + vec3(0.1) * rim;
     col += hullSpec(n, vRel) + fxLight(vRel, n);   // P8: the star's highlight, and light from nearby effects (hullLight.ts)
   }
   o = vec4(col, 1.0);

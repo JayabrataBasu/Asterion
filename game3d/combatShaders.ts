@@ -13,7 +13,9 @@ layout(location = 0) in vec3 aPos; layout(location = 1) in vec3 aNrm; layout(loc
 layout(location = 3) in vec3 aOff; layout(location = 4) in vec3 aRight; layout(location = 5) in vec3 aUp; layout(location = 6) in vec3 aBack;
 uniform mat4 uVP; uniform vec3 uTint;
 out vec3 vN; out vec3 vCol; out vec3 vRel; out float vW; flat out int vId;
+out vec3 vObj; out vec3 vNo;   // P8: for plating (FS_SHIP)
 void main(){
+  vObj = aPos; vNo = aNrm;
   mat3 rot = mat3(aRight, aUp, aBack);
   vec3 p = rot * aPos + aOff;
   vN = rot * aNrm; vRel = p; vId = gl_InstanceID;

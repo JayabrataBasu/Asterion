@@ -91,3 +91,20 @@ describe('P8 parallax motes', () => {
     expect(FS_RESOLVE_T).not.toMatch(/motes\([^)]*uStreak/);
   });
 });
+
+import { PANEL_FAR, PANEL_NEAR, PLATE_P_SHIP, PLATE_P_STATION } from './hullLight';
+import { VS_SWARM_SHIP } from './combatShaders';
+
+describe('P8 plating', () => {
+  it('is in every hull shader and every hull vertex shader gives it the hull-space position', () => {
+    expect(FS_SHIP).toContain('plating(vCol, vObj, vNo');
+    expect(FS_PROP).toContain('plating(vCol, vObj, vNo');
+    expect(FS_DOG_SHIP).toContain('plating(');
+    expect(VS_SWARM_SHIP).toContain('vObj = aPos');
+  });
+  it('fades out before a panel is smaller than about two cells (no shimmer from far hulls)', () => {
+    expect(PANEL_NEAR).toBeGreaterThan(10);
+    expect(PANEL_FAR).toBeGreaterThan(PANEL_NEAR);
+    expect(PLATE_P_STATION).toBeGreaterThan(PLATE_P_SHIP);
+  });
+});

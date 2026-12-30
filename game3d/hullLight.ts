@@ -9,6 +9,10 @@ import { BOOM_T, MAX_BOOMS } from './weapon';
 
 /** The tight lobe's exponent and strength, and the broad sheen's. */
 export const SPEC_POW = 28, SPEC_K = 1.2, SHEEN_K = 0.1;
+/** Panel seams fade in between PANEL_FAR and PANEL_NEAR panel sizes of distance (a panel then spans about 2 cells). */
+export const PANEL_NEAR = 25, PANEL_FAR = 50;
+/** Panel size (units) on the pilot's and other ships' hulls, and on a station's. */
+export const PLATE_P_SHIP = 3, PLATE_P_STATION = 14;
 /** Lights at once in a hull shader, and in the terrain's. */
 export const FX_LIGHTS = 5, FX_GROUND = 2;
 
@@ -20,6 +24,20 @@ vec3 hullSpec(vec3 n, vec3 rel){
   vec3 Ln = normalize(L), Hh = normalize(Ln - normalize(rel));
   float nh = max(dot(n, Hh), 0.0), lit = step(0.0, dot(n, Ln));
   return vec3(1.0, 0.93, 0.78) * (pow(nh, ${SPEC_POW.toFixed(1)}) * ${SPEC_K.toFixed(2)} + pow(nh, 5.0) * ${SHEEN_K.toFixed(2)}) * lit;
+}
+/** P8 plating: seams (a dark groove with a lit lip that catches the star), and rivets at the panels' corners, a function of the
+ *  hull's own position (po, with its normal no) on a grid of P units; it fades out by the distance w where a panel is under about two cells. */
+vec3 plating(vec3 col, vec3 po, vec3 no, float w, float P, float diff){
+  float fade = 1.0 - smoothstep(${PANEL_NEAR.toFixed(1)} * P, ${PANEL_FAR.toFixed(1)} * P, w);
+  if (fade <= 0.0) return col;
+  vec3 a = abs(no);
+  vec2 uv = a.y > a.x && a.y > a.z ? po.xz : a.x > a.z ? po.zy : po.xy;
+  vec2 f = fract(uv / P), d = min(f, 1.0 - f);
+  float m = min(d.x, d.y);
+  float seam = 1.0 - smoothstep(0.0, 0.035, m);
+  float lip = (1.0 - smoothstep(0.035, 0.09, m)) * (1.0 - seam);
+  float rivet = 1.0 - smoothstep(0.02, 0.04, length(d - 0.12));
+  return col * (1.0 - 0.45 * seam * fade) * (1.0 + 0.4 * lip * diff * fade) + vec3(1.0, 0.95, 0.85) * rivet * (0.1 + 0.3 * diff) * fade;
 }
 vec3 fxLight(vec3 rel, vec3 n){
   vec3 s = vec3(0.0);
