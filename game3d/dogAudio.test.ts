@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { FakeCtx as RichCtx } from './audioFake';
+import { sharedBus } from './audioBus';
 import { AUDIO, DogAudio, type AudioOpen } from './dogAudio';
 import { Projector } from './dogCells';
 import { DOG } from './dogConfig';
@@ -180,7 +182,7 @@ describe('dogfight sound', () => {
 
   it('a lost graphics context stops the engine hum: halt() pauses and silences at once (fix 2)', () => {
     const w = globalThis as unknown as { AudioContext?: unknown }, had = w.AudioContext, ctxs: FakeCtx[] = [];
-    w.AudioContext = class { constructor() { const c = new FakeCtx(); ctxs.push(c); return c; } };
+    w.AudioContext = class { constructor() { const c = new RichCtx(); ctxs.push(c as unknown as FakeCtx); return c; } };
     try {
       const controls = new Controls();
       const dog = makeDogFlight(new URLSearchParams('scene=dogfight'), makePlanet(1), controls, v3(0, 0, 1))!;
@@ -189,15 +191,15 @@ describe('dogfight sound', () => {
       dog.sound(1 / 60);
       const hum = dog.audio!.engineLevel;
       expect(hum).toBeGreaterThan(0);
-      const ctx = ctxs[0], gains = ctx.nodes.map(n => n.gain.target);
+      const ctx = ctxs[0], gains = ctx.nodes.map(n => n.gain.value);
       expect(gains.filter(g => g === hum).length).toBeGreaterThan(0);
       dog.halt(); // what the loop calls when it finds the context lost, and stops drawing
       expect(controls.paused).toBe(true);
       expect(dog.audio!.engineLevel).toBe(0);
-      expect(ctx.state).toBe('suspended');
+      // (the page's shared context stays up for the music; the bus suspends it for a hidden tab; the engine alone goes quiet)
       // the engine's gain node was set toward 0: no hum is left running
-      expect(ctx.nodes.filter((n, i) => gains[i] === hum && n.gain.target !== 0)).toHaveLength(0);
-    } finally { w.AudioContext = had; }
+      expect(ctx.nodes.filter((n, i) => gains[i] === hum && n.gain.value !== 0)).toHaveLength(0);
+    } finally { w.AudioContext = had; sharedBus.close(); }
   });
 
   it('M mutes and unmutes, also before the unlock', () => {
