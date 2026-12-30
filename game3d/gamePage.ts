@@ -938,7 +938,7 @@ function play(): void {
     asterionSortieSkip: () => { const r = sortie?.run; if (!r) return 'none'; (r as unknown as { endStage(d: boolean): void }).endStage(true); return 'ok'; },
     asterionSortieStart: (seed: number, hard: boolean, hull = 'wren') => { sortieBegin(seed, hard, hull, ''); return 'ok'; },
     // harness: the nose turned to the nearest hostile (kind: 0), else to the objective's thing (1: pod, beacon, convoy, flagship); `near`: the ship also put that close to it
-    asterionFace: (near = 0) => {
+    asterionGoal: (near = 0) => {
       const S = sortie, fs = game.foes, ship = game.session.ship, o = game.flight.origin, p = ship.pos;
       if (!S) return 'none';
       let tx = 0, ty = 0, tz = 0, found = false, go = 0;
