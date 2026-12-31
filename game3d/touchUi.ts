@@ -6,7 +6,7 @@
 import type { Controls } from './controls';
 import { Sensor } from './gyro';
 import {
-  BUTTONS, type ButtonId, DEFAULT_PREFS, type DrawerItem, PREFS_KEY, QUALITIES, STICK_RADIUS, type TouchPrefs, type TouchState,
+  BUTTONS, type ButtonId, DEFAULT_PREFS, type DrawerItem, FrameGuard, PREFS_KEY, QUALITIES, STICK_RADIUS, TEXT_SIZES, type TouchPrefs, type TouchState,
   backKey, drawerItems, layoutButtons, screenKeys, stickVector, touch, visibleButtons, zones,
 } from './mobile';
 
@@ -30,12 +30,12 @@ html.touch canvas#c{position:fixed;left:env(safe-area-inset-left,0px);top:env(sa
   width:calc(100vw - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px));height:calc(100vh - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));touch-action:none}
 @supports (height:100dvh){html.touch canvas#c{height:calc(100dvh - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px))}}
 #tui{position:fixed;left:env(safe-area-inset-left,0px);top:env(safe-area-inset-top,0px);right:env(safe-area-inset-right,0px);bottom:env(safe-area-inset-bottom,0px);z-index:5;pointer-events:none;
-  font:bold 12px/1 ui-monospace,Menlo,Consolas,monospace;color:#cfe;touch-action:none}
+  font:bold 11px/1 ui-monospace,Menlo,Consolas,monospace;color:#cfe;touch-action:none}
 #tui *{box-sizing:border-box;-webkit-user-select:none;user-select:none;touch-action:none}
-#tui .b{position:absolute;display:none;align-items:center;justify-content:center;border-radius:50%;background:#0b1a1cb0;border:2px solid #4fd8c8aa;color:#bff;
+#tui .b{position:absolute;display:none;align-items:center;justify-content:center;border-radius:50%;background:#0b1a1c66;border:1.5px solid #4fd8c88c;color:#bff;
   pointer-events:auto;text-align:center;letter-spacing:0;transform:translate(-50%,-50%);transition:background .06s}
 #tui .b.on{display:flex}#tui .b.d{background:#4fd8c8cc;color:#012}
-#tui .b.fire{border-color:#ffb94acc;color:#ffd78a;font-size:15px;background:#2a1a08a8}#tui .b.fire.d{background:#ffb94acc;color:#210}
+#tui .b.fire{border-color:#ffb94aa6;color:#ffd78a;font-size:13px;background:#2a1a0877}#tui .b.fire.d{background:#ffb94acc;color:#210}
 #tui .b.pill{border-radius:24px}
 #tui .b.lit{border-color:#ffd75f;color:#ffd75f}
 #tui .b.ctx{border-color:#ffd75f;color:#ffd75f;background:#2a2208c0}
@@ -45,7 +45,7 @@ html.touch canvas#c{position:fixed;left:env(safe-area-inset-left,0px);top:env(sa
 #tui .ghost{opacity:.45}
 #tui .sheet{position:absolute;display:none;pointer-events:auto;background:#050c10ee;border:1px solid #4fd8c8aa;padding:8px;max-height:96%;overflow:auto;gap:6px;flex-direction:column}
 #tui .sheet.on{display:flex !important}#tui .sheet .it{flex:1 1 150px}
-#tui .it{min-height:44px;padding:0 14px;display:flex;align-items:center;justify-content:space-between;border:1px solid #4fd8c866;background:#0b2024;color:#cfe;font-size:14px;gap:10px;white-space:nowrap}
+#tui .it{min-height:44px;padding:0 14px;display:flex;align-items:center;justify-content:space-between;border:1px solid #4fd8c866;background:#0b2024;color:#cfe;font-size:12px;gap:10px;white-space:nowrap}
 #tui .it:active{background:#4fd8c8aa;color:#012}
 #tui .it input[type=range]{width:140px;height:30px}
 #tui .it.val{color:#ffd75f}
@@ -53,7 +53,7 @@ html.touch canvas#c{position:fixed;left:env(safe-area-inset-left,0px);top:env(sa
 #tui .kp.on{display:flex}#tui .kr{display:flex;gap:4px}
 #tui .kk{flex:1;min-height:34px;display:flex;align-items:center;justify-content:center;border:1px solid #4fd8c866;background:#0b2024;color:#cfe;font-size:15px}
 #tui .kk:active{background:#4fd8c8aa;color:#012}
-#tui .toast{position:absolute;left:50%;top:22%;transform:translateX(-50%);padding:10px 16px;background:#050c10dd;border:1px solid #ffd75f;color:#ffd75f;font-size:14px;line-height:1.4;text-align:center;
+#tui .toast{position:absolute;left:50%;top:22%;transform:translateX(-50%);padding:10px 16px;background:#050c10dd;border:1px solid #ffd75f;color:#ffd75f;font-size:12px;line-height:1.4;text-align:center;
   max-width:70%;display:none;pointer-events:none;white-space:pre-line}
 #tui .toast.on{display:block}
 #tui .ask{position:absolute;left:50%;top:44%;transform:translate(-50%,-50%);min-width:220px;min-height:46px;padding:0 16px;display:none;align-items:center;justify-content:center;
@@ -87,6 +87,7 @@ export class TouchUi {
   private sig = ''; private bits = -1; private sigScreen = ''; private w = 0; private h = 0;
   private wasFlight = false; private latched = false; private brakeHeld = false;
   private toastUntil = 0; private shownHint = false;
+  private readonly guard = new FrameGuard(); private lastNow = 0;
   private open: 'none' | 'drawer' | 'settings' = 'none';
   private lastAngle = -1;
   /** Synthetic keys now down: all let go when the page loses focus, hides or turns (a finger lifted where no event reaches us). */
@@ -272,7 +273,8 @@ export class TouchUi {
     cycle('FIRE BUTTON', () => p.autoFire, () => { p.autoFire = !p.autoFire; this.releaseFire(); }, v => (v ? 'TAP TO LATCH' : 'HOLD'));
     cycle('THRUST', () => p.autoThrust, () => { p.autoThrust = !p.autoThrust; if (this.host.state.view === 'flight') this.key('KeyW', p.autoThrust); }, v => (v ? 'AUTOMATIC' : 'HOLD GO'));
     cycle('HUD', () => p.compact, () => { p.compact = !p.compact; }, v => (v ? 'LIGHT' : 'FULL'));
-    cycle('GRAPHICS', () => p.quality, () => { p.quality = QUALITIES[(QUALITIES.indexOf(p.quality) + 1) % QUALITIES.length]; }, v => v.toUpperCase());
+    cycle('TEXT SIZE', () => p.text, () => { p.text = TEXT_SIZES[(TEXT_SIZES.indexOf(p.text) + 1) % TEXT_SIZES.length]; }, v => v.toUpperCase());
+    cycle('GRAPHICS', () => p.quality, () => { p.quality = QUALITIES[(QUALITIES.indexOf(p.quality) + 1) % QUALITIES.length]; touch.dropped = false; this.guard.reset(); }, v => (v === 'full' ? 'FULL (DEVICE PIXELS)' : v === 'auto' ? 'AUTO (FULL, LOWERS IF SLOW)' : v.toUpperCase()));
     const done = el('div', 'it', 'DONE'); done.style.flexBasis = '100%'; done.style.justifyContent = 'center'; done.addEventListener('pointerup', e => { e.preventDefault(); this.toggle('none'); }); S.append(done);
   }
   private releaseFire(): void { this.latched = false; this.key('Space', false); this.btn.get('fire')?.classList.remove('lit'); }
@@ -364,6 +366,10 @@ export class TouchUi {
   frame(now: number, dt: number): void {
     const s = this.host.state, c = this.host.controls, p = touch.prefs;
     this.sensor.settle(now);
+    const gap = this.lastNow > 0 ? now - this.lastNow : 0; this.lastNow = now;
+    if (p.quality === 'auto' && !touch.dropped && s.view === 'flight' && !document.hidden) {   // P13b: AUTO lowers the picture only on clearly slow frames, and says so
+      if (this.guard.push(gap)) { touch.dropped = true; this.host.changed(); this.say('GRAPHICS: AUTO lowered the picture to BALANCED\n(frames were slow). Touch settings > GRAPHICS to change.', 4200); }
+    } else if (s.view !== 'flight') this.guard.reset();
     if (this.sensor.state === 'none' && p.steer === 'tilt' && !p.noSensor && !this.sensor.needsPermission) { /* silently the stick */ }
     const tilt = p.steer === 'tilt' && this.sensor.usable;
     s.tilt = tilt;

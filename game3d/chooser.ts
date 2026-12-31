@@ -65,7 +65,7 @@ function start(cv: HTMLCanvasElement): void {
   }
 
   function fit(): void {
-    const d = viewDpr(devicePixelRatio, touch.on, 'balanced');
+    const d = viewDpr(devicePixelRatio, touch.on, 'full');
     if (d === dpr && innerWidth === cw && innerHeight === ch) return;
     dpr = d; cw = innerWidth; ch = innerHeight;
     renderer.resize(cw, ch, dpr);

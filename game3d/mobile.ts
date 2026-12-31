@@ -2,10 +2,18 @@
  *  stick's maths, which buttons show when, where they go on a screen, and what the one menu button holds. The DOM
  *  that draws them is touchUi.ts; the sensor maths is gyro.ts. Nothing here runs unless `touch.on`. */
 
-export type Quality = 'low' | 'balanced' | 'high';
-export const QUALITIES: readonly Quality[] = ['low', 'balanced', 'high'];
-/** The most device pixels per CSS pixel the picture is made with, by quality (a phone's 3x is 9x the pixels of 1x). */
-export const QUALITY_DPR: Readonly<Record<Quality, number>> = { low: 1, balanced: 1.5, high: 2 };
+/** P13b: 'full' is the desktop's picture at the device's own pixel ratio (the default); 'auto' is full until the frames are clearly slow
+ *  (see FrameGuard), then balanced, said on screen; 'balanced' and 'low' are the player's own choice of less. */
+export type Quality = 'full' | 'auto' | 'balanced' | 'low';
+export const QUALITIES: readonly Quality[] = ['full', 'auto', 'balanced', 'low'];
+/** The most device pixels per CSS pixel the picture is made with, by quality: 3 only guards against absurd ratios (a phone's 3x is 9x the pixels of 1x). */
+export const QUALITY_DPR: Readonly<Record<Quality, number>> = { full: 3, auto: 3, balanced: 1.5, low: 1 };
+export type TextSize = 'small' | 'normal' | 'large';
+export const TEXT_SIZES: readonly TextSize[] = ['small', 'normal', 'large'];
+/** The interface's cell as a multiple of the scene's cell: in flight, and on a screen (map, chart, trade...) where rows are tapped. */
+export const TEXT_K: Readonly<Record<TextSize, { flight: number; screen: number }>> = {
+  small: { flight: 0.72, screen: 1 }, normal: { flight: 1, screen: 1.25 }, large: { flight: 1.25, screen: 1.5 },
+};
 export type Steer = 'tilt' | 'stick';
 
 export interface TouchPrefs {
@@ -16,6 +24,8 @@ export interface TouchPrefs {
   /** The lighter HUD: four bars, speed and the gun; the rest from the menu. */
   compact: boolean;
   quality: Quality;
+  /** The size of the phone's text (HUD, flight lines, screens): Small by default. */
+  text: TextSize;
   /** 'tilt': the phone steers (and the stick is hidden); 'stick': the left thumb steers. */
   steer: Steer;
   /** Tilt sensitivity, 0.5 to 2 (1: full deflection at 25 degrees from neutral). */
@@ -29,7 +39,7 @@ export interface TouchPrefs {
   noSensor: boolean;
 }
 export const DEFAULT_PREFS: Readonly<TouchPrefs> = Object.freeze({
-  left: false, autoFire: false, compact: true, quality: 'balanced', steer: 'tilt', sens: 1, invertY: false, autoThrust: true, asked: false, noSensor: false,
+  left: false, autoFire: false, compact: true, quality: 'full', text: 'small', steer: 'tilt', sens: 1, invertY: false, autoThrust: true, asked: false, noSensor: false,
 });
 export const PREFS_KEY = 'asterion3d.touch';
 
@@ -41,7 +51,8 @@ export function parsePrefs(raw: unknown): TouchPrefs {
   if (!o || typeof o !== 'object') return { ...d };
   return {
     left: b(o.left, d.left), autoFire: b(o.autoFire, d.autoFire), compact: b(o.compact, d.compact),
-    quality: QUALITIES.includes(o.quality as Quality) ? (o.quality as Quality) : d.quality,
+    quality: o.quality === 'high' ? 'full' : QUALITIES.includes(o.quality as Quality) ? (o.quality as Quality) : d.quality,
+    text: TEXT_SIZES.includes(o.text as TextSize) ? (o.text as TextSize) : d.text,
     steer: o.steer === 'stick' || o.steer === 'tilt' ? o.steer : d.steer,
     sens: typeof o.sens === 'number' && Number.isFinite(o.sens) ? clamp(o.sens, 0.5, 2) : d.sens,
     invertY: b(o.invertY, d.invertY), autoThrust: b(o.autoThrust, d.autoThrust), asked: b(o.asked, d.asked), noSensor: b(o.noSensor, d.noSensor),
@@ -53,7 +64,11 @@ function safeJson(s: string): unknown { try { return JSON.parse(s); } catch { re
 export const touch = {
   on: false,
   prefs: { ...DEFAULT_PREFS } as TouchPrefs,
+  /** 'auto' graphics has seen slow frames and runs as balanced (FrameGuard). */
+  dropped: false,
 };
+/** The quality in force: the chosen one, or what 'auto' has settled on. */
+export const quality = (): Quality => (touch.prefs.quality === 'auto' ? (touch.dropped ? 'balanced' : 'full') : touch.prefs.quality);
 
 /** Whether the phone profile is on: `?touch=1` or `?touch=0` decide; else a coarse primary pointer (a finger) or touch
  *  points and no fine pointer. A laptop with a touch screen has a fine pointer first: not touch. */
@@ -73,7 +88,29 @@ export function viewDpr(raw: number, on: boolean, q: Quality): number {
 export function qualitySettings(q: Quality): Readonly<{ bloom: number; bloomLevels: number; chroma: number; scan: number; grain: number }> {
   return q === 'low' ? { bloom: 0, bloomLevels: 3, chroma: 0, scan: 0, grain: 0 }
     : q === 'balanced' ? { bloom: 0.7, bloomLevels: 4, chroma: 0.004, scan: 0.04, grain: 0.02 }
-      : { bloom: 1, bloomLevels: 5, chroma: 0.005, scan: 0.07, grain: 0.025 };
+      : { ...FULL_FX };   // full and auto-at-full: exactly the desktop's (src/core/config.ts defaults)
+}
+/** The desktop's effect settings (the defaults of src/core/config.ts), so 'full' puts them back after a lower choice. */
+export const FULL_FX = { bloom: 1, bloomLevels: 5, chroma: 0.005, scan: 0.07, grain: 0.025 };
+
+/** 'auto' graphics' guard: the median frame time of the last few seconds of flight. Pure, made once; the ring is reused. */
+export const GUARD_MS = 25, GUARD_WINDOW = 180, GUARD_MIN = 120;
+export class FrameGuard {
+  private readonly ring = new Float32Array(GUARD_WINDOW); private readonly scratch = new Float32Array(GUARD_WINDOW);
+  private n = 0; private at = 0; private since = 0;
+  /** A frame took `ms`; true once when the median of a full window is above GUARD_MS. Gaps over 250 ms (a hidden tab, a pause, shaders) are not counted. */
+  push(ms: number): boolean {
+    if (!(ms > 0) || ms > 250) return false;
+    this.ring[this.at] = ms; this.at = (this.at + 1) % GUARD_WINDOW; if (this.n < GUARD_WINDOW) this.n++;
+    if (this.n < GUARD_MIN || ++this.since < 60) return false;
+    this.since = 0;
+    return this.median() > GUARD_MS;
+  }
+  median(): number {
+    const s = this.scratch.subarray(0, this.n); s.set(this.ring.subarray(0, this.n)); s.sort();
+    return s[this.n >> 1];
+  }
+  reset(): void { this.n = 0; this.at = 0; this.since = 0; }
 }
 
 // ------------------------------------------------------------------ the virtual stick
