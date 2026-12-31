@@ -23,7 +23,7 @@ import { megaPieces, megaPoint, wormArrival, wormLink } from './largeSites';
 import { type DestId, type StartId, addressDest, parseDest } from './gameDest';
 import { bindInput } from './gameInput';
 import { settings } from '../src/core/config';
-import { KEYPAD_CSS_PX, detectTouch, newTouchState, parsePrefs, qualitySettings, touch } from './mobile';
+import { KEYPAD_CSS_PX, detectTouch, newTouchState, TEXT_K, parsePrefs, quality, qualitySettings, touch } from './mobile';
 import { TouchUi, loadPrefs } from './touchUi';
 import { makeGameRenderer } from './gameRenderer';
 import { type Command, type FarPick, Menu, type MenuView, type Place, type SystemPlaces, placesOf, visitedPlaces } from './gameScreens';
@@ -51,7 +51,7 @@ import { Poi } from '../src/sim/galaxy';
 import { element, intParam, params, watchScreen } from './page';
 import { HOME_SYSTEM, type LocalSystem, bodyName, bodyStartLabel, makeSystem } from './system';
 import { cellAt } from './uiPanel';
-import { NEED_HUD, UI_K, touchNeed, type UiLevel, levelFor, shrunkNote } from './uiSize';
+import { NEED_HUD, UI_K, touchCell, type UiLevel, levelFor, shrunkNote } from './uiSize';
 import {
   type Voyage, type VoyageStorage, eraseVoyage, loadVoyage, newVoyage, parseSeed, randomSeed, onArrive, onDestroyed, onJump, onLeave, onPause, onScan,
 } from './voyage';
@@ -107,7 +107,7 @@ interface SortieLive {
 function play(): void {
   // P12: a phone (or ?touch=1) switches the touch profile on, before anything is sized
   touch.on = detectTouch(location.search, matchMedia('(pointer: coarse)').matches, matchMedia('(pointer: fine)').matches, navigator.maxTouchPoints | 0);
-  if (touch.on) { document.documentElement.classList.add('touch'); loadPrefs(parsePrefs); Object.assign(settings, qualitySettings(touch.prefs.quality)); }
+  if (touch.on) { document.documentElement.classList.add('touch'); loadPrefs(parsePrefs); Object.assign(settings, qualitySettings(quality())); touchCell.k = TEXT_K[touch.prefs.text].flight; }
   const canvas = element<HTMLCanvasElement>('c'), info = element<HTMLPreElement>('info'), warn = element('warn');
   const hint = element('hint'), reticle = element('reticle'), centre = element('centre'), fade = element('fade');
   reloadWhenRestored(window, () => location.reload()); // the address holds the place and the fight
@@ -1966,7 +1966,7 @@ function play(): void {
   const touchUi = touch.on ? new TouchUi({
     controls, state: touchState, clicked: () => { game.dog?.audio?.unlock(); game.unlockSound(); if (options.sound) director.unlock(); },
     halt: () => game.halt(), wheel: dir => { if (menuUp()) menu.wheel(dir); },
-    changed: () => { Object.assign(settings, qualitySettings(touch.prefs.quality)); extras.showHints = false; },
+    changed: () => { Object.assign(settings, qualitySettings(quality())); extras.showHints = false; },
   }) : null;
   function touchTell(): void {
     const t = touchState, dog = game.dog;
@@ -2061,7 +2061,11 @@ function play(): void {
     game.holding = cover.up || hyperBusy(hyper) || !!docking || !!launching;
     game.stationClock = now / 1000;
     // the size: the one chosen, a step smaller (said on screen) where the screen cannot hold what is shown
-    const wanted = touch.on && !menuUp() ? 'normal' : levelFor(uiChosen, renderer.W, renderer.H, renderer.cwPx, menuUp() ? (touch.on ? touchNeed(menu.need()) : menu.need()) : NEED_HUD);
+    if (touch.on) {   // P13b: the phone's Text size sets the cell (flight and screens differ: a screen's rows are tapped)
+      const k = menuUp() ? TEXT_K[touch.prefs.text].screen : TEXT_K[touch.prefs.text].flight;
+      if (touchCell.k !== k) { touchCell.k = k; showUi(uiShown); }
+    }
+    const wanted = touch.on ? 'normal' : levelFor(uiChosen, renderer.W, renderer.H, renderer.cwPx, menuUp() ? menu.need() : NEED_HUD);
     if (wanted !== uiShown) { showUi(wanted); if (wanted !== uiChosen) uiNoteUntil = now + 8000; }
     game.uiNote = !touch.on && wanted !== uiChosen && (menuUp() || now < uiNoteUntil) ? shrunkNote(uiChosen, wanted) : '';
     // P12b: while a name is typed on a phone the keypad covers the lower part of the picture: the panel sits in what is above it

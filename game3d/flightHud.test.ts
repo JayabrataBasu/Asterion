@@ -3,6 +3,8 @@ import { CellCanvas, type Rgb, SOLID } from './dogCells';
 import { ROOM } from './dogTypes';
 import { FlightHud, HUD_RGB, MARGIN, filled, levelOf, linesOf, newFlightHudInput } from './flightHud';
 import { STYLE } from './uiPanel';
+import { touch } from './mobile';
+import { afterEach } from 'vitest';
 import { CHARSET } from '../src/gfx/atlas';
 
 const full = () => {
@@ -122,5 +124,35 @@ describe('speed and altitude change in place', () => {
     expect(speed.value).toBe(String(Math.round(h.input.speed))); expect(h.text[rows.length - 1].value).toBe(String(Math.round(h.input.alt)));
     h.input.hull -= 20; h.update();
     expect(h.text[0]).not.toBe(first);
+  });
+});
+
+describe('the phone\'s block (P13b)', () => {
+  afterEach(() => { touch.on = false; });
+  const paintOn = (i = full(), cols = 120, rows = 40) => {
+    const c = new CellCanvas(), h = new FlightHud(); Object.assign(h.input, i);
+    c.begin(cols, rows); h.paint(c);
+    return { c, h };
+  };
+  it('is less than half the desktop block\'s area in cells, with no box', () => {
+    const d = paintOn().h; const dArea = d.cols * d.rows;
+    touch.on = true;
+    const { h } = paintOn();
+    expect(h.cols * h.rows).toBeLessThan(dArea / 2);
+    expect(h.rows).toBeLessThanOrEqual(7); expect(h.cols).toBeLessThanOrEqual(18);
+  });
+  it('draws thin bars with icons, no frame glyphs, and a word only for a bar that is not fine', () => {
+    touch.on = true;
+    const calm = paintOn();
+    const glyphs = (c: CellCanvas, h: FlightHud): string => { let g = ''; for (let y = 0; y < h.rows; y++) for (let x = 0; x < h.cols; x++) g += c.at(x, y)?.glyph ?? ''; return g; };
+    expect(glyphs(calm.c, calm.h)).not.toMatch(/[╔╗╚╝║]/); expect(glyphs(calm.c, calm.h)).toContain('═');
+    expect(glyphs(calm.c, calm.h)).not.toMatch(/LOW|CRIT/);
+    const i = full(); i.hull = 5;
+    const hurt = paintOn(i);
+    expect(glyphs(hurt.c, hurt.h)).toContain('CRIT');
+  });
+  it('the desktop is unchanged when touch is off', () => {
+    const { h } = paintOn();
+    expect(h.cols).toBeGreaterThan(30);
   });
 });

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { Controls } from './controls';
+import { touchCell, uiCell } from './uiSize';
 import {
-  BUTTONS, type ButtonId, DEFAULT_PREFS, QUALITY_DPR, STICK_DEAD, STICK_RADIUS, detectTouch, drawerItems, layoutButtons, newTouchState, parsePrefs,
+  BUTTONS, type ButtonId, DEFAULT_PREFS, QUALITY_DPR, STICK_DEAD, STICK_RADIUS, FrameGuard, GUARD_MS, TEXT_K, detectTouch, drawerItems, layoutButtons, newTouchState, parsePrefs,
   qualitySettings, screenKeys, stickVector, touchText, viewDpr, visibleButtons, zones,
 } from './mobile';
 
@@ -21,12 +22,20 @@ describe('detecting touch', () => {
   it('the pixel ratio is capped on a phone only', () => {
     expect(viewDpr(3, false, 'low')).toBe(3);
     expect(viewDpr(3, true, 'balanced')).toBe(QUALITY_DPR.balanced);
-    expect(viewDpr(1, true, 'high')).toBe(1);
-    expect(viewDpr(0, true, 'high')).toBe(1);
+    expect(viewDpr(1, true, 'full')).toBe(1);
+    expect(viewDpr(0, true, 'full')).toBe(1);
+  });
+  it('full is the device\'s own ratio (capped only at 3), the default, and old "high" reads as full', () => {
+    expect(DEFAULT_PREFS.quality).toBe('full');
+    expect(viewDpr(3, true, 'full')).toBe(3); expect(viewDpr(2.625, true, 'auto')).toBe(2.625); expect(viewDpr(5, true, 'full')).toBe(3);
+    expect(parsePrefs('{"quality":"high"}').quality).toBe('full');
+  });
+  it('full puts the desktop\'s effects back and nothing is lowered unasked', () => {
+    expect(qualitySettings('full')).toEqual({ bloom: 1, bloomLevels: 5, chroma: 0.005, scan: 0.07, grain: 0.025 });
   });
   it('quality lowers the effects', () => {
     expect(qualitySettings('low').bloom).toBe(0);
-    expect(qualitySettings('balanced').bloomLevels).toBeLessThan(qualitySettings('high').bloomLevels);
+    expect(qualitySettings('balanced').bloomLevels).toBeLessThan(qualitySettings('full').bloomLevels);
   });
 });
 
@@ -34,7 +43,19 @@ describe('preferences', () => {
   it('unreadable text is the default; good values are kept; bad ones are not', () => {
     expect(parsePrefs('{{')).toEqual(DEFAULT_PREFS);
     expect(parsePrefs(null)).toEqual(DEFAULT_PREFS);
-    expect(parsePrefs('{"left":true,"sens":9,"quality":"x","steer":"stick"}')).toMatchObject({ left: true, sens: 2, quality: 'balanced', steer: 'stick' });
+    expect(parsePrefs('{"left":true,"sens":9,"quality":"x","steer":"stick"}')).toMatchObject({ left: true, sens: 2, quality: 'full', steer: 'stick', text: 'small' });
+    expect(parsePrefs('{"text":"large","quality":"auto"}')).toMatchObject({ text: 'large', quality: 'auto' });
+    expect(parsePrefs('{"text":"huge"}').text).toBe('small');
+  });
+  it('text sizes: small is clearly smaller than the old phone sizes, and each step grows', () => {
+    expect(TEXT_K.small.flight).toBeLessThan(0.8); expect(TEXT_K.small.screen).toBeLessThan(1.25);
+    expect(TEXT_K.normal.flight).toBeLessThan(TEXT_K.large.flight); expect(TEXT_K.small.screen).toBeLessThan(TEXT_K.normal.screen);
+  });
+  it('the phone\'s cell follows the text size, and the desktop\'s ignores it', () => {
+    expect(uiCell(24, 'large')).toEqual({ cw: 30, ch: 60 });
+    touchCell.k = TEXT_K.small.flight;
+    try { expect(uiCell(24, 'large')).toEqual({ cw: 17, ch: 34 }); } finally { touchCell.k = 0; }
+    expect(uiCell(24, 'large')).toEqual({ cw: 30, ch: 60 });
   });
 });
 
@@ -146,5 +167,20 @@ describe('words for a finger', () => {
     expect(touchText('Arrows or WASD move   Esc back')).toBe('Tap or swipe   BACK back');
     expect(touchText('Enter or Esc back   M closes')).toContain('OK or BACK');
     expect(touchText('Click the planet')).toBe('tap the planet');
+  });
+});
+
+describe('the auto graphics guard', () => {
+  const feed = (g: FrameGuard, ms: number, n: number): boolean => { let hit = false; for (let i = 0; i < n; i++) hit = g.push(ms) || hit; return hit; };
+  it('stays quiet at 60 and 40 frames a second, trips on a clearly slow median', () => {
+    expect(feed(new FrameGuard(), 16.7, 600)).toBe(false);
+    expect(feed(new FrameGuard(), 24, 600)).toBe(false);
+    expect(feed(new FrameGuard(), GUARD_MS + 8, 600)).toBe(true);
+  });
+  it('a few long frames (a hitch, shaders, a pause) do not trip it', () => {
+    const g = new FrameGuard(); let hit = false;
+    for (let i = 0; i < 600; i++) hit = g.push(i % 10 === 0 ? 120 : 16.7) || hit;
+    expect(hit).toBe(false);
+    expect(feed(new FrameGuard(), 900, 600)).toBe(false);   // hidden-tab gaps are not counted
   });
 });

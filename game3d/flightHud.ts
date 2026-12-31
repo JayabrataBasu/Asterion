@@ -69,7 +69,10 @@ export const BAR_CELLS = 10;
 export const LEVELS = Object.freeze({
   hull: [0.5, 0.3], shield: [0.35, 0.15], boost: [0.25, 0.1], fuel: [0.3, 0.15],
 } as const);
-const LABEL = 8, LIGHT_LABEL = 5;
+const LABEL = 8;
+/** The phone's block (P13b): the bar's cells, and the block's width (icon, space, bar, space, a four-letter word). */
+export const LIGHT_BAR = 8, LIGHT_COLS = 2 + LIGHT_BAR + 5;
+const THIN_ON = '═', THIN_OFF = '─', CALM_K = 0.8;
 const MIN_WIDTH = 38;
 
 export function levelOf(frac: number, low: number, critical: number): Level {
@@ -171,7 +174,15 @@ export const MARGIN = 1;
 export const border: MRgb = [STYLE.border[0], STYLE.border[1], STYLE.border[2]];
 const corner: MRgb = [0, 0, 0];
 
-export function paintBox(canvas: CellCanvas, x: number, w: number, h: number): void {
+export function paintBox(canvas: CellCanvas, x: number, w: number, h: number, thin = false): void {
+  if (thin) {   // P13b: the phone's radar: a single hairline, faint while the ship is fine
+    const b = border, P = Pri.Hud, R = Role.Hud, k = b[0] > 0.9 || b[1] > 0.7 ? 1 : 0.7;
+    canvas.put(x, h - 1, '┌', P, R, b, k, 0, FLAGS); canvas.put(x + w - 1, h - 1, '┐', P, R, b, k, 0, FLAGS);
+    canvas.put(x, 0, '└', P, R, b, k, 0, FLAGS); canvas.put(x + w - 1, 0, '┘', P, R, b, k, 0, FLAGS);
+    for (let i = 1; i < w - 1; i++) { canvas.put(x + i, h - 1, '─', P, R, b, k, 0, FLAGS); canvas.put(x + i, 0, '─', P, R, b, k, 0, FLAGS); }
+    for (let y = 1; y < h - 1; y++) { canvas.put(x, y, '│', P, R, b, k, 0, FLAGS); canvas.put(x + w - 1, y, '│', P, R, b, k, 0, FLAGS); }
+    return;
+  }
   const b = border, P = Pri.Hud, R = Role.Hud;
   corner[0] = b[0] * 1.8; corner[1] = b[1] * 1.8; corner[2] = b[2] * 1.8;
   const c = corner;
@@ -241,8 +252,14 @@ export class FlightHud {
       const L = this.lines;
       for (let q = L.length - 1; q >= 0 && q >= L.length - 4; q--) { const lb = L[q].label; if (lb === 'SPEED' || lb === 'SPD') L[q].value = digits(n[12]); else if (lb === 'ALTITUDE') L[q].value = digits(n[13]); }
     }
-    const lab = lightHud() ? LIGHT_LABEL : LABEL;
-    let w = lightHud() ? 0 : MIN_WIDTH;
+    if (lightHud()) {   // P13b: no box, no header: a slim stack of thin bars (icon, bar; a word only when not fine)
+      let lw = LIGHT_COLS;
+      for (const l of this.lines) if (l.bar < 0 && l.label !== 'SPD') lw = Math.max(lw, 2 + l.note.length);
+      this.cols = lw + MARGIN + 1; this.rows = this.lines.length + 1;   // a cell in from the left and a row down from the top edge
+      return true;
+    }
+    const lab = LABEL;
+    let w = MIN_WIDTH;
     for (const l of this.lines) {
       w = Math.max(w, l.bar >= 0 ? lab + 1 + BAR_CELLS + 1 + l.value.length : l.label ? lab + 3 + l.value.length : lab + 1 + l.note.length);
       const s = l.second;
@@ -263,6 +280,38 @@ export class FlightHud {
     this.lastShield = i.shield; this.lastHull = i.hull; this.lastBoost = i.boost;
   }
 
+  /** The phone's block (P13b): rows from the top, each an icon and a thin bar of LIGHT_BAR cells, faint while the gauge is fine; a hit
+   *  flashes the row, and a low or critical one brightens and says LOW or CRIT beside its bar. Speed is a small number. */
+  private paintLight(canvas: CellCanvas, t: number): void {
+    const L = this.lines, h = this.rows, m = MARGIN, P = Pri.Hud, R = Role.Hud, calm = motion.calm, mood = this.mood, rgb = this.rgb, inp = this.input;
+    if (!L.length || LIGHT_COLS + m + 1 > canvas.cols || h > canvas.rows) return;
+    borderRgb(border, inp.danger && this.state !== 'critical' ? 'critical' : this.state, t, calm);   // the radar's frame follows the ship's state
+    for (let j = 0; j < L.length; j++) {
+      const l = L[j], y = h - 2 - j, g = l.gauge, x0 = m + 1;
+      if (!g) { canvas.text(x0, y, l.note, P, R, COLOUR.hud, 0.8, FLAGS); continue; }
+      mood.level = l.level; mood.t = t; mood.calm = calm;
+      mood.hit = g === 'shield' ? t < this.hitUntil : g === 'hull' && t < this.hurtUntil;
+      mood.boosting = g === 'boost' && t < this.burnUntil;
+      mood.down = g === 'shield' && inp.shield <= 0;
+      gaugeRgb(rgb, g, mood);
+      const loud = l.level !== 'ok' || mood.hit, k = loud ? 1.1 : CALM_K;
+      if (g === 'speed') {
+        canvas.put(x0, y, ICON[g], P, R, rgb, k, 0, FLAGS);
+        canvas.text(x0 + 2, y, l.value, P, R, COLOUR.hud, 0.75, FLAGS);
+        continue;
+      }
+      if (labelOn(g === 'shield' && mood.down ? 'critical' : l.level, t, calm)) canvas.put(x0, y, ICON[g], P, R, rgb, k, 0, FLAGS);
+      const cells = Math.round(l.bar * LIGHT_BAR / BAR_CELLS);
+      const bx = x0 + 2;
+      for (let c = 0; c < LIGHT_BAR; c++) {
+        const on = c < cells;
+        canvas.put(bx + c, y, on ? THIN_ON : THIN_OFF, P, R, on ? rgb : GAP_RGB, on ? k : 0.5, 0, FLAGS);
+      }
+      if (l.level !== 'ok') canvas.text(bx + LIGHT_BAR + 1, y, l.level === 'low' ? 'LOW' : 'CRIT', P, R, HUD_RGB[l.level], 1, FLAGS);
+      else if (mood.hit) canvas.text(bx + LIGHT_BAR + 1, y, g === 'shield' ? 'HIT' : 'HULL', P, R, HUD_RGB.low, 1, FLAGS);
+    }
+  }
+
   /** Writes the block at the bottom left. Rows from the bottom; the first line is the top one. `t`: seconds (the
    *  blinks and pulses; the clock when not given). */
   paint(canvas: CellCanvas, t: number = performance.now() / 1000): void {
@@ -270,7 +319,8 @@ export class FlightHud {
     const L = this.lines, w = this.cols - MARGIN, h = this.rows, m = MARGIN;
     if (!L.length || w > canvas.cols || h > canvas.rows) return;
     this.watch(t);
-    const lab = lightHud() ? LIGHT_LABEL : LABEL, P = Pri.Hud, R = Role.Hud, calm = motion.calm, mood = this.mood, rgb = this.rgb, inp = this.input;
+    if (lightHud()) { this.paintLight(canvas, t); return; }
+    const lab = LABEL, P = Pri.Hud, R = Role.Hud, calm = motion.calm, mood = this.mood, rgb = this.rgb, inp = this.input;
     const danger = inp.danger && this.state !== 'critical';
     borderRgb(border, danger ? 'critical' : this.state, t, calm);
     // the header strip, in the top border: written first, so that the border does not cover it

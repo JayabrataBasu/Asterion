@@ -177,7 +177,7 @@ const sized = (w: number, rx: number, ry: number, text: number, big: boolean): S
 export const FULL = sized(46, 14, 7, 5, true);
 export const SMALL = sized(24, 6, 3, 2, false);
 /** The phone's: a radar 9 x 5 and the target's two lines (P12; at the top right, under the menu's corner). */
-export const MINI = sized(20, 4, 2, 2, false);
+export const MINI = sized(18, 4, 2, 2, false);
 /** The cluster's rows, box included; the legend line adds one to the full cluster. */
 export const heightOf = (s: Size, legend = false): number => s.text + (legend && s.big ? 1 : 0) + 2 * s.ry + 3;
 
@@ -313,7 +313,7 @@ export class NavHud {
         for (let i = -1; i <= word.length + 1 + dw; i++) canvas.gap(tx + i, 0, P, R, FLAGS);
       }
     }
-    paintBox(canvas, x0, w, h);
+    paintBox(canvas, x0, w, h, s === MINI);
     const cx = x0 + (w >> 1), cy = s.text + (legend ? 1 : 0) + 1 + s.ry, range = this.range > 0 ? this.range : this.goal || 1;
     // the radar's own cells first (the box's cells below them are gaps filled at the end)
     this.radar(canvas, s, cx, cy, range);

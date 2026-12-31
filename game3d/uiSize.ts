@@ -17,8 +17,10 @@ export function parseUi(v: string | null | undefined): UiLevel {
 }
 
 /** The interface cell in device pixels for a scene cell `cw` wide (never smaller than the scene's). */
+/** P13b, phone only: when above 0 the interface's cell is this multiple of the scene's (smaller allowed: the Text size), not a level's. */
+export const touchCell = { k: 0 };
 export function uiCell(cw: number, level: UiLevel): { cw: number; ch: number } {
-  const w = Math.max(cw, Math.round(cw * UI_K[level]));
+  const w = touchCell.k > 0 ? Math.max(3, Math.round(cw * touchCell.k)) : Math.max(cw, Math.round(cw * UI_K[level]));
   return { cw: w, ch: 2 * w };
 }
 
