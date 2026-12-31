@@ -44,18 +44,18 @@ export class Builder {
   done(): Mesh { return { pos: new Float32Array(this.pos), nrm: new Float32Array(this.nrm), col: new Float32Array(this.col) }; }
 }
 
-const HULL: C = [0.78, 0.78, 0.80], DARK: C = [0.36, 0.37, 0.40], RED: C = [0.85, 0.18, 0.12];
+const HULL: C = [0.78, 0.78, 0.80];
 const GLASS: C = [0.12, 0.22, 0.42], GLOW: C = [2.4, 0.9, 0.35];
 const NAV_PORT: C = [2.6, 0.2, 0.14], NAV_STAR: C = [0.2, 2.4, 0.5], NAV_TAIL: C = [2.4, 2.4, 2.6], COCKPIT_GLOW: C = [0.5, 1.5, 2.3];
 
-const ENGINE_X = 2.6, ENGINE_Y = 1.3;
+const ENGINE_X = 1.15, ENGINE_Y = 0.78;
 /** Where the Wren's four engines are, across and up. */
 export const ENGINES: readonly (readonly [number, number])[] =
   [-1, 1].flatMap(sx => [-1, 1].map(sy => [sx * ENGINE_X, sy * ENGINE_Y] as const));
-/** The Wren's four wing-tip cannon muzzles (ship frame), in firing order: pair 0 is 0 and 1 (upper right, lower
+/** The Wren's four cannon muzzles (an upper and a lower barrel on each wing-tip blade) (ship frame), in firing order: pair 0 is 0 and 1 (upper right, lower
  *  left), pair 1 is 2 and 3 (upper left, lower right). They match the cannons wrenMesh draws. */
 export const CANNONS: readonly (readonly [number, number, number])[] = [
-  [13, 4.74, -9.5], [-13, -4.74, -9.5], [-13, 4.74, -9.5], [13, -4.74, -9.5],
+  [8, 4, -9.5], [-8, -4, -9.5], [-8, 4, -9.5], [8, -4, -9.5],
 ];
 /** The enemy raider's size (ship frame, nose -Z): wing span, length, height; its cannon at the nose, its engine light
  *  at the back; the radius of a sphere holding all of it. */
@@ -67,7 +67,7 @@ const FLAME_TAIL: C = [1.15, 0.22, 0.08], BOOST_TAIL: C = [0.12, 0.35, 1.15];
 
 /** What a hull's engine flames are like (P7a): where the engines are (across, up), the flame's half width, and its colours. */
 export interface FlameSpec { readonly engines: readonly (readonly [number, number])[]; readonly w: number; readonly hot: C; readonly hotBoost: C; readonly cool: C; readonly coolBoost: C }
-export const WREN_FLAME: FlameSpec = { engines: ENGINES, w: 0.7, hot: FLAME, hotBoost: BOOST_FLAME, cool: FLAME_TAIL, coolBoost: BOOST_TAIL };
+export const WREN_FLAME: FlameSpec = { engines: ENGINES, w: 0.45, hot: FLAME, hotBoost: BOOST_FLAME, cool: FLAME_TAIL, coolBoost: BOOST_TAIL };
 
 /** The engine flames, from z = 0 (the exits) back to z = 1, in sections so that they can bend (see flare.ts):
  *  the renderer stretches z to the flare's length. The last part thins and dims into a trailing tail. The Wren's four unless
@@ -84,42 +84,79 @@ export function flameMesh(boost: boolean, spec: FlameSpec = WREN_FLAME): Mesh {
   return b.done();
 }
 
-/** The Wren, the 2D game's X-wing style fighter: about 23 long and 26 across the wing tips. */
+/** One cross-section of a lofted body: z, half width, top y, bottom y. */
+type Sec = readonly [number, number, number, number];
+/** The eight corners of a section: flat top, chamfered shoulders (`ch` down from the top, `cl` up from the bottom as fractions of the height), flat bottom. */
+function ring(s: Sec, ch = 0.3, cl = 0.3): P[] {
+  const [z, w, yt, yb] = s, h = yt - yb, wt = w * 0.55, wb = w * 0.5;
+  return [[-wt, yt, z], [wt, yt, z], [w, yt - ch * h, z], [w, yb + cl * h, z], [wb, yb, z], [-wb, yb, z], [-w, yb + cl * h, z], [-w, yt - ch * h, z]];
+}
+/** A body lofted through sections: `cols[i]` colours edge i of the ring (0 top, 1 and 7 upper chamfers, 2 and 6 sides, 3 and 5 lower chamfers, 4 bottom);
+ *  `seg` overrides a whole segment's colours; the last ring is capped in `cap`. */
+function loft(b: Builder, secs: readonly Sec[], cols: readonly C[], cap: C, seg: Readonly<Record<number, C | readonly C[]>> = {}, ch = 0.3, cl = 0.3): void {
+  const rs = secs.map(s => ring(s, ch, cl));
+  for (let k = 0; k + 1 < rs.length; k++) {
+    const r0 = rs[k], r1 = rs[k + 1], o = seg[k];
+    const mid: P = [0, (secs[k][2] + secs[k][3] + secs[k + 1][2] + secs[k + 1][3]) / 4, (secs[k][0] + secs[k + 1][0]) / 2];
+    for (let i = 0; i < 8; i++) {
+      const j = (i + 1) % 8, col = o ? (Array.isArray(o[0]) ? (o as readonly C[])[i] : o as C) : cols[i];
+      b.tri(r0[i], r0[j], r1[j], col, mid); b.tri(r0[i], r1[j], r1[i], col, mid);
+    }
+  }
+  const last = rs[rs.length - 1], cz = secs[secs.length - 1][0], cy = (secs[secs.length - 1][2] + secs[secs.length - 1][3]) / 2;
+  const mid: P = [0, cy, cz - 1];
+  for (let i = 1; i + 1 < 8; i++) b.tri(last[0], last[i], last[i + 1], cap, mid);
+}
+
+/** The Wren: a slim, tapered dart about 24.6 long and 20 across the wing tips. A raised canopy, swept wings, a dorsal fin, and at each wing tip a tall
+ *  blade carrying an upper and a lower cannon (CANNONS), which also reads as the tail fins from behind. Four small nozzles with distinct glows. */
 export function wrenMesh(): Mesh {
   const b = new Builder();
-  b.box(0, 0, 7, -9, 1.7, 1.4, HULL, 0.55, -0.2);         // fuselage, narrowing toward the nose
-  b.box(0, -0.25, -9, -15, 0.95, 0.75, HULL, 0.35, -0.2); // nose
-  b.box(0, -0.4, -14.6, -16, 0.35, 0.3, RED, 0.6);        // nose tip
-  b.box(0, 1.5, 1.5, -3.5, 0.95, 0.5, GLASS, 0.6, -0.3);   // canopy
-  b.box(0, 0, 7, 8.2, 1.3, 1.1, DARK);                     // tail block
-  b.box(0, 1.12, 7.3, 8.0, 0.4, 0.14, NAV_TAIL);           // P11: tail beacon
-  b.box(0, 1.78, -0.6, -2.6, 0.28, 0.06, COCKPIT_GLOW);      // P11: the lit cockpit strip along the canopy
+  const HULL2: C = [0.70, 0.71, 0.74], PANEL: C = [0.22, 0.23, 0.27], ACC: C = [0.92, 0.32, 0.12], KEEL: C = [0.15, 0.16, 0.2];
+  const fus: Sec[] = [[-16.4, 0.08, 0.12, -0.15], [-13, 0.55, 0.6, -0.55], [-9, 1.1, 1.1, -1.0], [-4.5, 1.65, 1.5, -1.3],
+    [0, 2.05, 1.6, -1.5], [4, 1.95, 1.5, -1.45], [7.2, 1.75, 1.45, -1.4]];
+  const body: C[] = [HULL, HULL, HULL2, HULL2, KEEL, HULL2, HULL2, HULL];
+  const deck: C[] = [PANEL, HULL, HULL2, HULL2, KEEL, HULL2, HULL2, HULL];
+  loft(b, fus, body, PANEL, { 0: PANEL, 1: ACC, 4: deck, 5: deck, 3: [PANEL, ACC, HULL2, HULL2, KEEL, HULL2, HULL2, ACC] });
+  loft(b, [[-9.5, 0.2, 1.15, 1.0], [-7.8, 0.8, 2.0, 1.1], [-5, 1.1, 2.85, 1.4], [-2, 0.95, 2.65, 1.5], [1, 0.55, 1.95, 1.55], [3.2, 0.2, 1.65, 1.55]],
+    Array(8).fill(GLASS) as C[], GLASS, { 5: [GLASS, PANEL, PANEL, PANEL, PANEL, PANEL, PANEL, PANEL] }, 0.35, 0.1);
+  b.box(0, 2.82, -2, -6.6, 0.15, 0.04, COCKPIT_GLOW, 0.8, 0.02);
+  b.box(0, -1.75, -5, 6.5, 0.28, 0.35, KEEL, 0.8);   // belly keel
+  for (const sx of [-1, 1]) b.box(sx * 1.85, 0.1, -6.2, -3.4, 0.3, 0.55, PANEL, 1.2);   // intakes at the shoulders
+  // wings: swept and tapered; the outer end rises a little
+  const wRoot = 1.7, wTip = 8, rise = 0.7;
+  const wzle = (t: number): number => -8 + 6 * t, wzte = (t: number): number => 6.8 - 5.8 * t;
+  const wyy = (t: number): number => -0.4 + rise * t;
   for (const sx of [-1, 1]) {
+    const q = (t: number, f: number, up: number): P => { const x = wRoot + (wTip - wRoot) * t; return [sx * x, wyy(t) + up * 0.14 * (1 - 0.5 * t), wzle(t) + (wzte(t) - wzle(t)) * f]; };
+    const part = (t0: number, t1: number, f0: number, f1: number, k: number, col: C): void =>
+      b.hexa([q(t0, f1, -k), q(t0, f0, -k), q(t1, f0, -k), q(t1, f1, -k), q(t0, f1, k), q(t0, f0, k), q(t1, f0, k), q(t1, f1, k)], col);
+    part(0, 1, 0, 1, 1, HULL);
+    part(0.2, 0.95, 0.72, 1, 1.25, PANEL);     // flaps
+    part(0.06, 0.45, 0.1, 0.3, 1.2, ACC);      // red root band
+    // the tip blade: an upper and a lower half, forward-swept, each carrying a cannon at its front corner
+    const bx = sx * wTip, t = 0.12;
     for (const sy of [-1, 1]) {
-      const dihedral = 0.36 * sy;                           // the X: upper wings tilt up, lower ones down
-      const tipX = sx * 13, tipY = sy * 0.6 + 11.5 * dihedral;
-      const rootX = sx * 1.6, rootY = sy * 0.6;
-      const t = 0.18;
-      // wing plate: root chord z 1..6.5, tip chord z 2.5..5.5
-      b.hexa([
-        [rootX, rootY - t, 6.5], [rootX, rootY - t, 1], [tipX, tipY - t, 2.5], [tipX, tipY - t, 5.5],
-        [rootX, rootY + t, 6.5], [rootX, rootY + t, 1], [tipX, tipY + t, 2.5], [tipX, tipY + t, 5.5],
-      ], HULL);
-      // red band near the root
-      const mx = sx * 5.2, my = sy * 0.6 + (5.2 / 13) * 11.5 * dihedral;
-      b.hexa([
-        [mx, my - t - 0.05, 6.2], [mx, my - t - 0.05, 1.6], [mx + sx * 1.6, my + 1.6 / 13 * 11.5 * dihedral - t - 0.05, 1.8], [mx + sx * 1.6, my + 1.6 / 13 * 11.5 * dihedral - t - 0.05, 6.0],
-        [mx, my + t + 0.05, 6.2], [mx, my + t + 0.05, 1.6], [mx + sx * 1.6, my + 1.6 / 13 * 11.5 * dihedral + t + 0.05, 1.8], [mx + sx * 1.6, my + 1.6 / 13 * 11.5 * dihedral + t + 0.05, 6.0],
-      ], RED);
-      // engine at the wing root, glowing at the back
-      const ex = sx * ENGINE_X, ey = sy * ENGINE_Y;
-      b.box(ex, ey, 0, 7.6, 0.85, 0.85, DARK, 1.1);
-      b.box(ex, ey, 7.6, ENGINE_BACK, 0.7, 0.7, GLOW);
-      // wing-tip cannon with a red muzzle
-      b.box(tipX, tipY, 5, -8, 0.3, 0.3, DARK, 0.8);
-      b.box(tipX, tipY, -8, -9.5, 0.22, 0.22, RED);
-      b.box(tipX, tipY, 5.1, 5.9, 0.26, 0.26, sx < 0 ? NAV_PORT : NAV_STAR);   // P11: running lights, red to port and green to starboard
+      const pts: [number, number][] = [[-6, 4], [1.4, 3.3], [2.2, 0.1], [-3.4, 0.1]];
+      const f = (xs: number): P[] => pts.map(([z, y]) => [bx + xs, sy * y, z] as P);
+      b.hexa([...f(-t), ...f(t)], HULL);
+      b.hexa([[bx - t - 0.03, sy * 3.0, -0.3], [bx - t - 0.03, sy * 3.0, 1.2], [bx - t - 0.03, sy * 1.3, 1.9], [bx - t - 0.03, sy * 1.3, -0.5],
+        [bx + t + 0.03, sy * 3.0, -0.3], [bx + t + 0.03, sy * 3.0, 1.2], [bx + t + 0.03, sy * 1.3, 1.9], [bx + t + 0.03, sy * 1.3, -0.5]], ACC);
+      b.box(bx, sy * 4, -6, -9.3, 0.2, 0.2, KEEL, 0.9);
+      b.box(bx, sy * 4, -9.3, -9.5, 0.15, 0.15, ACC);
     }
+    b.box(sx * (wTip + 0.14), 0.0, 0.3, 1.8, 0.08, 0.1, sx < 0 ? NAV_PORT : NAV_STAR);
+  }
+  {   // one dorsal fin with a red tip and the white beacon
+    b.hexa([[-0.11, 1.4, 0.2], [-0.11, 1.4, 7.0], [-0.11, 4.8, 7.8], [-0.11, 4.8, 3.8], [0.11, 1.4, 0.2], [0.11, 1.4, 7.0], [0.11, 4.8, 7.8], [0.11, 4.8, 3.8]], HULL);
+    b.box(0, 4.35, 5.6, 7.75, 0.14, 0.45, ACC);
+    b.box(0, 4.85, 7.2, 7.8, 0.1, 0.06, NAV_TAIL);
+  }
+  // a dark tail face with the four nozzles and their glowing cores
+  b.box(0, 0, 7.0, 7.4, 1.75, 1.4, PANEL);
+  for (const [ex, ey] of ENGINES) {
+    b.box(ex, ey, 7.2, 7.7, 0.58, 0.58, PANEL, 1.05);
+    b.box(ex, ey, 7.7, ENGINE_BACK, 0.45, 0.45, GLOW);
   }
   return b.done();
 }

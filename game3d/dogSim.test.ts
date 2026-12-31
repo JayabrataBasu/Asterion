@@ -542,7 +542,7 @@ describe('targets', () => {
 });
 
 describe('determinism and the view', () => {
-  function fight(seed: number): { sim: DogSim; ship: ShipState } {
+  function fight(seed: number): { sim: DogSim; ship: ShipState; shots: number } {
     const ai = scriptedTarget();
     for (let i = 0; i < 6; i++) { at(ai, i, (i - 3) * 120, (i % 2) * 60, -400 - i * 50); vel(ai, i, (i % 3 - 1) * 40, 0, 30); ai.fire[i] = i % 2; }
     ai.every = 0.3;
@@ -551,19 +551,20 @@ describe('determinism and the view', () => {
     Object.assign(ship.pos, HOME); Object.assign(ship.prevPos, HOME);
     sim.reset(ship);
     const bot = pursuer(), input = blankInput(), view = newView();
+    let shots = 0;   // P13a: `player.shots` restarts with each life, so the whole run is summed here
     for (let k = 0; k < 120 * 60; k++) {
       sim.view(view, ship, 1, sim.drawTime(1));
       const trigger = bot.act(view, input);
       stepShip(ship, input, planet, DT);
       sim.step(ship, trigger, DT);
-      if (!sim.player.alive) sim.restart(ship);
+      if (!sim.player.alive) { shots += sim.player.shots; sim.restart(ship); }
     }
-    return { sim, ship };
+    return { sim, ship, shots: shots + sim.player.shots };
   }
   it('same seed and inputs: identical arrays after 120 s', () => {
     const a = fight(3), b = fight(3);
     expect(a.sim.events.total).toBeGreaterThan(100);
-    expect(a.sim.player.shots).toBeGreaterThan(100);
+    expect(a.shots).toBeGreaterThan(100);
     expect([...a.sim.bolts.origin]).toEqual([...b.sim.bolts.origin]);
     expect([...a.sim.bolts.vel]).toEqual([...b.sim.bolts.vel]);
     expect([...a.sim.events.pos]).toEqual([...b.sim.events.pos]);
