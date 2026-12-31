@@ -33,7 +33,7 @@ describe('P4 hierarchy', () => {
     for (const t of [FS_RESOLVE, FS_RESOLVE_T, FS_RESOLVE_RING]) {
       expect(t).toContain('const float STAR_KEEP = 0.7;');
       expect(t).toContain('const float NEB_K = 0.7;');
-      expect(t).toContain('b < 0.72 ?');   // about 70% faint, 25% medium, the rest bright
+      expect(t).toContain('b < 0.66 ?');   // P11: about 66% faint, 30% medium, the rest bright
     }
   });
   it('gives a hull material families in the ascii pass (# % = : o) and a rim light on its strokes', () => {

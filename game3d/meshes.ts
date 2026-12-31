@@ -46,6 +46,7 @@ export class Builder {
 
 const HULL: C = [0.78, 0.78, 0.80], DARK: C = [0.36, 0.37, 0.40], RED: C = [0.85, 0.18, 0.12];
 const GLASS: C = [0.12, 0.22, 0.42], GLOW: C = [2.4, 0.9, 0.35];
+const NAV_PORT: C = [2.6, 0.2, 0.14], NAV_STAR: C = [0.2, 2.4, 0.5], NAV_TAIL: C = [2.4, 2.4, 2.6], COCKPIT_GLOW: C = [0.5, 1.5, 2.3];
 
 const ENGINE_X = 2.6, ENGINE_Y = 1.3;
 /** Where the Wren's four engines are, across and up. */
@@ -91,6 +92,8 @@ export function wrenMesh(): Mesh {
   b.box(0, -0.4, -14.6, -16, 0.35, 0.3, RED, 0.6);        // nose tip
   b.box(0, 1.5, 1.5, -3.5, 0.95, 0.5, GLASS, 0.6, -0.3);   // canopy
   b.box(0, 0, 7, 8.2, 1.3, 1.1, DARK);                     // tail block
+  b.box(0, 1.12, 7.3, 8.0, 0.4, 0.14, NAV_TAIL);           // P11: tail beacon
+  b.box(0, 1.78, -0.6, -2.6, 0.28, 0.06, COCKPIT_GLOW);      // P11: the lit cockpit strip along the canopy
   for (const sx of [-1, 1]) {
     for (const sy of [-1, 1]) {
       const dihedral = 0.36 * sy;                           // the X: upper wings tilt up, lower ones down
@@ -115,6 +118,7 @@ export function wrenMesh(): Mesh {
       // wing-tip cannon with a red muzzle
       b.box(tipX, tipY, 5, -8, 0.3, 0.3, DARK, 0.8);
       b.box(tipX, tipY, -8, -9.5, 0.22, 0.22, RED);
+      b.box(tipX, tipY, 5.1, 5.9, 0.26, 0.26, sx < 0 ? NAV_PORT : NAV_STAR);   // P11: running lights, red to port and green to starboard
     }
   }
   return b.done();

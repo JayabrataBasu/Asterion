@@ -252,11 +252,13 @@ void star(vec2 gc, vec3 face, int axis, ivec2 cell, bool near, inout vec3 stars,
   float clump = kk.r;                                        // rich lumps and empty gaps (FS_SKY_BAKE); kk.b: what a dark cloud lets through (P6)
   if (h > (0.03 + 0.22 * clump) * kk.a * 1.5) return;   // P9: kk.a the star density, from the system's Milky Way, mood and clusters
   float k = hash13(seed + 7.9);
-  vec3 tint = k < 0.45 ? mix(vec3(0.55, 0.72, 1.0), vec3(0.92, 0.95, 1.0), k * 2.2)   // stellar class: blue-white,
-    : k < 0.85 ? mix(vec3(1.0, 0.92, 0.70), vec3(1.0, 0.78, 0.50), (k - 0.45) * 2.5)    // yellow,
-    : vec3(1.0, 0.52, 0.34);                                                             // orange-red
-  // P4: three classes: about 70% faint dots, 25% medium, 5% bright (bloom and arms)
-  float br = b > 0.965 ? 1.5 : b < 0.72 ? 0.05 + 0.05 * b : 0.12 + 0.26 * pow((b - 0.72) / 0.245, 2.0);
+  // P11: colour by temperature (O B A F G K M, a smooth blackbody-like gradient: more cool stars than hot, as in the sky), and the
+  // brighter ones more saturated; magnitudes spread over a longer ladder (a few conspicuous, many mid, a haze of faint)
+  vec3 cO = vec3(0.55, 0.70, 1.0), cB = vec3(0.74, 0.84, 1.0), cA = vec3(0.95, 0.96, 1.0), cG = vec3(1.0, 0.92, 0.72), cK = vec3(1.0, 0.72, 0.42), cM = vec3(1.0, 0.44, 0.26);
+  vec3 tint = k < 0.10 ? mix(cO, cB, k * 10.0) : k < 0.26 ? mix(cB, cA, (k - 0.10) * 6.25) : k < 0.48 ? mix(cA, cG, (k - 0.26) * 4.55)
+    : k < 0.76 ? mix(cG, cK, (k - 0.48) * 3.57) : mix(cK, cM, (k - 0.76) * 4.17);
+  float br = b > 0.965 ? 1.5 + 0.8 * hash13(seed + 9.9) : b < 0.66 ? 0.04 + 0.08 * pow(b / 0.66, 2.0) : 0.12 + 0.36 * pow((b - 0.66) / 0.305, 2.2);
+  tint = mix(tint, normalize(tint) * 1.2, clamp(br * 1.2, 0.0, 0.5));
   br *= kk.b * kk.b;
   if (ic == ivec2(0)) { if (br > best) { best = br; stars = tint * br; } return; }
   float s = ic.y != 0 ? 0.30 : abs(ic.x) == 1 ? 0.30 : 0.14;
@@ -295,8 +297,10 @@ int skyTier(float g){ return g < 0.004 ? 0 : g < 0.05 ? 1 : g < 0.085 ? 2 : g < 
 /** Knot and rim classes in order of skyFeat: 0 rim, 1 none, 2 & (knot edge), 3 @ (knot). */
 int featClass(float f){ return f < -0.6 ? 0 : f < 0.3 ? 1 : f < 0.6 ? 2 : 3; }
 int grainClass(float g){ return g < 0.33 ? 0 : g < 0.66 ? 1 : 2; }
+const float BAYER4[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
 float nebGlyph(float g, float other, ivec2 cell){
   if (other > 0.2) return 0.0;
+  g *= 1.0 + 0.3 * ((BAYER4[(cell.y & 3) * 4 + (cell.x & 3)] + 0.5) / 16.0 - 0.5);   // P11: an ordered dither, so that a tier's edge breaks into a pattern of characters, not a hard line
   int t = skyTier(g), fc = g > 0.05 ? featClass(skyFeat) : 1, gc = grainClass(skyGrain);
   if (uHold > 0.0) {
     vec3 prev = texelFetch(uPrev, cell, 0).rgb * 255.0;
@@ -479,14 +483,34 @@ void main(){
   float world = texelFetch(uDep, ivec2(gl_FragCoord.xy) / 2, 0).r;
   if (world < z) discard;
   vec3 n = normalize(vN);
+  vec3 V = normalize(-vRel);
+  float ndv = max(dot(n, V), 0.0);
   vec3 col;
-  if (max(vCol.r, max(vCol.g, vCol.b)) > 1.0) col = vCol;        // glowing part
+  if (max(vCol.r, max(vCol.g, vCol.b)) > 1.0) col = vCol * (0.85 + 0.3 * ndv * ndv);   // P11: a glowing part (engine, light, cockpit strip) is brightest face on, softer at the edge
   else {
     float ecl = eclipse(vRel);
-    float diff = max(dot(n, L), 0.0) * ecl;
-    float rim = pow(1.0 - abs(dot(n, normalize(-vRel))), 2.0);
-    col = plating(vCol, vObj, vNo, vW, ${PLATE_P_SHIP.toFixed(1)}, diff) * (0.16 + 0.9 * diff) + uSky * (0.5 + 0.5 * n.y) * 0.1 + vec3(0.1) * rim;
-    col += hullSpec(n, vRel) * ecl + fxLight(vRel, n);   // P8: the star's highlight, and light from nearby effects (hullLight.ts)
+    float ndl = dot(n, L);
+    float diff = max(ndl, 0.0) * ecl;
+    float wrap = max((ndl + 0.4) / 1.4, 0.0) * ecl;   // P11: a soft terminator, so that the turn into shadow reads as a curve
+    float fres = pow(1.0 - ndv, 3.0);
+    // P11: material by colour: canopy glass (blue), red paint, dark housings
+    float glass = vCol.b > vCol.r * 2.2 && vCol.b > 0.3 ? 1.0 : 0.0;
+    float paint = vCol.r > vCol.g * 2.8 && vCol.r > 0.5 ? 1.0 : 0.0;
+    vec3 keyc = vec3(1.0, 0.94, 0.82), fillc = mix(vec3(0.8, 0.9, 1.0), normalize(uSky + vec3(0.03, 0.035, 0.05)) * 1.4, 0.4);   // the key: the star; the fill: the system's palette (and the sky below)
+    float hemi = 0.5 + 0.5 * n.y;
+    vec3 base = plating(vCol, vObj, vNo, vW, ${PLATE_P_SHIP.toFixed(1)}, diff);
+    col = base * keyc * (0.1 + 0.9 * mix(diff, wrap * 0.85, 0.3));
+    // fill: a cool-or-palette light from across the key (shadow side that still reads), and the sky from above
+    vec3 fd = normalize(vec3(0.0, 0.55, 0.0) - L);
+    col += base * fillc * (0.07 + 0.16 * max(dot(n, fd), 0.0) + 0.1 * hemi * hemi);
+    col += uSky * (0.5 + 0.5 * n.y) * 0.1;
+    // rim: the edges turned from the camera catch the palette light, strongest on the side the star leaves dark; a warm kick on the lit edge
+    float rim = pow(1.0 - ndv, 2.5);
+    col += (fillc * (0.55 * (1.0 - diff) + 0.12) + keyc * 0.28 * diff) * rim * (0.55 + 0.45 * hemi) * (1.0 - 0.4 * glass);
+    // Fresnel: glass and paint mirror the sky at a grazing angle; glass also glows faintly (a lit cockpit)
+    col += (fillc * 0.5 + keyc * 0.12) * fres * (0.18 + 0.5 * paint + 1.3 * glass);
+    col += vec3(0.04, 0.17, 0.34) * glass * (0.35 + 0.65 * hemi);
+    col += hullSpec(n, vRel) * ecl * (1.0 + 2.2 * glass + 0.8 * paint) + fxLight(vRel, n);   // P8: the star's highlight, and light from nearby effects (hullLight.ts)
   }
   o = vec4(col, 1.0);
   gl_FragDepth = z;
@@ -1501,6 +1525,17 @@ void main(){
   float focc, ff; vec3 fr = feature(dF, focc, ff);   // P9: the huge feature, in front of all
   res = res * focc + fr;
   feat = clamp(feat * focc + ff, -1.0, 1.0);
+  // P11: the nebula's light tints the whole sky a little (the palette turns with the system), then the mood's grade: split toning (shadows
+  // one hue, highlights its complement, a tinted black instead of pure black) and a gentle S-curve for contrast
+  vec3 palA = hueRgb(uStyle.x) * 0.95, palB = hueRgb(uStyle.x - 0.23);
+  res += mix(palA, palB, vn3(d * 1.3 + 3.0)) * (0.02 + 0.05 * smoothstep(0.3, 0.7, vn3(d * 1.7 + 8.0))) * (0.4 + 0.6 * uStyle.z) * (1.0 - 0.6 * rift);
+  int mi = int(uSkyM.x + 0.5);
+  vec3 gSh = mi == 0 ? vec3(0.82, 0.96, 1.22) : mi == 1 ? vec3(1.12, 0.84, 1.14) : mi == 2 ? vec3(1.2, 0.9, 0.82) : mi == 3 ? vec3(0.84, 0.9, 1.3) : vec3(0.9, 1.0, 1.15);
+  vec3 gHi = mi == 0 ? vec3(1.08, 1.02, 0.92) : mi == 1 ? vec3(1.1, 1.0, 0.86) : mi == 2 ? vec3(1.08, 1.0, 0.94) : mi == 3 ? vec3(0.95, 1.0, 1.14) : vec3(1.0, 1.0, 1.05);
+  float lu0 = dot(res, vec3(0.2126, 0.7152, 0.0722));
+  res *= mix(gSh, gHi, smoothstep(0.02, 0.35, lu0));
+  res *= 1.0 + 0.35 * smoothstep(0.05, 0.3, lu0) * (1.0 - smoothstep(0.3, 1.2, lu0));
+  res += gSh * gSh * (mi == 4 ? 0.006 : 0.014) * (0.6 + 0.4 * vn3(d * 2.1 + 14.0));
   res *= uSkyS.z;
   float sdn = (0.75 + 0.6 * prof * uSkyM.y) * uSkyS.x * (1.0 - 0.35 * veil) + cdens;
   o = vec4(res * 0.5, feat * 0.5 + 0.5);

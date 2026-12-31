@@ -28,7 +28,7 @@ import { type UiLevel, uiGrid } from './uiSize';
 import { type DogFrame, DogLayer } from './dogLayer';
 import { PropLayer } from './propLayer';
 import type { Props } from './props';
-import { type Grade, easeGrade, gradeFor } from './grade';
+import { type Grade, easeGrade, gradeFor, palOfSeed } from './grade';
 import { FS_COMPOSITE_DOG, FS_COMPOSITE_G, FS_DOG_SHIP, HIT_HULL, HIT_SHIELD, VS_DOG_SHIP } from './dogShaders';
 import { FLARE_REACH, type Flare, type Swish, bendFlame } from './flare';
 import { type Quat, type Vec3, add, len, qRotate, scale, sub, v3, viewProj } from './math';
@@ -264,6 +264,8 @@ export class Renderer3 {
   /** P6b: the colour grade, eased toward its target (grade.ts). */
   private readonly gradeNow: Grade = [1, 1, 1]; private readonly gradeTo: Grade = [1, 1, 1];
   private gradeTier = 0;
+  /** P11: the system's palette (grade.ts palOf), eased; and the one the ship's fill light takes (a quarter of the way to white). */
+  private readonly palNow: Grade = [1, 1, 1]; private readonly palTo: Grade = [1, 1, 1];
   setGrade(tier: number): void { this.gradeTier = tier; gradeFor(this.tint, tier, this.gradeTo); }
   /** The system's sun (LocalSystem.sun; HELIX's without one), and the same less HELIX's: every program that lights by
    *  the sun adds it to HELIX's (terrain/sun.ts sunGlsl's uSunD). A program's uniforms start at zero, so in HELIX none
@@ -1275,7 +1277,7 @@ export class Renderer3 {
     const hold = this.stepHistory(f);
     this.bandNow = 1 - this.bandNow;
     const skySeed = this.system ? this.system.skySeed : p.seed;   // a system's sky is the same from all its bodies
-    if (this.skySeed !== skySeed) { this.skySeed = skySeed; this.skyFace = 0; }
+    if (this.skySeed !== skySeed) { this.skySeed = skySeed; this.skyFace = 0; palOfSeed(skySeed, this.palTo); }
     if (this.skyFace < 6 && this.bakeSky(skySeed, this.skyFace)) this.skyFace++;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.resolveFbo[this.bandNow]); gl.viewport(0, 0, cols, rows);
     // one resolve for every world: each draws its air and ring wherever the body is (bodyLook.ts)
@@ -1349,7 +1351,8 @@ export class Renderer3 {
         gl.uniformMatrix4fv(u.uVP, false, this.vp); gl.uniformMatrix3fv(u.uRot, false, m);
         gl.uniform3f(u.uOff, this.rel.x, this.rel.y, this.rel.z); gl.uniform1f(u.uFC, fc); gl.uniform1i(u.uDep, 6);
         const dens = atmoDensity(p, f.camPos);
-        gl.uniform3f(u.uSky, 0.05 + 0.25 * dens, 0.06 + 0.4 * dens, 0.09 + 0.7 * dens);
+        const pk = 0.16 * (1 - dens);   // P11: in space the fill light is the system's palette (as the grade's and the sky's), in air the sky's blue
+        gl.uniform3f(u.uSky, 0.05 + 0.25 * dens + pk * this.palNow[0], 0.06 + 0.4 * dens + pk * this.palNow[1], 0.09 + 0.7 * dens + pk * this.palNow[2]);
         if (!dog) { gl.uniform4fv(u.uPl, this.plShadow); gl.uniform4fv(u.uFxP, this.fx.pos); gl.uniform3fv(u.uFxC, this.fx.col); }
         if (dog) {
           const g = dog.gunLight, k = g[3] > 0 ? Math.min(1, g[3]) : 0;
@@ -1473,6 +1476,7 @@ export class Renderer3 {
     gl.uniform1f(c.uScan, st.scan); gl.uniform1f(c.uVig, st.vig); gl.uniform1f(c.uFlash, 0); gl.uniform1f(c.uHit, 0);
     gl.uniform1f(c.uGrain, st.grain); gl.uniform4fv(c.uWarp, WARP_NONE);
     easeGrade(this.gradeNow, this.gradeTo, 0.04); gl.uniform3f(c.uGrade, this.gradeNow[0], this.gradeNow[1], this.gradeNow[2]);
+    easeGrade(this.palNow, this.palTo, 0.04); gl.uniform3f(c.uPal, this.palNow[0], this.palNow[1], this.palNow[2]);
     if (dog) {
       const h = dog.hit, col = h.shield ? HIT_SHIELD : HIT_HULL, a = Number.isFinite(h.amount) ? Math.max(0, Math.min(1, h.amount)) : 0;
       gl.uniform1f(c.uHit, a);
@@ -1713,5 +1717,5 @@ const v3x = v3(1, 0, 0), v3y = v3(0, 1, 0), v3z = v3(0, 0, 1);
 const QZ_NONE = new Float32Array(64);
 const NO_MORPH: [number, number] = [1e9, 2e9];
 const SHIP_UNIFORMS = ['uVP', 'uRot', 'uOff', 'uFC', 'uDep', 'uSky', 'uFxP', 'uFxC', 'uPl'];
-const COMP_UNIFORMS = ['uGrade', 'uScene', 'uBloom', 'uCanvas', 'uTime', 'uBloomK', 'uChroma', 'uCurve', 'uScan', 'uVig', 'uFlash', 'uHit', 'uGrain', 'uWarp'];
+const COMP_UNIFORMS = ['uGrade', 'uPal', 'uScene', 'uBloom', 'uCanvas', 'uTime', 'uBloomK', 'uChroma', 'uCurve', 'uScan', 'uVig', 'uFlash', 'uHit', 'uGrain', 'uWarp'];
 const WARP_NONE = new Float32Array(24);

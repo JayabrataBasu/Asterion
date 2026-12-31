@@ -61,11 +61,11 @@ vec3 galaxies(vec3 d, out float knot){
     if (i < 54) {
       int k = i % 27; bool far = i < 27;
       vec3 cell = (far ? b1 : b2) + vec3(float(k % 3 - 1), float((k / 3) % 3 - 1), float(k / 9 - 1)) + (far ? 0.0 : 100.0);   // the second grid's cells hash apart
-      if (hash13(cell * 1.37 + 7.1) > (far ? 0.03 : 0.05) * uSkyM.w) continue;
+      if (hash13(cell * 1.37 + 7.1) > (far ? 0.05 : 0.075) * uSkyM.w) continue;
       c = normalize(cell - (far ? 0.0 : 100.0) + vec3(hash13(cell + 1.1), hash13(cell + 2.2), hash13(cell + 3.3)));
             float h = hash13(cell + 4.4), h2 = hash13(cell + 5.5), h3 = hash13(cell + 6.6), h4 = hash13(cell + 7.7);
-      R = far ? mix(0.0016, 0.0058, h * h) : mix(0.0045, 0.0125, h * h);
-      br = (far ? 1.2 : 1.5) * (0.25 + 0.75 * h3 * h3 * h3);
+      R = far ? mix(0.0022, 0.0078, h * h) : mix(0.0060, 0.0170, h * h);
+      br = (far ? 2.6 : 3.2) * (0.3 + 0.7 * h3 * h3);
       kind = h2 < 0.35 ? 0 : h2 < 0.96 ? 1 : 3;
       tint = kind == 0 ? mix(vec3(1.0, 0.7, 0.4), vec3(1.0, 0.9, 0.75), h4) : mix(vec3(0.55, 0.72, 1.0), vec3(1.0, 0.85, 0.7), h4 * h4);
       if (h4 > 0.93) tint = vec3(1.0, 0.5, 0.55);   // the odd red one
@@ -73,7 +73,7 @@ vec3 galaxies(vec3 d, out float knot){
     } else {
       int j = i - 54;
       if (uBigC[j].x + uBigC[j].y + uBigC[j].z <= 0.0) continue;
-      c = uBigA[j].xyz; R = uBigA[j].w; ang = uBigB[j].x; ratio = uBigB[j].y; kind = int(uBigB[j].z + 0.5); sd = uBigB[j].w; tint = uBigC[j]; br = 1.7; detail = 1.0;
+      c = uBigA[j].xyz; R = uBigA[j].w; ang = uBigB[j].x; ratio = uBigB[j].y; kind = int(uBigB[j].z + 0.5); sd = uBigB[j].w; tint = uBigC[j]; br = 2.4; detail = 1.0;
     }
     float kn;
     vec3 g = galaxy(d, c, R, ang, ratio, kind, tint, sd, detail, kn) * br;
@@ -93,23 +93,35 @@ float sfb(vec3 p){ return 0.55 * vn3(p) + 0.3 * vn3(p * 2.03 + 5.1) + 0.15 * vn3
 vec3 milkyWay(vec3 d, out float rift, out float prof){
   vec3 S = cross(GAL_N, GAL_C);
   float b = dot(d, GAL_N), ang = atan(dot(d, S), dot(d, GAL_C));
-  float coreD = exp(-ang * ang / 0.45), w = 0.11 + 0.16 * coreD;
+  float coreD = exp(-ang * ang / 0.5), w = 0.13 + 0.17 * coreD;
   prof = exp(-b * b / (w * w));
   vec3 cq = vec3(cos(ang) * 2.2, sin(ang) * 2.2, b * 7.0);
-  float clouds = smoothstep(0.36, 0.62, sfb(cq * 1.3 + 4.0));
-  float grain = vn3(cq * 2.6 + 17.0);
+  float big = sfb(cq * 0.7 + 2.0);                                   // P11: the band's large patches (Scutum, Carina, the Cygnus rift)
+  float clouds = smoothstep(0.30, 0.66, sfb(cq * 1.3 + 4.0));
+  float cloudsB = smoothstep(0.40, 0.70, vn3(cq * 3.4 + 41.0));      // finer star clouds inside them
+  float grain = vn3(cq * 2.6 + 17.0), fine = vn3(cq * 6.0 + 23.0);
   float wob = 0.13 * (vn3(vec3(cos(ang), sin(ang), 3.0) * 1.6) - 0.5);
   float mainW = w * (0.20 + 0.14 * coreD);
-  float lane = exp(-pow((b - wob) / mainW, 2.0)) * smoothstep(0.22, 0.62, vn3(cq * vec3(1.0, 1.0, 0.5) + 9.0));
+  float lane = exp(-pow((b - wob) / mainW, 2.0)) * smoothstep(0.20, 0.58, vn3(cq * vec3(1.0, 1.0, 0.5) + 9.0));
+  // P11: a branching dust network (the Great Rift's side lanes): ridged noise stretched along the band
+  float rg = 1.0 - abs(vn3(cq * vec3(2.4, 2.4, 0.9) + 61.0) * 2.0 - 1.0);
+  float side = smoothstep(0.80, 0.97, rg) * prof * (0.5 + 0.5 * smoothstep(0.35, 0.65, big));
   float dn = vn3(cq * vec3(1.1, 1.1, 0.8) + 31.0);
-  rift = clamp(max(lane, smoothstep(0.56, 0.86, dn) * prof * 0.8), 0.0, 1.0);
-  float bulge = exp(-ang * ang / 0.12 - b * b / 0.010) * 1.2;
-  float glow = prof * (0.22 + 0.78 * clouds) * (0.35 + 0.8 * coreD) * (0.55 + 0.9 * grain);
-  vec3 cool = vec3(0.62, 0.72, 1.0), warm = vec3(1.0, 0.82, 0.52);
-  vec3 col = mix(cool, warm, clamp(coreD * 1.2 + bulge * 0.5, 0.0, 1.0));
-  vec3 res = col * (glow * 0.5 + bulge * 0.5);
-  res *= 1.0 - 0.9 * rift;
-  res += vec3(0.8, 0.34, 0.18) * rift * (1.0 - rift) * 4.0 * prof * 0.07;   // dust lit red along its edge
+  rift = clamp(max(max(lane, side * 0.85), smoothstep(0.54, 0.84, dn) * prof * 0.85), 0.0, 1.0);
+  float bulge = exp(-ang * ang / 0.14 - b * b / 0.012) * 1.5;
+  float glow = prof * (0.06 + 0.5 * clouds + 0.5 * cloudsB * (0.4 + 0.6 * clouds)) * (0.30 + 0.9 * coreD) * (0.25 + 1.3 * grain * grain + 0.3 * grain) * (0.7 + 0.6 * fine) * (0.55 + 0.9 * big);
+  glow = pow(glow * 1.9, 1.25) * 0.62;   // contrast: bright knots and dim gaps, not an even band
+  // colour: warm old stars at the core, blue young ones in the arms, pink star-forming patches, a faint green airglow edge
+  vec3 cool = vec3(0.48, 0.66, 1.0), warm = vec3(1.0, 0.82, 0.56), pink = vec3(1.0, 0.36, 0.55);
+  float hot = clamp(coreD * 1.25 - 0.3 + bulge * 0.5 + (big - 0.5) * 0.9 + (grain - 0.5) * 0.6, 0.0, 1.0);
+  vec3 col = mix(cool, warm, hot);
+  col = mix(col, pink, smoothstep(0.66, 0.86, vn3(cq * 3.0 + 77.0)) * prof * 0.55 * (1.0 - coreD * 0.6));
+  col = mix(col, vec3(0.5, 0.95, 0.8), smoothstep(0.5, 0.9, 1.0 - prof) * 0.0);
+  vec3 res = col * (glow * 1.05 + bulge * 0.7);
+  res += cool * exp(-b * b / (w * w * 7.0)) * 0.05 * (0.6 + 0.8 * big);   // a wide faint halo of unresolved stars
+  res *= 1.0 - 0.93 * rift;
+  float edge = rift * (1.0 - rift) * 4.0 * prof;
+  res += mix(vec3(0.85, 0.3, 0.14), vec3(1.0, 0.55, 0.25), coreD) * edge * 0.16;   // dust lit red-brown along its edge
   return res * uSkyM.y;
 }
 vec3 lensBG(vec3 d){   // the black hole's lens: the sky behind it seen at its Einstein ring

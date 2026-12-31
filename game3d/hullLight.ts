@@ -43,6 +43,9 @@ vec3 plating(vec3 col, vec3 po, vec3 no, float w, float P, float diff){
   vec2 uv = a.y > a.x && a.y > a.z ? po.xz : a.x > a.z ? po.zy : po.xy;
   vec2 f = fract(uv / P), d = min(f, 1.0 - f);
   float m = min(d.x, d.y);
+  vec2 pid = floor(uv / P);
+  float tone = fract(sin(dot(pid, vec2(12.9898, 78.233))) * 43758.5453);   // P11: each panel a little lighter or darker than its neighbour
+  col *= 1.0 - fade * (0.14 * (tone - 0.5) * 2.0 * 0.6 + 0.1 * (1.0 - smoothstep(0.035, 0.22, m)) * (0.4 + 0.6 * tone));   // and a soft darkening into the seams
   float seam = 1.0 - smoothstep(0.0, 0.035, m);
   float lip = (1.0 - smoothstep(0.035, 0.09, m)) * (1.0 - seam);
   float rivet = 1.0 - smoothstep(0.02, 0.04, length(d - 0.12));

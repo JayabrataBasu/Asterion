@@ -27,8 +27,17 @@ export const HIT_HULL = [0.12, 0.0, 0.0] as const, HIT_SHIELD = [0.0, 0.04, 0.13
 
 /** P6b: the composite with the colour grade (grade.ts) folded in before its filmic shoulder: no new pass. */
 export function withGrade(src: string): string {
-  let t = patch('FS_COMPOSITE', src, 'in vec2 vUv; out vec4 o;', 'uniform vec3 uGrade;\nin vec2 vUv; out vec4 o;');
-  return patch('FS_COMPOSITE', t, '  col = 1.0 - exp(-col * 1.25);', '  col *= uGrade;\n  col = 1.0 - exp(-col * 1.25);');
+  let t = patch('FS_COMPOSITE', src, 'in vec2 vUv; out vec4 o;', 'uniform vec3 uGrade, uPal;   // P11: uPal the system palette (grade.ts palOf)\nin vec2 vUv; out vec4 o;');
+  t = patch('FS_COMPOSITE', t, '  col *= vig;', '  col *= vig;\n  col *= mix(vec3(1.0), 0.62 + 0.55 * uPal, clamp((1.0 - vig) * 2.0, 0.0, 1.0));   // P11: the vignette falls to the palette, not to grey');
+  return patch('FS_COMPOSITE', t, '  col = 1.0 - exp(-col * 1.25);',
+    `  col *= uGrade;
+  {   // P11: split toning: shadows lean to the system's palette, highlights to its complement; the same for sky, nebula and ship
+    float lu = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    col *= mix(0.84 + 0.36 * uPal, 1.0 + (1.0 - uPal) * 0.1, smoothstep(0.03, 0.5, lu));
+    col += uPal * 0.01 * (1.0 - smoothstep(0.0, 0.12, lu));
+  }
+  col = 1.0 - exp(-col * 1.25);
+  col = mix(col, col * col * (3.0 - 2.0 * col), 0.3);   // P11: a filmic S-curve over the shoulder`);
 }
 export const FS_COMPOSITE_G = withGrade(FS_COMPOSITE);
 
