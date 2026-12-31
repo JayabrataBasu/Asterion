@@ -7,6 +7,7 @@
  *  with reachable systems lit and the rest dimmed, hop costs, a side panel of what is known of the selected system,
  *  markers (visited, scanned, station type, wormhole, danger, home, you), the filters, and a multi-hop route (chartRoute.ts).
  *  Zoom and territory shading are not on the chart. */
+import { touch } from './mobile';
 import { CHART, COMMODITIES, Galaxy, Poi, POI_NAME, STAR_NAME } from '../src/sim/galaxy';
 import { repLabel } from '../src/game/contracts';
 import { reserveTarget } from './hyperdrive';
@@ -477,7 +478,7 @@ export function layoutChart(chart: GalaxyChart, selected: number, cols: number, 
 
   // the footer: the filters (the one on lit), then the keys
   const fy = box.y + h - 2, filterY = fy - 1;
-  const keys = w >= 96 ? 'Arrows select  N P next prev  R route  G go  Enter engage  Home here  M close'
+  const keys = touch.on ? 'Tap a system   PREV NEXT   ROUTE   GO   OK engages   BACK' : w >= 96 ? 'Arrows select  N P next prev  R route  G go  Enter engage  Home here  M close'
     : w >= 76 ? 'Arrows N P select  R route  G go  Enter engage  M close' : 'Arrows select  Enter engage  M close';
   if (fy > box.y + 1) put(box.x + 1 + Math.max(0, (w - 2 - keys.length) >> 1), fy, keys.slice(0, Math.max(0, w - 2)), STYLE.footer);
   if (filterY > box.y + 1 && full) {

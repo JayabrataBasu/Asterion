@@ -1,6 +1,8 @@
 /** The dogfight in the live loop (?scene=dogfight): the session's step hooks, the keys and buttons of the fight, and
  *  each frame's raiders, cells, edge flash and gun light. Nothing here touches the page: flying.ts binds it. Made only
  *  in the scene, so every other page runs as before. */
+import { touch } from './mobile';
+import { MINI, heightOf } from './navHud';
 import { DT } from '../src/sim/sim';
 import { newSwarm } from './combat';
 import { DogAudio } from './dogAudio';
@@ -241,8 +243,13 @@ export class DogFlight {
       i.hull = v.player.hull; i.hullMax = MODS.hullMax; i.shield = v.player.shield; i.shieldMax = DOG.shield;
       fromShip(i, ship);
       const at = ui ?? canvas;   // the interface's own grid when the page has one (UI SIZE)
-      if (this.hudOn) { block.paint(at); this.navBlock?.paint(at, true, block.cols); }
-      this.extras?.paint(at, 'fight', block.rows, this.covered);
+      if (this.hudOn && touch.on) {   // P12: the block at the top left under the score line, the radar small at the top right
+        block.update();
+        at.shift = Math.max(0, at.rows - block.rows - 2); block.paint(at);
+        at.shift = Math.max(0, at.rows - heightOf(MINI)); at.xshift = -8; this.navBlock?.paint(at, true, 0, true);
+        at.shift = 0; at.xshift = 0;
+      } else if (this.hudOn) { block.paint(at); this.navBlock?.paint(at, true, block.cols); }
+      this.extras?.paint(at, 'fight', touch.on && this.hudOn ? Math.max(0, at.rows - block.rows - 3) : block.rows, this.covered);
     }
     if (this.steer && v.player.alive) this.aimMark(ship);
     this.edge(time);

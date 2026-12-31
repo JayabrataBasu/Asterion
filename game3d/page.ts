@@ -1,5 +1,6 @@
 /** What every view of the prototype page shares: URL parameters, the planet, the canvas and its renderer, and the
  *  combat load test or world scene if the URL asks for one. */
+import { touch, viewDpr } from './mobile';
 import { type Capacity, type CombatConfig, CombatField, parseCombat } from './combat';
 import { watchContext, watchTerrain } from './lost';
 import type { Planet } from './planet';
@@ -33,8 +34,11 @@ export interface Page {
 export function watchScreen(canvas: HTMLCanvasElement, renderer: Pick<Renderer3, 'resize' | 'gl'>): Pick<Page, 'fit' | 'lost'> {
   let dpr = 0, cssW = 0, cssH = 0;
   const fit = (): boolean => {
-    if (window.devicePixelRatio === dpr && innerWidth === cssW && innerHeight === cssH) return false;
-    dpr = window.devicePixelRatio; cssW = innerWidth; cssH = innerHeight;
+    const d = viewDpr(window.devicePixelRatio, touch.on, touch.prefs.quality);
+    // on a phone the canvas sits inside the safe area (touchUi.ts CSS), so its own size is the picture's
+    const w = touch.on && canvas.clientWidth > 0 ? canvas.clientWidth : innerWidth, h = touch.on && canvas.clientHeight > 0 ? canvas.clientHeight : innerHeight;
+    if (d === dpr && w === cssW && h === cssH) return false;
+    dpr = d; cssW = w; cssH = h;
     renderer.resize(cssW, cssH, dpr);
     return true;
   };

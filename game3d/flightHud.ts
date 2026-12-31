@@ -6,6 +6,7 @@
  *  Amber is low, red critical; the words LOW and CRITICAL say it too, and nothing flashes (steady colours only).
  *  Pure model first (`FlightHud.update` builds the lines, and only when a rounded figure changed); `paint` writes
  *  them into a CellCanvas above the world and below the menu panels. Makes nothing per frame once the lines are built. */
+import { touch } from './mobile';
 import { frameK } from './holo';
 import { COLOUR, CRISP, type CellCanvas, DARK, NEVER_HIDDEN, Pri, type Rgb, Role, SOLID } from './dogCells';
 import type { ShipState } from './flight';
@@ -108,6 +109,9 @@ const WORD: Record<Level, string> = { ok: '', low: ' LOW', critical: ' CRITICAL'
 
 const speedText = (i: Readonly<FlightHudInput>): string => String(Math.round(i.speed)) + (i.cruise ? ' CRUISE' : '');
 
+/** The phone's lighter block (P12): four bars, speed, and the altitude row with the gun; the rest is in the menus. */
+const lightHud = (): boolean => touch.on && touch.prefs.compact;
+
 /** The lines of one frame's input. */
 export function linesOf(i: Readonly<FlightHudInput>): HudLine[] {
   const out: HudLine[] = [];
@@ -121,10 +125,10 @@ export function linesOf(i: Readonly<FlightHudInput>): HudLine[] {
   bar('boost', 'BOOST', i.boost, i.boostMax, LEVELS.boost);
   bar('fuel', 'FUEL', i.fuel, i.fuelMax, LEVELS.fuel);
   if (i.fuelMax > 0) {
-    const parts = [`JUMP COST ${i.jump >= 0 ? Math.round(i.jump) : '--'}`];
-    if (i.scoop > 0) parts.push(`SCOOP +${Math.round(i.scoop)}/s`);
-    if (i.charge >= 0) parts.push(`${i.reserve ? 'RESERVE ' : ''}CHARGING ${Math.ceil(i.charge)}s  J cancels`);
-    out.push({ label: '', gauge: '', bar: -1, level: 'ok', value: '', note: parts.join('  ') });
+    const parts = lightHud() ? [] : [`JUMP COST ${i.jump >= 0 ? Math.round(i.jump) : '--'}`];
+    if (i.scoop > 0 && !lightHud()) parts.push(`SCOOP +${Math.round(i.scoop)}/s`);
+    if (i.charge >= 0) parts.push(`${i.reserve ? 'RESERVE ' : ''}CHARGING ${Math.ceil(i.charge)}s${lightHud() ? '' : `  ${touch.on ? 'STOP JUMP' : 'J'} cancels`}`);
+    if (parts.length) out.push({ label: '', gauge: '', bar: -1, level: 'ok', value: '', note: parts.join('  ') });
   }
   if (i.fuelMax > 0 || i.data > 0) out.push({ label: 'DATA', gauge: 'data', bar: -1, level: 'ok', value: String(Math.round(i.data)), note: '' });
   const oreShown = i.fuelMax > 0 || i.ore > 0, oreAt: Second = { gauge: 'ore', label: 'ORE', value: String(Math.round(i.ore)) + (i.depleted ? ' DEPLETED' : ''), col: ORE_COL, bar: -1, level: 'ok' };
@@ -137,7 +141,7 @@ export function linesOf(i: Readonly<FlightHudInput>): HudLine[] {
   const hot = i.heatLocked || i.heat >= 0.85, level: Level = hot ? 'critical' : i.heat >= 0.6 ? 'low' : 'ok';
   out.push({ label: 'ALTITUDE', gauge: 'alt', bar: -1, level: 'ok', value: String(Math.round(i.alt)), note: '',
     second: i.gunOn ? { gauge: 'gun', label: i.heatLocked ? 'HOT' : (PRIMARY_NAMES[i.weapon] ?? 'GUN'), value: missileText(i.missiles, i.lock), col: GUN_COL, bar: Math.round(Math.min(1, Math.max(0, i.heat)) * GUN_CELLS), level } : undefined });
-  return out;
+  return lightHud() ? out.filter(l => l.gauge === 'hull' || l.gauge === 'shield' || l.gauge === 'boost' || l.gauge === 'fuel' || l.label === 'SPEED' || l.gauge === 'alt' || (l.gauge === '' && l.note.includes('CHARGING'))) : out;
 }
 
 /** The double-line box of the cluster blocks: columns x to x + w - 1, rows 0 to h - 1 from the bottom (border only;
@@ -184,8 +188,8 @@ const FLASH_S = 0.5, BOOST_HOLD_S = 0.25;
 export class FlightHud {
   readonly input = newFlightHudInput();
   private lines: HudLine[] = [];
-  private readonly key = new Float64Array(30).fill(NaN);
-  private readonly now = new Float64Array(30);
+  private readonly key = new Float64Array(31).fill(NaN);
+  private readonly now = new Float64Array(31);
   /** The block's size in cells, box included. */
   cols = 0; rows = 0;
   /** The header strip (in the top border): the ship, and the state word at its right ('' calm). */
@@ -206,9 +210,9 @@ export class FlightHud {
     n[14] = Math.round(i.data); n[15] = Math.round(i.scrap); n[16] = Math.round(i.parts); n[17] = Math.round(i.cargo); n[18] = Math.round(i.cargoCap);
     n[19] = i.cruise ? 1 : 0;
     n[20] = Math.round(i.ore); n[21] = Math.round(Math.min(1, Math.max(0, i.heat)) * GUN_CELLS); n[22] = (i.heatLocked ? 1 : 0) | (i.depleted ? 2 : 0); n[23] = i.gunOn ? 1 : 0; n[24] = i.weapon; n[25] = i.missiles; n[26] = i.lock;
-    n[27] = Math.round(i.thrust); n[28] = Math.round(i.turn * 10); n[29] = i.handling.length * 31 + (i.handling.charCodeAt(0) || 0);
+    n[27] = Math.round(i.thrust); n[28] = Math.round(i.turn * 10); n[29] = i.handling.length * 31 + (i.handling.charCodeAt(0) || 0); n[30] = lightHud() ? 1 : 0;
     let same = true, shape = false;
-    for (let j = 0; j < 30; j++) if (k[j] !== n[j]) { same = false; if (j !== 12 && j !== 13) shape = true; k[j] = n[j]; }
+    for (let j = 0; j < 31; j++) if (k[j] !== n[j]) { same = false; if (j !== 12 && j !== 13) shape = true; k[j] = n[j]; }
     if (same) return false;
     if (shape || this.lines.length < 2) {
       this.lines = linesOf(i);

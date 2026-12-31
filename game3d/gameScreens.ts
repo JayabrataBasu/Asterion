@@ -22,6 +22,7 @@ import { DOG_LEGEND } from './dogFlying';
 import { HOME_SYSTEM, type LocalSystem, bodyName, bodyStartLabel } from './system';
 import { DESTS, DEST_IDS, type DestId, type StartId, parseDest, parseStartId, startLabel } from './gameDest';
 import { CHOICES, type Choice, choiceOf, withChoice } from './gameOptions';
+import { touch, touchText } from './mobile';
 import { DEFAULT_UI, NEED, UI_LABEL, UI_LEVELS, type UiLevel, parseUi } from './uiSize';
 import { type Chart, type MapLayout, type MapResult, clickMap, layoutMap, pressMap } from './systemMap';
 import { type MapView, VIEW0, mapKeyOf, stepView } from './mapView';
@@ -355,6 +356,46 @@ export function pauseHeader(view: MenuView): string {
 
 /** A screen as it now reads. `root`: what is under it (the controls differ). */
 export function panelOf(screen: PanelScreen, view: MenuView, root: Root = 'pause', arg = '', buf = ''): Panel {
+  const p = panelOfKeys(screen, view, root, arg, buf);
+  return touch.on ? touched(p, screen) : p;
+}
+
+const TOUCH_FIRST_HOUR = `YOUR FIRST HOUR (a Voyage)
+1  At the station open CONTRACTS and take the first one: its
+   goods are free and it pays when you deliver them elsewhere.
+2  MODULES: fit a first upgrade (from 25 scrap). Then UNDOCK.
+3  Hold SCAN (... pad) on a planet. Survey data sells for scrap.
+4  Menu, CHART, pick a star with a station, ENGAGE. A jump burns
+   fuel; refill at a station, or scoop near a star or low over
+   a gas giant.
+5  Fly to the station (hold AUTO), tap DOCK, deliver, SELL data,
+   trade goods.
+Destroyed: you relaunch at HELIX. Scrap, modules and finds are
+kept; unsold data and cargo are lost.
+Out of fuel: CHART, ENGAGE a reserve jump (it costs scrap).
+`;
+const TOUCH_HELP = `LEFT THUMB  tilt the phone to steer (or drag, with the stick);
+            BRAKE, roll and CRUISE sit below.
+RIGHT THUMB FIRE (hold), MSL missile, BOOST, TGT next target.
+            DOCK shows by a station, slow; FIGHT starts or ends a
+            dogfight; STOP JUMP cancels a charging jump.
+⋯           more: strafe, level, scan, auto-approach, gun, radar.
+≡           the menu: pause, map, chart, codex, help, touch settings.
+⌖           recentre the tilt. Touch settings: sensitivity, invert,
+            left-handed, fire latch, graphics.
+In a menu: tap a row, swipe to scroll, BACK and OK are at the
+left, arrows at the right.`;
+function touched(p: Panel, screen: PanelScreen): Panel {
+  const rows = p.rows.map(r => {
+    if (r.kind !== 'text' || !r.text) return r;
+    if (r.text === FIRST_HOUR) return { ...r, text: TOUCH_FIRST_HOUR };
+    if (screen === 'help' && (r.text === HELP.title || r.text === HELP.fight || r.text === HELP.free)) return { ...r, text: TOUCH_HELP };
+    return { ...r, text: touchText(r.text) };
+  });
+  return { ...p, rows, footer: p.footer === undefined ? undefined : touchText(p.footer).replace('Up and down read on', 'Swipe to read on') };
+}
+
+function panelOfKeys(screen: PanelScreen, view: MenuView, root: Root = 'pause', arg = '', buf = ''): Panel {
   const { here, pick, options, fighting } = view;
   const saved = !!view.voyage?.saved;
   const far = farOf(view), farBody = far ? view.visited?.find(v => v.id === far.system)?.bodies[far.dest] : undefined;
@@ -1137,7 +1178,7 @@ export class Menu {
     if (sel !== this.top.state.sel) { this.top.state = newState(sel); this.note = ''; this.invalidate(); }
     if (event !== 'engage') return null;
     const g = this.view().galaxy?.();
-    const refusal = this.view().charging ? 'ALREADY CHARGING (J CANCELS)' : g ? engageRefusal(g, selected) : 'NO CHART';
+    const refusal = this.view().charging ? (touch.on ? 'ALREADY CHARGING (STOP JUMP CANCELS)' : 'ALREADY CHARGING (J CANCELS)') : g ? engageRefusal(g, selected) : 'NO CHART';
     const reserve = !!g && isReserveJump(g, selected);
     this.note = refusal ?? (reserve ? reserveNote(g!, selected) : 'CHARGING');
     this.invalidate();

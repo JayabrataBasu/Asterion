@@ -2,6 +2,7 @@
  *  every body, the home moon, the ship and its heading, and the course; a body is selected there and set as the
  *  target T uses. A character panel in the style of uiPanel.ts, painted by its `paintPanel`. Pure: no DOM, no
  *  graphics. Lay out again when the chart, the selection or the grid changes; painting makes nothing. */
+import { touch } from './mobile';
 import { type Vec3, qRotate, v3 } from './math';
 import type { BodyKind } from './system';
 import type { SystemFlight } from './systemFlight';
@@ -416,7 +417,7 @@ export function layoutMap(chart: Chart, selected: number, cols: number, rows: nu
     }
   }
   if (footY > box.y + 1) {
-    const feet = ['Arrows select   Enter set course   + - zoom   I J K L pan   C centre   0 whole   Tab close   Esc pause',
+    const feet = touch.on ? ['Tap a body   OK sets course   + - zoom   BACK', 'Tap a body   OK sets course   BACK', 'OK sets course'] : ['Arrows select   Enter set course   + - zoom   I J K L pan   C centre   0 whole   Tab close   Esc pause',
       'Arrows select   Enter set course   + - zoom   Tab close   Esc pause menu', 'Enter set course   Esc pause menu'];
     const foot = feet.find(f => f.length <= w - 2) ?? feet[2];
     centred(footY, foot.slice(0, Math.max(0, w - 2)), STYLE.footer);

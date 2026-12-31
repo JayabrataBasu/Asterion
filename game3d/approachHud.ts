@@ -16,6 +16,7 @@ import { CAT_RGB, lookOf } from './stationLook';
 import { shapeOf } from './stationShape';
 import { DOCK_RANGE, DOCK_SPEED, type Station } from './stations';
 import { STYLE } from './uiPanel';
+import { touch, touchLine } from './mobile';
 
 /** The panel shows this near the station's centre. */
 export const APPROACH_RANGE = 10_000;
@@ -153,6 +154,7 @@ export function putDist(c: CellCanvas, x: number, y: number, metres: number, rgb
 }
 /** Text written at (x, y), clipped to `max` cells; returns its width. */
 function put(c: CellCanvas, x: number, y: number, s: string, rgb: Rgb, k = 1, max = 999): number {
+  if (touch.on) s = touchLine(s);
   const n = Math.min(s.length, max);
   for (let i = 0; i < n; i++) { if (s[i] !== ' ') c.put(x + i, y, s[i], P, R, rgb, k, 0, FLAGS); else c.gap(x + i, y, P, R, FLAGS); }
   return n;

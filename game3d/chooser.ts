@@ -11,6 +11,7 @@ import { makePlanet } from './planet';
 import { SUN_DIR } from './terrain/sun';
 import { STYLE, cellAt } from './uiPanel';
 import { levelFor } from './uiSize';
+import { detectTouch, touch, viewDpr } from './mobile';
 
 const FLAGS = NEVER_HIDDEN | CRISP | DARK, SOLID_FLAGS = FLAGS | SOLID;
 const AMBER: Rgb = [2.0, 1.6, 0.5], DIM = 0.6;
@@ -24,6 +25,9 @@ const status = document.getElementById('status');
 const canvas = document.getElementById('c') as HTMLCanvasElement | null;
 
 function start(cv: HTMLCanvasElement): void {
+  // P12: a phone taps a panel to enter; its picture is made at a capped pixel ratio
+  touch.on = detectTouch(location.search, matchMedia('(pointer: coarse)').matches, matchMedia('(pointer: fine)').matches, navigator.maxTouchPoints | 0);
+  if (touch.on) document.documentElement.classList.add('touch');
   const renderer = new Renderer3(cv, { sync: false, overlay: true });
   const planet = makePlanet(7);
   const ui = new CellCanvas();
@@ -61,8 +65,9 @@ function start(cv: HTMLCanvasElement): void {
   }
 
   function fit(): void {
-    if (devicePixelRatio === dpr && innerWidth === cw && innerHeight === ch) return;
-    dpr = devicePixelRatio; cw = innerWidth; ch = innerHeight;
+    const d = viewDpr(devicePixelRatio, touch.on, 'balanced');
+    if (d === dpr && innerWidth === cw && innerHeight === ch) return;
+    dpr = d; cw = innerWidth; ch = innerHeight;
     renderer.resize(cw, ch, dpr);
     renderer.setUi('normal');
     renderer.setUi(levelFor('large', renderer.W, renderer.H, renderer.cwPx, { cols: 78, rows: 30 }));
@@ -108,10 +113,10 @@ function start(cv: HTMLCanvasElement): void {
       centred(b, hy, `${on ? '> ' : '  '}${e.word}  ${e.heading}${on ? ' <' : '  '}`, on ? STYLE.sel : STYLE.title);
       const lines = l.desc[i];
       for (let d = 0; d < lines.length; d++) centred(b, b.y + l.descY + d, lines[d], on ? [0.75, 0.9, 1.0] : STYLE.text);
-      centred(b, b.y + l.keyY, `[ press ${e.key} ]`, on ? AMBER : STYLE.footer);
+      centred(b, b.y + l.keyY, touch.on ? '[ tap ]' : `[ press ${e.key} ]`, on ? AMBER : STYLE.footer);
       for (let y = b.y; y < b.y + b.h; y++) for (let x = b.x; x < b.x + b.w; x++) ui.gap(x, up - y, Pri.Panel, Role.Panel, SOLID_FLAGS);
     }
-    centred({ x: 0, w: l.cols }, l.footerY, 'Arrows or WASD move   Enter select   1 or 2 pick   or click', STYLE.footer, FLAGS);
+    centred({ x: 0, w: l.cols }, l.footerY, touch.on ? 'Tap a panel to play' : 'Arrows or WASD move   Enter select   1 or 2 pick   or click', STYLE.footer, FLAGS);
   }
 
   // ---- the choice
@@ -124,8 +129,8 @@ function start(cv: HTMLCanvasElement): void {
     e.preventDefault(); sel = r.sel;
     if (r.go >= 0) open(r.go);
   });
-  cv.addEventListener('mousemove', e => { const c = cellAt(e.clientX, e.clientY, devicePixelRatio, grid), i = entryAt(layout, c.col, c.row); if (i >= 0) sel = i; cv.style.cursor = i >= 0 ? 'pointer' : 'default'; });
-  cv.addEventListener('click', e => { const c = cellAt(e.clientX, e.clientY, devicePixelRatio, grid), i = entryAt(layout, c.col, c.row); if (i >= 0) { sel = i; open(i); } });
+  cv.addEventListener('mousemove', e => { const c = cellAt(e.clientX, e.clientY, dpr, grid), i = entryAt(layout, c.col, c.row); if (i >= 0) sel = i; cv.style.cursor = i >= 0 ? 'pointer' : 'default'; });
+  cv.addEventListener('click', e => { const c = cellAt(e.clientX, e.clientY, dpr, grid), i = entryAt(layout, c.col, c.row); if (i >= 0) { sel = i; open(i); } });
   cv.addEventListener('webglcontextlost', () => { gone = true; fallback('The graphics context was lost. Reload the page, or use the links.'); });
 
   // ---- the loop: nothing runs while the tab is hidden

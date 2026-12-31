@@ -1,6 +1,7 @@
 /** The mouse, the keys and everything that pauses, bound to a flight page (flying.ts, gamePage.ts). The rules are in
  *  controls.ts; this only passes the page's events on. */
 import { type Action, type Controls, isGameKey } from './controls';
+import { touch } from './mobile';
 
 const REFUSED = 'The browser did not capture the mouse. Click again.\n(Just after Esc it refuses for about a second.)';
 
@@ -33,6 +34,7 @@ export function bindInput(host: InputHost): () => void {
     if (document.pointerLockElement === canvas || host.lost()) return;
     note.textContent = '';
     host.clicked();
+    if (touch.on) { controls.resume(); return; }   // a finger has no pointer to capture: the flight simply goes on
     // a promise in current browsers, nothing in some older ones
     (canvas.requestPointerLock() as Promise<void> | undefined)?.catch(refused);
   };

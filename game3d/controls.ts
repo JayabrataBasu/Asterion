@@ -118,6 +118,13 @@ export class Controls {
   /** The docking approach assist's key (X), held. The page acts on it only in a Voyage near a station; pause() releases it. */
   get approaching(): boolean { return !this.paused && this.held.has('KeyX'); }
 
+  /** The touch stick or the phone's tilt (P12): the reticle set directly (right and up positive, inside the unit circle),
+   *  the way the mouse's travel would have put it. Only while flying. */
+  touchStick(x: number, y: number): void {
+    if (this.paused || !Number.isFinite(x) || !Number.isFinite(y)) return;
+    this.mx = x; this.my = y;
+  }
+
   /** Mouse movement, screen axes (down is positive y). */
   mouseMove(dx: number, dy: number): void {
     if (this.paused || !Number.isFinite(dx) || !Number.isFinite(dy)) return;

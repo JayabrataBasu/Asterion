@@ -15,7 +15,7 @@ GitHub Pages build: `vite build` only builds the 2D game's `index.html`.
   tests), `game.html?profile=1` (graphics time per pass). Needs a WebGL2 browser with hardware acceleration.
 
 ## Controls
-Mouse steers (move the + away from centre). W/S thrust/brake, A/D roll, Z/C strafe left/right, R/G strafe up/down,
+(Phone: see Mobile (P12) below.) Mouse steers (move the + away from centre). W/S thrust/brake, A/D roll, Z/C strafe left/right, R/G strafe up/down,
 Shift boost, Y cruise, L level horizon, H hide HUD, P figures, 1 2 3 stability mode, Esc pause and free the mouse.
 Space or left mouse fire (pulse fires as long as held; spread and beam lock when hot), U next weapon, O launch a missile.
 T target (bodies; hostiles within 8 km first), Q hold to scan (body, site, surface finds low over a world, a picked ship
@@ -53,6 +53,21 @@ F1 or ? help screen (in flight, pauses). Voyage only: a NEXT line and fading tip
   tier 0-1 station in jump range; the first contract is offered at HELIX, jobs.ts `starterJob`), starter safety (`starterSafe`: no pack or ambush
   before the second station is docked at or 20 min), F1 help, killer and hint on the DESTROYED screen (`Foes.lastBy`), module prices by impact
   (`MODULE_BASE`, 25-60), NOW > NEXT and a FITS YOU mark. Not built: a wreck marker holding half the lost data (review P10).
+
+## Mobile (P12)
+The 3D game plays by touch only. `touch.on` (mobile.ts) is true on a coarse primary pointer or with `?touch=1` (`?touch=0` forces it off); when false none of it runs and the desktop is unchanged.
+- Files: `mobile.ts` (pure: detection, prefs, stick maths, which buttons show, layout, drawer routing, `touchText`), `gyro.ts` (tilt maths and the sensor wrapper), `touchUi.ts` (the DOM overlay), wiring in `gamePage.ts`
+  (`touchTell` fills a `TouchState` each frame, `touchUi.frame` steers), `gameInput.ts` (touch `capture` = `controls.resume()`, no pointer lock), `controls.ts` (`touchStick`).
+- Every button sends the key the keyboard would, as a synthetic KeyboardEvent on the window, so screens, rules and hints are the desktop's. BACK sends Tab/M/N on the map/chart/codex (flies on), Esc elsewhere.
+- Steering: tilt (default where the browser sends readings; iOS asks once from a tap) or the floating left stick. Tilt is the gravity vector from beta/gamma mapped by `screen.orientation.angle`, relative to a neutral set on enable, at each flight start and by the recentre button;
+  smoothing 70 ms, dead zone 1.5 degrees, 22 degrees full at sensitivity 1, invert and sensitivity in Touch settings (drawer). Paused or in a menu it steers nothing. Thrust is automatic (BRAKE lets go); `GO` button when switched off.
+- HUD on a phone: UI SIZE Normal in flight, Large in screens (`touchNeed` cuts what a screen asks of the grid). Light status block (`flightHud.ts` `lightHud`), MINI radar (`navHud.ts`), both painted at the top through `CellCanvas.shift`/`xshift`
+  (the bottom corners are the thumbs'); approach panel bottom centre; the guide between block and radar (`HudExtras.touchX/W`); key hints off; footers and help rewritten (`touchText`, `TOUCH_HELP` in gameScreens.ts).
+- Picture: canvas inside the safe area, pixel ratio capped by Graphics (low 1, balanced 1.5 default, high 2; also fewer effects: `qualitySettings`), portrait shows a rotate cover and pauses. Prefs in `localStorage['asterion3d.touch']`.
+- Also: chooser page taps (`chooser.ts`), `public/manifest.webmanifest` + icons (fullscreen, landscape; `vite build` unchanged otherwise).
+- Not built / known: `?steer=aim` (dogfight aim steering) ignores the stick and tilt; the hangar's turning hull is hidden behind the full-width panel; no haptics but a 6 ms tap buzz where `navigator.vibrate` exists;
+  the 2D game (`play2d.html`, src/) has no touch controls; real-device feel (tilt, thumbs, GPU cost) is untested; iOS Safari untested (permission flow written to the spec).
+- Test: `game3d/game.html?menu=1&hooks=1&touch=1` on a desktop (touch emulation in DevTools, device toolbar) or the CDP scripts in `artifacts/p12/`.
 
 ## Not built / known gaps
 - Capital ships beyond the single pirate dreadnought; faction wars (deferred); living galaxy (M8: no ticks, prices and

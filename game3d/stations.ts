@@ -14,6 +14,7 @@
  *  sites'; a flight reads them from the active body (`Station.look`).
  *
  *  Pure: no DOM, no graphics; nothing is made per frame. */
+import { touch, touchLine } from './mobile';
 import { hash2, Rng } from '../src/core/util';
 import { stationName } from '../src/game/contracts';
 import { Galaxy, Poi, type StarSystem } from '../src/sim/galaxy';
@@ -204,7 +205,7 @@ export class Station {
   private readonly slow: string;
 
   constructor(readonly def: StationDef | null) {
-    this.ready = def ? `${def.name} - E TO DOCK` : '';
+    this.ready = def ? (touch.on ? touchLine(`${def.name} - E TO DOCK`) : `${def.name} - E TO DOCK`) : '';
     this.slow = def ? `${def.name} - SLOW DOWN TO DOCK` : '';
   }
 

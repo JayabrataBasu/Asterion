@@ -22,6 +22,9 @@ import {
 import { megaPieces, megaPoint, wormArrival, wormLink } from './largeSites';
 import { type DestId, type StartId, addressDest, parseDest } from './gameDest';
 import { bindInput } from './gameInput';
+import { settings } from '../src/core/config';
+import { detectTouch, newTouchState, parsePrefs, qualitySettings, touch } from './mobile';
+import { TouchUi, loadPrefs } from './touchUi';
 import { makeGameRenderer } from './gameRenderer';
 import { type Command, type FarPick, Menu, type MenuView, type Place, type SystemPlaces, placesOf, visitedPlaces } from './gameScreens';
 import { guardedFrame, noStartText } from './lost';
@@ -48,7 +51,7 @@ import { Poi } from '../src/sim/galaxy';
 import { element, intParam, params, watchScreen } from './page';
 import { HOME_SYSTEM, type LocalSystem, bodyName, bodyStartLabel, makeSystem } from './system';
 import { cellAt } from './uiPanel';
-import { NEED_HUD, UI_K, type UiLevel, levelFor, shrunkNote } from './uiSize';
+import { NEED_HUD, UI_K, touchNeed, type UiLevel, levelFor, shrunkNote } from './uiSize';
 import {
   type Voyage, type VoyageStorage, eraseVoyage, loadVoyage, newVoyage, parseSeed, randomSeed, onArrive, onDestroyed, onJump, onLeave, onPause, onScan,
 } from './voyage';
@@ -102,6 +105,9 @@ interface SortieLive {
 }
 
 function play(): void {
+  // P12: a phone (or ?touch=1) switches the touch profile on, before anything is sized
+  touch.on = detectTouch(location.search, matchMedia('(pointer: coarse)').matches, matchMedia('(pointer: fine)').matches, navigator.maxTouchPoints | 0);
+  if (touch.on) { document.documentElement.classList.add('touch'); loadPrefs(parsePrefs); Object.assign(settings, qualitySettings(touch.prefs.quality)); }
   const canvas = element<HTMLCanvasElement>('c'), info = element<HTMLPreElement>('info'), warn = element('warn');
   const hint = element('hint'), reticle = element('reticle'), centre = element('centre'), fade = element('fade');
   reloadWhenRestored(window, () => location.reload()); // the address holds the place and the fight
@@ -131,7 +137,7 @@ function play(): void {
   let debugOn = saved.debug;
   /** The key hints, the warnings and the HUD's switch: one for the page, handed to each flight made. */
   const extras = new HudExtras(undefined, saved.hintsUsed);
-  extras.showHints = saved.hints;
+  extras.showHints = saved.hints && !touch.on;   // the key hints name keys; a phone has buttons
   /** The first-hour guide (onboard.ts): its progress is the active Voyage's (`guide.save`); a Voyage only. */
   const guide = new Guide(), gctx = newGuideCtx();
   extras.guide = guide;
@@ -1896,7 +1902,7 @@ function play(): void {
         menu.invalidate();
         break;
       case 'hints':
-        extras.showHints = command.on;
+        extras.showHints = command.on && !touch.on;
         if (command.on) extras.hints.reset();   // shown again: all of them, as for a new player
         remember({ hints: command.on, hintsUsed: extras.hints.usedCodes() });
         break;
@@ -1915,7 +1921,11 @@ function play(): void {
     // the menu is in the interface's grid (uiSize.ts), not the scene's
   const uiGridPx = { get rows() { return renderer.uiRows; }, get H() { return renderer.H; }, get cwPx() { return renderer.uiCwPx; },
     get chPx() { return renderer.uiChPx; }, get ox() { return renderer.uiOx; }, get oy() { return renderer.uiOy; } };
-  const cellUnder = (e: MouseEvent) => cellAt(e.clientX, e.clientY, devicePixelRatio, uiGridPx);
+  const cellUnder = (e: MouseEvent) => {
+    if (!touch.on) return cellAt(e.clientX, e.clientY, devicePixelRatio, uiGridPx);
+    const r = canvas.getBoundingClientRect();   // inside the safe area, at the capped pixel ratio
+    return cellAt(e.clientX - r.left, e.clientY - r.top, canvas.width / Math.max(1, r.width), uiGridPx);
+  };
   const capture = bindInput({
     canvas, controls, buttons: true, act,
     note: {
@@ -1951,6 +1961,25 @@ function play(): void {
       },
     },
   });
+  // P12: the touch overlay (buttons, stick, menu button), and what it is told each frame
+  const touchState = newTouchState();
+  const touchUi = touch.on ? new TouchUi({
+    controls, state: touchState, clicked: () => { game.dog?.audio?.unlock(); game.unlockSound(); if (options.sound) director.unlock(); },
+    halt: () => game.halt(), wheel: dir => { if (menuUp()) menu.wheel(dir); },
+    changed: () => { Object.assign(settings, qualitySettings(touch.prefs.quality)); extras.showHints = false; },
+  }) : null;
+  function touchTell(): void {
+    const t = touchState, dog = game.dog;
+    const busy = cover.up || hyperBusy(hyper) || !!docking || !!launching;
+    t.view = busy && !menuUp() ? 'none' : menuUp() ? 'screen' : 'flight';
+    t.screen = menu.screen; t.typing = menu.typing !== null;
+    t.fight = !!dog; t.sortie = !!sortie && !sortie.ended; t.voyage = !!active;
+    t.canDock = !!active && !active.docked && !dead && !dog && game.station.canDock && !!game.station.def;
+    t.charging = charge.kind === 'charging';
+    t.approach = game.approachHud.model.state !== 'hidden' && !!game.station.def;
+    t.hasMissiles = game.hud.input.missiles >= 0 || !!dog;
+    t.guns = !dog;
+  }
   // closing the page leaves the Voyage
   addEventListener('pagehide', () => { settleFight(); if (active && store) counted(onLeave); });
   canvas.addEventListener('mousemove', e => {
@@ -1982,8 +2011,8 @@ function play(): void {
     }
     const st = renderer.stats, s = game.session.ship, status = game.status(), dog = game.dog;
     if (warn.textContent !== status.warning) warn.textContent = status.warning;
-    const over = !dog ? '' : !dog.alive ? 'B: fight again    F: back to free flight'
-      : now < noMapUntil ? 'No map, chart or codex in a dogfight (F ends it)' : '';
+    const over = !dog ? '' : !dog.alive ? (touch.on ? 'AGAIN: fight again    FIGHT: back to free flight' : 'B: fight again    F: back to free flight')
+      : now < noMapUntil ? (touch.on ? 'No map, chart or codex in a dogfight (FIGHT ends it)' : 'No map, chart or codex in a dogfight (F ends it)') : '';
     if (hint.textContent !== over) hint.textContent = over;
     if (!debugOn) return;   // the figures are only made while they are shown
     const gpu = !renderer.hasTimer ? 'n/a' : st.gpuMs > 0 ? `${st.gpuMs.toFixed(2)} ms` : '--';
@@ -2023,6 +2052,7 @@ function play(): void {
       if (pendingDock && active && !hyperBusy(hyper)) { pendingDock = false; placeDocked(); }
     }
     sync();
+    if (touchUi) { touchTell(); touchUi.frame(now, seconds); }
     boomHold?.();
     const draw = hyperTick(seconds);
     dockTick(seconds);
@@ -2031,9 +2061,9 @@ function play(): void {
     game.holding = cover.up || hyperBusy(hyper) || !!docking || !!launching;
     game.stationClock = now / 1000;
     // the size: the one chosen, a step smaller (said on screen) where the screen cannot hold what is shown
-    const wanted = levelFor(uiChosen, renderer.W, renderer.H, renderer.cwPx, menuUp() ? menu.need() : NEED_HUD);
+    const wanted = touch.on && !menuUp() ? 'normal' : levelFor(uiChosen, renderer.W, renderer.H, renderer.cwPx, menuUp() ? (touch.on ? touchNeed(menu.need()) : menu.need()) : NEED_HUD);
     if (wanted !== uiShown) { showUi(wanted); if (wanted !== uiChosen) uiNoteUntil = now + 8000; }
-    game.uiNote = wanted !== uiChosen && (menuUp() || now < uiNoteUntil) ? shrunkNote(uiChosen, wanted) : '';
+    game.uiNote = !touch.on && wanted !== uiChosen && (menuUp() || now < uiNoteUntil) ? shrunkNote(uiChosen, wanted) : '';
     game.panel = menuUp() ? menu.picture(renderer.uiCols, renderer.uiRows) : null;
     { const sc = menu.screen; game.panelBack = game.panel && (sc === 'map' || sc === 'chart') ? (backSpec.seed === game.system.skySeed ? backSpec.back : (backSpec.back = { spec: nebulaSpec(game.system.skySeed), seed: game.system.skySeed }, backSpec.seed = game.system.skySeed, backSpec.back)) : undefined; }
     driveTick(seconds);

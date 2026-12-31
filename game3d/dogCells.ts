@@ -125,7 +125,7 @@ export class CellCanvas {
     const g = glyph.length > 0 ? gi(glyph) : 0;
     if (g === undefined || g === 0) return; // not in the atlas, or a space
     this.sk = k; this.sd = depth;
-    this.place(col, row, g, pri, role, rgb, flags);
+    this.place(col + this.xshift, row + this.shift, g, pri, role, rgb, flags);
   }
 
   /** The brightness and depth of the next `putS` (fields, not arguments: a fractional number passed down a chain of calls
@@ -135,12 +135,18 @@ export class CellCanvas {
   putS(col: number, row: number, glyph: string, pri: Pri, role: Role, rgb: Rgb, flags: number): void {
     const g = glyph.length > 0 ? gi(glyph) : 0;
     if (g === undefined || g === 0) return;
-    this.place(col, row, g, pri, role, rgb, flags);
+    this.place(col + this.xshift, row + this.shift, g, pri, role, rgb, flags);
   }
+
+  /** Rows added to every `put`, `putS` and `gap` (0 but where a painter puts a block at the top, from the bottom's rows: P12 phone HUD). */
+  shift = 0;
+  /** Columns added likewise (a painter that keeps clear of something at the edge). */
+  xshift = 0;
 
   /** An empty cell over the world (only its backdrop shows, near-black with DARK) where nothing of this Pri or higher
    *  is: put after text, it fills the gaps between words so the world's characters do not show through. */
   gap(col: number, row: number, pri: Pri, role: Role, flags: number): void {
+    row += this.shift; col += this.xshift;
     if (col >= 0 && col < this.cols && row >= 0 && row < this.rows && this.stamp[Math.floor(row) * this.cols + Math.floor(col)] === this.frame) {
       const w = 2 * this.slot[Math.floor(row) * this.cols + Math.floor(col)];
       if (this.pri[w] >= pri) return;

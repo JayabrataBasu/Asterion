@@ -3,6 +3,7 @@
  *  charging) and the switch that hides the HUD (H). Pure model first; `HudExtras.paint` writes cells above the world
  *  and below the menu panels as the status block does. Text says it first and colour second; nothing flashes.
  *  Makes nothing per frame while the figures and the used keys are as they were. */
+import { touch, touchText } from './mobile';
 import { COLOUR, type CellCanvas, Pri, Role } from './dogCells';
 import { FLAGS, type FlightHudInput, MARGIN, HUD_RGB, LEVELS, type Level, levelOf, newFlightHudInput } from './flightHud';
 import { STYLE } from './uiPanel';
@@ -116,7 +117,7 @@ export function wrapWords(text: string, w: number, n: number): string[] {
 class Rows {
   private text = '\u0000'; private w = -1; rows: string[] = [];
   of(text: string, w: number, n: number): string[] {
-    if (text !== this.text || w !== this.w) { this.text = text; this.w = w; this.rows = text ? wrapWords(text, w, n) : []; }
+    if (text !== this.text || w !== this.w) { this.text = text; this.w = w; this.rows = text ? wrapWords(touch.on ? touchText(text) : text, w, n) : []; }
     return this.rows;
   }
 }
@@ -131,6 +132,8 @@ export class HudExtras {
   showHints = true;
   /** The radar's legend line (V; remembered by the page). */
   legend = true;
+  /** P12 phone: the guide's column (its left cell and width) between the status block and the radar; 0 width: the desktop's. */
+  touchX = 0; touchW = 0;
   readonly hints: KeyHints;
   readonly warn = new Warnings();
   /** The first-hour guide (a Voyage only: Free flight and the dogfight have none, so `paint` draws it for mode 'voyage' alone). */
@@ -167,11 +170,11 @@ export class HudExtras {
     }
     const gd = this.guide;
     if (gd && mode === 'voyage' && this.visible && !gd.off && rows >= 14) {
-      const w = Math.min(cols - 6, 96);
+      const tw = touch.on && this.touchW >= 24, w = tw ? this.touchW : Math.min(cols - 6, 96), cx0 = tw ? this.touchX : 0, span = tw ? w : cols;
       if (gd.line) {
         const L = this.objRows.of(NEXT + gd.line, w, 2);
         for (let n = 0; n < L.length; n++) {
-          const t = L[n], x = (cols - t.length) >> 1, y = rows - 5 - n;
+          const t = L[n], x = cx0 + ((span - t.length) >> 1), y = rows - 5 - n;
           if (n === 0) { canvas.text(x, y, NEXT, P, R, STYLE.title, 1, FLAGS); canvas.text(x + NEXT.length, y, t.slice(NEXT.length), P, R, STYLE.sel, 1, FLAGS); }
           else canvas.text(x, y, t, P, R, STYLE.sel, 1, FLAGS);
           for (let j = -1; j <= t.length; j++) canvas.gap(x + j, y, P, R, FLAGS);
@@ -180,7 +183,7 @@ export class HudExtras {
       if (gd.tip && gd.tipK > 0) {
         const L = this.tipRows.of(gd.tip, w, 2), y0 = rows - 5 - (gd.line ? this.objRows.rows.length : 0) - 1;
         for (let n = 0; n < L.length; n++) {
-          const t = L[n], x = (cols - t.length) >> 1, y = y0 - n;
+          const t = L[n], x = cx0 + ((span - t.length) >> 1), y = y0 - n;
           canvas.text(x, y, t, P, R, COLOUR.hud, gd.tipK * 0.9, FLAGS);
           for (let j = -1; j <= t.length; j++) canvas.gap(x + j, y, P, R, FLAGS);
         }

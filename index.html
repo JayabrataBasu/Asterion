@@ -2,12 +2,16 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#03060d">
+<link rel="manifest" href="manifest.webmanifest">
 <title>ASTERION</title>
 <link rel="icon" href="data:,">
 <style>
   html,body{margin:0;height:100%;background:#03060d;overflow:hidden;color:#5fd8d0;font:16px/1.6 ui-monospace,Menlo,Consolas,monospace}
-  canvas{display:none;width:100vw;height:100vh}
+  canvas{display:none;width:100vw;height:100vh;touch-action:manipulation}
+  html.touch,html.touch body{touch-action:manipulation;overscroll-behavior:none;-webkit-tap-highlight-color:transparent}
+  #plain a{padding:.5em 1em;min-height:44px}
   body.gl canvas{display:block}
   /* the plain page: shown until the picture runs, and kept where it cannot */
   #plain{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.6em;text-align:center}

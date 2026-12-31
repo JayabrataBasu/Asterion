@@ -176,6 +176,8 @@ const sized = (w: number, rx: number, ry: number, text: number, big: boolean): S
 /** The full cluster (radar 29 x 15, five lines, an optional legend line) and the small one (13 x 7, two lines). */
 export const FULL = sized(46, 14, 7, 5, true);
 export const SMALL = sized(24, 6, 3, 2, false);
+/** The phone's: a radar 9 x 5 and the target's two lines (P12; at the top right, under the menu's corner). */
+export const MINI = sized(20, 4, 2, 2, false);
 /** The cluster's rows, box included; the legend line adds one to the full cluster. */
 export const heightOf = (s: Size, legend = false): number => s.text + (legend && s.big ? 1 : 0) + 2 * s.ry + 3;
 
@@ -257,12 +259,12 @@ export class NavHud {
 
   /** Writes the cluster at the bottom right, the small one when `small` or when the full one has no room beside a
    *  block of `reserve` columns at the bottom left. Nothing when not even that fits. Sets `cols`, `rows` and `x`. */
-  paint(canvas: CellCanvas, small = false, reserve = 0): void {
+  paint(canvas: CellCanvas, small = false, reserve = 0, mini = false): void {
     this.cols = 0; this.rows = 0; this.legendShown = false;
-    let s = small ? SMALL : FULL;
+    let s = mini ? MINI : small ? SMALL : FULL;
     if (!fits(canvas, s, reserve)) { s = SMALL; if (!fits(canvas, s, reserve)) return; }
     const v = this.view, legend = !!v.legend && s.big && canvas.rows >= heightOf(s, true);
-    this.legendShown = legend; this.small = s === SMALL;
+    this.legendShown = legend; this.small = s === SMALL || s === MINI;
     const w = s.w, h = heightOf(s, legend), x0 = canvas.cols - w - MARGIN;
     this.cols = w + MARGIN; this.rows = h; this.x = x0;
     const big = s.big;

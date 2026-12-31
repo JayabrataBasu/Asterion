@@ -14,6 +14,8 @@ const rel = v3(), ring = v3();
 const RING_PTS = 28;
 
 export class SortieHud {
+  /** The column the stage, score and wave lines centre on (the phone's: between the status block and the radar); 0: the middle. */
+  centre = 0;
   private stageKey = -1; private stageLine = '';
   private scoreKey = -1; private scoreLine = '';
   private bar = '';  private barKey = -1;
@@ -25,7 +27,7 @@ export class SortieHud {
   /** Paints one frame. `o` is the active body's origin (system coordinates minus it gives the flight's); `pilot` the ship's place in the flight's. */
   paint(ui: CellCanvas, proj: Projector, run: SortieRun, fs: Foes, o: Readonly<Vec3>, pilot: Readonly<Vec3>, cols: number, rows: number): void {
     this.marks = 0;
-    const cx = Math.floor(cols / 2);
+    const cx = this.centre > 0 ? this.centre : Math.floor(cols / 2);
     this.header(ui, run, cx, rows);
     this.banner(ui, run, cx, rows);
     if (run.phase === 'live' || run.phase === 'withdraw') this.objectiveMarks(ui, proj, run, fs, o, pilot, cols, rows);

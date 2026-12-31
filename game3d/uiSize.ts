@@ -53,3 +53,7 @@ export const NEED = Object.freeze({ chart: { cols: 76, rows: 26 }, map: { cols: 
 
 /** What the screen says when the size chosen did not fit. */
 export const shrunkNote = (from: UiLevel, to: UiLevel): string => `UI SIZE ${UI_LABEL[from].toUpperCase()} does not fit here: showing ${UI_LABEL[to].toUpperCase()}`;
+
+/** The phone's: what a screen asks of the grid is cut down (a long list scrolls, a swipe moves it), so the cells stay large
+ *  enough for a finger. Flight asks for nothing: the light HUD is drawn at Normal (P12). */
+export const touchNeed = (need: { cols: number; rows: number }): { cols: number; rows: number } => ({ cols: Math.min(need.cols, 56), rows: Math.min(need.rows, 12) });

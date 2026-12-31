@@ -18,7 +18,8 @@ import { type DestId, type Destination, type StartId, parseStartId } from './gam
 import { makeGround } from './gameGround';
 import type { GameRenderer } from './gameRenderer';
 import { arrivalPose } from './hyperspace';
-import { type Arc, NavHud, newNavView } from './navHud';
+import { type Arc, MINI, NavHud, heightOf, newNavView } from './navHud';
+import { touch } from './mobile';
 import { Scanner } from './scan';
 import { Signals } from './surfaceSignals';
 import { Large } from './largeSites';
@@ -578,15 +579,27 @@ export class Game {
     this.labels.reset();   // P6b: label priority: the target, the foes, the station, then the ships
     if (marked) this.mark();
     if (!dog && shown && hudOn) {
-      this.hud.paint(ui); this.clear.cols = this.hud.cols + 1; this.clear.rows = this.hud.rows + 1;
-      this.nav.paint(ui, false, this.hud.cols); this.clear.rcols = this.nav.cols + 1; this.clear.rrows = this.nav.rows + 1;
+      if (touch.on) {   // P12: the status block at the top left, the radar small at the top right (the bottom corners are the thumbs')
+        this.hud.update();
+        ui.shift = Math.max(0, ui.rows - this.hud.rows);
+        this.hud.paint(ui);
+        ui.shift = Math.max(0, ui.rows - heightOf(MINI));
+        ui.xshift = -8;   // clear of the menu button
+        this.nav.paint(ui, true, 0, true);
+        ui.xshift = 0; ui.shift = 0;
+        this.clear.cols = 0; this.clear.rows = 0; this.clear.rcols = 0; this.clear.rrows = 0;
+        extras.touchX = this.hud.cols + 2; extras.touchW = Math.max(0, ui.cols - this.hud.cols - this.nav.cols - 14);
+      } else {
+        this.hud.paint(ui); this.clear.cols = this.hud.cols + 1; this.clear.rows = this.hud.rows + 1;
+        this.nav.paint(ui, false, this.hud.cols); this.clear.rcols = this.nav.cols + 1; this.clear.rrows = this.nav.rows + 1;
+      }
     } else if (!dog) { this.clear.cols = 0; this.clear.rows = 0; this.clear.rcols = 0; this.clear.rrows = 0; }
-    if (!dog && shown) extras.paint(ui, this.mode(), this.hud.rows, covered, { cols: this.nav.cols + 1, rows: this.nav.rows + 1 }, this.approachHud.box);
+    if (!dog && shown) extras.paint(ui, this.mode(), touch.on && extras.visible ? Math.max(0, ui.rows - this.hud.rows - 1) : this.hud.rows, covered, touch.on ? undefined : { cols: this.nav.cols + 1, rows: this.nav.rows + 1 }, this.approachHud.box);
     // the approach panel near the station, and the station's name tag from afar
     const st = this.station, ap = this.approachHud;
     if (!dog && st.shown && st.def) readApproach(ap.input, session.ship.pos, session.ship.vel, session.ship.q, st);
     ap.model.update(ap.input, !dog && !this.title && !this.holding && !covered && hudOn && st.shown && forTarget(this.target.index, this.stationIndex), st.canDock, session.ship.cruising);
-    if (!dog && shown && hudOn) ap.paint(ui, st, this.approach.state, this.hud.cols, this.hud.rows, this.nav.cols, this.nav.rows);
+    if (!dog && shown && hudOn) ap.paint(ui, st, this.approach.state, touch.on ? 0 : this.hud.cols, this.hud.rows, touch.on ? 0 : this.nav.cols, touch.on ? 0 : this.nav.rows);
     { const hi = this.hud.input, fh = this.foeHud, w = this.weapon, shipv = session.ship.vel;
       fh.update(this.holding || this.controls.paused ? 0 : seconds, this.foes, hi.shieldMax > 0 ? hi.shield : -1, hi.hullMax > 0 ? hi.hull : -1, hi.hullMax);
       fh.shipVel.x = shipv.x; fh.shipVel.y = shipv.y; fh.shipVel.z = shipv.z;
@@ -601,12 +614,13 @@ export class Game {
     }
     if (this.sortieRun && !dog && shown && hudOn && !this.holding) {
       this.proj.set(camera.pos, camera.q, renderer.uiCols, renderer.uiRows, TAN_Y);
+      this.sortieHud.centre = touch.on && extras.touchW >= 24 ? extras.touchX + (extras.touchW >> 1) : 0;
       this.sortieHud.paint(ui, this.proj, this.sortieRun, this.foes, this.flight.origin, session.ship.pos, renderer.uiCols, renderer.uiRows);
     }
     this.tagW = 0;
     if (!dog && shown && hudOn && st.shown && !this.holding && this.target.index !== this.stationIndex) this.stationTag();
     if (!dog && shown && hudOn && !this.holding && this.traffic.enabled) this.trafficTags();
-    if (!dog && shown && hudOn) this.scanned.paint(ui, this.nav.rows);
+    if (!dog && shown && hudOn) this.scanned.paint(ui, touch.on ? 0 : this.nav.rows);
     if (this.panel) paintPanel(frame.ui!, this.panel, this.panelBack);
     if (this.uiNote && frame.ui) paintNote(frame.ui, this.uiNote, !!this.panel);
     renderer.render(frame);
