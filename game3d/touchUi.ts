@@ -56,7 +56,7 @@ html.touch canvas#c{position:fixed;left:env(safe-area-inset-left,0px);top:env(sa
 #tui .toast{position:absolute;left:50%;top:22%;transform:translateX(-50%);padding:10px 16px;background:#050c10dd;border:1px solid #ffd75f;color:#ffd75f;font-size:14px;line-height:1.4;text-align:center;
   max-width:70%;display:none;pointer-events:none;white-space:pre-line}
 #tui .toast.on{display:block}
-#tui .ask{position:absolute;left:50%;top:30%;transform:translate(-50%,-50%);min-width:220px;min-height:46px;padding:0 16px;display:none;align-items:center;justify-content:center;
+#tui .ask{position:absolute;left:50%;top:44%;transform:translate(-50%,-50%);min-width:220px;min-height:46px;padding:0 16px;display:none;align-items:center;justify-content:center;
   background:#2a2208f0;border:2px solid #ffd75f;color:#ffd75f;font-size:13px;pointer-events:auto;text-align:center;line-height:1.3}
 #tui .ask.on{display:flex}
 #rot{position:fixed;inset:0;z-index:9;background:#02060a;color:#8fd;display:none;flex-direction:column;align-items:center;justify-content:center;gap:18px;
@@ -89,6 +89,8 @@ export class TouchUi {
   private toastUntil = 0; private shownHint = false;
   private open: 'none' | 'drawer' | 'settings' = 'none';
   private lastAngle = -1;
+  /** Synthetic keys now down: all let go when the page loses focus, hides or turns (a finger lifted where no event reaches us). */
+  private readonly held = new Set<string>();
 
   constructor(private readonly host: TouchHost) {
     const style = el('style'); style.textContent = CSS; document.head.appendChild(style);
@@ -105,6 +107,14 @@ export class TouchUi {
     document.addEventListener('gesturestart', e => e.preventDefault());
     document.addEventListener('dblclick', e => e.preventDefault());
     document.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+    document.addEventListener('contextmenu', e => e.preventDefault());
+    document.addEventListener('selectstart', e => e.preventDefault());
+    document.addEventListener('dragstart', e => e.preventDefault());
+    addEventListener('blur', () => this.releaseAll());
+    addEventListener('pagehide', () => this.releaseAll());
+    addEventListener('orientationchange', () => this.releaseAll());
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.releaseAll(); });
+    screen.orientation?.addEventListener?.('change', () => this.releaseAll());
     // the swipe that scrolls a menu screen, on the picture itself
     this.buildSwipe();
     if (!touch.prefs.noSensor && touch.prefs.steer === 'tilt') this.sensor.start(performance.now());   // Android sends readings at once; iOS none until a tap
@@ -113,8 +123,20 @@ export class TouchUi {
   // ---------------------------------------------------------------- keys
   /** The key the keyboard would press, made on the window. */
   key(code: string, down: boolean, ch = ''): void {
+    if (down) this.held.add(code); else this.held.delete(code);
     window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', { code, key: ch || (code.startsWith('Key') ? code.slice(3).toLowerCase() : code), bubbles: true, cancelable: true }));
   }
+  /** Lets go of everything held: keys, the stick, the latched trigger, the lit buttons. */
+  releaseAll(): void {
+    for (const code of [...this.held]) this.key(code, false);
+    this.stickId = -1; this.base.classList.remove('on'); this.ghost.style.visibility = ''; this.host.controls.touchStick(0, 0);
+    this.latched = false; this.brakeHeld = false;
+    for (const b of this.btn.values()) b.classList.remove('d', 'lit');
+    for (const r of this.resets) r();
+    if (this.host.state.view === 'flight' && touch.prefs.autoThrust && !document.hidden) this.key('KeyW', true);   // thrust is automatic: a turn of the phone must not cut it
+  }
+  /** What else lets go with `releaseAll` (the buttons' own pointer ids). */
+  private readonly resets: (() => void)[] = [];
   private tap(code: string, ch = ''): void { this.key(code, true, ch); this.key(code, false, ch); }
 
   // ---------------------------------------------------------------- the stick
@@ -140,7 +162,7 @@ export class TouchUi {
       if (e.pointerId !== this.stickId) return;
       this.stickId = -1; this.base.classList.remove('on'); this.ghost.style.visibility = ''; this.host.controls.touchStick(0, 0);
     };
-    z.addEventListener('pointerup', end); z.addEventListener('pointercancel', end);
+    z.addEventListener('pointerup', end); z.addEventListener('pointercancel', end); z.addEventListener('lostpointercapture', end);
     this.base.append(this.knob);
     this.ghost.append(el('div', 'knob'));
     this.root.append(z, this.ghost, this.base);
@@ -154,13 +176,14 @@ export class TouchUi {
       if (id === 'jumpStop' || id === 'dock' || id === 'fight') b.classList.add('ctx');
       this.btn.set(id, b);
       let pid = -1;
+      this.resets.push(() => { pid = -1; });
       b.addEventListener('pointerdown', e => {
         if (pid >= 0) return;
         e.preventDefault(); pid = e.pointerId; b.setPointerCapture(e.pointerId); this.host.clicked();
         this.press(id, true, b);
       });
       const up = (e: PointerEvent): void => { if (e.pointerId !== pid) return; pid = -1; this.press(id, false, b); };
-      b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up);
+      b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('lostpointercapture', up);
       this.root.append(b);
     }
   }
@@ -188,7 +211,7 @@ export class TouchUi {
 
   // ---------------------------------------------------------------- the drawer and the settings
   private buildSheets(): void {
-    this.drawer.style.cssText = 'right:8px;top:8px;width:340px;display:none;flex-direction:row;flex-wrap:wrap';
+    this.drawer.style.cssText = 'right:20px;top:14px;width:340px;display:none;flex-direction:row;flex-wrap:wrap';
     this.settings.style.cssText = 'left:50%;top:50%;transform:translate(-50%,-50%);width:min(640px,94%);display:none;flex-direction:row;flex-wrap:wrap';
     this.root.append(this.drawer, this.settings);
     // a tap beside a sheet closes it
@@ -263,18 +286,18 @@ export class TouchUi {
       b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up);
       return b;
     };
-    const bb = this.backBtn; bb.className = 'b on pill'; bb.textContent = 'BACK'; bb.style.cssText += 'right:8px;top:8px;background:#2a1010c0;border-color:#ff8a6a;width:56px;height:48px';
+    const bb = this.backBtn; bb.className = 'b on pill'; bb.textContent = 'BACK'; bb.style.cssText += 'right:20px;top:14px;background:#2a1010c0;border-color:#ff8a6a;width:56px;height:48px';
     bb.addEventListener('pointerdown', e => { e.preventDefault(); this.host.clicked(); bb.classList.add('d'); this.tap(this.backCode); });
     bb.addEventListener('pointerup', () => bb.classList.remove('d')); bb.addEventListener('pointercancel', () => bb.classList.remove('d'));
     const P = this.screenBtns;
     P.style.cssText = 'position:absolute;inset:0;display:none;pointer-events:none';
     P.append(
-      this.backBtn, mk('OK', 'Enter', 'right:8px;top:62px;background:#102a18c0;border-color:#8fe8b0'),
-      mk('\u25B2', 'ArrowUp', 'right:62px;bottom:62px'), mk('\u25BC', 'ArrowDown', 'right:62px;bottom:8px'),
-      mk('\u25C0', 'ArrowLeft', 'right:116px;bottom:35px'), mk('\u25B6', 'ArrowRight', 'right:8px;bottom:35px'),
+      this.backBtn, mk('OK', 'Enter', 'right:20px;top:68px;background:#102a18c0;border-color:#8fe8b0'),
+      mk('\u25B2', 'ArrowUp', 'right:74px;bottom:68px'), mk('\u25BC', 'ArrowDown', 'right:74px;bottom:14px'),
+      mk('\u25C0', 'ArrowLeft', 'right:128px;bottom:41px'), mk('\u25B6', 'ArrowRight', 'right:20px;bottom:41px'),
     );
     for (const c of Array.from(P.children) as HTMLElement[]) { c.style.transform = 'none'; c.style.width = '50px'; c.style.height = '46px'; }
-    this.screenKeysBox.style.cssText = 'position:absolute;left:8px;top:8px;display:none;gap:6px;pointer-events:none;flex-wrap:wrap;width:110px';
+    this.screenKeysBox.style.cssText = 'position:absolute;left:20px;top:14px;display:none;gap:6px;pointer-events:none;flex-wrap:wrap;width:110px';
     this.root.append(P, this.screenKeysBox);
   }
   private fillScreenKeys(screen: string, typing: boolean): void {
@@ -355,7 +378,7 @@ export class TouchUi {
     else if (flight && this.stickId < 0) c.touchStick(0, 0);
     if (this.toastUntil && now > this.toastUntil) { this.toast.classList.remove('on'); this.toastUntil = 0; }
     // the prompt: iOS wants a tap before it sends readings; asked once
-    const needAsk = flight && p.steer === 'tilt' && !p.asked && !p.noSensor && this.sensor.needsPermission && this.sensor.state !== 'live' && now > 1800;
+    const needAsk = flight && p.steer === 'tilt' && !p.asked && !p.noSensor && this.sensor.needsPermission && this.sensor.state !== 'live' && !this.sensor.everLive && now > 2500;
     this.ask.classList.toggle('on', needAsk && this.open === 'none');
     if (flight && tilt && !this.shownHint) { this.shownHint = true; this.say('TILT STEERS\nneutral = how you hold it now\n\u2316 recentres', 3600); }
     if (portrait !== (this.w < this.h) || this.w !== innerWidth || this.h !== innerHeight || this.lastAngle !== (screen.orientation?.angle ?? 0)) { this.sig = ''; this.lastAngle = screen.orientation?.angle ?? 0; }
@@ -397,7 +420,7 @@ export class TouchUi {
     const screen = s.view === 'screen' && !this.rot.classList.contains('on');
     this.screenBtns.style.display = screen ? 'block' : 'none';
     this.screenKeysBox.style.display = screen && screenKeys(s.screen, s.typing).length ? 'flex' : 'none';
-    if (screen) { this.fillScreenKeys(s.screen, s.typing); this.backCode = s.typing ? 'Escape' : backKey(s.screen); }
+    if (screen) { this.fillScreenKeys(s.screen, s.typing); this.backCode = s.typing ? 'Escape' : backKey(s.screen); this.backBtn.style.display = !s.typing && (s.screen === 'title' || s.screen === 'destroyed') ? 'none' : ''; }
     this.keypad.classList.toggle('on', screen && s.typing);
     if (s.view !== 'flight' && this.open === 'drawer') { this.open = 'none'; this.drawer.classList.remove('on'); }
   }

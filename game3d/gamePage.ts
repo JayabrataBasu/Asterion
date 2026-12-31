@@ -23,7 +23,7 @@ import { megaPieces, megaPoint, wormArrival, wormLink } from './largeSites';
 import { type DestId, type StartId, addressDest, parseDest } from './gameDest';
 import { bindInput } from './gameInput';
 import { settings } from '../src/core/config';
-import { detectTouch, newTouchState, parsePrefs, qualitySettings, touch } from './mobile';
+import { KEYPAD_CSS_PX, detectTouch, newTouchState, parsePrefs, qualitySettings, touch } from './mobile';
 import { TouchUi, loadPrefs } from './touchUi';
 import { makeGameRenderer } from './gameRenderer';
 import { type Command, type FarPick, Menu, type MenuView, type Place, type SystemPlaces, placesOf, visitedPlaces } from './gameScreens';
@@ -2064,7 +2064,8 @@ function play(): void {
     const wanted = touch.on && !menuUp() ? 'normal' : levelFor(uiChosen, renderer.W, renderer.H, renderer.cwPx, menuUp() ? (touch.on ? touchNeed(menu.need()) : menu.need()) : NEED_HUD);
     if (wanted !== uiShown) { showUi(wanted); if (wanted !== uiChosen) uiNoteUntil = now + 8000; }
     game.uiNote = !touch.on && wanted !== uiChosen && (menuUp() || now < uiNoteUntil) ? shrunkNote(uiChosen, wanted) : '';
-    game.panel = menuUp() ? menu.picture(renderer.uiCols, renderer.uiRows) : null;
+    // P12b: while a name is typed on a phone the keypad covers the lower part of the picture: the panel sits in what is above it
+    game.panel = menuUp() ? menu.picture(renderer.uiCols, touch.on && menu.typing !== null ? Math.max(8, renderer.uiRows - Math.ceil(KEYPAD_CSS_PX * renderer.uiRows / Math.max(1, innerHeight))) : renderer.uiRows) : null;
     { const sc = menu.screen; game.panelBack = game.panel && (sc === 'map' || sc === 'chart') ? (backSpec.seed === game.system.skySeed ? backSpec.back : (backSpec.back = { spec: nebulaSpec(game.system.skySeed), seed: game.system.skySeed }, backSpec.seed = game.system.skySeed, backSpec.back)) : undefined; }
     driveTick(seconds);
     ambushTick();

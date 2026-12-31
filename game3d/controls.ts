@@ -74,7 +74,7 @@ export class Controls {
   }
 
   /** Centres the reticle and forgets presses and mouse travel not yet taken. */
-  neutral(): void { this.mx = 0; this.my = 0; this.presses = 0; this.travelX = 0; this.travelY = 0; }
+  neutral(): void { this.mx = 0; this.my = 0; this.stickX = 0; this.stickY = 0; this.presses = 0; this.travelX = 0; this.travelY = 0; }
 
   /** The fight is over: its keys stop counting and the trigger is let go. */
   endDog(): void {
@@ -122,8 +122,10 @@ export class Controls {
    *  the way the mouse's travel would have put it. Only while flying. */
   touchStick(x: number, y: number): void {
     if (this.paused || !Number.isFinite(x) || !Number.isFinite(y)) return;
-    this.mx = x; this.my = y;
+    this.mx = x; this.my = y; this.stickX = x; this.stickY = y;
   }
+  /** The touch stick's last value (P12b): what `?steer=aim` turns into aim travel (the aim moves at a rate, the reticle is not used there). */
+  stickX = 0; stickY = 0;
 
   /** Mouse movement, screen axes (down is positive y). */
   mouseMove(dx: number, dy: number): void {

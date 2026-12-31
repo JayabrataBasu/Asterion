@@ -125,6 +125,10 @@ export class ScanDisplay {
   private lines: string[] = [];
   private age = 0;
   private toastText = ''; private toastAge = 0;
+  /** P12b phone: the cluster's height below which free lines go (0: the desktop's places) and the band between block and radar (cell x, width). */
+  below = 0; bandX = 0; bandW = 0; roomW = 0;
+  /** P12b phone: the card goes under the radar (rows) and clear of the menu buttons (columns). */
+  dropY = 0; dropX = 0;
   private newsText = ''; private newsAge = 0;
   private radioText = ''; private radioAge = RADIO_S;
 
@@ -171,19 +175,25 @@ export class ScanDisplay {
    *  bottom right, which the card keeps clear of (the card is left out when the screen has no room). */
   paint(canvas: CellCanvas, navRows: number): void {
     const P = Pri.Hud, R = Role.Hud, { cols, rows } = canvas;
-    // the lines under the key hints (row rows - 1)
-    const lines = [this.toast, this.news];
+    // the lines under the key hints (row rows - 1); on a phone (P12b) in the band between the block and the radar, or below them when too wide for it
+    const lines = [this.toast, this.news], tb = this.below > 0;
+    let inBand = tb && this.bandW >= 24;
+    if (inBand) for (let i = 0; i < 2; i++) if (lines[i].length > this.bandW) inBand = false;
+    const room = tb ? Math.max(0, this.roomW - 2) : cols - 2;
     for (let i = 0; i < 2; i++) {
-      const t = lines[i];
-      if (!t || rows < 6 + i || t.length > cols - 2) continue;
-      const y = rows - 2 - i, x0 = (cols - t.length) >> 1;
+      let t = lines[i];
+      if (!t || rows < 6 + i) continue;
+      if (t.length > room && !tb) continue;
+      if (t.length > room) t = t.slice(0, Math.max(0, room - 3)) + '...';
+      const y = tb && !inBand ? rows - this.below - 2 - i : rows - 2 - i;
+      const x0 = inBand ? this.bandX + ((this.bandW - t.length) >> 1) : tb ? Math.max(2, Math.min((cols - t.length) >> 1, this.roomW - t.length)) : (cols - t.length) >> 1;
       canvas.text(x0, y, t, P, R, i === 0 ? COLOUR.hudSel : STYLE.sel, 1, FLAGS);
       for (let j = -1; j <= t.length; j++) canvas.gap(x0 + j, y, P, R, FLAGS);
     }
     const rt = this.radioLine;
-    if (rt && rows >= 8 && rt.length <= cols - 4) {
+    if (rt && rows >= 8 && rt.length <= (tb ? room : cols - 4)) {
       // the radio: dimmer, a row below the others, fading in its last second
-      const y = rows - 4, x0 = (cols - rt.length - 2) >> 1, k = 0.72 * Math.min(1, (RADIO_S - this.radioAge) / 1.0);
+      const y = tb && !inBand ? rows - this.below - 4 : rows - 4, x0 = inBand ? this.bandX + ((this.bandW - rt.length - 2) >> 1) : tb ? Math.max(2, Math.min((cols - rt.length - 2) >> 1, this.roomW - rt.length - 2)) : (cols - rt.length - 2) >> 1, k = 0.72 * Math.min(1, (RADIO_S - this.radioAge) / 1.0);
       canvas.text(x0, y, '~ ' + rt, P, R, STYLE.row, k, FLAGS);
       for (let j = -1; j <= rt.length + 2; j++) canvas.gap(x0 + j, y, P, R, FLAGS);
     }
@@ -192,7 +202,7 @@ export class ScanDisplay {
     // the picture too where there is room for it; else the text alone (a larger UI SIZE leaves fewer rows)
     const w = CARD_W, pic = rows >= this.rows + 2 + navRows, h = pic ? this.rows : this.lines.length + 2;
     if (cols < w + 2 + MARGIN || rows < h + 2 + navRows) return;
-    const k = Math.min(1, (CARD_S - this.age) / FADE_S), x0 = cols - w - MARGIN, y0 = rows - h;   // the corner, a column in from the edge
+    const k = Math.min(1, (CARD_S - this.age) / FADE_S), x0 = cols - w - MARGIN - this.dropX, y0 = rows - h - this.dropY;   // the corner, a column in from the edge
     box(canvas, x0, y0, w, h);
     if (pic) { // the picture, centred over the text
       const cx = x0 + (w >> 1), cy = y0 + h - 2 - DISC_RY;

@@ -65,7 +65,10 @@ The 3D game plays by touch only. `touch.on` (mobile.ts) is true on a coarse prim
   (the bottom corners are the thumbs'); approach panel bottom centre; the guide between block and radar (`HudExtras.touchX/W`); key hints off; footers and help rewritten (`touchText`, `TOUCH_HELP` in gameScreens.ts).
 - Picture: canvas inside the safe area, pixel ratio capped by Graphics (low 1, balanced 1.5 default, high 2; also fewer effects: `qualitySettings`), portrait shows a rotate cover and pauses. Prefs in `localStorage['asterion3d.touch']`.
 - Also: chooser page taps (`chooser.ts`), `public/manifest.webmanifest` + icons (fullscreen, landscape; `vite build` unchanged otherwise).
-- Not built / known: `?steer=aim` (dogfight aim steering) ignores the stick and tilt; the hangar's turning hull is hidden behind the full-width panel; no haptics but a 6 ms tap buzz where `navigator.vibrate` exists;
+- P12b: status block is HULL/SHLD/FUEL/SPD only (BOOST while not full, GUN when warm, a word when a bar is low); free lines (news, radio, guide) go in the band between block and radar, else under the block (`scanCard.below/roomW`, `HudExtras.touchBelow`); the scan card sits under the radar;
+  hangar panel is narrow on a phone so the hull shows; Help from flight: BACK flies on; the motion prompt only on Apple touch browsers with no reading yet (`appleTouch`); `?steer=aim` takes the stick/tilt as aim travel at a rate (`Controls.stickX/Y`);
+  all synthetic keys are let go on blur, hide, page hide and rotation (`TouchUi.releaseAll`); buttons keep 22 px from the edges; a typed name's panel sits above the keypad.
+- Not built / known: no haptics but a 6 ms tap buzz where `navigator.vibrate` exists;
   the 2D game (`play2d.html`, src/) has no touch controls; real-device feel (tilt, thumbs, GPU cost) is untested; iOS Safari untested (permission flow written to the spec).
 - Test: `game3d/game.html?menu=1&hooks=1&touch=1` on a desktop (touch emulation in DevTools, device toolbar) or the CDP scripts in `artifacts/p12/`.
 

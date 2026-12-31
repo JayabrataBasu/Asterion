@@ -94,3 +94,16 @@ describe('the labels', () => {
     expect(seen.size).toBeGreaterThan(5);
   });
 });
+
+describe('the descriptions (P12b)', () => {
+  it('are whole or absent: never cut in the middle of a sentence', () => {
+    for (let cols = 40; cols <= 130; cols += 3) for (let rows = 14; rows <= 40; rows += 2) {
+      const l = chooserLayout(cols, rows), inner = l.boxes[0].w - 2;
+      for (let i = 0; i < 2; i++) {
+        if (l.desc[i].length === 0) continue;
+        expect(l.desc[i].join(' ')).toBe(ENTRIES[i].desc);
+        expect(wrap(ENTRIES[i].desc, inner - 4).length).toBeLessThanOrEqual(l.descRows);
+      }
+    }
+  });
+});

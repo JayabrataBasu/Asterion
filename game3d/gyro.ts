@@ -69,6 +69,10 @@ export function dead(deg: number): number {
   return m <= DEAD_DEG ? 0 : Math.sign(deg) * (m - DEAD_DEG);
 }
 
+/** An Apple touch device (iPhone, iPad, also an iPad that says Macintosh): the only place the sensor waits for a tap. */
+export function appleTouch(ua: string, platform: string, points: number): boolean {
+  return /iPhone|iPad|iPod/.test(ua) || (/Mac/.test(platform) && points > 1);
+}
 export type SensorState = 'idle' | 'asking' | 'live' | 'denied' | 'none';
 interface Permissioned { requestPermission?: () => Promise<string> }
 
@@ -76,17 +80,21 @@ interface Permissioned { requestPermission?: () => Promise<string> }
  *  throws: no sensor, a refusal and a desktop browser are all states, and the stick is what is left. */
 export class Sensor {
   state: SensorState = 'idle';
+  /** A reading has come at some time: the prompt is never shown after that. */
+  everLive = false;
   readonly tilt = new Tilt();
   private bound = false; private since = 0;
   private readonly on = (e: Event): void => {
     const o = e as DeviceOrientationEvent;
     const a = typeof screen !== 'undefined' && screen.orientation ? screen.orientation.angle : (typeof window !== 'undefined' && typeof window.orientation === 'number' ? window.orientation : 0);
-    if (this.tilt.feed(o.beta, o.gamma, a) && this.state !== 'live') { this.state = 'live'; this.tilt.recenter(); }
+    if (this.tilt.feed(o.beta, o.gamma, a) && this.state !== 'live') { this.state = 'live'; this.everLive = true; this.tilt.recenter(); }
   };
 
   get needsPermission(): boolean {
     const D = (globalThis as unknown as { DeviceOrientationEvent?: Permissioned }).DeviceOrientationEvent;
-    return !!D && typeof D.requestPermission === 'function';
+    if (!D || typeof D.requestPermission !== 'function') return false;
+    // Chromium has the function too, and sends readings without a tap: only Apple's browsers wait for one
+    return typeof navigator !== 'undefined' && appleTouch(navigator.userAgent, navigator.platform || '', navigator.maxTouchPoints | 0);
   }
   get supported(): boolean { return typeof window !== 'undefined' && 'DeviceOrientationEvent' in window; }
 

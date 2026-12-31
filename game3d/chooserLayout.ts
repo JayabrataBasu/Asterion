@@ -67,8 +67,10 @@ export function chooserLayout(cols: number, rows: number): ChooserLayout {
   // the richest plan that fits: big label, label, no description, no label
   let k: 0 | 1 | 2 = 0, descRows = 0, h = 0;
   const plans: [0 | 1 | 2, number][] = [[2, 2], [1, 2], [1, 1], [1, 0], [0, 1], [0, 0]];
+  const lines = Math.max(...ENTRIES.map(e => wrap(e.desc, inner - 4).length));
   for (const [pk, pd] of plans) {
     if (pk && inner < artW(pk) + 2) continue;
+    if (pd > 0 && pd < lines) continue;   // P12b: a description cut in the middle of the sentence is worse than none
     const need = innerRows(pk, pd) + 2;
     if (need <= per || (pk === 0 && pd === 0)) { k = pk; descRows = pd; h = need; break; }
   }

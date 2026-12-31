@@ -6,7 +6,7 @@ import { MINI, heightOf } from './navHud';
 import { DT } from '../src/sim/sim';
 import { newSwarm } from './combat';
 import { DogAudio } from './dogAudio';
-import type { Action, Controls } from './controls';
+import { type Action, type Controls, RETICLE_PX } from './controls';
 import { COLOUR, CRISP, CellCanvas, NEVER_HIDDEN, Pri, Projector, Role } from './dogCells';
 import { DOG, type DogParams, parseDog } from './dogConfig';
 import { paintDust } from './dogDust';
@@ -43,6 +43,9 @@ export const GUN = Object.freeze({ hold: 0.25, fade: 0.1 });
 /** The readout in the fight: hidden at the start (P shows it), and then only the fps line and the fight's lines, so
  *  it covers little of the lower-right off-screen arrows. */
 export const DOG_INFO = Object.freeze({ startHidden: true });
+/** Aim travel (mouse units) a full touch stick adds each step: centre to limit in about half a second. */
+const TOUCH_AIM = RETICLE_PX / (0.5 / DT);
+
 /** The aim-steer mark ○ is not drawn while the aim is this close to the nose (the steering mark hidden when centred). */
 export const AIM_MARK = Object.freeze({ hideWithin: 1 * Math.PI / 180, glyph: '○' });
 
@@ -200,7 +203,11 @@ export class DogFlight {
       input.strafeX = 0; input.strafeY = 0; input.boost = false;
       return;
     }
-    if (this.steer) aimSteer(this.steer, motion, ship, DT, input);
+    if (this.steer) {
+      const c = this.controls;
+      if (c.stickX !== 0 || c.stickY !== 0) { motion.x += c.stickX * TOUCH_AIM; motion.y += c.stickY * TOUCH_AIM; }   // P12b: the stick or tilt moves the aim at a rate
+      aimSteer(this.steer, motion, ship, DT, input);
+    }
   }
 
   /** Session Setup.afterStep: one step of the fight, the trigger as held now. */

@@ -589,6 +589,9 @@ export class Game {
         ui.xshift = 0; ui.shift = 0;
         this.clear.cols = 0; this.clear.rows = 0; this.clear.rcols = 0; this.clear.rrows = 0;
         extras.touchX = this.hud.cols + 2; extras.touchW = Math.max(0, ui.cols - this.hud.cols - this.nav.cols - 14);
+        extras.touchBelow = this.hud.rows;
+        this.scanned.below = extras.touchBelow; this.scanned.dropY = heightOf(MINI) + 1; this.scanned.dropX = 8; this.scanned.bandX = extras.touchX; this.scanned.bandW = extras.touchW >= 40 ? extras.touchW : 0;
+        this.scanned.roomW = ui.cols - this.nav.cols - 11;   // where a free line must end: left of the radar and the menu button
       } else {
         this.hud.paint(ui); this.clear.cols = this.hud.cols + 1; this.clear.rows = this.hud.rows + 1;
         this.nav.paint(ui, false, this.hud.cols); this.clear.rcols = this.nav.cols + 1; this.clear.rrows = this.nav.rows + 1;
@@ -620,7 +623,7 @@ export class Game {
     this.tagW = 0;
     if (!dog && shown && hudOn && st.shown && !this.holding && this.target.index !== this.stationIndex) this.stationTag();
     if (!dog && shown && hudOn && !this.holding && this.traffic.enabled) this.trafficTags();
-    if (!dog && shown && hudOn) this.scanned.paint(ui, touch.on ? 0 : this.nav.rows);
+    if (!dog && shown && hudOn) this.scanned.paint(ui, touch.on ? this.scanned.dropY : this.nav.rows);
     if (this.panel) paintPanel(frame.ui!, this.panel, this.panelBack);
     if (this.uiNote && frame.ui) paintNote(frame.ui, this.uiNote, !!this.panel);
     renderer.render(frame);

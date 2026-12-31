@@ -134,6 +134,8 @@ export class HudExtras {
   legend = true;
   /** P12 phone: the guide's column (its left cell and width) between the status block and the radar; 0 width: the desktop's. */
   touchX = 0; touchW = 0;
+  /** P12b: the cluster's height in rows from the top: a guide too wide for its band goes below it. */
+  touchBelow = 0;
   readonly hints: KeyHints;
   readonly warn = new Warnings();
   /** The first-hour guide (a Voyage only: Free flight and the dogfight have none, so `paint` draws it for mode 'voyage' alone). */
@@ -170,18 +172,20 @@ export class HudExtras {
     }
     const gd = this.guide;
     if (gd && mode === 'voyage' && this.visible && !gd.off && rows >= 14) {
-      const tw = touch.on && this.touchW >= 24, w = tw ? this.touchW : Math.min(cols - 6, 96), cx0 = tw ? this.touchX : 0, span = tw ? w : cols;
+      const tw = touch.on && this.touchW >= 40, narrow = touch.on && !tw && this.touchBelow > 0;
+      const w = tw ? this.touchW : narrow ? Math.max(20, cols - 34) : Math.min(cols - 6, 96), cx0 = tw ? this.touchX : narrow ? 17 : 0, span = tw ? w : narrow ? w : cols;
+      const top = narrow ? rows - this.touchBelow - 5 : rows - 5;   // narrow: under the block (the news lines are above)
       if (gd.line) {
         const L = this.objRows.of(NEXT + gd.line, w, 2);
         for (let n = 0; n < L.length; n++) {
-          const t = L[n], x = cx0 + ((span - t.length) >> 1), y = rows - 5 - n;
+          const t = L[n], x = cx0 + ((span - t.length) >> 1), y = top - n;
           if (n === 0) { canvas.text(x, y, NEXT, P, R, STYLE.title, 1, FLAGS); canvas.text(x + NEXT.length, y, t.slice(NEXT.length), P, R, STYLE.sel, 1, FLAGS); }
           else canvas.text(x, y, t, P, R, STYLE.sel, 1, FLAGS);
           for (let j = -1; j <= t.length; j++) canvas.gap(x + j, y, P, R, FLAGS);
         }
       }
-      if (gd.tip && gd.tipK > 0) {
-        const L = this.tipRows.of(gd.tip, w, 2), y0 = rows - 5 - (gd.line ? this.objRows.rows.length : 0) - 1;
+      if (gd.tip && gd.tipK > 0 && !narrow) {
+        const L = this.tipRows.of(gd.tip, w, 2), y0 = top - (gd.line ? this.objRows.rows.length : 0) - 1;
         for (let n = 0; n < L.length; n++) {
           const t = L[n], x = cx0 + ((span - t.length) >> 1), y = y0 - n;
           canvas.text(x, y, t, P, R, COLOUR.hud, gd.tipK * 0.9, FLAGS);

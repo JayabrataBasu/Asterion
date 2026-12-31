@@ -726,7 +726,7 @@ function panelOfKeys(screen: PanelScreen, view: MenuView, root: Root = 'pause', 
       return {
         title: `HANGAR   SCRAP ${d?.scrap ?? 0}   FLYING ${flying?.name ?? '?'}`, side: 'dock',
         rows: [
-          text(d?.note || 'Select a hull to see it turn in the bay. Modules, scrap and cargo come with you; the hold must fit.'),
+          text(d?.note || (touch.on ? 'Tap a hull to see it turn.\nModules, scrap and cargo\ncome with you; the hold\nmust fit.' : 'Select a hull to see it turn in the bay. Modules, scrap and cargo come with you; the hold must fit.')),
           BLANK,
           ...hulls.map(h => action(`hull:${h.id}`, `${h.name.padEnd(8)}${h.role.padEnd(13)}${status(h)}`)),
           BLANK,
@@ -742,7 +742,7 @@ function panelOfKeys(screen: PanelScreen, view: MenuView, root: Root = 'pause', 
       return {
         title: `${h.name}  ${h.role}   ${h.state === 'flying' ? 'FLYING' : h.state === 'owned' ? 'OWNED' : `${h.price} SCRAP`}`, side: 'dock',
         rows: [
-          text(`${h.quirk}.  HANDLING ${h.handling}.`),
+          text(touch.on ? `${h.quirk}.\nHANDLING ${h.handling}.` : `${h.quirk}.  HANDLING ${h.handling}.`),
           BLANK,
           ...h.bars.map(b => text(`${b.label.padEnd(7)}${barText(b.frac)}  ${b.text}`)),
           BLANK,
@@ -903,6 +903,8 @@ export class Menu {
   private openedAt = 0;
   /** The map was opened from flight: Tab closes it and flies again. */
   private fromFlight = false;
+  /** Help came straight from flight (P12b: on a phone BACK then flies on, not to the pause screen). */
+  private helpFromFlight = false;
 
   constructor(private readonly view: () => MenuView, root: Root, now: number) { this.open(root, now); }
 
@@ -922,6 +924,7 @@ export class Menu {
   open(root: Root, now: number): void {
     this.stack = [{ screen: root, state: newState(root === 'title' ? (this.view().voyage?.saved ? 'continue' : 'new') : root === 'destroyed' ? 'relaunch' : root === 'docked' ? 'undock' : 'resume') }];
     this.openedAt = now;
+    this.helpFromFlight = false;
     this.invalidate();
   }
 
@@ -929,6 +932,7 @@ export class Menu {
   openHelp(now: number): void {
     this.open('pause', now);
     this.stack.push({ screen: 'help', state: newState('') });
+    this.helpFromFlight = true;
     this.invalidate();
   }
 
@@ -1248,6 +1252,7 @@ export class Menu {
     }
     if (event.type === 'toggle') return null; // no screen has one
     if (event.type === 'back' || event.id === 'back') {
+      if (touch.on && this.helpFromFlight && this.stack.length === 2 && this.top.screen === 'help') { this.stack.pop(); this.helpFromFlight = false; this.invalidate(); return { type: 'resume' }; }
       if (this.stack.length > 1) { this.stack.pop(); this.invalidate(); return null; }
       return this.root === 'pause' ? { type: 'resume' } : null; // the title and the DESTROYED screen have nothing behind them
     }

@@ -1338,3 +1338,24 @@ describe('the Sortie screens (P7b)', () => {
     expect(p.rows.filter(r => r.kind === 'action').map(r => (r as { id: string }).id)).toEqual(['relaunch', 'sortienext', 'menu']);
   });
 });
+
+describe('help from flight on a phone (P12b)', () => {
+  it('BACK flies on from help opened in flight, on a phone only; the desktop goes back to the pause screen', async () => {
+    const { touch } = await import('./mobile');
+    for (const on of [true, false]) {
+      touch.on = on;
+      try {
+        const t = setup('pause');
+        t.menu.openHelp(0);
+        expect(t.menu.screen).toBe('help');
+        expect(t.key('Escape')).toEqual(on ? { type: 'resume' } : null);
+        expect(t.menu.screen).toBe(on ? 'pause' : 'pause');
+        // help reached from the pause screen goes back to it, as before
+        const u = setup('pause'); u.enter('help');
+        expect(u.menu.screen).toBe('help');
+        expect(u.key('Escape')).toBeNull();
+        expect(u.menu.screen).toBe('pause');
+      } finally { touch.on = false; }
+    }
+  });
+});

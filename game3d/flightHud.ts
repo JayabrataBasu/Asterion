@@ -69,7 +69,7 @@ export const BAR_CELLS = 10;
 export const LEVELS = Object.freeze({
   hull: [0.5, 0.3], shield: [0.35, 0.15], boost: [0.25, 0.1], fuel: [0.3, 0.15],
 } as const);
-const LABEL = 8;
+const LABEL = 8, LIGHT_LABEL = 5;
 const MIN_WIDTH = 38;
 
 export function levelOf(frac: number, low: number, critical: number): Level {
@@ -141,7 +141,24 @@ export function linesOf(i: Readonly<FlightHudInput>): HudLine[] {
   const hot = i.heatLocked || i.heat >= 0.85, level: Level = hot ? 'critical' : i.heat >= 0.6 ? 'low' : 'ok';
   out.push({ label: 'ALTITUDE', gauge: 'alt', bar: -1, level: 'ok', value: String(Math.round(i.alt)), note: '',
     second: i.gunOn ? { gauge: 'gun', label: i.heatLocked ? 'HOT' : (PRIMARY_NAMES[i.weapon] ?? 'GUN'), value: missileText(i.missiles, i.lock), col: GUN_COL, bar: Math.round(Math.min(1, Math.max(0, i.heat)) * GUN_CELLS), level } : undefined });
-  return lightHud() ? out.filter(l => l.gauge === 'hull' || l.gauge === 'shield' || l.gauge === 'boost' || l.gauge === 'fuel' || l.label === 'SPEED' || l.gauge === 'alt' || (l.gauge === '' && l.note.includes('CHARGING'))) : out;
+  return lightHud() ? lighten(out, i) : out;
+}
+
+/** The phone's block (P12b): short labels, bars with a word only when they are not fine, speed, BOOST only while it is not full,
+ *  the gun's heat only when it is warm, the jump's charge. No altitude, no totals (the menus have them). */
+const SHORT: Partial<Record<Gauge, string>> = { hull: 'HULL', shield: 'SHLD', boost: 'BOOST', fuel: 'FUEL', speed: 'SPD' };
+function lighten(all: readonly HudLine[], i: Readonly<FlightHudInput>): HudLine[] {
+  const out: HudLine[] = [];
+  for (const l of all) {
+    const g = l.gauge;
+    if (g === 'hull' || g === 'shield' || g === 'fuel' || (g === 'boost' && i.boost < i.boostMax - 0.5)) {
+      out.push({ ...l, label: SHORT[g] ?? l.label, value: l.level === 'ok' ? '' : l.level === 'low' ? 'LOW' : 'CRIT' });
+    } else if (g === '' && l.note.includes('CHARGING')) out.push(l);
+  }
+  const hot = i.heatLocked || i.heat >= 0.6;
+  if (hot && i.gunOn) out.push({ label: i.heatLocked ? 'HOT' : 'GUN', gauge: 'gun', bar: Math.round(Math.min(1, Math.max(0, i.heat)) * BAR_CELLS), level: i.heatLocked || i.heat >= 0.85 ? 'critical' : 'low', value: '', note: '' });
+  for (const l of all) if (l.label === 'SPEED') out.push({ ...l, label: 'SPD' });
+  return out;
 }
 
 /** The double-line box of the cluster blocks: columns x to x + w - 1, rows 0 to h - 1 from the bottom (border only;
@@ -222,11 +239,12 @@ export class FlightHud {
       this.header = ` ${i.ship} `;
     } else {   // only speed and altitude moved (every frame in flight): the last two rows take new words in place
       const L = this.lines;
-      L[L.length - 2].value = digits(n[12]); L[L.length - 1].value = digits(n[13]);
+      for (let q = L.length - 1; q >= 0 && q >= L.length - 4; q--) { const lb = L[q].label; if (lb === 'SPEED' || lb === 'SPD') L[q].value = digits(n[12]); else if (lb === 'ALTITUDE') L[q].value = digits(n[13]); }
     }
-    let w = MIN_WIDTH;
+    const lab = lightHud() ? LIGHT_LABEL : LABEL;
+    let w = lightHud() ? 0 : MIN_WIDTH;
     for (const l of this.lines) {
-      w = Math.max(w, l.bar >= 0 ? LABEL + 1 + BAR_CELLS + 1 + l.value.length : l.label ? LABEL + 3 + l.value.length : LABEL + 1 + l.note.length);
+      w = Math.max(w, l.bar >= 0 ? lab + 1 + BAR_CELLS + 1 + l.value.length : l.label ? lab + 3 + l.value.length : lab + 1 + l.note.length);
       const s = l.second;
       if (s) w = Math.max(w, s.bar >= 0 ? s.col + GUN_BAR + GUN_CELLS + 2 + 3 : s.col + 2 + s.label.length + 1 + s.value.length);
     }
@@ -252,7 +270,7 @@ export class FlightHud {
     const L = this.lines, w = this.cols - MARGIN, h = this.rows, m = MARGIN;
     if (!L.length || w > canvas.cols || h > canvas.rows) return;
     this.watch(t);
-    const P = Pri.Hud, R = Role.Hud, calm = motion.calm, mood = this.mood, rgb = this.rgb, inp = this.input;
+    const lab = lightHud() ? LIGHT_LABEL : LABEL, P = Pri.Hud, R = Role.Hud, calm = motion.calm, mood = this.mood, rgb = this.rgb, inp = this.input;
     const danger = inp.danger && this.state !== 'critical';
     borderRgb(border, danger ? 'critical' : this.state, t, calm);
     // the header strip, in the top border: written first, so that the border does not cover it
@@ -276,7 +294,7 @@ export class FlightHud {
       }
       if (l.bar >= 0) {
         const n = g === 'speed' ? filled(inp.speed, inp.speedMax) : l.bar, cruising = g === 'speed' && inp.cruise;
-        const bx = x0 + LABEL + 1;
+        const bx = x0 + lab + 1;
         canvas.put(bx - 1, y, '▐', P, R, border, 1.4, 0, FLAGS);
         for (let c = 0; c < BAR_CELLS; c++) {
           const full = cruising || c < n;
@@ -284,8 +302,8 @@ export class FlightHud {
         }
         canvas.put(bx + BAR_CELLS, y, '▌', P, R, border, 1.4, 0, FLAGS);
         canvas.text(bx + BAR_CELLS + 1, y, l.value, P, R, l.level === 'ok' ? rgb : HUD_RGB[l.level], 1, FLAGS);
-      } else if (l.label) canvas.text(x0 + LABEL + 3, y, l.value, P, R, g === 'alt' ? COLOUR.hud : rgb, 1, FLAGS);
-      else canvas.text(x0 + LABEL + 1, y, l.note, P, R, COLOUR.hud, 0.8, FLAGS);
+      } else if (l.label) canvas.text(x0 + lab + 3, y, l.value, P, R, g === 'alt' ? COLOUR.hud : rgb, 1, FLAGS);
+      else canvas.text(x0 + lab + 1, y, l.note, P, R, COLOUR.hud, 0.8, FLAGS);
       const sd = l.second;
       if (sd) {
         const x2 = x0 + sd.col;

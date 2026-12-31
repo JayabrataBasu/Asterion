@@ -194,7 +194,10 @@ export function screenKeys(screen: string, typing: boolean): readonly (readonly 
 
 export interface Rect { x: number; y: number; w: number; h: number }
 export interface Insets { l: number; t: number; r: number; b: number }
-const MARGIN_PX = 12;
+/** Clear of the screen's edge: an Android edge swipe is the system's back gesture, so a button there is a mis-tap. */
+const MARGIN_PX = 22;
+/** The on-screen keypad's height (CSS px, with its gaps): a typed name's panel keeps above it. */
+export const KEYPAD_CSS_PX = 168;
 
 /** The thumb zones for a screen of w x h CSS px inside its safe insets (the canvas is already inside them, so these
  *  are 0 in practice): the stick zone is a side's lower 70%, the button cluster the other side's lower corner.
@@ -234,10 +237,10 @@ export function layoutButtons(w: number, h: number, ids: readonly ButtonId[], le
   // the corners
   put('menu', w - m - 24, m + 24, true);
   // the extra pad: a strip down the left of the middle
-  const ex = 100, ey = 165;
+  const ex = 130, ey = 140;
   put('strafeU', ex + 50, ey); put('strafeL', ex, ey + 50); put('strafeR', ex + 100, ey + 50); put('strafeD', ex + 50, ey + 100);
-  put('level', ex + 160, ey); put('hud', ex + 160, ey + 54); put('weapon', ex + 214, ey); put('scan', ex + 214, ey + 54);
-  put('radarIn', ex + 268, ey + 54); put('radarOut', ex + 322, ey + 54); put('legend', ex + 322, ey);
+  put('level', ex + 150, ey); put('hud', ex + 150, ey + 54); put('weapon', ex + 202, ey); put('scan', ex + 202, ey + 54);
+  put('radarIn', ex + 254, ey); put('radarOut', ex + 254, ey + 50); put('legend', ex + 254, ey + 100);
   return out;
 }
 
@@ -254,7 +257,7 @@ export function touchLine(s: string): string {
 export function touchText(s: string): string {
   return s
     .replace(/HOLD X\b/g, 'HOLD AUTO').replace(/\bX AUTO-APPROACH\b/g, 'AUTO-APPROACH').replace(/E TO DOCK/g, 'TAP DOCK').replace(/DOCK: E\b/g, 'DOCK: TAP')
-    .replace(/ \(S\)/g, '').replace(/\bJ CANCELS IT/g, 'STOP JUMP CANCELS IT')
+    .replace(/ \(S\)/g, '').replace(/ \(E\)/g, '').replace(/\bJ CANCELS IT/g, 'STOP JUMP CANCELS IT')
     .replace(/Arrows or WASD move and change/g, 'Tap or swipe')
     .replace(/Arrows or W S move/g, 'Tap or swipe')
     .replace(/Arrows or WASD move/g, 'Tap or swipe')
