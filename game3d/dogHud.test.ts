@@ -495,10 +495,12 @@ describe('crowding round the cross (T13)', () => {
   /** The plan's target, 12 cells (p95), is NOT MET and accepted for now (fix-2 ruling; the owner will judge): a kill's
    *  explosion fills the block for its 0.9 s, and each of your tracers keeps D 5's 3 cells there. What is asserted is
    *  a regression bound per seed: the p95 measured at fix 2 plus one cell, without explosion cells and in total.
-   *  Measured (seeds 1..5): total 16, 23, 20, 23, 20; without explosions 14, 15, 14, 17, 14. */
+   *  Measured (seeds 1..5): total 16, 23, 20, 23, 20; without explosions 14, 15, 14, 17, 14.
+   *  P13a: the Wren's guns moved from the wing tips to the wing roots (x +-5), so the tracers start nearer the cross. Measured again: total 19, 23, 16, 22, 27;
+   *  without explosions 15, 15, 14, 17, 16. Only seed 1 (total) and seed 5 (total, no-blast) needed a higher bound; the others keep theirs. */
   const BOUND: Record<number, { total: number; noBlast: number }> = {
-    1: { total: 17, noBlast: 15 }, 2: { total: 24, noBlast: 16 }, 3: { total: 21, noBlast: 15 },
-    4: { total: 24, noBlast: 18 }, 5: { total: 21, noBlast: 15 },
+    1: { total: 20, noBlast: 15 }, 2: { total: 24, noBlast: 16 }, 3: { total: 21, noBlast: 15 },
+    4: { total: 24, noBlast: 18 }, 5: { total: 28, noBlast: 17 },
   };
   function check(seed: number, seconds: number): void {
     const r = crowding(seed, seconds), line = `seed ${seed}: crowding p95 ${p95(r.all)}, without explosions ${p95(r.noBlast)}`;

@@ -9,9 +9,9 @@ import { wrenMesh } from './meshes';
 const TAN = Math.tan(Math.PI / 6), COLS = 240, ROWS = 67;
 
 describe('ship size on screen and the marker threshold', () => {
-  it('spans about 19 characters at 100 units and about 4 at 500 (the 16.5 wide Wren of P13a; it was 30 and 6 at 26), at 1920x1080', () => {
-    expect(shipSpanCells(100, ROWS, TAN)).toBeCloseTo(19.1, 0);
-    expect(shipSpanCells(500, ROWS, TAN)).toBeCloseTo(3.8, 0);
+  it('spans about 20 characters at 100 units and about 4 at 500 (the 17 wide Wren of P13a; it was 30 and 6 at 26), at 1920x1080', () => {
+    expect(shipSpanCells(100, ROWS, TAN)).toBeCloseTo(19.7, 0);
+    expect(shipSpanCells(500, ROWS, TAN)).toBeCloseTo(3.9, 0);
   });
   it('becomes a marker under 4 characters', () => {
     expect(MARKER_CELLS).toBe(4);

@@ -170,7 +170,8 @@ describe('fight visuals (T12)', () => {
           hitAt = n;
           proj.project(v3(v.events.pos[s * 3], v.events.pos[s * 3 + 1], v.events.pos[s * 3 + 2]), p);
           expect(flash[0]).toBeGreaterThan(0);                  // the hull draws white
-          expect(c.at(p.x, p.y)?.glyph).toBe('✦');               // the spark on the impact
+          // P13a: the guns converge near the cross, so the spark may sit under one of the cross's arms (HUD cells outrank it): look three cells either side (the two guns' hits land a few cells apart)
+          expect([-3, -2, -1, 0, 1, 2, 3].some(d => c.at(p.x + d, p.y)?.glyph === '✦' || c.at(p.x + d, p.y + 1)?.glyph === '✦')).toBe(true);   // the spark on the impact
           expect(marker).toBe(true);                             // the hit marker
         }
       } else if (marker && held === n - hitAt - 1) held++;

@@ -8,7 +8,7 @@ import { type Quat, type Vec3, v3 } from './math';
 import type { Planet } from './planet';
 
 /** The wing span a ship is measured by, and the radius of the sphere that holds all of it. */
-export const SHIP_SPAN = 16.5, SHIP_RADIUS = 18;
+export const SHIP_SPAN = 17, SHIP_RADIUS = 18;
 /** A ship spanning less than this many character widths is a marker. */
 export const MARKER_CELLS = 4;
 export const MAX_BOLT_CELLS = 24;
