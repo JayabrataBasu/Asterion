@@ -50,7 +50,7 @@ describe('price memory (P15b)', () => {
     v.prices.get(there)!.sell[0] = 200; visit(v, 0, 600); v.prices.get(there)!.sell[0] = 200;
     const r = bestRoute(v)!; expect(r).not.toBeNull(); expect(r.to).toBe(there); expect(r.net).toBeGreaterThan(0);
     const [l1, l2] = tradeHint(v);
-    expect(l1).toMatch(/^BEST KNOWN: BUY [A-Z ]+ HERE$/); expect(l2).toContain(v.galaxy.systems[there].name); expect(l2).toMatch(/ LY: ABOUT \+\d+ \(SEEN \d+M AGO\)/);
+    expect(l1).toMatch(/^BEST KNOWN: BUY [A-Z ]+ HERE$/); expect(l2).toContain(v.galaxy.systems[there].name); expect(l2).toMatch(/ LY: ABOUT \+\d+ A FULL HOLD \(SEEN \d+M AGO\)/);
     expect(sellSeenLine(v, 0)).toContain('BEST SELL SEEN'); expect(sellSeenLine(v, 0)).toContain('200');
     expect(goodRows(v)[0].seen).toBe(sellSeenLine(v, 0));
     expect(bestSellFor(v, 0)!.each).toBe(200 - buyPrice(v.galaxy, 0, 0));

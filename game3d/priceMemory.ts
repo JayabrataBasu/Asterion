@@ -87,18 +87,18 @@ export function boardHints(v: Pick<Voyage, 'clock' | 'prices'>, sys: number): { 
 export interface Route { com: number; to: number; ly: number; units: number; each: number; net: number; age: number; fuel: number }
 const fuelScrapOf = (v: Voyage, ly: number): number => fuelQuote(0, Galaxy.jumpFuel(ly, shipById(v.ship).fuelBurn), 1e9).cost;
 
-/** The best remembered place to sell `com` from here (other systems in jump range; the greatest sell price less the buy price here, a whole hold),
- *  or null. `net` is the estimate before the market moves: the trade itself moves it by some 5% each way. */
+/** The best remembered place to sell `com` from here (other systems in jump range; the greatest sell price less the buy price here over a whole hold, less the fuel),
+ *  or null when nothing pays. `net` is the estimate before the market moves: the trade itself moves it by some 5% each way. */
 export function bestSellFor(v: Voyage, com: number, free = v.holdCap): Route | null {
   const g = v.galaxy, here = g.st.current, range = shipById(v.ship).jumpRange;
-  const b = buyPrice(g, com, v.rep[g.systems[here]?.faction ?? 0] ?? 0), units = Math.max(1, Math.min(free, Math.floor(Math.max(v.scrap, b) / b)));
+  const b = buyPrice(g, com, v.rep[g.systems[here]?.faction ?? 0] ?? 0), units = Math.max(1, free);   // a whole hold: a route is ranked by what it could pay, not by the scrap in hand
   let best: Route | null = null;
   for (const [id, m] of v.prices) {
     if (id === here) continue;
     const ly = g.dist(here, id);
     if (ly > range) continue;
     const each = m.sell[com] - b, fuel = fuelScrapOf(v, ly), net = each * units - fuel;
-    if (each > 0 && (!best || net > best.net)) best = { com, to: id, ly, units, each, net, age: v.clock - m.clock, fuel };
+    if (each > 0 && net > 0 && (!best || net > best.net)) best = { com, to: id, ly, units, each, net, age: v.clock - m.clock, fuel };
   }
   return best;
 }
@@ -112,7 +112,7 @@ export function bestRoute(v: Voyage): Route | null {
 /** The hint lines for the trade screen: what to buy here, where to sell it, for how much and how old the sighting. */
 export function routeLine(v: Voyage, r: Route | null): string[] {
   if (!r) return ['BEST KNOWN ROUTE: NONE YET', 'DOCK AT MORE STATIONS TO LEARN THEIR PRICES'];
-  return [`BEST KNOWN: BUY ${COMMODITIES[r.com]} HERE`, `SELL AT ${v.galaxy.systems[r.to]?.name ?? '?'}, ${r.ly.toFixed(1)} LY: ABOUT +${Math.max(0, Math.round(r.net))} (SEEN ${ageText(r.age)})`];
+  return [`BEST KNOWN: BUY ${COMMODITIES[r.com]} HERE`, `SELL AT ${v.galaxy.systems[r.to]?.name ?? '?'}, ${r.ly.toFixed(1)} LY: ABOUT +${Math.round(r.net)} A FULL HOLD (SEEN ${ageText(r.age)})`];
 }
 export function sellSeenLine(v: Voyage, com: number): string {
   const r = bestSellFor(v, com);

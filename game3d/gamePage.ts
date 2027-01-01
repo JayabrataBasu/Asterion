@@ -747,7 +747,7 @@ function play(): void {
     return altitude(pl, gpos);
   };
   // ---- the first-hour guide (onboard.ts): what the pilot is told to do next, a few times a second
-  let guideFlown = 0, guideBoosted = false, guideDeaths = 0, guideClock = 0, guideSteps = 0, guideTips = 0;
+  let guideFlown = 0, guideBoosted = false, guideDeaths = 0, guideClock = 0, guideSteps = 0, guideTips = 0, guideShown = '';
   /** The kind of hostile that last hurt the pilot and when (Voyage clock): the DESTROYED screen names it. */
   let deathBy = -1, deathAt = -99;
   const targetCache = { seed: -1, id: -1 };
@@ -796,6 +796,7 @@ function play(): void {
     for (let i = 0; i < g.systems.length; i++) if (i !== g.st.current) { const d = g.dist(g.st.current, i); if (d <= DRIVE.range) { const f = jumpCost(DRIVE, d); if (need === 0 || f < need) need = f; } }
     c.fuelNeed = need;
     guide.refresh(v, c);
+    if (guide.line !== guideShown) { guideShown = guide.line; if (v.docked) menu.invalidate(); }   // P15b: the station screens show the line, so they are laid out again when it changes
     if (guide.save.steps !== guideSteps || guide.save.tips !== guideTips) { guideSteps = guide.save.steps; guideTips = guide.save.tips; saveNow(); }
   }
   function foeTick(seconds: number): void {
@@ -1673,6 +1674,8 @@ function play(): void {
       game.placeShip(p); game.session.ship.cruising = cruise; return true;
     },
     asterionDock: () => tryDock(),
+    /** Harness only (P15b): the guide's line, its step and whether it shows. */
+    asterionGuide: () => JSON.stringify({ line: guide.line, step: guide.step, lit: guide.lit, off: guide.off, steps: guide.save.steps }),
     /** Harness only (M5b F4): show this system's station as type `t` (0 depot, 1 armory) for a look. */
     asterionStationType: (t: number) => { const d = game.station.def; if (!d) return false; (game.station as unknown as { def: StationDef }).def = { ...d, type: t }; menu.invalidate(); return true; },
     /** Harness only: the ship `by` out along the bay's axis, `side` along its up and `across` along the third, still, nose
