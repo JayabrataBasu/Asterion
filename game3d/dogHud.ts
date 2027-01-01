@@ -319,3 +319,19 @@ function bars(canvas: CellCanvas, view: DogView, state: HudState, own: boolean):
     gaps(canvas, c, c + s.length, r);
   }
 }
+
+// ------------------------------------------------------------------ the opening countdown (P14b)
+/** "RAIDERS INBOUND  CONTACT IN n", one string a second (none made per frame), up to 12 s. */
+const GRACE_TEXT: readonly string[] = Array.from({ length: 13 }, (_, n) => `RAIDERS INBOUND  CONTACT IN ${n}`);
+/** The line to show with `left` seconds of grace left ('' when none). */
+export function graceLine(left: number): string {
+  return left > 0 ? GRACE_TEXT[Math.min(12, Math.ceil(left))] : '';
+}
+/** The countdown, centred about a third of the way down (rows count from the bottom); red in the last second. */
+export function paintGrace(canvas: CellCanvas, left: number): void {
+  const t = graceLine(left);
+  if (!t || canvas.rows < 6) return;
+  const x = Math.max(0, (canvas.cols - t.length) >> 1), y = Math.max(1, canvas.rows - 1 - Math.floor(canvas.rows * 0.3));
+  canvas.text(x, y, t, Pri.Hud, Role.Hud, left <= 1 ? COLOUR.enemyFire : COLOUR.hudSel, 1, FLAGS);
+  for (let j = -1; j <= t.length; j++) canvas.gap(x + j, y, Pri.Hud, Role.Hud, FLAGS);
+}
