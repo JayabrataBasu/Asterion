@@ -3,7 +3,8 @@
  *  are in game.ts and the menu in gameScreens.ts. The document's title is 'ready' whenever the picture of the place is
  *  whole. */
 import { nebulaSpec } from './nebula';
-import { cardLines } from './arrivalCard';
+import { CARD_S, cardLines } from './arrivalCard';
+import { Lane, Prio, Src, topRow } from './bannerLanes';
 import { type Action, Controls, modeLabel } from './controls';
 import { legendShown } from './radarKinds';
 import { CHOICES, load, reloadWhenRestored, remember } from './gameOptions';
@@ -51,7 +52,8 @@ import { Poi } from '../src/sim/galaxy';
 import { element, intParam, params, watchScreen } from './page';
 import { HOME_SYSTEM, type LocalSystem, bodyName, bodyStartLabel, makeSystem } from './system';
 import { cellAt } from './uiPanel';
-import { NEED_HUD, UI_K, touchCell, type UiLevel, levelFor, shrunkNote } from './uiSize';
+import { TIER_LOOK, tier } from './hudTier';
+import { NEED_HUD, UI_K, UI_LEVELS, touchCell, type UiLevel, levelFor, shrunkNote } from './uiSize';
 import {
   type Voyage, type VoyageStorage, eraseVoyage, loadVoyage, newVoyage, parseSeed, randomSeed, onArrive, onDestroyed, onJump, onLeave, onPause, onScan,
 } from './voyage';
@@ -114,6 +116,7 @@ function play(): void {
   const hint = element('hint'), reticle = element('reticle'), centre = element('centre'), fade = element('fade');
   reloadWhenRestored(window, () => location.reload()); // the address holds the place and the fight
   const saved = load(params);
+  tier.active = !touch.on; tier.v = saved.hudTier;   // P15a: the desktop HUD's density (the phone has its own light HUD)
   const first = parseDest(saved.dest);
   const titled = params.get('menu') === '1';
   /** The test harness's hooks (window.asterion*: figures read, the ship moved, stock and standing set) exist only with ?hooks=1. */
@@ -254,12 +257,22 @@ function play(): void {
   }
   /** P6: the arrival card for the system now flown (name, star class, nebula, danger), a CSS fade of 4.5 s. */
   function showCard(): void {
-    const el = document.getElementById('card'); if (!el) return;
+    const el = document.getElementById('card'); if (!el || sortie) return;   // a Sortie has its own banner
     const sys = game.system, tier = dangerTier(active?.galaxy.st.sys[sys.id]?.piracy ?? 0);
     const l = cardLines(sys.name, sys.starName, tier, nebulaSpec(sys.skySeed).type);
     renderer.setGrade(tier);
     el.className = `t${tier}`; el.innerHTML = `<b>${l[0]}</b>${l[1]}\n${l[2]}`;
     void el.offsetWidth; el.classList.add('show');
+    game.lanes.post(Lane.Top, Src.Arrival, Prio.Arrival, CARD_S);   // P15a: the TOP lane's slot; a danger line or a higher claim holds it back (cardTick)
+  }
+  /** P15a: the arrival card stands in the TOP lane's slot (a fixed row under the hints) and is held back (hidden) while another claim holds the lane. */
+  const cardEl = document.getElementById('card');
+  let cardHeld = false, cardRows = -1;
+  function cardTick(): void {
+    if (!cardEl) return;
+    const held = !game.lanes.shows(Lane.Top, Src.Arrival) && cardEl.classList.contains('show');
+    if (held !== cardHeld) { cardHeld = held; cardEl.classList.toggle('held', held); }
+    if (renderer.uiRows !== cardRows) { cardRows = renderer.uiRows; cardEl.style.top = `${(topRow(cardRows) * innerHeight / Math.max(1, cardRows)).toFixed(1)}px`; }
   }
   /** In the tunnel, once the first body's land is ready: the flight in the new system, in deep space. Its frames are
    *  drawn under the tunnel, so the sky, the tiles and every world's programs are whole when it lifts. */
@@ -1729,7 +1742,7 @@ function play(): void {
   /** The galaxy seed of the next new voyage: random each time (a typed seed replaces it); shown on the title. */
   let nextSeed = parseSeed(new URLSearchParams(location.search).get('seed') ?? '') ?? starterSeed();   // ?seed= fixes it (harness, shared galaxies)
   const menu = new Menu(() => ({
-    debug: debugOn, hints: extras.showHints, guide: active ? !guide.off : undefined, radio: radioOn, ui: uiChosen, here: game.flight.body.dest ? { dest: game.flight.body.dest, start: game.start } : pick, pick, options, fighting: !!game.dog, refused,
+    debug: debugOn, hints: extras.showHints, guide: active ? !guide.off : undefined, radio: radioOn, ui: uiChosen, hudTier: tier.v, here: game.flight.body.dest ? { dest: game.flight.body.dest, start: game.start } : pick, pick, options, fighting: !!game.dog, refused,
     system: placesOf(game.system, game.flight.active, game.start), voyaging: !!active && !sortie, sortie: sortieView(), charging: charge.kind === 'charging', visited: visitedNow(), far,
     lost: dead ? { data: lostData, by: lostBy >= 0 ? FOES[lostBy]?.name : undefined, hint: lostBy >= 0 ? FOES[lostBy]?.hint : undefined, at: active?.base && active.galaxy.st.current === active.base.system && active.galaxy.st.current !== HOME_SYSTEM ? 'YOUR HOME BASE' : undefined } : undefined, jobLines: active && !sortie ? activeLines(active) : undefined, docked: active?.docked ? dockedView() : undefined,
     progress: active && !sortie ? progressView() : undefined, hullPick: active ? undefined : { value: freeHull, values: HULL_IDS.map(id => [id, shipById(id).name] as const) },
@@ -1970,6 +1983,10 @@ function play(): void {
       case 'audio':
         menu.invalidate();
         break;
+      case 'hudTier':
+        tier.v = command.tier; extras.visible = true;
+        remember({ hudTier: command.tier });
+        break;
       case 'radio':
         radioOn = game.radio.on = command.on; game.radio.reset();
         remember({ radio: command.on });
@@ -2145,9 +2162,11 @@ function play(): void {
       const k = menuUp() ? TEXT_K[touch.prefs.text].screen : TEXT_K[touch.prefs.text].flight;
       if (touchCell.k !== k) { touchCell.k = k; showUi(uiShown); }
     }
-    const wanted = touch.on ? 'normal' : levelFor(uiChosen, renderer.W, renderer.H, renderer.cwPx, menuUp() ? menu.need() : NEED_HUD);
-    if (wanted !== uiShown) { showUi(wanted); if (wanted !== uiChosen) uiNoteUntil = now + 8000; }
-    game.uiNote = !touch.on && wanted !== uiChosen && (menuUp() || now < uiNoteUntil) ? shrunkNote(uiChosen, wanted) : '';
+    // P15a: in flight a lighter HUD tier also draws the interface a size down (hudTier.ts); screens use the size chosen
+    const cap = !menuUp() && tier.active ? TIER_LOOK[tier.v].cap : null, chosenNow = cap && UI_LEVELS.indexOf(cap) < UI_LEVELS.indexOf(uiChosen) ? cap : uiChosen;
+    const wanted = touch.on ? 'normal' : levelFor(chosenNow, renderer.W, renderer.H, renderer.cwPx, menuUp() ? menu.need() : NEED_HUD);
+    if (wanted !== uiShown) { showUi(wanted); if (wanted !== chosenNow) uiNoteUntil = now + 8000; }
+    game.uiNote = !touch.on && wanted !== chosenNow && (menuUp() || now < uiNoteUntil) ? shrunkNote(chosenNow, wanted) : '';
     // P12b: while a name is typed on a phone the keypad covers the lower part of the picture: the panel sits in what is above it
     game.panel = menuUp() ? menu.picture(renderer.uiCols, touch.on && menu.typing !== null ? Math.max(8, renderer.uiRows - Math.ceil(KEYPAD_CSS_PX * renderer.uiRows / Math.max(1, innerHeight))) : renderer.uiRows) : null;
     { const sc = menu.screen; game.panelBack = game.panel && (sc === 'map' || sc === 'chart') ? (backSpec.seed === game.system.skySeed ? backSpec.back : (backSpec.back = { spec: nebulaSpec(game.system.skySeed), seed: game.system.skySeed }, backSpec.seed = game.system.skySeed, backSpec.back)) : undefined; }
@@ -2157,6 +2176,7 @@ function play(): void {
     { const ph = (menu.screen === 'hangar' || menu.screen === 'hullview') && active?.docked ? menu.hangarHull() : null; game.previewHull = ph ? hullIndex(ph) : -1; game.spin = (game.spin + seconds * 0.7) % (Math.PI * 2); }
     hullTick(seconds);
     guideTick(seconds);
+    cardTick();
     scanTick(seconds);
     trafficTick(seconds);
     foeTick(seconds);

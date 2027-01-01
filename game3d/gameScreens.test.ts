@@ -50,9 +50,14 @@ function setup(root: 'title' | 'pause' | 'destroyed' | 'docked' = 'title') {
     throw new Error(`no row ${id} on ${menu.screen}`);
   };
   const enter = (id: string): Command | null => { select(id); return key('Enter'); };
+  /** A mode choice (P15a): the row asks first; Enter on the confirm's Launch row (its default) gives the command. */
+  const launch = (id: string): Command | null => {
+    expect(enter(id)).toBeNull(); expect(menu.screen).toBe('modeask'); expect(at().state.sel).toBe('modego');
+    return key('Enter');
+  };
   const ids = (): string[] => at().panel.rows.flatMap(r => r.kind === 'text' ? [] : [r.id]);
   const words = (): string => at().panel.rows.map(r => r.kind === 'text' ? r.text : r.label).join('\n');
-  return { view, menu, at, key, select, enter, ids, words };
+  return { view, menu, at, key, select, enter, launch, ids, words };
 }
 
 describe('the title screen', () => {
@@ -144,7 +149,7 @@ describe('the title screen', () => {
         t.select('start');
         for (let i = 0; t.view.pick.start !== start; i++) { expect(i).toBeLessThan(9); t.key('KeyD'); }
         for (let i = 0; i < 9; i++) t.key('ArrowUp');
-        expect(t.enter('fly')).toEqual({ type: 'launch', dest, start, fight: false });
+        expect(t.launch('fly')).toEqual({ type: 'launch', dest, start, fight: false });
       }
     }
   });
@@ -160,7 +165,7 @@ describe('the title screen', () => {
   it('starts the dogfight in open space at the chosen destination', () => {
     const t = setup();
     t.view.pick = { dest: 'gas', start: 'arrive' };
-    expect(t.enter('dogfight')).toEqual({ type: 'launch', dest: 'gas', start: 'space', fight: true });
+    expect(t.launch('dogfight')).toEqual({ type: 'launch', dest: 'gas', start: 'space', fight: true });
   });
 
   it('opens the options and the controls, and Esc or Back returns to the same row', () => {
@@ -194,7 +199,7 @@ describe('the pause screen', () => {
     expect(t.words()).toContain(`${DESTS.home.name}: free flight`);
     expect(t.words()).not.toContain('Voyage');
     expect(t.words()).toContain('Start a dogfight here (F)');
-    expect(t.enter('fight')).toEqual({ type: 'fight' });
+    expect(t.launch('fight')).toEqual({ type: 'fight' });
     expect(t.enter('restart')).toEqual({ type: 'restart' });
     expect(t.enter('menu')).toEqual({ type: 'title' });
   });
@@ -323,6 +328,8 @@ describe('keys the menu takes', () => {
 describe('the mouse on the menu', () => {
   it('selects and acts on the row under it', () => {
     const t = setup('pause'), hit = t.at().hits.find(h => h.id === 'places')!;
+    t.menu.hover(hit.x + 2, hit.y);   // the first move over a new screen only notes where the pointer is (P15a)
+    expect(t.at().state.sel).toBe('resume');
     t.menu.hover(hit.x + 3, hit.y);
     expect(t.at().state.sel).toBe('places');
     expect(t.menu.click(hit.x + 3, hit.y)).toEqual({ taken: true, command: null });
@@ -874,12 +881,12 @@ describe('the Voyage pause screen and the visited places of Free flight', () => 
     for (let i = 0; i < DEST_IDS.length && cmd?.type !== 'pickFar'; i++) cmd = t.key('ArrowRight');
     expect(cmd).toEqual({ type: 'pickFar', system: visited[0].id, dest: 0, start: visited[0].bodies[0].starts[0].id });
     t.view.far = { system: visited[0].id, dest: 0, start: visited[0].bodies[0].starts[0].id }; t.menu.invalidate();
-    expect(t.enter('fly')).toEqual({ type: 'launch', dest: 0, system: visited[0].id, start: visited[0].bodies[0].starts[0].id, fight: false });
-    expect(t.enter('dogfight')).toEqual({ type: 'launch', dest: 0, system: visited[0].id, start: 'space', fight: true });
+    expect(t.launch('fly')).toEqual({ type: 'launch', dest: 0, system: visited[0].id, start: visited[0].bodies[0].starts[0].id, fight: false });
+    expect(t.launch('dogfight')).toEqual({ type: 'launch', dest: 0, system: visited[0].id, start: 'space', fight: true });
     // a stale far pick (system gone) falls back to HELIX's pick
     t.view.pick = { dest: 'home', start: 'orbit' };
     t.view.far = { system: 9999, dest: 0, start: 'orbit' }; t.menu.invalidate();
-    expect(t.enter('fly')).toEqual({ type: 'launch', dest: 'home', start: 'orbit', fight: false });
+    expect(t.launch('fly')).toEqual({ type: 'launch', dest: 'home', start: 'orbit', fight: false });
   });
 
   it('the pause screen names the Voyage and its system; Free flight keeps its wording', () => {
@@ -1357,5 +1364,47 @@ describe('help from flight on a phone (P12b)', () => {
         expect(u.menu.screen).toBe('pause');
       } finally { touch.on = false; }
     }
+  });
+});
+
+describe('the cursor and the mode choices (P15a)', () => {
+  it('every mode choice asks the same confirm with Launch selected, and Esc comes back to the row it came from', () => {
+    for (const [root, id] of [['title', 'fly'], ['title', 'dogfight'], ['pause', 'fight']] as const) {
+      const t = setup(root);
+      expect(t.enter(id)).toBeNull(); expect(t.menu.screen).toBe('modeask'); expect(t.at().state.sel).toBe('modego');
+      expect(t.at().panel.rows.filter(r => r.kind === 'action').map(r => (r as { id: string }).id)).toEqual(['modego', 'back']);
+      t.key('Escape'); expect(t.menu.screen).toBe(root); expect(t.at().state.sel).toBe(id);
+    }
+  });
+  it('ending a fight from the pause screen asks nothing', () => {
+    const t = setup('pause'); t.view.fighting = true; t.menu.invalidate();
+    expect(t.enter('fight')).toEqual({ type: 'fight' });
+  });
+  it('a root opens on its primary action, and a mode launched leaves it there, not on the mode', () => {
+    const t = setup('title'); t.view.voyage = { saved: true, note: null }; t.menu.open('title', 0);
+    expect(t.at().state.sel).toBe('continue');
+    t.launch('fly'); expect(t.at().state.sel).toBe('continue');
+    const n = setup('title'); expect(n.at().state.sel).toBe('new');
+    for (const root of ['pause', 'docked', 'destroyed'] as const) { const r = setup(root); r.key('ArrowDown'); r.menu.open(root, 0); expect(r.at().state.sel).toBe({ pause: 'resume', docked: 'undock', destroyed: 'relaunch' }[root]); }
+  });
+  it('the Options screen remembers its last row while the game runs', () => {
+    const t = setup('pause'); t.enter('options'); t.select('sound'); expect(t.at().state.sel).toBe('sound');
+    t.key('Escape'); t.menu.open('pause', 0); expect(t.at().state.sel).toBe('resume');
+    t.enter('options'); expect(t.at().state.sel).toBe('sound');
+  });
+  it('a pointer resting over a screen does not move the cursor when it opens; a real move does', () => {
+    const t = setup('title'), hit = t.at().hits.find(h => h.id === 'dogfight')!;
+    t.menu.hover(hit.x + 2, hit.y);   // the browser's move after the screen appears under a still pointer
+    expect(t.at().state.sel).toBe('new');
+    t.menu.hover(hit.x + 2, hit.y);   // same cell: still nothing
+    expect(t.at().state.sel).toBe('new');
+    t.menu.hover(hit.x + 3, hit.y);
+    expect(t.at().state.sel).toBe('dogfight');
+    t.menu.open('title', 0); t.at(); t.menu.hover(hit.x + 3, hit.y);
+    expect(t.at().state.sel).toBe('new');
+  });
+  it('a click launches nothing by itself: the same confirm follows', () => {
+    const t = setup('title'), hit = t.at().hits.find(h => h.id === 'fly')!;
+    expect(t.menu.click(hit.x + 2, hit.y).command).toBeNull(); expect(t.menu.screen).toBe('modeask');
   });
 });

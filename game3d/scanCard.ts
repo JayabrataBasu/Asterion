@@ -9,6 +9,7 @@ import type { ScanReport } from './scan';
 import { STYLE } from './uiPanel';
 import { FAR_LOOK } from './bodyLook';
 import { SITE_GLYPH, SITE_RGB } from './sites';
+import { BannerLanes, Lane, Prio, Src } from './bannerLanes';
 
 /** Seconds the card stays, the last second fading; the toast and the news. */
 export const CARD_S = 9, FADE_S = 1, TOAST_S = 5, NEWS_S = 9, RADIO_S = 6;
@@ -120,6 +121,8 @@ function box(canvas: CellCanvas, x: number, y: number, w: number, h: number): vo
 }
 
 export class ScanDisplay {
+  /** P15a: the banner lanes (bannerLanes.ts): the toast, the news and the radio line share the NEWS lane, one at a time. */
+  lanes: BannerLanes | null = null;
   private report: ScanReport | null = null;
   private disc: Disc | null = null;
   private lines: string[] = [];
@@ -155,19 +158,28 @@ export class ScanDisplay {
   }
   announce(text: string): void { this.newsText = text; this.newsAge = 0; }
   /** The news line goes now (a fight started: "LAUNCHED FROM ..." and the like are stale). */
-  dismissNews(): void { this.newsAge = NEWS_S; }
+  dismissNews(): void { this.newsAge = NEWS_S; this.lanes?.drop(Src.News); }
   /** A ship's radio line (trafficRadio.ts): a third, dim line under the toast and the news, for RADIO_S seconds. */
   radio(text: string): void { this.radioText = text; this.radioAge = 0; }
   /** Any of the toast, the news or the radio line is up (the phone holds the tips and the radio back for one another, P14a). */
   get busy(): boolean { return this.toastAge < TOAST_S || this.newsAge < NEWS_S || this.radioAge < RADIO_S; }
   get radioLine(): string { return this.radioAge < RADIO_S ? this.radioText : ''; }
-  clear(): void { this.report = null; this.disc = null; this.toastAge = TOAST_S; this.newsAge = NEWS_S; this.radioAge = RADIO_S; }
+  clear(): void {
+    this.report = null; this.disc = null; this.toastAge = TOAST_S; this.newsAge = NEWS_S; this.radioAge = RADIO_S;
+    const l = this.lanes; if (l) { l.drop(Src.Toast); l.drop(Src.News); l.drop(Src.Radio); }
+  }
 
   update(dt: number): void {
     if (this.report) { this.age += dt; if (this.age >= CARD_S) { this.report = null; this.disc = null; } }
     if (this.toastAge < TOAST_S) this.toastAge += dt;
     if (this.newsAge < NEWS_S) this.newsAge += dt;
     if (this.radioAge < RADIO_S) this.radioAge += dt;
+    const l = this.lanes;   // the claims: a scan's toast first, then the news, the radio last
+    if (l) {
+      if (this.toastAge < TOAST_S && this.toastText) l.post(Lane.News, Src.Toast, Prio.Arrival, TOAST_S - this.toastAge); else l.drop(Src.Toast);
+      if (this.newsAge < NEWS_S && this.newsText) l.post(Lane.News, Src.News, Prio.Objective, NEWS_S - this.newsAge); else l.drop(Src.News);
+      if (this.radioAge < RADIO_S) l.post(Lane.News, Src.Radio, Prio.Tip, RADIO_S - this.radioAge); else l.drop(Src.Radio);
+    }
   }
 
   /** The card height in cells, box included. */
@@ -177,27 +189,23 @@ export class ScanDisplay {
    *  bottom right, which the card keeps clear of (the card is left out when the screen has no room). */
   paint(canvas: CellCanvas, navRows: number): void {
     const P = Pri.Hud, R = Role.Hud, { cols, rows } = canvas;
-    // the lines under the key hints (row rows - 1); on a phone (P12b) in the band between the block and the radar, or below them when too wide for it
-    const lines = [this.toast, this.news], tb = this.below > 0;
-    let inBand = tb && this.bandW >= 24;
-    if (inBand) for (let i = 0; i < 2; i++) if (lines[i].length > this.bandW) inBand = false;
-    const room = tb ? Math.max(0, this.roomW - 2) : cols - 2;
-    for (let i = 0; i < 2; i++) {
-      let t = lines[i];
-      if (!t || rows < 6 + i) continue;
-      if (t.length > room && !tb) continue;
-      if (t.length > room) t = t.slice(0, Math.max(0, room - 3)) + '...';
-      const y = tb && !inBand ? rows - this.below - 2 - i : rows - 2 - i;
-      const x0 = inBand ? this.bandX + ((this.bandW - t.length) >> 1) : tb ? Math.max(2, Math.min((cols - t.length) >> 1, this.roomW - t.length)) : (cols - t.length) >> 1;
-      canvas.text(x0, y, t, P, R, i === 0 ? COLOUR.hudSel : STYLE.sel, 1, FLAGS);
-      for (let j = -1; j <= t.length; j++) canvas.gap(x0 + j, y, P, R, FLAGS);
-    }
-    const rt = this.radioLine;
-    if (rt && rows >= 8 && rt.length <= (tb ? room : cols - 4) && !(tb && (lines[0] || lines[1]))) {   // on a phone the radio waits for the toast and the news
-      // the radio: dimmer, a row below the others, fading in its last second
-      const y = tb && !inBand ? rows - this.below - 4 : rows - 4, x0 = inBand ? this.bandX + ((this.bandW - rt.length - 2) >> 1) : tb ? Math.max(2, Math.min((cols - rt.length - 2) >> 1, this.roomW - rt.length - 2)) : (cols - rt.length - 2) >> 1, k = 0.72 * Math.min(1, (RADIO_S - this.radioAge) / 1.0);
-      canvas.text(x0, y, '~ ' + rt, P, R, STYLE.row, k, FLAGS);
-      for (let j = -1; j <= rt.length + 2; j++) canvas.gap(x0 + j, y, P, R, FLAGS);
+    // the one line of the NEWS lane under the key hints (row rows - 2): the toast, the news or the radio, whichever holds the lane;
+    // on a phone (P12b) in the band between the block and the radar, or below them when too wide for it
+    const L = this.lanes, who = L ? L.owner(Lane.News) : -1, tb = this.below > 0;
+    const radio = who === Src.Radio || (!L && !this.toast && !this.news);
+    let t = who === Src.Toast || (!L && this.toast) ? this.toast : who === Src.News || (!L && this.news) ? this.news : radio ? this.radioLine : '';
+    if (t) {
+      const room = tb ? Math.max(0, this.roomW - 2) : cols - 2;
+      let inBand = tb && this.bandW >= 24 && t.length <= this.bandW;
+      if (radio) t = '~ ' + t;
+      if (rows >= 6 && (tb || t.length <= room)) {
+        if (t.length > room) t = t.slice(0, Math.max(0, room - 3)) + '...';
+        const y = tb && !inBand ? rows - this.below - 2 : rows - 2;
+        const x0 = inBand ? this.bandX + ((this.bandW - t.length) >> 1) : tb ? Math.max(2, Math.min((cols - t.length) >> 1, this.roomW - t.length)) : (cols - t.length) >> 1;
+        const k = radio ? 0.72 * Math.min(1, (RADIO_S - this.radioAge) / 1.0) : 1;
+        canvas.text(x0, y, t, P, R, radio ? STYLE.row : who === Src.Toast || (!L && this.toast) ? COLOUR.hudSel : STYLE.sel, k, FLAGS);
+        for (let j = -1; j <= t.length; j++) canvas.gap(x0 + j, y, P, R, FLAGS);
+      }
     }
     const r = this.report, d = this.disc;
     if (!r || !d) return;

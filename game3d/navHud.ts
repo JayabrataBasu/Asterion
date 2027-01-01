@@ -259,7 +259,7 @@ export class NavHud {
 
   /** Writes the cluster at the bottom right, the small one when `small` or when the full one has no room beside a
    *  block of `reserve` columns at the bottom left. Nothing when not even that fits. Sets `cols`, `rows` and `x`. */
-  paint(canvas: CellCanvas, small = false, reserve = 0, mini = false): void {
+  paint(canvas: CellCanvas, small = false, reserve = 0, mini = false, thin = false): void {
     this.cols = 0; this.rows = 0; this.legendShown = false;
     let s = mini ? MINI : small ? SMALL : FULL;
     if (!fits(canvas, s, reserve)) { s = SMALL; if (!fits(canvas, s, reserve)) return; }
@@ -313,7 +313,7 @@ export class NavHud {
         for (let i = -1; i <= word.length + 1 + dw; i++) canvas.gap(tx + i, 0, P, R, FLAGS);
       }
     }
-    paintBox(canvas, x0, w, h, s === MINI);
+    paintBox(canvas, x0, w, h, s === MINI || (thin && s !== FULL));
     const cx = x0 + (w >> 1), cy = s.text + (legend ? 1 : 0) + 1 + s.ry, range = this.range > 0 ? this.range : this.goal || 1;
     // the radar's own cells first (the box's cells below them are gaps filled at the end)
     this.radar(canvas, s, cx, cy, range);

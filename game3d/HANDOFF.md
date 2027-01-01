@@ -16,7 +16,7 @@ GitHub Pages build: `vite build` only builds the 2D game's `index.html`.
 
 ## Controls
 (Phone: see Mobile (P12) below.) Mouse steers (move the + away from centre). W/S thrust/brake, A/D roll, Z/C strafe left/right, R/G strafe up/down,
-Shift boost, Y cruise, L level horizon, H hide HUD, P figures, 1 2 3 stability mode, Esc pause and free the mouse.
+Shift boost, Y cruise, L level horizon, H HUD density (desktop: COMPACT, MINIMAL, hidden, FULL, COMPACT; phone: hide/show), P figures, 1 2 3 stability mode, Esc pause and free the mouse.
 Space or left mouse fire (pulse fires as long as held; spread and beam lock when hot), U next weapon, O launch a missile.
 T target (bodies; hostiles within 8 km first), I travel autopilot to the target (phone: GO TO, shown when a target is set), Q hold to scan (body, site, surface finds low over a world, a picked ship
 or hostile), E dock, X hold to auto-approach a station, M galaxy chart (1-4 filters, N/P systems, R route, G go, Home),
@@ -103,6 +103,22 @@ The 3D game plays by touch only. `touch.on` (mobile.ts) is true on a coarse prim
   Every station has a free, unlimited VAULT row for the three (`Voyage.vaults`, by system). Sources built: crystals from the first scan of a pulsar, ion storm (2-3) or rogue planet (2) and from a dreadnought (3); volatiles from a comet scan (8) and the gas giant scoop (0.3 a second). Lava vents, ice rings and system richness pools for them are not built.
 - Harness: `asterionHome()` (base, bay, vaults as text), `asterionMenu()` (screen and selected row), `asterionRowPx(id)` (client pixel of a panel row, for taps). Scripts and shots are in `artifacts/p7c/`.
 - Modes: Voyage has everything. Free flight has no station, vault or base and never writes. Sortie keeps `store` null and its own throwaway Voyage (no base, materials 0, `findMaterial` returns at once). The standalone dogfight has no stations.
+
+## HUD tiers, banner lanes, menu cursor (P15a)
+- **Tiers** (`hudTier.ts`, desktop only; the phone keeps its P13b light HUD): FULL (the old boxed block and big radar), COMPACT (default: the phone's slim
+  bars, SMALL radar with a hairline frame, interface cell capped at Normal in flight), MINIMAL (hull always, other rows only when not fine, MINI radar, no key
+  hints). `tier.v/tier.active` is the state; `lookNow()` gives the look (`TIER_LOOK`); `flightHud.ts lightHud()/sparseHud()`, `navHud.paint(.., mini, thin)`,
+  `gamePage` caps the flight cell (`TIER_LOOK.cap`). Stored as `hudTier` in the options record (`gameOptions.ts`, address `hud3=`), never in the Voyage save.
+  H steps it (`stepTier`, `extras.onTier` remembers); Options has "HUD density". At 160x45 cells COMPACT takes about 9% of the screen, FULL about 30%.
+- **Banner lanes** (`bannerLanes.ts`): `Game.lanes` (`BannerLanes`) gives each of TOP, WARN, NEWS one claim at a time: priority Danger > Arrival > Objective >
+  Tip, the first of equal priority stays, claims time out, sources renew each frame (`post`) with no allocation. TOP (row 3 from the top, `SLOT`/`topRow`):
+  arrival card (DOM `#card`, placed by `cardTick`, hidden with `.held`), Sortie stage banner, WAVE INBOUND (danger), guide NEXT line with its tip (one claim).
+  WARN: the warnings line above the block. NEWS (row 1): scan toast, news, radio, one line at a time (`ScanDisplay.lanes`). Sortie header moved one row down.
+  A Sortie skips the arrival card (its own banner says it).
+- **Menus** (`gameScreens.ts`): Free flight, Dogfight and the pause screen's fight start go through the `modeask` confirm (Launch first) on every input (keys, click,
+  tap); the Sortie and New voyage already asked. A root opens on its primary action and a launched mode no longer leaves the cursor on itself; Options remembers
+  its last row (`memo`); the first mouse-move over a newly opened screen only notes the pointer (browsers send one when a screen appears under a still pointer,
+  which moved the cursor and started modes by accident). The F key in flight is unchanged (it has its own fight advice confirm).
 
 ## Not built / known gaps
 - Capital ships beyond the single pirate dreadnought; faction wars (deferred); living galaxy (M8: no ticks, prices and
