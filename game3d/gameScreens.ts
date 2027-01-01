@@ -281,6 +281,10 @@ E       dock at a station (a Voyage only): near its bay and slow;
 X       hold within 6 km of a station: auto-approach, the nose turns
         to the bay and the ship flies in slowly; any control, or
         letting go, takes it back
+I       travel autopilot: with a target set (T, the system map, or the
+        contract's station, set on arrival) it turns, cruises round
+        planets and the star, slows and stops short of it; any control,
+        a hostile close or a hit takes it back. I again stops it
 Space / left mouse (hold)   fire the gun (the GUN bar by ALTITUDE is its
         heat: the pulse fires as long as you hold, slower when hot; the
         spread and beam lock at HOT until they cool); not near a station; firing
@@ -379,6 +383,7 @@ const TOUCH_HELP = `LEFT THUMB  tilt the phone to steer (or drag, with the stick
 RIGHT THUMB FIRE (hold), MSL missile, BOOST, TGT next target.
             DOCK shows by a station, slow; FIGHT starts or ends a
             dogfight; STOP JUMP cancels a charging jump.
+            GO TO (with a target set) flies you there; any touch takes over.
 ⋯           more: strafe, level, scan, auto-approach, gun, radar.
 ≡           the menu: pause, map, chart, codex, help, touch settings.
 ⌖           recentre the tilt. Touch settings: sensitivity, invert,

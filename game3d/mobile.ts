@@ -130,7 +130,7 @@ export function stickVector(dx: number, dy: number, radius = STICK_RADIUS, dead 
 
 // ------------------------------------------------------------------ the buttons
 
-export type ButtonId = 'fire' | 'missile' | 'boost' | 'brake' | 'rollL' | 'rollR' | 'target' | 'cruise' | 'dock' | 'fight' | 'restart' | 'jumpStop'
+export type ButtonId = 'fire' | 'missile' | 'boost' | 'brake' | 'rollL' | 'rollR' | 'target' | 'cruise' | 'dock' | 'fight' | 'restart' | 'jumpStop' | 'travel'
   | 'menu' | 'more' | 'recenter' | 'weapon' | 'scan' | 'approach' | 'level' | 'strafeL' | 'strafeR' | 'strafeU' | 'strafeD' | 'radarIn' | 'radarOut' | 'legend' | 'hud' | 'throttle';
 
 export interface ButtonDef {
@@ -144,7 +144,7 @@ export const BUTTONS: Readonly<Record<ButtonId, ButtonDef>> = Object.freeze({
   target: B('target', 'TGT', 'KeyT', 'tap', 50), cruise: B('cruise', 'CRUISE', 'KeyY', 'tap', 50), dock: B('dock', 'DOCK', 'KeyE', 'tap', 60),
   fight: B('fight', 'FIGHT', 'KeyF', 'tap', 50), restart: B('restart', 'AGAIN', 'KeyB', 'tap', 50), jumpStop: B('jumpStop', 'STOP JUMP', 'KeyJ', 'tap', 50),
   menu: B('menu', '\u2261', 'Escape', 'tap', 48), more: B('more', '\u22EF', '', 'tap', 44), recenter: B('recenter', '\u2316', '', 'tap', 44),
-  weapon: B('weapon', 'GUN', 'KeyU', 'tap', 48), scan: B('scan', 'SCAN', 'KeyQ', 'hold', 48), approach: B('approach', 'AUTO', 'KeyX', 'hold', 48),
+  weapon: B('weapon', 'GUN', 'KeyU', 'tap', 48), scan: B('scan', 'SCAN', 'KeyQ', 'hold', 48), approach: B('approach', 'AUTO', 'KeyX', 'hold', 48), travel: B('travel', 'GO TO', 'KeyI', 'tap', 50),
   level: B('level', 'LEVEL', 'KeyL', 'tap', 48), strafeL: B('strafeL', '\u25C0', 'KeyZ', 'hold', 46), strafeR: B('strafeR', '\u25B6', 'KeyC', 'hold', 46),
   strafeU: B('strafeU', '\u25B2', 'KeyR', 'hold', 46), strafeD: B('strafeD', '\u25BC', 'KeyG', 'hold', 46),
   radarIn: B('radarIn', 'R-', 'BracketLeft', 'tap', 44), radarOut: B('radarOut', 'R+', 'BracketRight', 'tap', 44),
@@ -164,13 +164,15 @@ export interface TouchState {
   approach: boolean;
   /** Tilt steering is live (the sensor works and the preference is tilt): the stick is hidden. */
   tilt: boolean;
+  /** A target is set that the travel autopilot can fly to (or it is flying: the button says STOP). */
+  travel: boolean; travelOn: boolean;
   /** The extra pad is open. */
   more: boolean;
   /** A weapon select is worth showing (more than one gun). */
   guns: boolean;
 }
 export function newTouchState(): TouchState {
-  return { view: 'none', screen: '', typing: false, fight: false, sortie: false, voyage: false, canDock: false, charging: false, hasMissiles: false, approach: false, tilt: false, more: false, guns: true };
+  return { view: 'none', screen: '', typing: false, fight: false, sortie: false, voyage: false, canDock: false, charging: false, hasMissiles: false, approach: false, tilt: false, travel: false, travelOn: false, more: false, guns: true };
 }
 
 /** The flight buttons shown now, by rule: the contextual ones appear only when they can be used. Never allocates beyond
@@ -185,6 +187,7 @@ export function visibleButtons(s: Readonly<TouchState>): ButtonId[] {
   if (s.canDock && !s.fight && !s.sortie) out.push('dock');
   if (s.charging && s.voyage && !s.fight) out.push('jumpStop');
   if (s.approach && s.voyage && !s.fight && !s.sortie && !s.more) out.push('approach');
+  if (s.travel && !s.fight && !s.sortie) out.push('travel');
   if (!s.sortie) out.push('fight');
   if (s.fight) out.push('restart');
   if (s.more) {
@@ -202,6 +205,7 @@ export interface DrawerItem { id: string; label: string; code?: string; act?: 'f
 export function drawerItems(s: Readonly<Pick<TouchState, 'fight' | 'sortie' | 'voyage' | 'tilt'>>): DrawerItem[] {
   const out: DrawerItem[] = [{ id: 'pause', label: 'PAUSE / OPTIONS', code: 'Escape' }];
   if (!s.fight) out.push({ id: 'map', label: 'SYSTEM MAP', code: 'Tab' });
+  if (!s.fight && !s.sortie) out.push({ id: 'travel', label: 'TRAVEL TO TARGET / STOP', code: 'KeyI' });
   if (!s.fight && !s.sortie) { out.push({ id: 'chart', label: 'GALAXY CHART', code: 'KeyM' }, { id: 'codex', label: 'CODEX', code: 'KeyN' }); }
   out.push({ id: 'help', label: 'HELP', code: 'F1' });
   out.push({ id: 'touch', label: 'TOUCH SETTINGS', act: 'touchSettings' });
@@ -259,6 +263,7 @@ export function layoutButtons(w: number, h: number, ids: readonly ButtonId[], le
   put('dock', fx - 150, fy - 70);
   put('jumpStop', fx - 150, fy - 70);
   put('approach', fx - 150, fy - 136);
+  put('travel', fx - 182, fy - 12);
   // the right edge's column under the menu button: more, recentre, then the contextual fight
   put('more', w - m - 24, m + 24 + 56, true);
   put('recenter', w - m - 24, m + 24 + 112, true);
@@ -293,7 +298,7 @@ export function touchLine(s: string): string {
  *  before a screen is laid out, so its width follows the new words. */
 export function touchText(s: string): string {
   return s
-    .replace(/HOLD X\b/g, 'HOLD AUTO').replace(/\bX AUTO-APPROACH\b/g, 'AUTO-APPROACH').replace(/E TO DOCK/g, 'TAP DOCK').replace(/DOCK: E\b/g, 'DOCK: TAP')
+    .replace(/\(T, OR THE SYSTEM MAP\)/g, '(TGT, OR THE MENU MAP)').replace(/HOLD X\b/g, 'HOLD AUTO').replace(/\bX AUTO-APPROACH\b/g, 'AUTO-APPROACH').replace(/E TO DOCK/g, 'TAP DOCK').replace(/DOCK: E\b/g, 'DOCK: TAP')
     .replace(/ \(S\)/g, '').replace(/ \(E\)/g, '').replace(/\bJ CANCELS IT/g, 'STOP JUMP CANCELS IT')
     .replace(/Arrows or WASD move and change/g, 'Tap or swipe')
     .replace(/Arrows or W S move/g, 'Tap or swipe')

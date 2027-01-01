@@ -158,6 +158,8 @@ export class ScanDisplay {
   dismissNews(): void { this.newsAge = NEWS_S; }
   /** A ship's radio line (trafficRadio.ts): a third, dim line under the toast and the news, for RADIO_S seconds. */
   radio(text: string): void { this.radioText = text; this.radioAge = 0; }
+  /** Any of the toast, the news or the radio line is up (the phone holds the tips and the radio back for one another, P14a). */
+  get busy(): boolean { return this.toastAge < TOAST_S || this.newsAge < NEWS_S || this.radioAge < RADIO_S; }
   get radioLine(): string { return this.radioAge < RADIO_S ? this.radioText : ''; }
   clear(): void { this.report = null; this.disc = null; this.toastAge = TOAST_S; this.newsAge = NEWS_S; this.radioAge = RADIO_S; }
 
@@ -191,7 +193,7 @@ export class ScanDisplay {
       for (let j = -1; j <= t.length; j++) canvas.gap(x0 + j, y, P, R, FLAGS);
     }
     const rt = this.radioLine;
-    if (rt && rows >= 8 && rt.length <= (tb ? room : cols - 4)) {
+    if (rt && rows >= 8 && rt.length <= (tb ? room : cols - 4) && !(tb && (lines[0] || lines[1]))) {   // on a phone the radio waits for the toast and the news
       // the radio: dimmer, a row below the others, fading in its last second
       const y = tb && !inBand ? rows - this.below - 4 : rows - 4, x0 = inBand ? this.bandX + ((this.bandW - rt.length - 2) >> 1) : tb ? Math.max(2, Math.min((cols - rt.length - 2) >> 1, this.roomW - rt.length - 2)) : (cols - rt.length - 2) >> 1, k = 0.72 * Math.min(1, (RADIO_S - this.radioAge) / 1.0);
       canvas.text(x0, y, '~ ' + rt, P, R, STYLE.row, k, FLAGS);

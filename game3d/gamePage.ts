@@ -359,6 +359,7 @@ function play(): void {
     if (game.station.prompt && game.station.canDock && game.approachHud.box.w === 0 && !game.dog && !active.docked && !launching) { i.alert = game.station.prompt; i.alertLevel = 'low'; }
     else if (hz.alert) { i.alert = hz.alert; i.alertLevel = hz.alertLevel; }
     else if (game.approach.line && !game.dog && !active.docked) { i.alert = game.approach.line; i.alertLevel = 'low'; }
+    else if (game.travel.on && game.travel.line && !game.dog && !active.docked) { i.alert = game.travel.line; i.alertLevel = 'low'; }
     else if (game.station.prompt && game.approachHud.box.w === 0 && !game.dog && !active.docked && !launching) { i.alert = game.station.prompt; i.alertLevel = 'low'; }
     else if (ambush >= 0 && game.dog) { i.alert = ambushDone ? AMBUSH_CLEARED : AMBUSH_ON; i.alertLevel = ambushDone ? 'low' : 'critical'; }
     else if (sv.alert) { i.alert = sv.alert; i.alertLevel = sv.alertLevel; }
@@ -729,6 +730,16 @@ function play(): void {
   /** The kind of hostile that last hurt the pilot and when (Voyage clock): the DESTROYED screen names it. */
   let deathBy = -1, deathAt = -99;
   const targetCache = { seed: -1, id: -1 };
+  /** The contract whose destination was last set as the target in-system (memory only: one pin per offer, a cleared target stays cleared). */
+  let pinnedJob = '';
+  /** The survey world named `name` as the target, when it is in this system. */
+  function pinBody(name: string): boolean {
+    const i = game.system.bodies.findIndex(b => bodyName(b) === name);
+    if (i < 0 || !game.setCourse(i)) return false;
+    return true;
+  }
+  const jobWords = (j: { kind: number; units: number; com: number; bodyName: string }): string =>
+    j.kind === 0 ? `DELIVER ${j.units} ${GOOD_NAMES[j.com] ?? 'GOODS'}` : `CHART ${j.bodyName}`;
   /** The first hour is safe: no pack and no ambush before the second station is docked at (or 20 minutes), review P1/P3. */
   const safeStart = (): boolean => !!active && starterSafe(active);
   function guideTick(seconds: number): void {
@@ -745,6 +756,15 @@ function play(): void {
     for (let i = 0; i < v.jobs.length; i++) if (v.jobs[i].kind === 0) { job = v.jobs[i]; break; }
     if (targetCache.seed !== g.seed) { targetCache.seed = g.seed; targetCache.id = starterTarget(g.seed)?.id ?? -1; }
     c.docked = v.docked; c.flying = flying; c.flown = guideFlown; c.here = g.st.current; c.hereName = game.system.name;
+    let work: (typeof v.jobs)[number] | undefined;   // the job the guide follows: a delivery, a survey or a hunt
+    for (let i = 0; i < v.jobs.length; i++) if (v.jobs[i].kind !== 1 || !work) { work = v.jobs[i]; if (work.kind !== 1) break; }
+    c.jobKind = work ? work.kind : -1; c.jobSystem = work ? work.to : -1; c.jobSystemName = work ? g.systems[work.to]?.name ?? '' : '';
+    c.jobText = work ? jobWords(work) : ''; c.jobDone = work ? work.got : 0; c.jobNeed = work ? work.kills : 0;
+    c.touch = touch.on; c.travelOn = game.travel.on && game.travel.state !== 'hold'; c.targetSet = game.target.index >= 0;
+    game.jobGoal = work && work.kind !== 1 && g.systems[work.to] ? { system: work.to, text: jobWords(work) } : null;
+    if (work && work.kind !== 1 && game.system.id === work.to && pinnedJob !== work.key && flying) {
+      if (work.kind === 0 ? game.pinStation() : pinBody(work.bodyName)) { pinnedJob = work.key; game.scanned.announce(work.kind === 0 ? 'CONTRACT STATION SET AS TARGET' : 'SURVEY WORLD SET AS TARGET'); }
+    }
     c.target = job ? job.to : targetCache.id;
     const ts = g.systems[c.target];
     c.targetName = ts ? ts.name : ''; c.stationName = game.station.shown ? game.station.name : '';
@@ -778,7 +798,7 @@ function play(): void {
     if (st) { stationAt.x = st.x + o.x; stationAt.y = st.y + o.y; stationAt.z = st.z + o.z; }
     fs.step(frozen ? 0 : Math.min(seconds, 0.1), v.clock, foeAt, game.session.ship.vel, st ? stationAt : null);
     if (fs.damage > 0 && !destroyed(v.hull)) hurt(v.hull, fs.damage);
-    if (fs.damage > 0) { deathBy = fs.lastBy; deathAt = v.clock; }
+    if (fs.damage > 0) { deathBy = fs.lastBy; deathAt = v.clock; game.travel.cancel('HULL HIT'); }
     if (fs.damage > 0 || fs.kills > killSeen) game.scanned.dismissNews();   // a fight clears the travel messages (B6)
     if (fs.news) { game.scanned.announce(fs.news); fs.news = ''; }
     if (fs.radio) { game.scanned.radio(fs.radio); fs.radio = ''; }
@@ -872,7 +892,7 @@ function play(): void {
       },
     }) };
     charge = IDLE; crushSeen = 0;
-    dead = false; dying = -1; game.hideShip = false; fought.on = false; seenFor = null; ambush = -1; menu.forget(); game.foes.reset(); game.approach.reset(); game.salvage.reset(); game.traffic.reset(); shipScan.reset(); game.pickups.clear(); game.signals.reset(); game.hazards.dispose(); game.large.reset();
+    dead = false; dying = -1; game.hideShip = false; fought.on = false; seenFor = null; ambush = -1; menu.forget(); game.foes.reset(); game.approach.reset(); game.travel.reset(); game.salvage.reset(); game.traffic.reset(); shipScan.reset(); game.pickups.clear(); game.signals.reset(); game.hazards.dispose(); game.large.reset();
     voyageNote = null; docking = null; launching = null; repairedNow = false; pendingDock = false;
     game.foes.scripted = true; game.foes.hpMul = hard ? 1.4 : 1; foesWere = false;
     game.title = false;
@@ -1357,7 +1377,7 @@ function play(): void {
     const st = game.station;
     if (!active || dead || game.dog || docking || active.docked || !st.def || !st.canDock || controls.paused || cover.up || hyperBusy(hyper)) return;
     abandon();
-    game.approach.reset();
+    game.approach.reset(); game.travel.reset();
     const ship = game.session.ship;
     Object.assign(dockFrom, ship.pos); Object.assign(dockFromQ, ship.q);
     dockedPose(st.def, game.flight.origin, dockTo); poseQ(dockTo, dockToQ);
@@ -1704,6 +1724,7 @@ function play(): void {
   function jump(to: Jump): void {
     if (docking || launching) return;   // the glide into the station and the launch are not interrupted by the pause menu
     if (game.dog) { game.endFight(); refresh(); } // silent at once
+    game.travel.reset();
     controls.neutral();
     cover.show(to, performance.now());
     // a HELIX destination asked for from another system (Free flight, a new voyage): HELIX is made under the cover
@@ -1737,7 +1758,7 @@ function play(): void {
     if (dead && a !== 'readout') return;   // behind the DESTROYED screen only the readout key works
     if (game.title || ((cover.up || hyperBusy(hyper)) && a !== 'readout')) return; // one thing at a time
     if ((docking || active?.docked) && a !== 'readout' && a !== 'hud') return;   // docked: no fight, no map, no jump
-    if (sortie && (a === 'dock' || a === 'chart' || a === 'codex' || a === 'fight' || a === 'place' || a === 'restart')) return;   // a sortie is one flight: no station, chart, codex, dogfight or restart
+    if (sortie && (a === 'dock' || a === 'chart' || a === 'codex' || a === 'fight' || a === 'place' || a === 'restart' || a === 'travel')) return;   // a sortie is one flight: no station, chart, codex, dogfight or restart
     if (a === 'dock') { tryDock(); return; }
     if (a === 'map') { openMap(); return; }
     if (a === 'chart') { openMap(true); return; }
@@ -1789,7 +1810,7 @@ function play(): void {
         if (command.mode === 'new' && store) eraseVoyage(store);
         active = v; applyShip();
         charge = IDLE; crushSeen = 0;
-        dead = false; dying = -1; game.hideShip = false; fought.on = false; seenFor = null; ambush = -1; menu.forget(); game.foes.reset(); game.approach.reset(); game.salvage.reset(); game.traffic.reset(); shipScan.reset(); game.pickups.clear(); game.signals.reset(); game.hazards.dispose(); game.large.reset();
+        dead = false; dying = -1; game.hideShip = false; fought.on = false; seenFor = null; ambush = -1; menu.forget(); game.foes.reset(); game.approach.reset(); game.travel.reset(); game.salvage.reset(); game.traffic.reset(); shipScan.reset(); game.pickups.clear(); game.signals.reset(); game.hazards.dispose(); game.large.reset();
         voyageNote = null; docking = null; launching = null; repairedNow = false;
         pendingDock = v.docked;   // a new voyage, or one saved docked: opens docked at the station
         game.title = false;
@@ -1976,6 +1997,7 @@ function play(): void {
     t.fight = !!dog; t.sortie = !!sortie && !sortie.ended; t.voyage = !!active;
     t.canDock = !!active && !active.docked && !dead && !dog && game.station.canDock && !!game.station.def;
     t.charging = charge.kind === 'charging';
+    t.travel = game.canTravel; t.travelOn = game.travel.on;
     t.approach = game.approachHud.model.state !== 'hidden' && !!game.station.def;
     t.hasMissiles = game.hud.input.missiles >= 0 || !!dog;
     t.guns = !dog;

@@ -44,7 +44,7 @@ export interface Chart {
   /** The sites known (sites.ts), seen from above: absent or empty where none shows. */
   readonly sites?: readonly ChartSite[];
   /** The system's station (stations.ts), seen from above: absent where none shows. */
-  readonly station?: { readonly name: string; readonly x: number; readonly z: number; /** Its type (stations.ts StationType), absent: a depot. */ readonly type?: number };
+  readonly station?: { readonly name: string; readonly x: number; readonly z: number; /** Its type (stations.ts StationType), absent: a depot. */ readonly type?: number; /** The active contract ends here: its words (P14a). */ readonly job?: string };
   /** The ambient ships in range, seen from above (traffic.ts): absent or empty where none shows. */
   readonly traffic?: readonly { readonly x: number; readonly z: number }[];
 }
@@ -236,7 +236,7 @@ export function layoutMap(chart: Chart, selected: number, cols: number, rows: nu
   // the station: the glyph of its type where it is
   if (chart.station) {
     const at = spot(chart.station.x, chart.station.z), look = lookOf(chart.station.type ?? 0);
-    if (at) mark(at.x, at.y, look.glyph, look.tag);
+    if (at) { mark(at.x, at.y, look.glyph, look.tag); if (chart.station.job) mark(at.x + 1, at.y, '◆', MAP.course); }
   }
   // ambient ships: neutral grey dots
   for (const t of chart.traffic ?? []) {
@@ -402,6 +402,7 @@ export function layoutMap(chart: Chart, selected: number, cols: number, rows: nu
       }
     }
     if (chart.station) row(`${lookOf(chart.station.type ?? 0).glyph} ${chart.station.name}`, lookOf(chart.station.type ?? 0).tag);
+    if (chart.station?.job) row(`◆ CONTRACT: ${chart.station.job}`, MAP.course);
     if (chart.sites?.length) row(`${chart.sites.length} SITE${chart.sites.length === 1 ? '' : 'S'} KNOWN`, STYLE.text);
     if (chart.traffic?.length) row(`${chart.traffic.length} SHIPS IN RANGE`, MAP.traffic);
     if (sel && setY > box.y + 1) {

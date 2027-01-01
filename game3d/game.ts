@@ -5,6 +5,7 @@ import { holo } from './holo';
 import { ChaseCamera, swayCamera } from './camera';
 import type { Action, Controls } from './controls';
 import { Approach, manualInput } from './approach';
+import { STATION_STOP, Travel, type TravelWorld, clearOf, newTravelWorld } from './travel';
 import type { Input, ShipState } from './flight';
 import { MODS, type Mods, PACE, SHIP, TRAVEL_PACE, setShip } from './shipMods';
 import { HULL_IDS, hullIndex, hullModel } from './hullMeshes';
@@ -19,7 +20,7 @@ import { makeGround } from './gameGround';
 import type { GameRenderer } from './gameRenderer';
 import { arrivalPose } from './hyperspace';
 import { type Arc, MINI, NavHud, heightOf, newNavView } from './navHud';
-import { touch } from './mobile';
+import { touch, touchText } from './mobile';
 import { Scanner } from './scan';
 import { Signals } from './surfaceSignals';
 import { Large } from './largeSites';
@@ -34,7 +35,7 @@ import { noseOf } from './dogMath';
 import { Salvage, isSalvageKind, placeCaches } from './salvage';
 import { Hazards } from './hazards';
 import { Poi } from '../src/sim/galaxy';
-import { SITE_GLYPH, Sites, siteTint } from './sites';
+import { SITE_GLYPH, Sites, keepOut, siteTint } from './sites';
 import { type Pose, Station, poseQ, stationOf } from './stations';
 import { StationPainter } from './stationDraw';
 import { ROLES, TRAFFIC_CAP, Traffic } from './traffic';
@@ -231,6 +232,7 @@ export class Game {
       onSwitch: () => this.leaveFight(),
       camera: this.camera,
     });
+    this.tworld = { ...newTravelWorld(0), rel: this.flight.rel, clear: system.bodies.map(clearOf), sun: this.sun, station: this.station.rel };
     this.nav = new NavHud(newNavView(this.names, system.bodies.map(b => b.radius), system.name, system.starName, this.flight.rel));
     this.nav.view.sites = this.sites;
     this.nav.view.signals = this.signals;
@@ -369,6 +371,7 @@ export class Game {
       case 'hud': this.extras.visible = !this.extras.visible; break;
       case 'fight': this.toggleFight(); break;
       // the page's own: the readout, the next start (jumpFor) and the map
+      case 'travel': if (!this.dog && !this.title && !this.controls.paused) { const m = this.engageTravel(); if (m) this.scanned.announce(touch.on ? touchText(m) : m); } break;
       case 'readout': case 'place': case 'map': case 'chart': case 'codex': case 'help': case 'cancel': case 'dock': break;
       // the radar's range: a step closer in or farther out (the keys [ and ]); its legend is the page's (remembered)
       case 'radarIn': this.nav.zoomBy(-1); break;
@@ -422,13 +425,76 @@ export class Game {
   /** The docking approach assist (approach.ts): X held near the station. Its state line is in the warnings. */
   readonly approach = new Approach();
   private assisting = false;
+  /** The travel autopilot (travel.ts): I with a target set. Its line is in the warnings, its notices in the news. */
+  readonly travel = new Travel();
+  private readonly tworld: TravelWorld;
+  private travelHits = 0;
+  /** The contract's goal in this Voyage (the page sets it, in memory only): the system and the words for the map; null: none. */
+  jobGoal: { system: number; text: string } | null = null;
   /** Each flight step outside a fight, before the ship moves: the assist reads the controls and may fly the ship. */
   private assist(ship: ShipState, input: Input): void {
-    const motion = this.controls.takeMotion(), st = this.station;
-    const flew = st.shown && !!st.def && this.approach.step(this.controls.approaching, manualInput(input, motion.x, motion.y), ship, st.rel, st.def.axis, input);
+    const motion = this.controls.takeMotion(), st = this.station, tr = this.travel;
+    const manual = manualInput(input, motion.x, motion.y);
+    let flew = st.shown && !!st.def && this.approach.step(this.controls.approaching, manual, ship, st.rel, st.def.axis, input);
     if (!st.shown) this.approach.reset();
+    if (tr.on) {
+      if (this.controls.approaching) tr.cancel('APPROACH TAKES OVER');
+      else if (!flew) flew = this.flyTravel(ship, input, motion.x, motion.y);
+    }
     if (this.assisting && !flew) this.controls.neutral();   // the reticle it flew by is centred again
     this.assisting = flew;
+  }
+
+  /** The goal of travel to point `i` written into the travel world: false where it cannot be flown to (a ship, a site not shown). */
+  private goal(i: number): boolean {
+    const w = this.tworld, n = this.system.bodies.length, p = this.points[i];
+    if (!p || i >= this.foeIndex || i > this.stationIndex || !this.usable(i)) return false;
+    w.to.x = p.x; w.to.y = p.y; w.to.z = p.z;
+    w.body = -1; w.isStation = false;
+    if (i < n) {
+      const b = this.system.bodies[i];
+      w.body = i; w.stop = Math.max(b.radius * 1.5, b.ring ? keepOut(b) * 1.05 : 0) + 1500;
+    } else if (i === this.stationIndex) { w.isStation = true; w.stop = STATION_STOP; }
+    else w.stop = Math.max(3500, this.sites.radius[i - n] * 1.3 + 1500);
+    return true;
+  }
+
+  private flyTravel(ship: ShipState, input: Input, mx: number, my: number): boolean {
+    const w = this.tworld, tr = this.travel, st = this.station, fs = this.foes;
+    if (!this.goal(tr.target)) { tr.cancel('THE TARGET IS GONE'); return false; }
+    w.stationShown = st.shown;
+    const o = this.flight.origin; w.sun.x = -o.x; w.sun.y = -o.y; w.sun.z = -o.z;
+    const hit = this.session.ship.hits !== this.travelHits; this.travelHits = this.session.ship.hits;
+    const threat = hit ? 'HIT' : fs.enabled && fs.hostiles > 0 && fs.nearest < 9_000 ? 'HOSTILE NEARBY' : '';
+    const stick = this.controls.stickX !== 0 || this.controls.stickY !== 0;
+    const manual = Travel.manual(input, mx, my, stick, touch.on && touch.prefs.autoThrust);
+    return tr.step(w, ship, input, 1 / 60, manual, threat);
+  }
+
+  /** I: starts the autopilot for the target, or stops it. Returns the notice for the pilot ('' none). */
+  engageTravel(): string {
+    const tr = this.travel;
+    if (tr.on) { tr.cancel('STOPPED'); return ''; }
+    if (this.dog || this.title || this.sortieRun) return '';
+    const i = this.target.index;
+    if (i < 0) return 'TRAVEL: PICK A TARGET FIRST (T, OR THE SYSTEM MAP)';
+    if (!this.goal(i)) return 'TRAVEL: THAT TARGET CANNOT BE FLOWN TO';
+    const ship = this.session.ship, w = this.tworld;
+    if (Math.hypot(w.to.x - ship.pos.x, w.to.y - ship.pos.y, w.to.z - ship.pos.z) < w.stop + 400) return 'TRAVEL: YOU ARE ALREADY THERE';
+    if (this.foes.enabled && this.foes.hostiles > 0 && this.foes.nearest < 9_000) return 'TRAVEL: HOSTILES NEAR, THE AUTOPILOT WILL NOT ENGAGE';
+    this.travelHits = ship.hits;
+    tr.engage(i, this.names[i] || 'TARGET', touch.on && touch.prefs.autoThrust);
+    return `TRAVEL TO ${tr.name}: ANY CONTROL TAKES OVER`;
+  }
+
+  /** Whether the GO button has something to do: a target the autopilot can fly to is set, or it is flying. */
+  get canTravel(): boolean { const i = this.target.index; return this.travel.on || (i >= 0 && i <= this.stationIndex && !this.dog && !this.sortieRun && this.usable(i)); }
+
+  /** The contract's station becomes the target (once per offer, on arrival: the page says which; the arrival's own target gives way). */
+  pinStation(): boolean {
+    if (!this.station.shown || this.dog) return false;
+    this.target.index = this.target.first = this.stationIndex;
+    return true;
   }
 
   /** The ship put at a pose by the station (stations.ts: docked, launched, the docking glide), nose along its `fwd` at
@@ -445,7 +511,10 @@ export class Game {
   }
 
   /** What the system map shows now. */
-  chart(): Chart { return chartOf(this.flight, this.target.index, this.given, this.sites, this.station.shown ? this.station : null, this.traffic); }
+  chart(): Chart {
+    const c = chartOf(this.flight, this.target.index, this.given, this.sites, this.station.shown ? this.station : null, this.traffic);
+    return this.jobGoal && c.station && this.jobGoal.system === this.system.id ? { ...c, station: { ...c.station, job: this.jobGoal.text } } : c;
+  }
 
   /** The pilot's names for the bodies, by index ('' for none; an empty list: none at all). The radar's readout and the
    *  target marker read the names array, which is changed in place. */
@@ -500,6 +569,9 @@ export class Game {
     const { extras } = this, covered = !!this.panel, hudOn = extras.visible && !covered;
     extras.update(seconds);
     this.scanned.update(seconds);
+    if (extras.guide) extras.guide.hold = touch.on && (this.scanned.busy || extras.warn.list.length > 0);
+    if (this.dog && this.travel.on) this.travel.cancel('FIGHT');
+    if (this.travel.note) { this.scanned.announce(touch.on ? touchText(this.travel.note) : this.travel.note); this.travel.note = ''; }
     if (!dog && !covered && !this.title) {
       const line = this.radio.step(seconds, this.stationClock, this.traffic, this.session.ship.pos);
       if (line) this.scanned.radio(line);
@@ -650,7 +722,7 @@ export class Game {
     const nose = noseOf(this.gunNose, ship.q);
     sh.seek(dt, w, this.hazards, ship.pos.x, ship.pos.y, ship.pos.z, nose.x, nose.y, nose.z, armed && !safe);
     const shots = w.step(dt, this.session.pos, this.session.q, ship.vel, this.controls.fire, armed, safe);   // from the ship as drawn. Firing moves neither the ship nor the view (L1: no recoil)
-    if (shots > 0) { ship.cruising = false; this.approach.cancel(); }
+    if (shots > 0) { ship.cruising = false; this.approach.cancel(); this.travel.cancel('FIRING'); }
     sh.step(dt, w, this.hazards);
     for (let d = 0; d < sh.dropN; d++) {
       if (sh.dropOre[d] > 0) this.pickups.spawn(PickKind.Ore, sh.dropX[d], sh.dropY[d], sh.dropZ[d], sh.dropOre[d]);

@@ -51,9 +51,15 @@ export interface GuideCtx {
   /** The fuel and the cheapest jump's fuel (0: none in range), and whether the pilot sits in a scooping band. */
   fuel: number; fuelNeed: number; scooping: boolean;
   /** The pilot was destroyed since the last launch (shows the relaunch tip once). */ relaunched: boolean;
+  /** P14a: the active contract the guide follows (kind 0 deliver, 1 hunt, 2 survey; -1 none), its system and that system's name,
+   *  what it asks in words, and a hunt's kills got and needed. */
+  jobKind: number; jobSystem: number; jobSystemName: string; jobText: string; jobDone: number; jobNeed: number;
+  /** A phone (touch wording for the tips and lines), the autopilot flying, a target set. */
+  touch: boolean; travelOn: boolean; targetSet: boolean;
 }
 export const newGuideCtx = (): GuideCtx => ({ docked: true, flying: false, flown: 0, here: 0, hereName: '', target: -1, targetName: '', stationName: '', stationDist: Infinity,
-  hostiles: 0, charging: false, boosted: false, fuel: 100, fuelNeed: 0, scooping: false, relaunched: false });
+  hostiles: 0, charging: false, boosted: false, fuel: 100, fuelNeed: 0, scooping: false, relaunched: false,
+  jobKind: -1, jobSystem: -1, jobSystemName: '', jobText: '', jobDone: 0, jobNeed: 0, touch: false, travelOn: false, targetSet: false });
 
 const TIPS: readonly string[] = [
   'MOUSE STEERS: MOVE THE + AWAY FROM THE CENTRE.   W / S THRUST AND BRAKE   A / D ROLL',
@@ -66,6 +72,32 @@ const TIPS: readonly string[] = [
   'YOU RELAUNCHED AT HELIX. SCRAP AND MODULES ARE KEPT; UNSOLD DATA AND CARGO ARE LOST',
   'SCOOPING FUEL: STAY IN THE BAND, THE FUEL BAR CLIMBS',
 ];
+
+/** What a phone says where the keyboard's tip talks of the mouse and keys (the others are the same). */
+const TOUCH_TIPS: Readonly<Partial<Record<number, string>>> = {
+  [Tip.Steer]: 'DRAG ON THE LEFT OF THE SCREEN TO STEER. FIRE AND BOOST ARE THE BUTTONS ON THE RIGHT, BRAKE AND ROLL ON THE LEFT',
+  [Tip.Boost]: 'HOLD BOOST WHILE THE THROTTLE IS ON: THE BOOST BAR DRAINS AND REFILLS',
+  [Tip.Fire]: 'HOSTILES: HOLD FIRE. TGT PICKS A TARGET, THE RED ARROWS SHOW WHERE THEY ARE',
+  [Tip.Approach]: 'HOLD AUTO NEAR THE STATION TO APPROACH, THEN TAP DOCK WHEN YOU ARE SLOW AND CLOSE',
+  [Tip.Charge]: 'THE JUMP CHARGES FOR A FEW SECONDS: KEEP CLEAR OF FIGHTS. STOP JUMP CANCELS IT',
+};
+const tipText = (i: number, touch: boolean): string => (touch ? TOUCH_TIPS[i] : undefined) ?? TIPS[i];
+
+/** The line for an active contract (P14a): where to fly, then to dock, then what it asks; else ''. Hunts count kills. */
+function jobWords(c: GuideCtx): string {
+  if (c.jobKind < 0) return '';
+  const there = c.here === c.jobSystem, T = c.touch;
+  if (c.jobKind === 1) return c.hostiles > 0 ? `HUNT: ${c.jobDone} OF ${c.jobNeed} DOWN, FIRE ON THE RED MARKS` : `HUNT: ${c.jobDone} OF ${c.jobNeed} DOWN, HOSTILES COME TO YOU AROUND HERE`;
+  const what = c.jobKind === 0 ? c.jobText : c.jobText;
+  if (!there) return c.jobKind === 0 ? `${what}: JUMP TO ${c.jobSystemName} (${T ? 'MENU, CHART' : 'M'}), THEN DOCK AT ITS STATION` : `${what} IN ${c.jobSystemName}: JUMP THERE (${T ? 'MENU, CHART' : 'M'})`;
+  if (c.travelOn) return `${c.jobKind === 0 ? 'FLYING TO THE STATION' : 'FLYING TO THE WORLD'}: ${T ? 'ANY TOUCH' : 'ANY KEY'} TAKES OVER`;
+  if (c.jobKind === 0) {
+    if (c.docked) return `${what}: DOCKED, THE GOODS ARE DELIVERED ON ARRIVAL`;
+    if (c.stationDist < 9000) return `${what}: ${T ? 'HOLD AUTO TO APPROACH, THEN TAP DOCK' : 'HOLD X TO AUTO-APPROACH, THEN DOCK (E)'}`;
+    return c.targetSet ? `${what}: ${T ? 'TAP GO TO' : 'PRESS I'} FOR THE AUTOPILOT, THEN ${T ? 'TAP DOCK' : 'DOCK (E)'}` : `${what}: TARGET THE STATION (${T ? 'TGT' : 'T'}), AUTOPILOT, THEN DOCK`;
+  }
+  return c.targetSet ? `${what}: ${T ? 'TAP GO TO' : 'PRESS I'} FOR THE AUTOPILOT, THEN HOLD ${T ? 'SCAN' : 'Q'}` : `${what}: TARGET THE WORLD (${T ? 'TGT' : 'T'}), THEN SCAN IT`;
+}
 
 /** The objective's words, by step and where the pilot is. Built only when the situation changes. */
 function words(step: number, c: GuideCtx, v: Pick<Voyage, 'scrap' | 'data' | 'jobs'>): string {
@@ -90,6 +122,8 @@ export class Guide {
   line = ''; step = -1;
   /** The tip showing ('' none) and how bright it is (0 to 1). */
   tip = ''; tipK = 0;
+  /** A phone with other lines up (news, radio, a warning): a tip waits, its clock stopped, rather than stack on them (P14a). */
+  hold = false;
   /** Set for a few seconds when the whole chain is done: "GUIDE COMPLETE". */
   private doneFor = 0;
   private tipAge = -1; private tipIdx = -1; private gap = 0;
@@ -126,15 +160,18 @@ export class Guide {
     if (step < 0 && first !== ALL_STEPS && this.doneFor === 0) this.doneFor = 8;
     // an out-of-fuel pilot is told the way out before anything else
     const stuck = !c.docked && c.flying && c.fuelNeed > 0 && c.fuel < c.fuelNeed && !c.scooping;
-    const k = ((((((((step + 1) * 2 + (stuck ? 1 : 0)) * 2 + (c.docked ? 1 : 0)) * 2 + (v.scrap >= FIRST_MODULE_SCRAP ? 1 : 0)) * 64 + (c.target + 1)) * 64 + c.here) * 2 + (v.data > 0 ? 1 : 0)) * 4 + Math.min(3, v.jobs.length)) * 2 + (this.doneFor > 0 ? 1 : 0);   // numbers, so a refresh makes no string unless the words change
+    const job = c.jobKind >= 0 && (!c.docked || step < 0 || step >= Step.Scan);   // in flight an active contract comes first; docked, the lesson of the step
+    let k = ((((((((step + 1) * 2 + (stuck ? 1 : 0)) * 2 + (c.docked ? 1 : 0)) * 2 + (v.scrap >= FIRST_MODULE_SCRAP ? 1 : 0)) * 64 + (c.target + 1)) * 64 + c.here) * 2 + (v.data > 0 ? 1 : 0)) * 4 + Math.min(3, v.jobs.length)) * 2 + (this.doneFor > 0 ? 1 : 0);
+    k = ((((k * 8 + (job ? c.jobKind + 1 : 0)) * 64 + (job ? c.jobSystem & 63 : 0)) * 16 + (c.travelOn ? 1 : 0) + (c.targetSet ? 2 : 0) + (c.touch ? 4 : 0) + (c.stationDist < 9000 ? 8 : 0)) * 2 + (job && c.hostiles > 0 ? 1 : 0)) * 1024 + (job ? Math.min(c.jobDone, 31) * 32 + Math.min(c.jobNeed, 31) : 0);   // numbers, so a refresh makes no string unless the words change
     if (k !== this.key) {
       this.key = k; this.step = step;
       this.line = stuck ? 'OUT OF FUEL: PRESS M AND ENGAGE A RESERVE JUMP (IT COSTS SCRAP), OR DOCK (E) TO REFILL'
+        : job ? jobWords(c)
         : step >= 0 ? words(step, c, v) : this.doneFor > 0 ? 'FIRST HOUR DONE. F1 OPENS HELP. SOME GOODS AND CONTRACTS PAY BEST FARTHER OUT' : '';
     }
     if (this.line && step < 0 && this.doneFor <= 0) { this.line = ''; this.key = -1; }
     // the tip: one at a time, once each
-    if (this.tipIdx < 0 && this.gap <= 0 && c.flying) {
+    if (this.tipIdx < 0 && this.gap <= 0 && c.flying && !this.hold) {
       const t = this.save.tips;
       const want = (i: number, on: boolean): boolean => on && !(t & (1 << i));
       let pick = -1;
@@ -145,7 +182,7 @@ export class Guide {
       else if (want(Tip.Approach, c.stationDist < 9000 && c.stationDist > 300 && step >= 0)) pick = Tip.Approach;
       else if (want(Tip.Steer, c.flown > 0.5 && c.flown < 60 && step <= Step.Launch + 1)) pick = Tip.Steer;
       else if (want(Tip.Boost, c.flown > 45 && !c.boosted)) pick = Tip.Boost;
-      if (pick >= 0) { this.tipIdx = pick; this.tipAge = 0; this.tip = TIPS[pick]; this.save.tips |= 1 << pick; }
+      if (pick >= 0) { this.tipIdx = pick; this.tipAge = 0; this.tip = tipText(pick, c.touch); this.save.tips |= 1 << pick; }
     }
   }
   /** The first docking shows its own tip in the station's screens (the page asks once). */
@@ -158,7 +195,8 @@ export class Guide {
   update(dt: number): void {
     if (this.doneFor > 0) { this.doneFor -= dt; if (this.doneFor <= 0) { this.doneFor = -1; this.key = -1; } }
     if (this.gap > 0) this.gap -= dt;
-    if (this.tipIdx >= 0) {
+    if (this.tipIdx >= 0 && this.hold) this.tipK = 0;
+    else if (this.tipIdx >= 0) {
       this.tipAge += dt;
       const left = TIP_S - this.tipAge;
       this.tipK = this.tipAge < 0.4 ? this.tipAge / 0.4 : left < TIP_FADE ? Math.max(0, left / TIP_FADE) : 1;

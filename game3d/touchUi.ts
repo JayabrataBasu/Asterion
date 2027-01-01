@@ -390,7 +390,7 @@ export class TouchUi {
     if (portrait !== (this.w < this.h) || this.w !== innerWidth || this.h !== innerHeight || this.lastAngle !== (screen.orientation?.angle ?? 0)) { this.sig = ''; this.lastAngle = screen.orientation?.angle ?? 0; }
     // a number and a word, so that a frame makes no string
     const bits = (s.view === 'flight' ? 1 : s.view === 'screen' ? 2 : 0) | (s.typing ? 4 : 0) | (s.fight ? 8 : 0) | (s.sortie ? 16 : 0) | (s.voyage ? 32 : 0) | (s.canDock ? 64 : 0) |
-      (s.charging ? 128 : 0) | (s.hasMissiles ? 256 : 0) | (tilt ? 512 : 0) | (s.more ? 1024 : 0) | (s.guns ? 2048 : 0) | (p.left ? 4096 : 0) | (p.autoThrust ? 8192 : 0) | (portrait ? 16384 : 0) | (s.approach ? 32768 : 0);
+      (s.charging ? 128 : 0) | (s.hasMissiles ? 256 : 0) | (tilt ? 512 : 0) | (s.more ? 1024 : 0) | (s.guns ? 2048 : 0) | (p.left ? 4096 : 0) | (p.autoThrust ? 8192 : 0) | (portrait ? 16384 : 0) | (s.approach ? 32768 : 0) | (s.travel ? 65536 : 0) | (s.travelOn ? 131072 : 0);
     if (bits !== this.bits || s.screen !== this.sigScreen || this.sig === '') { this.bits = bits; this.sigScreen = s.screen; this.sig = 'x'; this.layout(); }
   }
 
@@ -414,6 +414,7 @@ export class TouchUi {
       if (!live.has(id) || !at) { b.classList.remove('on'); continue; }
       b.classList.add('on'); b.style.left = at.x + 'px'; b.style.top = at.y + 'px';
       if (id === 'throttle') b.textContent = 'GO';
+      if (id === 'travel') b.textContent = s.travelOn ? 'STOP' : 'GO TO';
     }
     const z = zones(w, h, p.left), st = this.stickZone;
     const stickOn = s.view === 'flight' && !s.tilt;

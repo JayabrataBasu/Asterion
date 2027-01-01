@@ -10,6 +10,7 @@
 import { touch } from './mobile';
 import { CHART, COMMODITIES, Galaxy, Poi, POI_NAME, STAR_NAME } from '../src/sim/galaxy';
 import { repLabel } from '../src/game/contracts';
+import { JOB_DELIVER, JOB_HUNT } from './jobSave';
 import { reserveTarget } from './hyperdrive';
 import { bodiesIn, surveyOf } from './scan';
 import { makeSystem } from './system';
@@ -51,6 +52,8 @@ export interface ChartSystem {
   readonly standing: string;
   /** 0..1, only for visited systems. */
   readonly wealth: number; readonly stability: number;
+  /** The active contract that ends here (P14a): 'DELIVER 6 FOOD', 'CHART X'; absent or '' for none. Its system's name shows even unvisited. */
+  readonly contract?: string;
   /** The home system. */
   readonly home: boolean;
   /** Known hazard sites (pulsar, ion storm, comet, nomad fleet) in a visited system: how many, and their names. */
@@ -90,12 +93,16 @@ function hintsOf(g: Galaxy, id: number): { cheap: string; dear: string } {
 export function galaxyChartOf(voyage: Voyage): GalaxyChart {
   const g = voyage.galaxy, here = g.st.current, range = DRIVE.range;
   const links = wormLinksKnown(g), worm = (id: number): number => links.find(l => l[0] === id)?.[1] ?? -1;
+  const contract = (id: number): string => {
+    for (const j of voyage.jobs) if (j.to === id && j.kind !== JOB_HUNT) return j.kind === JOB_DELIVER ? `DELIVER ${j.units} ${COMMODITIES[j.com] ?? 'GOODS'}` : `CHART ${j.bodyName}`;
+    return '';
+  };
   const systems = g.systems.map((s): ChartSystem => {
     const fog = g.known(s.id), d = g.dist(here, s.id);
-    const seen = fog === 2;
+    const seen = fog === 2, job = contract(s.id);
     return {
-      id: s.id, fog, x: s.x, y: s.y,
-      name: seen ? s.name : '', star: seen ? STAR_NAME[s.star] : '', faction: seen ? g.factions[s.faction] : '',
+      id: s.id, fog, x: s.x, y: s.y, ...(job ? { contract: job } : {}),
+      name: seen || job ? s.name : '', star: seen ? STAR_NAME[s.star] : '', faction: seen ? g.factions[s.faction] : '',
       distance: d, cost: Galaxy.jumpFuel(d, DRIVE.burn), inRange: d <= range,
       piracy: g.st.sys[s.id].piracy,
       surveyed: seen ? surveyOf(g, s.id, bodiesIn(makeSystem(s, g.seed))) : 0,
@@ -178,6 +185,7 @@ export const CH = {
 /** The mark of a visited system with sites to resolve. */
 export const SIGNAL = '¤';
 /** The home system's mark, a danger's, a scanned system's, a wormhole's. */
+export const CONTRACT = '▶';
 export const HOME = '☆', DANGER = '!', SCANNED = '◉', VISITED = '◆', WORMHOLE = '≈';
 /** A system is shown as scanned when this much of it is surveyed. */
 export const SCANNED_AT = 0.5;
@@ -307,7 +315,7 @@ export function layoutChart(chart: GalaxyChart, selected: number, cols: number, 
   // the marks first (each system's cell is its own), then the brackets, the names and the ring on what is free
   for (let i = 0; i < n; i++) {
     const s = chart.systems[i];
-    if (s.fog === 0 || mapH <= 0 || mapW <= 2) continue;
+    if ((s.fog === 0 && !s.contract) || mapH <= 0 || mapW <= 2) continue;
     const x = clamp(mx(s.x), mapLeft + 1, mapLeft + mapW - 2), y = clamp(my(s.y), top, top + mapH - 1);
     cells[i] = { x, y };
   }
@@ -343,6 +351,7 @@ export function layoutChart(chart: GalaxyChart, selected: number, cols: number, 
     const c = cells[i];
     if (!c || !shown.has(i) || !lit(i)) return;
     if (s.home) mark(c.x - 1, c.y - 1, HOME, CH.home);
+    if (s.contract) mark(c.x + 1, c.y + 1, CONTRACT, CH.route);
     if (s.fog === 2 && s.unresolved > 0) mark(c.x, c.y - 1, SIGNAL, CH.sites);
     if (s.fog === 2 && isDanger(s)) mark(c.x + 1, c.y - 1, DANGER, CH.danger);
     if (s.worm >= 0) mark(c.x - 1, c.y + 1, WORMHOLE, CH.worm);
@@ -352,7 +361,7 @@ export function layoutChart(chart: GalaxyChart, selected: number, cols: number, 
   // the names of visited systems that are lit, to the right of their marks where the room is free, else to the left
   const nameAt = (i: number): void => {
     const s = chart.systems[i], c = cells[i];
-    if (!c || s.fog !== 2 || !s.name || !shown.has(i) || !lit(i)) return;
+    if (!c || (s.fog !== 2 && !s.contract) || !s.name || !shown.has(i) || (!lit(i) && !s.contract)) return;
     const len = s.name.length;
     for (const x of [c.x + 2, c.x - 1 - len]) {
       let ok = x >= mapLeft && x + len <= mapLeft + mapW;
@@ -423,7 +432,8 @@ export function layoutChart(chart: GalaxyChart, selected: number, cols: number, 
     const addSegs = (prio: number, ...segs: Seg[]): void => { lines.push({ segs, prio }); };
     if (s) {
       const here = s.id === chart.current, seen = s.fog === 2;
-      add(0, seen ? s.name : 'UNKNOWN SIGNAL', STYLE.title);
+      add(0, seen || s.contract ? s.name : 'UNKNOWN SIGNAL', STYLE.title);
+      if (s.contract) add(0, `CONTRACT  ${s.contract}`, CH.route);
       if (seen) addSegs(0, [VISITED, starRgb(s.starIdx)], [` ${STAR_CLASS[s.starIdx] ?? '?'}  ${s.star}`, STYLE.row]);
       else add(0, 'NO STAR DATA', STYLE.text);
       if (seen) {
