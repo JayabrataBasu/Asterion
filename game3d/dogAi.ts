@@ -22,6 +22,8 @@ export const AI = Object.freeze({
   turnBackSpeed: 140, breakSpeed: 140,
   /** After a run, before the next. */
   attackCool: 2.5,
+  /** Seconds nobody attacks (first pair), and each later pair's extra wait: 0 here; the live fight and the harness set DOG's (tier-scaled). */
+  graceFirst: 0, graceWave: 0,
   /** Setup: a slot point setupLead seconds ahead of the player plus setupDist out, setupCone off his nose (flankCone
    *  when it is behind him). */
   setupLead: 1, setupDist: 650, setupCone: 25 * DEG, flankCone: 65 * DEG,
@@ -501,7 +503,7 @@ export function createAi(planet: Planet | null = null, tune: Partial<AiTune> = {
       let d: number, o: number, phi: number;
       if (first) {
         const p = START[i % START.length];
-        d = p[0]; o = p[1] * DEG; phi = p[2] * DEG; cool[i] = p[3];
+        d = p[0]; o = p[1] * DEG; phi = p[2] * DEG; cool[i] = p[3] + A.graceFirst + A.graceWave * (i >> 1);
       } else {
         d = w.rng.range(DOG.respawnMin, DOG.respawnMax); o = w.rng.range(A.respawnOffMin, A.respawnOffMax);
         phi = slotAngle(i, w.count) + w.rng.range(-0.4, 0.4); cool[i] = w.rng.range(A.respawnCoolMin, A.respawnCoolMax);

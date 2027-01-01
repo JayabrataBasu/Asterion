@@ -76,6 +76,9 @@ export const DOG = Object.freeze({
   startBelow: 20 * DEG, startLeft: 25 * DEG, startRadii: 2.9, startSpeed: 120,
   /** First enemies: two from startAhead ahead, two from the flanks at startFlank, two from startFar. */
   startAhead: 800, startFlank: 700, startFar: 1000,
+  /** P14b fair opening: nobody attacks for graceFirst seconds (tier 3; graceTier scales it by the danger tier of the
+   *  system) and the first two raiders are the only ones until then; each later pair waits graceWave more. */
+  graceFirst: 4, graceWave: 6,
   /** The first pass should come within this. */
   firstPass: 4,
 
@@ -115,6 +118,11 @@ export const DOG = Object.freeze({
 });
 
 /** The acceptance numbers of D 8.1 to 8.6 (measured by bots, 5 seeds of 300 s). */
+/** By danger tier 0..3 (SAFE, RAIDED, PIRATE SPACE, LAWLESS; foeTable.ts dangerTier): the grace before the first attack
+ *  (x), and the damage an enemy bolt does (x; foeTable.ts TIER_DMG). Tier 3 is the fight as designed. */
+export const DOG_TIER = Object.freeze({ grace: [1.6, 1.3, 1.1, 1] as readonly number[], damage: [0.7, 0.8, 0.9, 1] as readonly number[] });
+export const tierOf = (tier: number): number => Math.max(0, Math.min(3, Math.floor(tier) || 0));
+
 export const DOG_CHECK = Object.freeze({
   seeds: 5, seconds: 300,
   firstDeathMin: 10, firstDeathMax: 60, humanLowHull: 60, humanLowHullSeeds: 3, shieldBreaksPerMin: 1.5, humanDeaths: 1,

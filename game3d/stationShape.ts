@@ -29,12 +29,12 @@ export interface Shape {
   readonly reach: number;
 }
 
-const WINDOW: C = [2.2, 1.8, 0.9];
+export const WINDOW: C = [2.2, 1.8, 0.9];
 
-interface Lights { p: number[]; s: number[] }
-const lit = (L: Lights, p: P, side: 0 | 1): void => { L.p.push(p[0], p[1], p[2]); L.s.push(side); };
+export interface Lights { p: number[]; s: number[] }
+export const lit = (L: Lights, p: P, side: 0 | 1): void => { L.p.push(p[0], p[1], p[2]); L.s.push(side); };
 
-function finish(type: StationType, slot: Shape['slot'], hull: Built, spin: Built | null, L: Lights): Shape {
+export function finish(type: StationType, slot: Shape['slot'], hull: Built, spin: Built | null, L: Lights): Shape {
   let reach = 0;
   for (const m of spin ? [hull, spin] : [hull]) for (let i = 0; i < m.pos.length; i += 3) reach = Math.max(reach, Math.hypot(m.pos[i], m.pos[i + 1], m.pos[i + 2]));
   for (let i = 0; i < L.p.length; i += 3) reach = Math.max(reach, Math.hypot(L.p[i], L.p[i + 1], L.p[i + 2]));
@@ -43,7 +43,7 @@ function finish(type: StationType, slot: Shape['slot'], hull: Built, spin: Built
 
 /** The lit slot on a +x face at `x`: a hangar mouth. A glowing rim (the bay's glow level), a dark interior with three
  *  bright guide strips across it, a frame of four bars. */
-function slotAt(k: Kit, x: number, y: number, z: number, hy: number, hz: number, glow: C, frame: C): void {
+export function slotAt(k: Kit, x: number, y: number, z: number, hy: number, hz: number, glow: C, frame: C): void {
   const q = x + 3, back: P = [x - 50, y, z];
   k.quad([q, y - hy, z - hz], [q, y + hy, z - hz], [q, y + hy, z + hz], [q, y - hy, z + hz], glow, back);
   const iy = hy * 0.72, iz = hz * 0.86, d = x + 5, IN: C = [0.05, 0.05, 0.06];

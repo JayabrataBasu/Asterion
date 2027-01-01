@@ -6,10 +6,11 @@
  *    Fuel and missiles are cut to what the new hull holds; docked, hull and shield are whole.
  *  - Trade-in: a hull that is owned and not flown sells back for half its price (the Wren never). */
 import { shipById } from '../src/sim/ships';
-import { HULL_IDS, type Bar, barsOf, goalMet, goalProgress, goalText, handlingOf, priceOf, tradeValue } from './hulls';
+import { HULL_IDS, type Bar, barsOf, goalMet, goalProgress, goalText, handlingOf, tradeValue } from './hulls';
 import { holdUsed } from './trade';
 import { loadoutFor } from './weaponTable';
 import type { Voyage } from './voyage';
+import { hullPrice, stowSurplus } from './homeBase';
 
 export type HullState = 'flying' | 'owned' | 'buy' | 'scrap' | 'locked';
 export interface HullRow {
@@ -20,7 +21,7 @@ export interface HullRow {
 }
 
 export function hullRow(v: Pick<Voyage, 'ship' | 'owned' | 'scrap' | 'stats' | 'cargo'>, id: string): HullRow {
-  const d = shipById(id), owned = v.owned.includes(id), price = priceOf(id);
+  const d = shipById(id), owned = v.owned.includes(id), price = hullPrice(v as Voyage, id);
   const state: HullState = id === v.ship ? 'flying' : owned ? 'owned' : !goalMet(id, v.stats) ? 'locked' : v.scrap < price ? 'scrap' : 'buy';
   return { id, name: d.name, role: d.role, quirk: d.quirk, handling: handlingOf(d), state, price, trade: tradeValue(id), goal: goalText(id), progress: goalProgress(id, v.stats), bars: barsOf(d), hold: d.cargo };
 }
@@ -35,7 +36,7 @@ export function buyHull(v: Voyage, id: string): HangarResult {
   const name = shipById(id).name;
   if (v.owned.includes(id)) return no(`YOU OWN THE ${name}`);
   if (!goalMet(id, v.stats)) return no(`${name} IS LOCKED: ${goalText(id)}`);
-  const price = priceOf(id);
+  const price = hullPrice(v, id);
   if (v.scrap < price) return no(`NOT ENOUGH SCRAP: THE ${name} COSTS ${price}`);
   v.counting = false; v.scrap -= price; v.counting = true;
   v.owned.push(id);
@@ -47,13 +48,15 @@ export function flyHull(v: Voyage, id: string): HangarResult {
   if (!v.owned.includes(id)) return no('YOU DO NOT OWN THAT HULL');
   const d = shipById(id), name = d.name;
   if (id === v.ship) return no(`YOU ARE FLYING THE ${name}`);
+  // the base's hangar bay stows the surplus cargo in its vault (the rest must still be sold or delivered)
+  const stowed = stowSurplus(v, d.cargo);
   const used = holdUsed(v);
   if (used > d.cargo) return no(`THE ${name} HOLDS ${d.cargo}: SELL OR DELIVER ${used - d.cargo} UNITS FIRST`);
   v.ship = id;
   v.fuel = Math.min(v.fuel, v.fuelMax);
   v.missiles = Math.min(v.missiles, loadoutFor(v.levels).missile.cap);
   v.hull.hull = v.hullMax; v.hull.shield = v.shieldMax; v.hull.calm = 1e9;
-  return { ok: true, note: `NOW FLYING THE ${name}` };
+  return { ok: true, note: `NOW FLYING THE ${name}${stowed > 0 ? `   ${stowed} UNITS OF CARGO STOWED IN THE VAULT` : ''}` };
 }
 
 /** Trade-in of an owned hull that is not flown. */

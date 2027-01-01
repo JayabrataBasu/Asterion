@@ -11,13 +11,14 @@ import { type Job, cleanDone, cleanJobs, cleanRep, newRep } from './jobSave';
 import { RICH_KEPT, richnessOf } from './richness';
 import { loadoutFor } from './weaponTable';
 import { type GuideSave, cleanGuide, guideForOld, newGuide } from './onboard';
+import { type Base, RESPAWN_LEVEL, cleanBase, cleanVaults } from './homeBase';
 import { type LifeStats, MODULE_MAX, MODULE_N, moduleMult, newLevels, newLifeStats, parseLifeStats } from './economy';
 
 export const SAVE_KEY = 'asterion3d.voyage.v1';
 export const BACKUP_PREFIX = 'asterion3d.voyage.v1.bak.';
 /** 2: data, scrap, hull and shield (M4 D1); a version 1 save has none and loads with 0 and a whole ship. 3: the names given
  *  to discoveries and the order systems were last scanned in (M4 D3); an older save has none and loads with none. */
-export const SAVE_VERSION = 14;
+export const SAVE_VERSION = 15;
 /** (Version 4, M4 F: per site progress that outlives a visit, `Voyage.taken`: derelict pieces 'p', belt scrap 'b'; an
  *  older save loads with none.) (Version 5, M5 E2: `docked` at the current system's station and `docks`, the systems
  *  whose station was docked at; an older save loads flying, with none.) */
@@ -27,6 +28,7 @@ export const SAVE_VERSION = 14;
  *  older save has none and loads with 0.) */
 /** (Version 8, M5 E5: `cargo`, the units held of each of the six goods, and `paid`, the scrap paid for what is held (for the average price shown);
  *  an older save has none and loads with an empty hold.) */
+/** (Version 15, P7c: `vol` and `crys`, the volatiles and crystals carried, `vaults`, the materials stored at each station, and `base`, the home base (homeBase.ts; null until claimed); an older save has none of them and loads with 0, no vault and no base.) */
 /** (Version 14, P7a: `owned`, the hulls bought (the Wren always), `ship` is now the one flown, `ach`, the achievements unlocked, and the lifetime stats gain
  *  `distance`, `trades`, `deaths` and `earned`; an older save owns the Wren, has none of the new figures, and its already earned achievements are marked seen silently.) */
 /** (Version 13, P5: `guide`, the first-hour guide's steps seen done, tips shown and switch (onboard.ts); an older save of a pilot who has played gets all of them done, a fresh one starts the guide.) */
@@ -91,8 +93,16 @@ export class Voyage {
   private scrapHeld = 0;
   /** False while a save is being read, so that loading counts no income. */
   counting = true;
-  /** Ore from shattered rocks (M6 I1): sold at a station, kept on destruction. */
+  /** Ore from shattered rocks (M6 I1): sold at a station; since P7c it shares the materials bay and is lost on destruction unless stored in a vault. */
   ore = 0;
+  /** P7c materials: volatiles (comets, gas scoops) and crystals (pulsar, ion storm, rogue finds, dreadnoughts). Ore, volatiles and crystals share the MATERIALS
+   *  BAY (`bayCap`); all three are lost on destruction like cargo, unless stored in a vault. */
+  volatiles = 0;
+  crystals = 0;
+  /** Materials stored per station (by system id) as [ore, volatiles, crystals]: free, unlimited, safe (progression design section 8). */
+  readonly vaults = new Map<number, [number, number, number]>();
+  /** The home base (homeBase.ts), null until claimed. */
+  base: Base | null = null;
   /** The missiles in the magazine (M6 I3): refilled at a station for scrap, cut to the magazine the Missiles module gives. */
   missiles = 0;
   /** Per system, the ore its rocks have given so far (richness.ts); never lowered, so re-entering does not refill it. */
@@ -157,8 +167,15 @@ export class Voyage {
     this.scrap += n; this.stats.scrap += Math.floor(n);
   }
 
-  /** Ore found (a pickup): added. */
-  collectOre(n: number): void { if (n > 0 && Number.isFinite(n)) this.ore = Math.min(1e9, this.ore + n); }
+  /** The materials bay (design section 8): the Wren 40 units in all, +8 per hull plating level; other hulls twice their hold (at least 24). */
+  get bayCap(): number { return Math.max(24, shipById(this.ship).cargo * 2) + 8 * (this.levels[HULL_PLATING] ?? 0); }
+  get bayUsed(): number { return this.ore + this.volatiles + this.crystals; }
+  get bayRoom(): number { return Math.max(0, this.bayCap - this.bayUsed); }
+  /** Ore found (a pickup): added as far as the bay has room; the units kept are returned. */
+  collectOre(n: number): number { if (!(n > 0) || !Number.isFinite(n)) return 0; const k = Math.min(n, this.bayRoom); this.ore += k; return k; }
+  /** Volatiles and crystals found: whole units, as far as the bay has room; the units kept are returned. */
+  collectVolatiles(n: number): number { const k = Math.min(Math.max(0, Math.floor(n)), Math.floor(this.bayRoom)); this.volatiles += k; return k; }
+  collectCrystals(n: number): number { const k = Math.min(Math.max(0, Math.floor(n)), Math.floor(this.bayRoom)); this.crystals += k; return k; }
   /** The ore the rocks of `system` still hold. */
   richLeft(system: number): number { return Math.max(0, richnessOf(this.galaxy.seed, system) - (this.rich.get(system) ?? 0)); }
   /** Records `n` ore given by the rocks of `system` (capped at what is left, so the figure never passes the pool). */
@@ -216,7 +233,7 @@ export function newVoyage(seed = DEFAULT_SEED): Voyage { const v = new Voyage(se
 
 export function serialiseVoyage(v: Voyage): string {
   return JSON.stringify({ v: SAVE_VERSION, seed: v.galaxy.seed, galaxy: v.galaxy.state(), fuel: v.fuel, ship: v.ship, clock: v.clock,
-    data: v.data, scrap: v.scrap, owned: v.owned, ach: v.ach, ore: v.ore, missiles: v.missiles, rich: Object.fromEntries(v.rich), hull: v.hull.hull, shield: v.hull.shield, names: Object.fromEntries(v.names), recent: v.recent, taken: Object.fromEntries(v.taken),
+    data: v.data, scrap: v.scrap, owned: v.owned, ach: v.ach, ore: v.ore, vol: v.volatiles, crys: v.crystals, vaults: Object.fromEntries(v.vaults), base: v.base, missiles: v.missiles, rich: Object.fromEntries(v.rich), hull: v.hull.hull, shield: v.hull.shield, names: Object.fromEntries(v.names), recent: v.recent, taken: Object.fromEntries(v.taken),
     docked: v.docked, docks: v.docks, stats: v.stats, levels: v.levels, parts: v.parts, cargo: v.cargo, paid: v.paid, lots: v.lots, rep: v.rep, jobs: v.jobs, done: v.done, guide: v.guide });
 }
 
@@ -238,6 +255,7 @@ function migrate(old: Record<string, unknown>): Record<string, unknown> {
   if (o.v === 11) o = { ...o, v: 12, missiles: 0 };
   if (o.v === 12) o = { ...o, v: 13, guide: null };
   if (o.v === 13) o = { ...o, v: 14, owned: null, ach: null };
+  if (o.v === 14) o = { ...o, v: 15, vol: 0, crys: 0, vaults: null, base: null };
   return o;
 }
 
@@ -329,6 +347,8 @@ export function parseVoyage(text: string): Parsed {
   v.fuel = Math.min(v.fuelMax, Math.max(0, fuel));
   v.clock = Math.max(0, clock);
   v.data = stock(m.data); v.scrap = stock(m.scrap); v.ore = Math.min(1e9, Math.floor(stock(m.ore))); loadRich(v, m.rich);
+  v.volatiles = Math.min(1e6, Math.floor(stock(m.vol))); v.crystals = Math.min(1e6, Math.floor(stock(m.crys)));
+  cleanVaults(v.vaults, m.vaults, v.galaxy.systems.length); v.base = cleanBase(m.base, v.galaxy.systems.length, GOODS);
   v.missiles = Math.min(loadoutFor(v.levels).missile.cap, Math.floor(stock(m.missiles)));
   // a hull of 0 was never saved (a destruction relaunches at once); a hand-made one is made live
   v.hull.hull = typeof m.hull === 'number' && Number.isFinite(m.hull) ? Math.min(v.hullMax, Math.max(1, m.hull)) : v.hullMax;
@@ -419,8 +439,9 @@ export function onLeave(v: Voyage, s: VoyageStorage, nowMs: number): boolean { v
 export function onDestroyed(v: Voyage, s: VoyageStorage, nowMs: number): boolean {
   v.stats.deaths++;
   v.data = 0; v.cargo.fill(0); v.paid.fill(0); v.lots = newLots(GOODS);
+  v.ore = 0; v.volatiles = 0; v.crystals = 0;   // P7c: the bay's materials are lost like cargo (the vaults keep theirs)
   v.fuel = relaunch(v.hull, v.fuel, v.hullMax, v.fuelMax);
-  v.galaxy.arrive(0); // HELIX (system.ts HOME_SYSTEM, not imported to keep this module light)
+  v.galaxy.arrive(v.base && v.base.level >= RESPAWN_LEVEL ? v.base.system : 0); // the base (core level 2) or HELIX (system.ts HOME_SYSTEM, not imported to keep this module light)
   v.dock();
   v.stamp(nowMs);
   return saveVoyage(s, v);

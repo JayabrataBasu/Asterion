@@ -7,7 +7,7 @@
 import { Rng } from '../src/core/util';
 import { DT } from '../src/sim/sim';
 import { addBolt, boltAt, moveBolt } from './dogBolts';
-import { DOG } from './dogConfig';
+import { DOG, DOG_TIER, tierOf } from './dogConfig';
 import { angleS, discDirS, distS, intercept, noseOf, qSlerpS, rightOf, sweptHit, turnTowardS, upOf } from './dogMath';
 import { RockCache } from './dogRocks';
 import {
@@ -31,6 +31,8 @@ export interface DogOpts {
   /** Enemies, 1..ROOM.enemies. */
   foes: number;
   assist: boolean;
+  /** Danger tier 0..3 (DOG_TIER): the damage of enemy bolts; 3 (the default) is the designed fight. */
+  tier?: number;
   /** Spread of the player's bolts (radians); DOG.spread when absent. */
   spread?: number;
   /** False: no rocks (for tests). */
@@ -90,6 +92,9 @@ export class DogSim {
   private readonly ramAt = new Float64Array(ROOM.enemies);
   private readonly chargeWas = new Float64Array(ROOM.enemies);
   private t0 = 0;
+  private readonly dmgK: number;
+  /** The time of the last reset or restart (the opening's grace runs from it). */
+  openedAt = 0;
   /** Made at reset, as it keeps the start clear. */
   private rockCache: RockCache | null = null;
   /** Shields are out for the player (an ion storm, dogHazards.ts): none, and no recharge, while true. */
@@ -99,6 +104,7 @@ export class DogSim {
 
   constructor(readonly planet: Planet, private readonly ai: EnemyAi, readonly seed: number, opts: DogOpts) {
     this.count = Math.max(1, Math.min(ROOM.enemies, Math.floor(opts.foes) || 1));
+    this.dmgK = DOG_TIER.damage[tierOf(opts.tier ?? 3)];
     this.assist = opts.assist; this.spread = opts.spread ?? DOG.spread; this.useRocks = opts.rocks !== false;
     this.ground = opts.ground ?? null;
     this.rng = new Rng(Math.imul(seed >>> 0, 2654435761) ^ 0x5bd1e995);
@@ -255,6 +261,7 @@ export class DogSim {
 
   /** Everything back to the start of a fight at time t (the ship stays where it is). */
   private fresh(ship: ShipState, t: number): void {
+    this.openedAt = t;
     const p = this.player;
     p.hull = MODS.hullMax; p.shield = DOG.shield; p.alive = true; p.hitFlash = 0; p.lastHitAt = -1e9;
     p.hitFrom.x = 0; p.hitFrom.y = 0; p.hitFrom.z = -1; p.shieldHit = false;
@@ -385,7 +392,7 @@ export class DogSim {
         const e = who >= 0 && who < n ? this.enemies[who] : null;
         if (e) { tD.x = e.pos.x - ship.pos.x; tD.y = e.pos.y - ship.pos.y; tD.z = e.pos.z - ship.pos.z; }
         else { tD.x = -vx; tD.y = -vy; tD.z = -vz; }
-        this.damage(DOG.eDamage, t0, tD, who, tC.x, tC.y, tC.z, vx, vy, vz);
+        this.damage(DOG.eDamage * this.dmgK, t0, tD, who, tC.x, tC.y, tC.z, vx, vy, vz);
       } else this.emit(DogEv.RockHit, t0, tC.x, tC.y, tC.z, vx, vy, vz, -1);
     }
     b.count = keep;

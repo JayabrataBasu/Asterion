@@ -12,8 +12,8 @@ import { ASSIST_LINES, ASSIST_RANGE, type AssistState } from './approach';
 import { COLOUR, type CellCanvas, type Rgb, Pri, Role } from './dogCells';
 import { FLAGS, HUD_RGB, MARGIN, border } from './flightHud';
 import { type Quat, type Vec3, qRotate, v3 } from './math';
-import { CAT_RGB, lookOf } from './stationLook';
-import { shapeOf } from './stationShape';
+import { CAT_RGB, lookOfDef } from './stationLook';
+import { shapeOfDef } from './baseShape';
 import { DOCK_RANGE, DOCK_SPEED, type Station } from './stations';
 import { STYLE } from './uiPanel';
 import { touch, touchLine } from './mobile';
@@ -70,7 +70,7 @@ export function readApproach(o: ApproachInput, pos: Readonly<Vec3>, vel: Readonl
   o.distance = dist; o.speed = Math.hypot(vel.x, vel.y, vel.z);
   o.closing = -(vel.x * px + vel.y * py + vel.z * pz) / dist;
   o.along = (px * A.x + py * A.y + pz * A.z) / dist;
-  const out = o.along > FRONT_COS ? shapeOf(d.type).slot.x : 3_000;
+  const out = o.along > FRONT_COS ? shapeOfDef(d).slot.x : 3_000;
   to.x = r.x + A.x * out - pos.x; to.y = r.y + A.y * out - pos.y; to.z = r.z + A.z * out - pos.z;
   conj.x = -q.x; conj.y = -q.y; conj.z = -q.z; conj.w = q.w;
   qRotate(loc, conj, to);
@@ -179,7 +179,7 @@ export class ApproachHud {
     if (m.state === 'hidden' || !d) return;
     const spot = approachSpot(canvas.cols, canvas.rows, leftCols, leftRows, rightCols, rightRows, this.spot);
     if (!spot) return;
-    const look = lookOf(d.type), W = PANEL_W, H = PANEL_H, x0 = spot.x, y0 = spot.y, top = y0 + H - 1, b = border;
+    const look = lookOfDef(d), W = PANEL_W, H = PANEL_H, x0 = spot.x, y0 = spot.y, top = y0 + H - 1, b = border;
     this.box.x = x0; this.box.y = y0; this.box.w = W; this.box.h = H;
     // the title on the top border: glyph and name
     canvas.put(x0, top, '╔', P, R, b, 1, 0, FLAGS); canvas.put(x0 + 1, top, '═', P, R, b, 1, 0, FLAGS);

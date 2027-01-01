@@ -7,8 +7,9 @@
 import { CRISP, type CellCanvas, Pri, type Projector, Role } from './dogCells';
 import { HazardPainter } from './hazardDraw';
 import { type Vec3, v3 } from './math';
-import { type StationLook, lookOf } from './stationLook';
-import { type Shape, shapeOf } from './stationShape';
+import { type StationLook, lookOfDef } from './stationLook';
+import type { Shape } from './stationShape';
+import { shapeOfDef } from './baseShape';
 import { DOCK_RANGE, type Station } from './stations';
 
 /** The most cells a frame's station takes (the scene canvas holds 8192; hazard sites are kept 90k away). */
@@ -48,7 +49,7 @@ export class StationPainter extends HazardPainter {
     const dist = Math.hypot(c.x - cam.x, c.y - cam.y, c.z - cam.z);
     if (dist > STATION_LIVE) return;
     this.c = canvas; this.p = proj; this.cols = proj.cols; this.rows = proj.rows; this.tanY = proj.tanY;
-    const A = this.A, U = this.U, V = this.V, S = shapeOf(d.type), L = lookOf(d.type);
+    const A = this.A, U = this.U, V = this.V, S = shapeOfDef(d), L = lookOfDef(d);
     A.x = d.axis.x; A.y = d.axis.y; A.z = d.axis.z; U.x = d.up.x; U.y = d.up.y; U.z = d.up.z;
     V.x = A.y * U.z - A.z * U.y; V.y = A.z * U.x - A.x * U.z; V.z = A.x * U.y - A.y * U.x;
     // tiny on screen: a lit knot in the type's colours, the marker glyph does the rest

@@ -3,7 +3,7 @@
 import { DT } from '../src/sim/sim';
 import { type Bot, blankInput } from './dogBots';
 import { type AiTune, createAi } from './dogAi';
-import { DOG } from './dogConfig';
+import { DOG, DOG_TIER, tierOf } from './dogConfig';
 import { DogSim } from './dogSim';
 import { placeDogStart } from './dogStart';
 import { DogEv, EState, newView } from './dogTypes';
@@ -21,18 +21,21 @@ export interface FightStats {
   /** Nearest any enemy came, and contacts (centres under 23, counted on entry). */
   minApproach: number; contacts: number;
   maxAttackers: number; nan: boolean;
+  /** Shield and hull once a second (index = whole seconds), and the first time the player was hit (-1: never). */
+  timeline: { shield: number; hull: number }[]; firstHit: number;
 }
 
-/** Flies `bot` for `seconds` on `seed`; after a death waits 1.5 s and restarts (as a player pressing B). */
-export function fight(bot: Bot, seed: number, seconds: number, foes = DOG.foes, tune: Partial<AiTune> = {}): FightStats {
-  const planet = makePlanet(1), ai = createAi(planet, tune);
-  const sim = new DogSim(planet, ai, seed, { foes, assist: true });
+/** `tier` null: the fight without P14b's opening (the old checks); a danger tier 0..3: the live fight's grace and damage.
+ *  Flies `bot` for `seconds` on `seed`; after a death waits 1.5 s and restarts (as a player pressing B). */
+export function fight(bot: Bot, seed: number, seconds: number, foes = DOG.foes, tune: Partial<AiTune> = {}, tier: number | null = null): FightStats {
+  const planet = makePlanet(1), k = tierOf(tier ?? 3), ai = createAi(planet, tier === null ? tune : { graceFirst: DOG.graceFirst * DOG_TIER.grace[k], graceWave: DOG.graceWave, ...tune });
+  const sim = new DogSim(planet, ai, seed, { foes, assist: true, tier: k });
   const ship = newShip(), input = blankInput(), view = newView();
   placeDogStart(ship, planet, v3(0.3, 0.2, 1));
   sim.reset(ship);
   const st: FightStats = {
     seconds, firstDeath: -1, deaths: 0, minHull: DOG.hull, shieldBreaks: 0, kills: 0, enemyShots: 0, enemyHits: 0,
-    bursts: 0, passes: [], minApproach: Infinity, contacts: 0, maxAttackers: 0, nan: false,
+    bursts: 0, passes: [], minApproach: Infinity, contacts: 0, maxAttackers: 0, nan: false, timeline: [], firstHit: -1,
   };
   const prevRange = new Float64Array(8).fill(Infinity), falling = new Uint8Array(8);
   let deadAt = -1, shieldWas = sim.player.shield, cursor = sim.events.total, killsBefore = 0, burstsBefore = 0;
@@ -43,12 +46,13 @@ export function fight(bot: Bot, seed: number, seconds: number, foes = DOG.foes, 
     stepShip(ship, input, planet, DT);
     sim.step(ship, trigger, DT);
     const p = sim.player;
+    if (k % 60 === 0) st.timeline.push({ shield: p.shield, hull: p.hull });
     // events
     const ev = sim.events;
     for (; cursor < ev.total; cursor++) {
       const kind = ev.kind[cursor % ev.kind.length];
       if (kind === DogEv.EnemyShot) st.enemyShots++;
-      else if (kind === DogEv.PlayerHit && ev.who[cursor % ev.kind.length] >= 0) st.enemyHits++;
+      else if (kind === DogEv.PlayerHit && ev.who[cursor % ev.kind.length] >= 0) { st.enemyHits++; if (st.firstHit < 0) st.firstHit = sim.t; }
     }
     if (p.alive) {
       st.minHull = Math.min(st.minHull, p.hull);

@@ -35,7 +35,7 @@ import { altitude } from './planet';
 import { type Vec3, cross, len, qAxisAngle, qFromBasis, qIdentity, qMul, qRotate, qSlerp, v3 } from './math';
 import { noseOf } from './dogMath';
 import { DOCK_SIT, DOCK_TIME, LAUNCH_SPEED, type StationDef, dockedPose, launchPose, newPose, poseQ } from './stations';
-import { slotOut } from './stationShape';
+import { shapeOfDef } from './baseShape';
 /** The launch out of the slot, seconds (M5b F4). */
 const LAUNCH_TIME = 1.1;
 import { doRefuel, doSell, quoteOf, stationRows } from './stationScreen';
@@ -65,6 +65,7 @@ import { DRIVE, MODS, SHIP, setMods, setShip } from './shipMods';
 import { HULL_IDS, handlingOf, accelOf } from './hulls';
 import { hullIndex } from './hullMeshes';
 import { type HangarOp, hangarOp, hangarRows } from './hangar';
+import { baseLevelHere, homeOp, homeView } from './homeBase';
 import { ACHIEVEMENTS, statLines, unlock } from './achievements';
 import { shipById } from '../src/sim/ships';
 import { GOODS, doBuy, doSellGood, goodRows, holdUsed, nomadTrade, GOOD_NAMES } from './trade';
@@ -79,6 +80,7 @@ import { factionWord } from './traffic';
 import { Projector } from './dogCells';
 import { FOV_Y } from './render';
 import { shipShape, variantOf } from './shipShapes';
+import { fightSummary, fightWarning } from './fightAdvice';
 import { afterFight, destroyed, hurt, intake, newSeen, step as stepHull, stormOut, syncSeen } from './voyageHull';
 
 const READOUT_MS = 250;
@@ -164,6 +166,8 @@ function play(): void {
   let kept: Voyage | null = null, voyageNote: string | null = null;
   /** The Voyage being flown, or null in Free flight and at the title. */
   let active: Voyage | null = null;
+  /** What the last home base operation did, and the screen it was done on (gameScreens.ts shows it there). */
+  let homeNote: { key: string; text: string } | undefined;
   /** A save with what the live pickups hold counted in (they are credited as they stand, so a reload loses nothing), the
    *  stock itself left as it was: the pickups are then taken or credited in the flight as usual. */
   function counted<T>(save: (v: Voyage, s: VoyageStorage, now: number) => T): T | undefined {
@@ -334,9 +338,12 @@ function play(): void {
     }
     scooping = inScoopBand(game.flight.world.planet, ship.pos);
     active.fuel = scoop(DRIVE, active.fuel, seconds, scooping);
+    if (scooping) { scoopVol += seconds * SCOOP_VOL; if (scoopVol >= 1) { const n = Math.floor(scoopVol); scoopVol -= n; findMaterial(active, 'vol', n); } }
   }
   let crushSeen = 0, seenShip: unknown = null;
   let scooping = false, selSystem = -1;
+  /** Volatiles a gas giant's scoop gathers, a second: one whole unit each few seconds (the bay bounds it). */
+  const SCOOP_VOL = 0.3; let scoopVol = 0;
   /** The missile magazine, in step between the Voyage (saved, refilled at a station) and the flight's weapon: the weapon's own count
    *  wins when it changed since the last look (a launch); the Voyage's when it changed (a rearm, a load) or a new Game or Voyage began. */
   let ammoGame: unknown = null, ammoVoyage: unknown = null, ammoSeen = 0;
@@ -390,7 +397,7 @@ function play(): void {
   const seen = newSeen();
   let seenFor: unknown = null;
   let fightHaz: FightHazards | null = null;   // one per Game (a jump makes a new Hazards)
-  const fought = { on: false, hull: 0, shield: 0 };   // one object, reused: no allocation per frame of a fight
+  const fought = { on: false, hull: 0, shield: 0, kills: 0, before: 0 };   // one object, reused: no allocation per frame of a fight
   /** The ship is destroyed and the DESTROYED screen is up; `lostData`: the unsold data it cost. */
   let dead = false, lostData = 0, lostBy = -1;
   /** The Sortie being flown or just finished (P7b), or null. While it is set `store` is null. */
@@ -427,11 +434,15 @@ function play(): void {
       if (fightHaz.sim !== game.dog.sim) fightHaz.attach(game.dog.sim);
       fightHaz.step(ship, active.clock, seconds, len(ship.vel));
       const p = game.dog.sim.player;
-      fought.on = true; fought.hull = p.hull; fought.shield = p.shield;
+      if (!fought.on) fought.before = active.hull.hull;
+      fought.on = true; fought.hull = p.hull; fought.shield = p.shield; fought.kills = p.kills;
       syncSeen(seen, ship); seenFor = ship;   // the fight's own sim counted these
       return;
     }
-    if (fought.on) { afterFight(active.hull, fought.hull, fought.shield); fought.on = false; syncSeen(seen, ship); }
+    if (fought.on) {
+      afterFight(active.hull, fought.hull, fought.shield); fought.on = false; syncSeen(seen, ship);
+      if (!sortie) game.scanned.announce(fightSummary(fought.kills, fought.before, active.hull.hull, MODS.hullMax, game.station.def ? game.station.name : ''));
+    }
     if (ship !== seenFor) { seenFor = ship; syncSeen(seen, ship); }   // a new flight's ship starts afresh
     intake(active.hull, ship, seen);
     active.stats.distance += len(ship.vel) * Math.min(seconds, 0.1);
@@ -482,11 +493,21 @@ function play(): void {
     if (game.pickups.scrap + game.pickups.heal + game.pickups.ammo + game.pickups.ore > 0) director.fx(Fx.Pickup);
     handPickups(seconds);
   }
+  /** The materials bay is full: what does not fit is left behind (said at most every few seconds). */
+  let bayNoteAt = -99;
+  function bayFull(): void { const t = performance.now(); if (t - bayNoteAt > 4000) { bayNoteAt = t; game.scanned.announce('MATERIALS BAY FULL'); } }
+  /** Volatiles or crystals found (whole units, as far as the bay holds them): said, and the bay-full note when some were lost. */
+  function findMaterial(v: Voyage, kind: 'vol' | 'crys', n: number): void {
+    if (sortie) return;   // a sortie reads and writes none of the Voyage's stocks
+    const kept = kind === 'vol' ? v.collectVolatiles(n) : v.collectCrystals(n);
+    if (kept > 0) game.scanned.announce(`+${kept} ${kind === 'vol' ? 'VOLATILES' : 'CRYSTALS'}`);
+    if (kept < n) bayFull();
+  }
   function handPickups(seconds: number): void {
     const v = active!, pk = game.pickups, scrap = pk.scrap + pk.bankScrap, heal = pk.heal + pk.bankHeal, ore = pk.ore + pk.bankOre;
     if (sortie) { sortiePickups(v, pk, heal, ore); return; }
     if (scrap > 0) v.collect(scrap);
-    if (ore > 0) v.collectOre(ore);
+    if (ore > 0) { const kept = v.collectOre(ore); if (kept < ore - 0.01) bayFull(); }
     if (heal > 0) v.hull.hull = mend(v.hull.hull, heal, MODS.hullMax);
     pickToast.note(pk.scrap, pk.heal, pk.ore);
     pk.flush();
@@ -821,7 +842,7 @@ function play(): void {
       if (foeLoot.relics > 0) v.findParts(foeLoot.relics);
       if (mine) {
         creditKills(v, 1, sid, false);
-        if (kind === FoeKind.Dreadnought) addBoss(v.stats);
+        if (kind === FoeKind.Dreadnought) { addBoss(v.stats); findMaterial(v, 'crys', 3); }
         if (pirate) applyRep(v.rep, faction, kind === FoeKind.Dreadnought ? DREAD_GAIN : KILL_GAIN, g.st.rel);
         const j = v.jobs.find(x => x.kind === 1 && x.from === sid);
         if (j) { jobNote = `HUNT ${jobProgress(v, j)}`; jobNoteUntil = performance.now() + 6000; }
@@ -1086,6 +1107,7 @@ function play(): void {
     const here = !!active && !dead && !sortie && game.system.id === active.galaxy.st.current;   // a sortie: no sites, station, traffic or surface finds
     sites.enabled = here;
     game.station.enabled = here;
+    if (game.station.def) game.station.def.base = here && active!.base && active!.base.system === game.system.id ? active!.base.level : 0;
     // the ambient ships live in the system of the Voyage's record, not in a fight; their plan is made once a visit from the
     // system's wealth and piracy and its faction (traffic.ts), then the clock alone decides where each is
     const tr = game.traffic;
@@ -1166,6 +1188,9 @@ function play(): void {
     if (r.site === Poi.Beacon) beaconScanned(id - SITE);
     if (r.site === Poi.Nomads) { const n = game.sites.list.find(x => x.kind === Poi.Nomads && Math.floor(x.seed * 0x7fffffff) === r.seed); if (n) game.scanned.announce(tradeStub(n.seed)); }
     if (r.fully) game.scanned.announce(`${game.system.name} FULLY SURVEYED`);
+    if (r.site === Poi.Pulsar || r.site === Poi.IonStorm) findMaterial(active, 'crys', 2 + (r.seed % 2));
+    else if (r.site === Poi.Rogue) findMaterial(active, 'crys', 2);
+    else if (r.site === Poi.Comet) findMaterial(active, 'vol', 8);
     if (r.site === Poi.Mega) { const np = partsReward(r.seed / 0x7fffffff); active.findParts(np); game.scanned.announce(`+${np} RELICS`); }
     if (store) counted(onScan);
   }
@@ -1445,7 +1470,7 @@ function play(): void {
     standDocked();
   }
   function standDocked(): void {
-    stationNote = '';
+    stationNote = ''; homeNote = undefined;
     settle();
     game.halt();
     if (document.pointerLockElement) document.exitPointerLock();
@@ -1480,6 +1505,19 @@ function play(): void {
     }
     menu.invalidate();
   }
+  /** The home base's and the vaults' operations (homeBase.ts): done, said, saved at once; module levels and missiles follow the ship. */
+  function homeCommand(op: string, arg: string): void {
+    const v = active;
+    if (!v || !v.docked) return;
+    const r = homeOp(v, op, arg, DRIVE.fuelMax);
+    homeNote = { key: menu.screenKey, text: r.note };
+    if (r.ok) {
+      if (op === 'refit' || op === 'craft') { applyShip(); dockRepair(v.hull, MODS.hullMax, SHIP.shieldMax); game.session.ship.boostE = MODS.boostCap; }
+      if (op === 'claim') { const st = game.station; if (st.def) st.def.base = v.base?.level ?? 0; }
+      game.scanned.announce(r.note); checkAch(); saveNow();
+    }
+    menu.invalidate();
+  }
   /** The achievements newly met are marked, announced (the first, and how many more) and saved. */
   function checkAch(): void {
     const v = active;
@@ -1499,13 +1537,13 @@ function play(): void {
   let stationNote = '';
   let dockedMemo: NonNullable<MenuView['docked']> | null = null, dockedKey = '';
   function dockedView(): NonNullable<MenuView['docked']> {
-    const v = active!, key = `${game.station.name}|${repairedNow}|${v.scrap}|${v.data}|${Math.floor(v.ore)}|${v.fuel}|${v.parts}|${v.levels.join('')}|${v.missiles}|${v.cargo.join(',')}|${v.jobs.map(j => j.key + j.got).join(',')}|${v.rep.map(r => r.toFixed(2)).join(',')}|${bucketOf(v.clock)}|${v.done.length}|${v.galaxy.st.sys[v.galaxy.st.current].supply.join(',')}|${stationNote}|${guide.lit ? guide.line : ''}|${v.ship}|${v.owned.join(',')}|${v.stats.kills},${v.stats.scans},${v.stats.scrap},${v.stats.bosses},${v.stats.survey},${v.stats.delivered},${v.stats.systems}`;
+    const v = active!, key = `${game.station.name}|${repairedNow}|${v.scrap}|${v.data}|${Math.floor(v.ore)}|${v.fuel}|${v.parts}|${v.levels.join('')}|${v.missiles}|${v.cargo.join(',')}|${v.jobs.map(j => j.key + j.got).join(',')}|${v.rep.map(r => r.toFixed(2)).join(',')}|${bucketOf(v.clock)}|${v.done.length}|${v.galaxy.st.sys[v.galaxy.st.current].supply.join(',')}|${stationNote}|${homeNote?.key}${homeNote?.text}|${guide.lit ? guide.line : ''}|${v.ship}|${v.owned.join(',')}|${v.volatiles}|${v.crystals}|${v.ach.length}|${v.base ? `${v.base.system},${v.base.level},${v.base.rooms.join('')},${v.base.goods.join(',')}` : ''}|${(v.vaults.get(v.galaxy.st.current) ?? []).join(',')}|${v.stats.kills},${v.stats.scans},${v.stats.scrap},${v.stats.bosses},${v.stats.survey},${v.stats.delivered},${v.stats.systems}`;
     if (dockedMemo && key === dockedKey) return dockedMemo;
     const q = quoteOf(v, DRIVE.fuelMax);
     dockedKey = key;
     return dockedMemo = { name: game.station.name, repaired: repairedNow, scrap: Math.floor(v.scrap), rows: stationRows(v, DRIVE.fuelMax, game.station.def?.type ?? 0), ore: Math.floor(v.ore), note: stationNote, sell: { units: q.dataUnits, scrap: q.dataScrap, ore: q.oreUnits, oreScrap: q.oreScrap },
       parts: v.parts, modules: moduleRows(v, game.station.def?.type ?? 0), trade: { used: holdUsed(v), cap: v.holdCap, goods: goodRows(v) }, hangar: hangarRows(v),
-      guide: guide.lit ? guide.line : undefined, standing: standingLine(v), standingWord: standingLabel(v), type: game.station.def?.type ?? 0, system: game.system.name, jobs: { offers: boardFor(v).map(j => ({ key: j.key, title: jobTitle(v, j), progress: '', detail: jobDetail(v, j), why: whyNot(v, j) })),
+      home: homeView(v, game.system.name), homeNote, base: baseLevelHere(v), guide: guide.lit ? guide.line : undefined, standing: standingLine(v), standingWord: standingLabel(v), type: game.station.def?.type ?? 0, system: game.system.name, jobs: { offers: boardFor(v).map(j => ({ key: j.key, title: jobTitle(v, j), progress: '', detail: jobDetail(v, j), why: whyNot(v, j) })),
         active: v.jobs.map(j => ({ key: j.key, title: jobTitle(v, j), progress: jobProgress(v, j), detail: jobDetail(v, j), why: '' })) } };
   }
   /** Pays the jobs that are ready here (job removed, scrap and standing given, saved at once so a reload cannot pay twice). */
@@ -1590,7 +1628,7 @@ function play(): void {
     if (st.def) {
       // out of the slot: from just in front of the bay face, fast, easing to the launch pose's speed
       launchPose(st.def, game.flight.origin, launchTo);
-      const A = st.def.axis, out = slotOut(st.def.type) + 220;
+      const A = st.def.axis, out = shapeOfDef(st.def).slot.x + 220;
       launchFrom.x = st.rel.x + A.x * out; launchFrom.y = st.rel.y + A.y * out; launchFrom.z = st.rel.z + A.z * out;
       game.placeShip(launchPose(st.def, game.flight.origin, dockTo));
       launching = { t: 0 };
@@ -1615,6 +1653,15 @@ function play(): void {
     asterionVisit: (...ids: number[]) => { if (!active) return false; for (const id of ids) if (!active.galaxy.st.visited.includes(id)) active.galaxy.st.visited.push(id); menu.invalidate(); return true; },
     asterionStats: (json: string) => { if (!active) return 'no voyage'; Object.assign(active.stats, JSON.parse(json)); menu.invalidate(); checkAch(); return JSON.stringify(active.stats); },   // for the harness
     asterionHull: (id: string) => { if (active) { active.ship = id; if (!active.owned.includes(id)) active.owned.push(id); active.hull.hull = active.hullMax; applyShip(); menu.invalidate(); } else { freeHull = id; applyShip(); } return game.hullId; },
+    /** Harness only (P7c): the base, the bay, the vaults and the materials as text. */
+    asterionHome: () => { const v = active; return v ? `base ${JSON.stringify(v.base)} bay ${v.ore}/${v.volatiles}/${v.crystals} cap ${v.bayCap} vaults ${JSON.stringify([...v.vaults])} scrap ${v.scrap} levels ${v.levels.join('')} system ${v.galaxy.st.current} look ${game.station.def?.base ?? '-'} saved ${store?.getItem('asterion3d.voyage.v1')?.length ?? 0}` : 'no voyage'; },
+    asterionMenu: () => `${menu.screen} ${menu.selected}`,
+    /** Harness only: the client pixel of the centre of row `id` of the panel on screen (for touch and mouse taps), or ''. */
+    asterionRowPx: (id: string) => {
+      const h = menu.layout().hits.find(x => x.id === id && x.part === 'row'); if (!h) return '';
+      const g = uiGridPx, r = canvas.getBoundingClientRect(), k = touch.on ? canvas.width / Math.max(1, r.width) : devicePixelRatio;
+      return JSON.stringify({ x: (touch.on ? r.left : 0) + (g.ox + (h.x + h.w / 2) * g.cwPx) / k, y: (touch.on ? r.top : 0) + (g.H - g.oy - (g.rows - 1 - h.y + 0.5) * g.chPx) / k });
+    },
     asterionHangar: () => `ship ${active?.ship} owned ${active?.owned.join(',')} ach ${active?.ach.length} scrap ${active?.scrap} hold ${active?.holdCap} hullMax ${MODS.hullMax} fuelMax ${MODS.fuelMax} boostCap ${MODS.boostCap} shield ${SHIP.shieldMax} preview ${game.previewHull} model ${game.hullId} turnRate ${SHIP.turnRate} top ${SHIP.maxSpeed} saved ${store?.getItem('asterion3d.voyage.v1')?.length ?? 0}`,
     asterionStock: (data: number, scrap: number, fuel: number, parts = 0) => { if (active) { active.data = data; active.scrap = scrap; active.fuel = fuel; active.parts = parts; menu.invalidate(); } },   // for the harness
     asterionStation: () => { const s = game.station; return `name '${s.name}' enabled ${s.enabled} dist ${s.distance.toFixed(0)} canDock ${s.canDock} prompt '${s.prompt}' docked ${active?.docked} scrap ${active?.scrap} data ${active?.data} fuel ${active?.fuel} stats ${JSON.stringify(active?.stats)} docks ${active?.docks.join(',')} docking ${!!docking} dockMs ${dockMs.toFixed(2)} cells ${game.stationCells} hull ${active?.hull.hull.toFixed(1)} shield ${active?.hull.shield.toFixed(1)} boost ${game.session.ship.boostE.toFixed(0)} root ${menu.root} system ${game.system.id} body ${game.flight.active} speed ${len(game.session.ship.vel).toFixed(0)} cruising ${game.session.ship.cruising} target ${game.target.index}/${game.stationIndex} alert '${game.hud.input.alert}'`; },
@@ -1684,7 +1731,7 @@ function play(): void {
   const menu = new Menu(() => ({
     debug: debugOn, hints: extras.showHints, guide: active ? !guide.off : undefined, radio: radioOn, ui: uiChosen, here: game.flight.body.dest ? { dest: game.flight.body.dest, start: game.start } : pick, pick, options, fighting: !!game.dog, refused,
     system: placesOf(game.system, game.flight.active, game.start), voyaging: !!active && !sortie, sortie: sortieView(), charging: charge.kind === 'charging', visited: visitedNow(), far,
-    lost: dead ? { data: lostData, by: lostBy >= 0 ? FOES[lostBy]?.name : undefined, hint: lostBy >= 0 ? FOES[lostBy]?.hint : undefined } : undefined, jobLines: active && !sortie ? activeLines(active) : undefined, docked: active?.docked ? dockedView() : undefined,
+    lost: dead ? { data: lostData, by: lostBy >= 0 ? FOES[lostBy]?.name : undefined, hint: lostBy >= 0 ? FOES[lostBy]?.hint : undefined, at: active?.base && active.galaxy.st.current === active.base.system && active.galaxy.st.current !== HOME_SYSTEM ? 'YOUR HOME BASE' : undefined } : undefined, jobLines: active && !sortie ? activeLines(active) : undefined, docked: active?.docked ? dockedView() : undefined,
     progress: active && !sortie ? progressView() : undefined, hullPick: active ? undefined : { value: freeHull, values: HULL_IDS.map(id => [id, shipById(id).name] as const) },
     chart: () => game.chart(), galaxy: () => (active && !sortie ? galaxyChartOf(active) : null), codex: () => (active && !sortie ? codexOf(active, systemsOf()) : null), voyage: { saved: !!kept, note: voyageNote, aside: asideSave, uncopied, seed: kept?.galaxy.seed, next: nextSeed },
   }), titled ? 'title' : 'pause', performance.now());
@@ -1754,11 +1801,19 @@ function play(): void {
     menu.openHelp(performance.now());
   }
 
+  /** P14b: F on a hurt Voyage ship asks first; a second F within FIGHT_ASK_MS starts it. */
+  let fightAskUntil = 0;
+  const FIGHT_ASK_MS = 5000;
   function act(a: Action): void {
     if (dead && a !== 'readout') return;   // behind the DESTROYED screen only the readout key works
     if (game.title || ((cover.up || hyperBusy(hyper)) && a !== 'readout')) return; // one thing at a time
     if ((docking || active?.docked) && a !== 'readout' && a !== 'hud') return;   // docked: no fight, no map, no jump
     if (sortie && (a === 'dock' || a === 'chart' || a === 'codex' || a === 'fight' || a === 'place' || a === 'restart' || a === 'travel')) return;   // a sortie is one flight: no station, chart, codex, dogfight or restart
+    if (a === 'fight' && !game.dog && active && !sortie) {
+      const now = performance.now(), q = fightWarning(active.hull.hull, MODS.hullMax, active.hull.shield, SHIP.shieldMax, touch.on);
+      if (q && now > fightAskUntil) { fightAskUntil = now + FIGHT_ASK_MS; game.scanned.announce(q); return; }
+      fightAskUntil = 0;
+    } else if (a !== 'readout' && a !== 'hud') fightAskUntil = 0;
     if (a === 'dock') { tryDock(); return; }
     if (a === 'map') { openMap(); return; }
     if (a === 'chart') { openMap(true); return; }
@@ -1847,7 +1902,9 @@ function play(): void {
         docking = null; launching = null; repairedNow = false; pendingDock = active.docked;   // docked at HELIX's station (voyage.ts onDestroyed)
         menu.open('pause', performance.now());
         refresh();
-        jump({ dest: 'home', start: 'orbit', once: true });
+        // the home base (core level 2) is the relaunch point (voyage.ts onDestroyed): made ready as Continue's arrival is
+        if (active.galaxy.st.current !== HOME_SYSTEM) beginJump(active.galaxy.st.current, false, true);
+        else jump({ dest: 'home', start: 'orbit', once: true });
         if (!pendingDock) capture();
         break;
       }
@@ -1857,6 +1914,7 @@ function play(): void {
       case 'rearm': buyMissiles(); break;
       case 'module': buyModule(command.i); break;
       case 'hangar': hangarCommand(command.op, command.id); break;
+      case 'home': homeCommand(command.op, command.arg); break;
       case 'hull': if (HULL_IDS.includes(command.id)) { freeHull = command.id; applyShip(); } menu.invalidate(); break;
       case 'trade': tradeGood(command.com, command.buy, command.qty); break;
       case 'job': jobCommand(command.op, command.key); break;

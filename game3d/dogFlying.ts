@@ -8,10 +8,10 @@ import { newSwarm } from './combat';
 import { DogAudio } from './dogAudio';
 import { type Action, type Controls, RETICLE_PX } from './controls';
 import { COLOUR, CRISP, CellCanvas, NEVER_HIDDEN, Pri, Projector, Role } from './dogCells';
-import { DOG, type DogParams, parseDog } from './dogConfig';
+import { DOG, DOG_TIER, type DogParams, parseDog, tierOf } from './dogConfig';
 import { paintDust } from './dogDust';
 import { DogFx } from './dogFx';
-import { newHudState, paintHud } from './dogHud';
+import { newHudState, paintGrace, paintHud } from './dogHud';
 import type { HudExtras } from './hudExtras';
 import { type FlightHud, fromShip } from './flightHud';
 import type { NavHud } from './navHud';
@@ -136,8 +136,9 @@ export class DogFlight {
 
   /** `ground`: the world's solid things; absent, the planet alone. */
   constructor(readonly planet: Planet, public params: DogParams, private readonly controls: Controls, private readonly dir: Vec3,
-    private readonly ground: Ground = makeGround({ planet })) {
-    this.sim = new DogSim(planet, createAi(planet, {}, ground), params.seed, { foes: params.foes, assist: params.assist, ground });
+    private readonly ground: Ground = makeGround({ planet }), readonly tier = 3) {
+    const k = tierOf(tier);
+    this.sim = new DogSim(planet, createAi(planet, { graceFirst: DOG.graceFirst * DOG_TIER.grace[k], graceWave: DOG.graceWave }, ground), params.seed, { foes: params.foes, assist: params.assist, ground, tier: k });
     this.fx = new DogFx(params.seed, params.blast);
     this.steer = params.steer === 'aim' ? newAimSteer() : null;
     this.camOffset = camOffsetOf(params);
@@ -245,6 +246,7 @@ export class DogFlight {
     paintMarks(canvas, proj, v, this.marks);
     const block = this.hudBlock;
     paintHud(canvas, proj, v, this.hud, this.params.hud, !block, ui);
+    if (v.player.alive) paintGrace(ui ?? canvas, this.sim.openedAt + DOG.graceFirst * DOG_TIER.grace[tierOf(this.tier)] - time);
     if (block) {
       const i = block.input;
       i.hull = v.player.hull; i.hullMax = MODS.hullMax; i.shield = v.player.shield; i.shieldMax = DOG.shield;
