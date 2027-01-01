@@ -2,7 +2,7 @@
  *  the real jump fuel, the real market reaction. Used by tuneSim.test.ts, which prints the numbers. */
 import { Galaxy, COMMODITIES } from '../src/sim/galaxy';
 import { WREN } from '../src/sim/ships';
-import { buyGood, sellGood, type Wallet } from './economy';
+import { TRADE_SLIP, buyGood, sellGood, type Wallet } from './economy';
 import { hasStation } from './stations';
 
 export const HOLD = 20;
@@ -14,12 +14,13 @@ export const fuelScrap = (ly: number): number => Math.ceil(Galaxy.jumpFuel(ly, W
 
 /** One trip: buy `units` of `com` at `from`, jump, sell all at `to`. Leaves the market moved (caller restores). */
 export function trip(g: Galaxy, from: number, to: number, com: number, units = HOLD): Trip {
+  const slip = TRADE_SLIP * HOLD / Math.max(HOLD, units);   // P15b: as trade.ts (a hull's whole hold moves the market like a Wren's)
   const w: Wallet = { scrap: 1e9, data: 0, parts: 0 }, ly = g.dist(from, to);
   g.arrive(from); const s0 = w.scrap; let n = 0;
-  for (; n < units; n++) if (!buyGood(w, g, com, 0)) break;
+  for (; n < units; n++) if (!buyGood(w, g, com, 0, slip)) break;
   const cost = s0 - w.scrap;
   g.arrive(to); const s1 = w.scrap;
-  for (let i = 0; i < n; i++) sellGood(w, g, com);
+  for (let i = 0; i < n; i++) sellGood(w, g, com, slip);
   const take = w.scrap - s1, f = fuelScrap(ly);
   return { from, to, com, ly, fuelScrap: f, units: n, cost, take, net: take - cost - f };
 }

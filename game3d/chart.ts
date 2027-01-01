@@ -17,7 +17,7 @@ import { makeSystem } from './system';
 import { stateFrom, vanishesWhenDone } from './sites';
 import { STATION_GLYPH, STATION_RGB, hasStation, nameOf, stationTypeOf } from './stations';
 import { lookOf, standingRgb } from './stationLook';
-import { BASE_PRICE, midPrice } from './economy';
+import { boardHints } from './priceMemory';
 import { type Filter, type Route, FILTERS, FILTER_LABEL, isDanger, passes } from './chartRoute';
 import { type Box, type Painted, type PanelKey, type Rgb, type Run, STYLE, UI } from './uiPanel';
 import type { Voyage } from './voyage';
@@ -58,8 +58,10 @@ export interface ChartSystem {
   readonly home: boolean;
   /** Known hazard sites (pulsar, ion storm, comet, nomad fleet) in a visited system: how many, and their names. */
   readonly hazards: number; readonly hazardText: string;
-  /** Prices known in a visited system: the good cheapest and dearest against its base price, '' until visited. */
+  /** Prices the pilot has seen at a station's board (priceMemory.ts): the good cheapest (its buy price) and dearest (its sell price) against its base price, '' until docked there. */
   readonly cheap: string; readonly dear: string;
+  /** P15b: how old that sighting is (`12M AGO`), '' when none. */
+  readonly priceAge?: string;
 }
 
 export interface GalaxyChart {
@@ -77,17 +79,7 @@ export interface GalaxyChart {
 
 /** Hazard sites: a pulsar, ion storm, comet and nomad fleet. */
 const HAZARD_KINDS: readonly number[] = [Poi.Pulsar, Poi.IonStorm, Poi.Comet, Poi.Nomads];
-const goodWord = (com: number, g: Galaxy, id: number): string => `${COMMODITIES[com]} ${Math.round(midPrice(g, com, id))}`;
-/** The good cheapest and the good dearest in a system, each against its base price. */
-function hintsOf(g: Galaxy, id: number): { cheap: string; dear: string } {
-  let lo = 0, hi = 0, loK = Infinity, hiK = -Infinity;
-  for (let c = 0; c < COMMODITIES.length; c++) {
-    const k = midPrice(g, c, id) / BASE_PRICE[c];
-    if (k < loK) { loK = k; lo = c; }
-    if (k > hiK) { hiK = k; hi = c; }
-  }
-  return { cheap: goodWord(lo, g, id), dear: goodWord(hi, g, id) };
-}
+const priceHints = (v: Voyage, id: number): { cheap: string; dear: string; priceAge?: string } => { const h = boardHints(v, id); return h ? { cheap: h.cheap, dear: h.dear, priceAge: h.age } : { cheap: '', dear: '' }; };
 
 /** The chart of a Voyage as it stands (the Wren's range and burn). Changes nothing in it. */
 export function galaxyChartOf(voyage: Voyage): GalaxyChart {
@@ -115,7 +107,7 @@ export function galaxyChartOf(voyage: Voyage): GalaxyChart {
       home: s.id === 0,
       hazards: seen ? s.pois.filter(p => HAZARD_KINDS.includes(p.kind)).length : 0,
       hazardText: seen ? [...new Set(s.pois.filter(p => HAZARD_KINDS.includes(p.kind)).map(p => POI_NAME[p.kind]))].join(', ') : '',
-      ...(seen ? hintsOf(g, s.id) : { cheap: '', dear: '' }),
+      ...priceHints(voyage, s.id),
     };
   });
   const news = g.st.news.length ? g.st.news[g.st.news.length - 1] : null;
@@ -450,7 +442,7 @@ export function layoutChart(chart: GalaxyChart, selected: number, cols: number, 
       add(3, seen ? `SCANNED  ${bar(s.surveyed)} ${Math.round(s.surveyed * 100)}%` : 'SCANNED  --');
       add(3, seen ? `SITES    ${s.sites} KNOWN  ${s.unresolved} TO RESOLVE` : 'SITES    --', seen && s.unresolved > 0 ? CH.sites : STYLE.row);
       if (s.worm >= 0) add(4, `WORMHOLE ${WORMHOLE} ${chart.systems[s.worm]?.name || 'UNKNOWN'}`, CH.worm);
-      if (seen && s.cheap) { add(5, `LOW  ${s.cheap}`, STYLE.row); add(5, `HIGH ${s.dear}`, STYLE.row); }
+      if (seen && s.cheap) { add(5, `BUY  ${s.cheap}`, STYLE.row); add(5, `SELL ${s.dear}`, STYLE.row); if (s.priceAge) add(5, `PRICES SEEN ${s.priceAge}`, STYLE.row); }
       add(9, '');
       if (here) add(0, 'YOU ARE HERE', CH.here);
       else {

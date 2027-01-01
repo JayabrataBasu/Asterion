@@ -10,6 +10,7 @@ import { upCost, UP_MAX, UP_N } from '../src/sim/sim';
 import { UNLOCKS, unlockOf } from '../src/sim/unlocks';
 import type { Stats } from '../src/core/save';
 import { oreFor } from './weaponTable';
+import { marketMod } from './market';
 
 export interface Wallet { scrap: number; data: number; parts: number; /** Ore held (frames for weapon modules, M6 I3). */ ore?: number }
 
@@ -114,26 +115,30 @@ export function midPrice(g: Galaxy, com: number, sys = g.st.current): number {
   const q = g.st.sys[sys];
   return BASE_PRICE[com] * (1 + TRADE_SUPPLY_K * (1 - q.supply[com])) * (0.8 + 0.4 * q.wealth);
 }
+/** The price a station works from: the 2D middle price times this system's market (market.ts: the station's type, a seeded difference per good
+ *  and a slow drift over the pilot clock). The trade, the chart, the contracts' hints and the price memory all read this. */
+export const marketMid = (g: Galaxy, com: number, sys = g.st.current): number => midPrice(g, com, sys) * marketMod(g.seed, sys, com, g.st.tick);
 /** Selling is not changed by standing, so that a friend cannot buy and sell for profit. Buying is cheaper by up to 12% at best standing (contracts.ts
  *  repPriceMod) but never under the floor: sell + 1 + TRADE_FLOOR of it, which covers rounding and the market's own move after a trade. */
 export function buyPrice(g: Galaxy, com: number, rep = 0, sys = g.st.current): number {
   const sell = sellPrice(g, com, sys);
-  return Math.max(sell + 1 + Math.ceil(sell * TRADE_FLOOR), Math.round(midPrice(g, com, sys) * (1 + TRADE_SPREAD) * repPriceMod(rep)));
+  return Math.max(sell + 1 + Math.ceil(sell * TRADE_FLOOR), Math.round(marketMid(g, com, sys) * (1 + TRADE_SPREAD) * repPriceMod(rep)));
 }
-export const sellPrice = (g: Galaxy, com: number, sys = g.st.current): number => Math.max(1, Math.round(midPrice(g, com, sys) * (1 - TRADE_SPREAD)));
-/** One unit bought: pays at the quote and moves the market as Galaxy.onTrade(com, -TRADE_SLIP). Returns the price, 0 if refused. */
-export function buyGood(w: Wallet, g: Galaxy, com: number, rep = 0): number {
+export const sellPrice = (g: Galaxy, com: number, sys = g.st.current): number => Math.max(1, Math.round(marketMid(g, com, sys) * (1 - TRADE_SPREAD)));
+/** P15b: a bigger hold moves the market less a unit (`slip` = TRADE_SLIP x 20 / hold), so a whole hold of any hull moves it as a Wren's does and a Mule's 80 units pay 4x.
+ *  One unit bought: pays at the quote and moves the market as Galaxy.onTrade(com, -TRADE_SLIP). Returns the price, 0 if refused. */
+export function buyGood(w: Wallet, g: Galaxy, com: number, rep = 0, slip = TRADE_SLIP): number {
   if (!(com >= 0 && com < COMMODITIES.length)) return 0;
   const p = buyPrice(g, com, rep);
   if (w.scrap < p) return 0;
-  w.scrap -= p; g.onTrade(com, -TRADE_SLIP);
+  w.scrap -= p; g.onTrade(com, -slip);
   return p;
 }
 /** One unit sold at the quote; moves the market as Galaxy.onTrade(com, TRADE_SLIP). */
-export function sellGood(w: Wallet, g: Galaxy, com: number): number {
+export function sellGood(w: Wallet, g: Galaxy, com: number, slip = TRADE_SLIP): number {
   if (!(com >= 0 && com < COMMODITIES.length)) return 0;
   const p = sellPrice(g, com);
-  w.scrap += p; g.onTrade(com, TRADE_SLIP);
+  w.scrap += p; g.onTrade(com, slip);
   return p;
 }
 

@@ -95,7 +95,7 @@ export interface MenuView {
     /** The hulls for the HANGAR screen (hangar.ts): the eight, with their state, bars and prices. */
     hangar?: readonly HullRow[];
     /** The hold and the six goods for the TRADE screen (trade.ts). */
-    trade?: { used: number; cap: number; goods: readonly GoodRow[] };
+    trade?: { used: number; cap: number; goods: readonly GoodRow[]; /** P15b: the best known route, as lines. */ hint?: readonly string[] };
     /** The standing line, and the CONTRACTS screen's offers and active jobs (jobs.ts). */
     guide?: string; standing?: string; jobs?: { offers: readonly JobRow[]; active: readonly JobRow[] };
     /** The header (M5b F4): the station type (stations.ts StationType), the system's name, the standing's word. */
@@ -841,6 +841,7 @@ function panelOfKeys(screen: PanelScreen, view: MenuView, root: Root = 'pause', 
         title: `TRADE   SCRAP ${d?.scrap ?? 0}   HOLD ${t?.used ?? 0}/${t?.cap ?? 0}`,
         rows: [
           text(d?.note || 'Buy where goods are cheap, sell where they are dear.'),
+          ...(t?.hint ?? []).map((l): Row => ({ kind: 'text', text: l, rgb: STYLE.sel })),
           BLANK,
           ...(t?.goods ?? []).map(g => action(`good:${g.com}`, goodLabel(g))),
           BLANK,
@@ -859,6 +860,7 @@ function panelOfKeys(screen: PanelScreen, view: MenuView, root: Root = 'pause', 
         rows: [
           text(d?.note || `Buy ${g.buy}, sell ${g.sell} a unit here.`),
           text(`You hold ${g.have}${g.have > 0 ? `, paid ${g.avg} each on average` : ''}.`),
+          ...(g.seen ? [{ kind: 'text', text: g.seen, rgb: STYLE.sel } as Row] : []),
           BLANK,
           ...o(`tb:${g.com}:1`, 'Buy 1  ', g.buy1, 1, 'BUY'),
           ...o(`tb:${g.com}:10`, 'Buy 10 ', g.buy10, 10, 'BUY 10'),

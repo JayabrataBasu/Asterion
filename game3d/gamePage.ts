@@ -68,7 +68,7 @@ import { type HangarOp, hangarOp, hangarRows } from './hangar';
 import { baseLevelHere, homeOp, homeView } from './homeBase';
 import { ACHIEVEMENTS, statLines, unlock } from './achievements';
 import { shipById } from '../src/sim/ships';
-import { GOODS, doBuy, doSellGood, goodRows, holdUsed, nomadTrade, GOOD_NAMES } from './trade';
+import { GOODS, doBuy, doSellGood, goodRows, holdUsed, nomadTrade, GOOD_NAMES, tradeHint } from './trade';
 import { doBuyModule, modsFor, moduleRows, partsReward } from './modules';
 import { loadoutFor, missilePrice, rearmQuote } from './weaponTable';
 import { stationFactor } from './economy';
@@ -1542,7 +1542,7 @@ function play(): void {
     const q = quoteOf(v, DRIVE.fuelMax);
     dockedKey = key;
     return dockedMemo = { name: game.station.name, repaired: repairedNow, scrap: Math.floor(v.scrap), rows: stationRows(v, DRIVE.fuelMax, game.station.def?.type ?? 0), ore: Math.floor(v.ore), note: stationNote, sell: { units: q.dataUnits, scrap: q.dataScrap, ore: q.oreUnits, oreScrap: q.oreScrap },
-      parts: v.parts, modules: moduleRows(v, game.station.def?.type ?? 0), trade: { used: holdUsed(v), cap: v.holdCap, goods: goodRows(v) }, hangar: hangarRows(v),
+      parts: v.parts, modules: moduleRows(v, game.station.def?.type ?? 0), trade: { used: holdUsed(v), cap: v.holdCap, goods: goodRows(v), hint: tradeHint(v) }, hangar: hangarRows(v),
       home: homeView(v, game.system.name), homeNote, base: baseLevelHere(v), guide: guide.lit ? guide.line : undefined, standing: standingLine(v), standingWord: standingLabel(v), type: game.station.def?.type ?? 0, system: game.system.name, jobs: { offers: boardFor(v).map(j => ({ key: j.key, title: jobTitle(v, j), progress: '', detail: jobDetail(v, j), why: whyNot(v, j) })),
         active: v.jobs.map(j => ({ key: j.key, title: jobTitle(v, j), progress: jobProgress(v, j), detail: jobDetail(v, j), why: '' })) } };
   }

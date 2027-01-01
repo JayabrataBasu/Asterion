@@ -12,13 +12,15 @@ import { RICH_KEPT, richnessOf } from './richness';
 import { loadoutFor } from './weaponTable';
 import { type GuideSave, cleanGuide, guideForOld, newGuide } from './onboard';
 import { type Base, RESPAWN_LEVEL, cleanBase, cleanVaults } from './homeBase';
+import { type Prices, cleanPrices, noteMarket, pricesToJson } from './priceMemory';
+import { EPOCH_S } from './market';
 import { type LifeStats, MODULE_MAX, MODULE_N, moduleMult, newLevels, newLifeStats, parseLifeStats } from './economy';
 
 export const SAVE_KEY = 'asterion3d.voyage.v1';
 export const BACKUP_PREFIX = 'asterion3d.voyage.v1.bak.';
 /** 2: data, scrap, hull and shield (M4 D1); a version 1 save has none and loads with 0 and a whole ship. 3: the names given
  *  to discoveries and the order systems were last scanned in (M4 D3); an older save has none and loads with none. */
-export const SAVE_VERSION = 15;
+export const SAVE_VERSION = 16;
 /** (Version 4, M4 F: per site progress that outlives a visit, `Voyage.taken`: derelict pieces 'p', belt scrap 'b'; an
  *  older save loads with none.) (Version 5, M5 E2: `docked` at the current system's station and `docks`, the systems
  *  whose station was docked at; an older save loads flying, with none.) */
@@ -28,6 +30,7 @@ export const SAVE_VERSION = 15;
  *  older save has none and loads with 0.) */
 /** (Version 8, M5 E5: `cargo`, the units held of each of the six goods, and `paid`, the scrap paid for what is held (for the average price shown);
  *  an older save has none and loads with an empty hold.) */
+/** (Version 16, P15b: `prices`, the buy and sell price of each good last seen at each station with the pilot clock of the sighting (priceMemory.ts); an older save has none and learns them again on its next docks. The market's drift reads `galaxy.tick`, set from the clock.) */
 /** (Version 15, P7c: `vol` and `crys`, the volatiles and crystals carried, `vaults`, the materials stored at each station, and `base`, the home base (homeBase.ts; null until claimed); an older save has none of them and loads with 0, no vault and no base.) */
 /** (Version 14, P7a: `owned`, the hulls bought (the Wren always), `ship` is now the one flown, `ach`, the achievements unlocked, and the lifetime stats gain
  *  `distance`, `trades`, `deaths` and `earned`; an older save owns the Wren, has none of the new figures, and its already earned achievements are marked seen silently.) */
@@ -101,6 +104,8 @@ export class Voyage {
   crystals = 0;
   /** Materials stored per station (by system id) as [ore, volatiles, crystals]: free, unlimited, safe (progression design section 8). */
   readonly vaults = new Map<number, [number, number, number]>();
+  /** P15b: the prices last seen at each station's board (priceMemory.ts), by system. */
+  prices: Prices = new Map();
   /** The home base (homeBase.ts), null until claimed. */
   base: Base | null = null;
   /** The missiles in the magazine (M6 I3): refilled at a station for scrap, cut to the magazine the Missiles module gives. */
@@ -197,6 +202,7 @@ export class Voyage {
     this.docked = true;
     const at = this.galaxy.st.current;
     if (!this.docks.includes(at)) this.docks.push(at);
+    noteMarket(this);
   }
 
   /** A scan was made in `system`: it is now the last scanned in. */
@@ -223,6 +229,7 @@ export class Voyage {
   stamp(nowMs: number): void {
     if (this.last >= 0) this.clock += Math.max(0, Math.min(CLOCK_STRETCH, (nowMs - this.last) / 1000));
     this.last = nowMs;
+    this.galaxy.st.tick = Math.floor(this.clock / EPOCH_S);   // P15b: the market's drift reads it
   }
 }
 
@@ -233,7 +240,7 @@ export function newVoyage(seed = DEFAULT_SEED): Voyage { const v = new Voyage(se
 
 export function serialiseVoyage(v: Voyage): string {
   return JSON.stringify({ v: SAVE_VERSION, seed: v.galaxy.seed, galaxy: v.galaxy.state(), fuel: v.fuel, ship: v.ship, clock: v.clock,
-    data: v.data, scrap: v.scrap, owned: v.owned, ach: v.ach, ore: v.ore, vol: v.volatiles, crys: v.crystals, vaults: Object.fromEntries(v.vaults), base: v.base, missiles: v.missiles, rich: Object.fromEntries(v.rich), hull: v.hull.hull, shield: v.hull.shield, names: Object.fromEntries(v.names), recent: v.recent, taken: Object.fromEntries(v.taken),
+    data: v.data, scrap: v.scrap, owned: v.owned, ach: v.ach, ore: v.ore, vol: v.volatiles, crys: v.crystals, vaults: Object.fromEntries(v.vaults), base: v.base, prices: pricesToJson(v.prices), missiles: v.missiles, rich: Object.fromEntries(v.rich), hull: v.hull.hull, shield: v.hull.shield, names: Object.fromEntries(v.names), recent: v.recent, taken: Object.fromEntries(v.taken),
     docked: v.docked, docks: v.docks, stats: v.stats, levels: v.levels, parts: v.parts, cargo: v.cargo, paid: v.paid, lots: v.lots, rep: v.rep, jobs: v.jobs, done: v.done, guide: v.guide });
 }
 
@@ -256,6 +263,7 @@ function migrate(old: Record<string, unknown>): Record<string, unknown> {
   if (o.v === 12) o = { ...o, v: 13, guide: null };
   if (o.v === 13) o = { ...o, v: 14, owned: null, ach: null };
   if (o.v === 14) o = { ...o, v: 15, vol: 0, crys: 0, vaults: null, base: null };
+  if (o.v === 15) o = { ...o, v: 16, prices: null };
   return o;
 }
 
@@ -345,7 +353,8 @@ export function parseVoyage(text: string): Parsed {
   v.rep = cleanRep(m.rep); v.jobs = cleanJobs(m.jobs, v.galaxy.systems.length, GOODS); v.done = cleanDone(m.done);
   loadLevels(v, m.levels); v.parts = pos0(m.parts); loadCargo(v, m.cargo, m.paid); v.lots = cleanLots(m.lots, v.cargo, v.galaxy.systems.length);
   v.fuel = Math.min(v.fuelMax, Math.max(0, fuel));
-  v.clock = Math.max(0, clock);
+  v.clock = Math.max(0, clock); v.galaxy.st.tick = Math.floor(v.clock / EPOCH_S);
+  v.prices = cleanPrices(m.prices, v.galaxy.systems.length);
   v.data = stock(m.data); v.scrap = stock(m.scrap); v.ore = Math.min(1e9, Math.floor(stock(m.ore))); loadRich(v, m.rich);
   v.volatiles = Math.min(1e6, Math.floor(stock(m.vol))); v.crystals = Math.min(1e6, Math.floor(stock(m.crys)));
   cleanVaults(v.vaults, m.vaults, v.galaxy.systems.length); v.base = cleanBase(m.base, v.galaxy.systems.length, GOODS);

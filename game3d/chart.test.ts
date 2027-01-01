@@ -1,3 +1,4 @@
+import { rememberPrices } from './priceMemory';
 import { describe, expect, it } from 'vitest';
 import { Galaxy, N_SYS } from '../src/sim/galaxy';
 import { BeaconKind, beaconKindOf } from './sites';
@@ -246,7 +247,7 @@ import { STAR_RGB, STAR_CLASS, HOME, DANGER } from './chart';
 /** A galaxy mostly explored, so that the chart has everything on it. */
 function explored(seed = 1): GalaxyChart {
   const v = newVoyage(seed), g = v.galaxy;
-  for (const id of [0, 3, 5, 9, 14, 20, 27]) g.arrive(id);
+  for (const id of [0, 3, 5, 9, 14, 20, 27]) { g.arrive(id); rememberPrices(v); }
   g.arrive(0);
   return galaxyChartOf(v);
 }

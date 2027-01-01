@@ -27,10 +27,10 @@ describe('first-hour guide state', () => {
     old.v = 12; delete old.guide;
     const m = parseVoyage(JSON.stringify(old));
     expect(m.kind).toBe('ok'); if (m.kind === 'ok') expect(m.voyage.guide).toEqual(newGuide());
-    expect(SAVE_VERSION).toBe(15);
+    expect(SAVE_VERSION).toBe(16);
   });
   it('a corrupt or newer save is never taken for a guide', () => {
-    expect(parseVoyage('{"v":16}').kind).toBe('newer');
+    expect(parseVoyage('{"v":17}').kind).toBe('newer');
     expect(parseVoyage('nope').kind).toBe('corrupt');
   });
 });
@@ -53,7 +53,7 @@ describe('the objective chain', () => {
     g.refresh(v, c); expect(g.step).toBe(-1);
     expect(g.line).toMatch(/FIRST HOUR DONE/);
     for (let i = 0; i < 12; i++) { g.update(1); g.refresh(v, c); }
-    expect(g.line).toBe('');
+    expect(g.line).toMatch(/^GOAL 2\/12: TRADE 40/);   // P15b: the goal ladder takes over from the guide
     expect(g.save.steps).toBe(ALL_STEPS);
   });
   it('a step done stays done even if its cause goes (a job abandoned)', () => {

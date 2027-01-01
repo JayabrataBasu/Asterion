@@ -5,6 +5,7 @@
  *  and cold: `refresh` reads the Voyage a few times a second and builds a string only when what it says changes; the
  *  frame only reads `line`, `tip` and `tipK`. */
 import type { Voyage } from './voyage';
+import { GOAL_N, type GoalState, goalState, goalText } from './goals';
 
 /** Steps in the order they are taught; each one's bit in `Guide.steps`. */
 export const enum Step { Job, Fit, Launch, Scan, Jump, Deliver, Sell }
@@ -128,12 +129,14 @@ export class Guide {
   private doneFor = 0;
   private tipAge = -1; private tipIdx = -1; private gap = 0;
   private key = -1;
+  /** P15b: the goal ladder's state now, and the key of what the line says of it (0: not showing). */
+  private gs: GoalState = { index: 0, have: 0 }; private gkey = 0;
   constructor(public save: GuideSave = newGuide()) {}
 
   get off(): boolean { return this.save.off; }
-  setOff(off: boolean): void { this.save.off = off; if (off) { this.line = ''; this.tip = ''; this.tipK = 0; this.tipIdx = -1; this.step = -1; this.key = -1; } }
+  setOff(off: boolean): void { this.save.off = off; if (off) { this.line = ''; this.tip = ''; this.tipK = 0; this.tipIdx = -1; this.step = -1; this.key = -1; this.gkey = 0; } }
   /** Starts the lessons again (the help screen's choice). */
-  restart(): void { this.save.steps = 0; this.save.tips = 0; this.save.off = false; this.doneFor = 0; this.key = -1; this.tipIdx = -1; }
+  restart(): void { this.save.steps = 0; this.save.tips = 0; this.save.off = false; this.doneFor = 0; this.key = -1; this.gkey = 0; this.tipIdx = -1; }
 
   /** Which steps the Voyage shows done now (cheap reads, no allocation). */
   static stepsOf(v: Voyage, flying: boolean): number {
@@ -161,15 +164,18 @@ export class Guide {
     // an out-of-fuel pilot is told the way out before anything else
     const stuck = !c.docked && c.flying && c.fuelNeed > 0 && c.fuel < c.fuelNeed && !c.scooping;
     const job = c.jobKind >= 0 && (!c.docked || step < 0 || step >= Step.Scan);   // in flight an active contract comes first; docked, the lesson of the step
+    // P15b: the guide done, the station screens always show the goal ladder; in flight it shows when no contract is active
+    const gs = goalState(v, this.gs), ladder = step < 0 && this.doneFor <= 0 && gs.index < GOAL_N && !stuck && (c.docked || c.jobKind < 0), gk = ladder ? 1 + gs.index * 1024 + gs.have : 0;
+    const jobNow = job && !(c.docked && step < 0);
     let k = ((((((((step + 1) * 2 + (stuck ? 1 : 0)) * 2 + (c.docked ? 1 : 0)) * 2 + (v.scrap >= FIRST_MODULE_SCRAP ? 1 : 0)) * 64 + (c.target + 1)) * 64 + c.here) * 2 + (v.data > 0 ? 1 : 0)) * 4 + Math.min(3, v.jobs.length)) * 2 + (this.doneFor > 0 ? 1 : 0);
     k = ((((k * 8 + (job ? c.jobKind + 1 : 0)) * 64 + (job ? c.jobSystem & 63 : 0)) * 16 + (c.travelOn ? 1 : 0) + (c.targetSet ? 2 : 0) + (c.touch ? 4 : 0) + (c.stationDist < 9000 ? 8 : 0)) * 2 + (job && c.hostiles > 0 ? 1 : 0)) * 1024 + (job ? Math.min(c.jobDone, 31) * 32 + Math.min(c.jobNeed, 31) : 0);   // numbers, so a refresh makes no string unless the words change
-    if (k !== this.key) {
-      this.key = k; this.step = step;
+    if (k !== this.key || gk !== this.gkey) {
+      this.key = k; this.gkey = gk; this.step = step;
       this.line = stuck ? 'OUT OF FUEL: PRESS M AND ENGAGE A RESERVE JUMP (IT COSTS SCRAP), OR DOCK (E) TO REFILL'
-        : job ? jobWords(c)
-        : step >= 0 ? words(step, c, v) : this.doneFor > 0 ? 'FIRST HOUR DONE. F1 OPENS HELP. SOME GOODS AND CONTRACTS PAY BEST FARTHER OUT' : '';
+        : jobNow ? jobWords(c)
+        : step >= 0 ? words(step, c, v) : this.doneFor > 0 ? 'FIRST HOUR DONE. F1 OPENS HELP. SOME GOODS AND CONTRACTS PAY BEST FARTHER OUT' : ladder ? goalText(v, gs) : '';
     }
-    if (this.line && step < 0 && this.doneFor <= 0) { this.line = ''; this.key = -1; }
+    if (this.line && step < 0 && this.doneFor <= 0 && !ladder && !jobNow && !stuck) { this.line = ''; this.key = -1; }
     // the tip: one at a time, once each
     if (this.tipIdx < 0 && this.gap <= 0 && c.flying && !this.hold) {
       const t = this.save.tips;

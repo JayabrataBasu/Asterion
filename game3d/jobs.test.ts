@@ -323,7 +323,7 @@ describe('standing', () => {
 
 describe('save version 9', () => {
   it('is version 9 with rep, jobs and done', () => {
-    expect(SAVE_VERSION).toBe(15);
+    expect(SAVE_VERSION).toBe(16);
     const v = at(1, 0); v.rep[2] = 0.4; v.jobs.push(job({ key: '0:3:1' })); v.done.push('0:2:0');
     const o = JSON.parse(serialiseVoyage(v));
     expect(o.rep[2]).toBeCloseTo(0.4); expect(o.jobs.length).toBe(1); expect(o.done).toEqual(['0:2:0']);
@@ -354,18 +354,18 @@ describe('save version 9', () => {
 });
 
 describe('pay (M5-T)', () => {
-  it('a delivery pays 1.1 x the goods plus 5 a light year, a better job 1.5x; 9 medicine over 12.25 ly is about 400, not 615', () => {
-    expect(deliverPay(3, 9, 12.25, 0)).toBe(Math.round(1.1 * 9 * 34 + 5 * 12.25));
-    expect(deliverPay(3, 9, 12.25, 0)).toBeGreaterThanOrEqual(380); expect(deliverPay(3, 9, 12.25, 0)).toBeLessThanOrEqual(420);
-    expect(deliverPay(3, 9, 12.25, 1)).toBe(Math.round(1.5 * (1.1 * 9 * 34 + 5 * 12.25)));
+  it('a delivery pays 1.25 x the goods plus 6 a light year (P15b), a better job 1.5x; 9 medicine over 12.25 ly is about 455, not 615', () => {
+    expect(deliverPay(3, 9, 12.25, 0)).toBe(Math.round(1.25 * 9 * 34 + 6 * 12.25));
+    expect(deliverPay(3, 9, 12.25, 0)).toBeGreaterThanOrEqual(430); expect(deliverPay(3, 9, 12.25, 0)).toBeLessThanOrEqual(480);
+    expect(deliverPay(3, 9, 12.25, 1)).toBe(Math.round(1.5 * (1.25 * 9 * 34 + 6 * 12.25)));
   });
-  it('every offered delivery is paid 1.1 to 3 x the goods value (small loads over long jumps pay more per unit) over the whole of seeds 1 to 4', () => {
+  it('every offered delivery is paid 1.25 to 3.5 x the goods value (small loads over long jumps pay more per unit) over the whole of seeds 1 to 4', () => {
     let n = 0;
     for (const seed of [1, 2, 3, 4]) for (const id of stationed(seed)) for (const bucket of [0, 1, 2]) {
       const v = at(seed, id, bucket * BUCKET_S);
       for (const j of boardFor(v)) if (j.kind === JOB_DELIVER && !j.key.endsWith(`:${STARTER_KEY}`)) {
         n++; const val = [12, 18, 15, 34, 26, 48][j.com] * j.units, x = j.reward / val / (j.tier ? 1.5 : 1);
-        expect(x).toBeGreaterThanOrEqual(1.1); expect(x).toBeLessThanOrEqual(3); expect(j.reward).toBe(deliverPay(j.com, j.units, v.galaxy.dist(id, j.to), j.tier));
+        expect(x).toBeGreaterThanOrEqual(1.25); expect(x).toBeLessThanOrEqual(3.5); expect(j.reward).toBe(deliverPay(j.com, j.units, v.galaxy.dist(id, j.to), j.tier));
       }
     }
     expect(n).toBeGreaterThan(10);

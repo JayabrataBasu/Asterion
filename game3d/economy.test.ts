@@ -7,7 +7,7 @@ import { UNLOCKS } from '../src/sim/unlocks';
 import { MODULES } from '../src/sim/ships';
 import { WREN } from '../src/sim/ships';
 import {
-  HULL_UNLOCKS, LIFE_KEYS, MODULE_DEFS, buyGood, buyHull, buyModule, buyPrice, dataValue, dockRepair, fuelQuote, hullEarned, listedModules,
+  marketMid, HULL_UNLOCKS, LIFE_KEYS, MODULE_DEFS, buyGood, buyHull, buyModule, buyPrice, dataValue, dockRepair, fuelQuote, hullEarned, listedModules,
   moduleMult, moduleQuote, newLevels, newLifeStats, parseLifeStats, partsFor, refuel, reserveJumpCost, selfRepairLimit, sellData, sellGood,
   sellPrice, stationFactor, addBoss, addDelivered, addKill, addScan, addScrapCollected, addSurveySold, addSystem, noteTier, type Wallet,
   TRADE_SPREAD, TRADE_FLOOR, TRADE_SLIP, midPrice,
@@ -95,7 +95,7 @@ describe('trade', () => {
   const g = new Galaxy(7);
   it('prices the middle 2D price (supply compressed by TRADE_SUPPLY_K) +-TRADE_SPREAD, with the reputation modifier on buying and the floor (M5-T)', () => {
     for (let c = 0; c < COMMODITIES.length; c++) {
-      const sell = sellPrice(g, c), mid = midPrice(g, c);
+      const sell = sellPrice(g, c), mid = marketMid(g, c);
       expect(sell).toBe(Math.max(1, Math.round(mid * (1 - TRADE_SPREAD))));
       const floor = sell + 1 + Math.ceil(sell * TRADE_FLOOR);
       expect(buyPrice(g, c, 0)).toBe(Math.max(floor, Math.round(mid * (1 + TRADE_SPREAD))));

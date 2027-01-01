@@ -38,7 +38,7 @@ const UNIT_VALUE = [12, 18, 15, 34, 26, 48];
 /** Pay (M5-T). The 2D pay (units x value x (1.5 + distance/1200)) gave 615 scrap for 9 medicine over 12.25 ly, 2x the goods, against +119 for the best
  *  full-hold trade run. Now: a delivery pays DELIVER_VALUE_K x the goods' base value plus DELIVER_PER_LY a light year (9 medicine over 12.25 ly: 398);
  *  a hunt pays HUNT_BASE + HUNT_PIRACY x piracy (0..1) a kill (25..35); a better (tier 1) job pays 1.5x. */
-export const DELIVER_VALUE_K = 1.1, DELIVER_PER_LY = 5, HUNT_BASE = 25, HUNT_PIRACY = 10, TIER_PAY = 1.5;
+export const DELIVER_VALUE_K = 1.25, DELIVER_PER_LY = 6, HUNT_BASE = 25, HUNT_PIRACY = 10, TIER_PAY = 1.5;
 export const deliverPay = (com: number, units: number, ly: number, tier: number): number => Math.round((DELIVER_VALUE_K * units * (UNIT_VALUE[com] ?? 20) + DELIVER_PER_LY * ly) * (tier ? TIER_PAY : 1));
 export const huntPay = (kills: number, piracy: number, tier: number): number => Math.round(kills * (HUNT_BASE + HUNT_PIRACY * Math.min(1, Math.max(0, piracy))) * (tier ? TIER_PAY : 1));
 export const SURVEY_BASE = 40, SURVEY_PER_LY = 2.5, SURVEY_REP = 0.04;   // 40 to 75 scrap (M5-T)

@@ -236,7 +236,7 @@ describe('ore: pickups, state and save', () => {
     expect(got.kind).toBe('ok');
     expect(store.get(SAVE_KEY)).toBe(text);
     expect([...store.values()].filter(x => x === text).length).toBe(2);
-    expect(SAVE_VERSION).toBe(15);
+    expect(SAVE_VERSION).toBe(16);
   });
   it('a hand-made save cannot hold more than the pool or a stranger\'s keys', () => {
     const v = newVoyage(1), o = JSON.parse(serialiseVoyage(v));

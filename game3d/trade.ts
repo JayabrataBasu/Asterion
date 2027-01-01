@@ -3,11 +3,12 @@
  *  A quote is made by running the very same loop on a copy of the market, so the quote on the screen is the charge. */
 import { COMMODITIES } from '../src/sim/galaxy';
 import { hash2 } from '../src/core/util';
-import { type Wallet, buyGood, buyPrice, sellGood, sellPrice } from './economy';
+import { type Wallet, TRADE_SLIP, buyGood, buyPrice, sellGood, sellPrice } from './economy';
 import { repHere } from './jobs';
 import { addLot, removeSome } from './lots';
 import { shipById } from '../src/sim/ships';
 import { GOODS, HOLD_CAP, type Voyage } from './voyage';
+import { bestRoute, rememberPrices, routeLine, sellSeenLine } from './priceMemory';
 
 export { HOLD_CAP, GOODS };
 export const GOOD_NAMES: readonly string[] = COMMODITIES;
@@ -38,10 +39,10 @@ function marketBack(v: Voyage, m: { supply: number[]; wealth: number }): void {
 function run(v: Voyage, com: number, want: number, buy: boolean, commit: boolean): Opt {
   if (!Number.isInteger(com) || com < 0 || com >= GOODS || !(want >= 1)) return { n: 0, total: 0 };
   const w: Wallet = { scrap: v.scrap, data: 0, parts: 0 }, keep = commit ? null : marketNow(v);
-  const limit = Math.min(Math.floor(want), MAX_QTY, buy ? holdFree(v) : v.cargo[com]);
+  const slip = TRADE_SLIP * HOLD_CAP / holdCap(v), limit = Math.min(Math.floor(want), MAX_QTY, buy ? holdFree(v) : v.cargo[com]);
   let n = 0, total = 0;
   for (; n < limit; n++) {
-    const p = buy ? buyGood(w, v.galaxy, com, repHere(v)) : sellGood(w, v.galaxy, com);
+    const p = buy ? buyGood(w, v.galaxy, com, repHere(v), slip) : sellGood(w, v.galaxy, com, slip);
     if (p <= 0) break;
     total += p;
   }
@@ -54,6 +55,7 @@ function run(v: Voyage, com: number, want: number, buy: boolean, commit: boolean
       v.scrap += total; v.cargo[com] = had - n; removeSome(v.lots, com, n, v.galaxy.st.current);
       v.paid[com] = had - n <= 0 ? 0 : Math.max(0, v.paid[com] - Math.round(v.paid[com] * n / had));
     }
+    rememberPrices(v);   // P15b: the board after the trade is the one last seen
   }
   return { n, total };
 }
@@ -65,16 +67,19 @@ export const doSellGood = (v: Voyage, com: number, want: number): Opt => run(v, 
 
 export interface GoodRow {
   com: number; name: string; buy: number; sell: number; have: number; avg: number;
+  /** P15b: the best price seen elsewhere for this good (priceMemory.ts sellSeenLine). */ seen?: string;
   buy1: Opt; buy10: Opt; buyMax: Opt; sell1: Opt; sell10: Opt; sellAll: Opt;
 }
 export function goodRow(v: Voyage, com: number): GoodRow {
   const g = v.galaxy, have = v.cargo[com] ?? 0;
   return {
-    com, name: GOOD_NAMES[com] ?? '?', buy: buyPrice(g, com, repHere(v)), sell: sellPrice(g, com), have, avg: have > 0 ? Math.round(v.paid[com] / have) : 0,
+    com, name: GOOD_NAMES[com] ?? '?', buy: buyPrice(g, com, repHere(v)), sell: sellPrice(g, com), have, avg: have > 0 ? Math.round(v.paid[com] / have) : 0, seen: sellSeenLine(v, com),
     buy1: quoteBuy(v, com, 1), buy10: quoteBuy(v, com, 10), buyMax: quoteBuy(v, com, MAX_QTY),
     sell1: quoteSell(v, com, 1), sell10: quoteSell(v, com, 10), sellAll: quoteSell(v, com, MAX_QTY),
   };
 }
+/** P15b: the TRADE screen's hint, the best route from what the pilot has seen (priceMemory.ts). */
+export const tradeHint = (v: Voyage): string[] => routeLine(v, bestRoute(v));
 export const goodRows = (v: Voyage): GoodRow[] => GOOD_NAMES.map((_, c) => goodRow(v, c));
 
 /** The list row: `FOOD         BUY  14  SELL  11  HAVE  3`. */
@@ -97,7 +102,7 @@ export function sellOre(v: Voyage, commit: boolean): Opt {
   let n = 0, total = 0;
   for (; n < have; n++) { const p = sellGood(w, v.galaxy, ORE_GOOD); if (p <= 0) break; total += p; }
   if (keep) marketBack(v, keep);
-  else if (n > 0) { v.scrap += total; v.ore -= n; }
+  else if (n > 0) { v.scrap += total; v.ore -= n; rememberPrices(v); }
   return { n, total };
 }
 
