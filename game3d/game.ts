@@ -279,7 +279,7 @@ export class Game {
     const { world, focus } = this.dest, ship = this.session.ship;
     world.moon?.hold();
     this.controls.neutral();
-    this.dog = new DogFlight(world.planet, this.options, this.controls, focus, makeGround(world));
+    this.dog = new DogFlight(world.planet, this.options, this.controls, focus, makeGround(world), this.foes.configured ? this.foes.tier : 3);
     this.dog.hudBlock = this.hud;
     this.dog.navBlock = this.nav;
     this.dog.extras = this.extras;

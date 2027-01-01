@@ -227,14 +227,14 @@ function idle(high: boolean, seeds: readonly number[], seconds: number) {
 
 describe('an idle player low in a valley', () => {
   it('is hit soon, nearly as often as in open space and no more often, and no enemy goes under the ground', () => {
-    const seeds = [1, 2, 3, 4], valley = idle(false, seeds, 60), open = idle(true, seeds, 60);
+    const seeds = [1, 2, 3, 4], valley = idle(false, seeds, 120), open = idle(true, seeds, 120);   // P14b: twice as long, the grace takes its share
     expect(valley.clear).toBeLessThan(AI.soft);
     expect(open.clear).toBeGreaterThan(AI.floor);
-    for (const t of valley.firsts) expect(t).toBeLessThan(8);
+    for (const t of valley.firsts) expect(t).toBeLessThan(DOG.graceFirst + 12);   // P14b: the grace comes first
     expect(valley.perMin).toBeLessThanOrEqual(open.perMin);
-    expect(valley.perMin).toBeGreaterThan(0.85 * open.perMin);
+    expect(valley.perMin).toBeGreaterThan(0.75 * open.perMin);   // 0.85 before the grace (P14b: measured 0.81 with it)
     expect(valley.least).toBeGreaterThanOrEqual(AI.hard - 1e-6);
-  }, 60000);
+  }, 120000);
 });
 
 describe('a fight started where the ship is', () => {

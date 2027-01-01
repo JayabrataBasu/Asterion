@@ -37,6 +37,17 @@ F1 or ? help screen (in flight, pauses). Voyage only: a NEXT line and fading tip
   `SortieRun`: telegraphed waves via `Foes.deploy`, six objectives, breathers, dreadnought finale, score/combo), `sortieHud.ts` the
   HUD cells. Blocked inside it: dock, chart, codex, dogfight, place, restart, scanning; fuel/cargo rows hidden.
 - **Dogfight**: F anywhere (a fight against raiders where you are), or the standalone `?scene=dogfight` page.
+  - P14b fair opening: no raider attacks for `DOG.graceFirst` (4 s) x `DOG_TIER.grace[tier]` (1.6/1.3/1.1/1 for danger tier 0..3), the
+    first pair waits that long, each later pair `DOG.graceWave` (6 s) more (`dogAi.ts` spawn, `AI.graceFirst/graceWave`, 0 by default so the
+    AI tests are unchanged; `dogFlying` and the `dogFight.ts` harness set them). A countdown line "RAIDERS INBOUND  CONTACT IN n"
+    (`dogHud.ts paintGrace`, from `sim.openedAt`) shows meanwhile; a B restart gets the same grace. Enemy bolt damage x `DOG_TIER.damage`
+    (= foeTable TIER_DMG 0.7..1). Tier = `foes.tier` of the system flown when the Voyage configured it, else 3 (Free flight and the
+    standalone page: the designed fight, plus the grace). Fight rules, rates, aim and hit rules are unchanged. `fight(bot, seed, s, foes, tune, tier)`:
+    tier null = the old opening (the older tests), a number = the live one (`dogOpening.test.ts`).
+  - Hull carry-over: a fight starts with a whole hull and shield; at its end the Voyage keeps the worse (`afterFight`). F on a Voyage ship under
+    60% hull or 25% shield first shows "HULL 20%: FIGHT ANYWAY? ..." (`fightAdvice.ts`, gamePage `act`); the same key/FIGHT button again within 5 s
+    starts it. After the fight a news line gives kills, hull lost and before > after, and where repair is free when under 60%. The hull mends
+    itself to 25% out of combat (existing `selfRepairLimit`); the station repairs the rest free. Free flight has no hull: no prompt, no summary.
 
 ## What is built
 - M0 close-out: valley dogfight, ready time, tooling.  M1: character-style title, pause, options, controls panels.

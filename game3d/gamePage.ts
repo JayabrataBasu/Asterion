@@ -80,6 +80,7 @@ import { factionWord } from './traffic';
 import { Projector } from './dogCells';
 import { FOV_Y } from './render';
 import { shipShape, variantOf } from './shipShapes';
+import { fightSummary, fightWarning } from './fightAdvice';
 import { afterFight, destroyed, hurt, intake, newSeen, step as stepHull, stormOut, syncSeen } from './voyageHull';
 
 const READOUT_MS = 250;
@@ -395,7 +396,7 @@ function play(): void {
   const seen = newSeen();
   let seenFor: unknown = null;
   let fightHaz: FightHazards | null = null;   // one per Game (a jump makes a new Hazards)
-  const fought = { on: false, hull: 0, shield: 0 };   // one object, reused: no allocation per frame of a fight
+  const fought = { on: false, hull: 0, shield: 0, kills: 0, before: 0 };   // one object, reused: no allocation per frame of a fight
   /** The ship is destroyed and the DESTROYED screen is up; `lostData`: the unsold data it cost. */
   let dead = false, lostData = 0, lostBy = -1;
   /** The Sortie being flown or just finished (P7b), or null. While it is set `store` is null. */
@@ -432,11 +433,15 @@ function play(): void {
       if (fightHaz.sim !== game.dog.sim) fightHaz.attach(game.dog.sim);
       fightHaz.step(ship, active.clock, seconds, len(ship.vel));
       const p = game.dog.sim.player;
-      fought.on = true; fought.hull = p.hull; fought.shield = p.shield;
+      if (!fought.on) fought.before = active.hull.hull;
+      fought.on = true; fought.hull = p.hull; fought.shield = p.shield; fought.kills = p.kills;
       syncSeen(seen, ship); seenFor = ship;   // the fight's own sim counted these
       return;
     }
-    if (fought.on) { afterFight(active.hull, fought.hull, fought.shield); fought.on = false; syncSeen(seen, ship); }
+    if (fought.on) {
+      afterFight(active.hull, fought.hull, fought.shield); fought.on = false; syncSeen(seen, ship);
+      if (!sortie) game.scanned.announce(fightSummary(fought.kills, fought.before, active.hull.hull, MODS.hullMax, game.station.def ? game.station.name : ''));
+    }
     if (ship !== seenFor) { seenFor = ship; syncSeen(seen, ship); }   // a new flight's ship starts afresh
     intake(active.hull, ship, seen);
     active.stats.distance += len(ship.vel) * Math.min(seconds, 0.1);
@@ -1775,11 +1780,19 @@ function play(): void {
     menu.openHelp(performance.now());
   }
 
+  /** P14b: F on a hurt Voyage ship asks first; a second F within FIGHT_ASK_MS starts it. */
+  let fightAskUntil = 0;
+  const FIGHT_ASK_MS = 5000;
   function act(a: Action): void {
     if (dead && a !== 'readout') return;   // behind the DESTROYED screen only the readout key works
     if (game.title || ((cover.up || hyperBusy(hyper)) && a !== 'readout')) return; // one thing at a time
     if ((docking || active?.docked) && a !== 'readout' && a !== 'hud') return;   // docked: no fight, no map, no jump
     if (sortie && (a === 'dock' || a === 'chart' || a === 'codex' || a === 'fight' || a === 'place' || a === 'restart')) return;   // a sortie is one flight: no station, chart, codex, dogfight or restart
+    if (a === 'fight' && !game.dog && active && !sortie) {
+      const now = performance.now(), q = fightWarning(active.hull.hull, MODS.hullMax, active.hull.shield, SHIP.shieldMax, touch.on);
+      if (q && now > fightAskUntil) { fightAskUntil = now + FIGHT_ASK_MS; game.scanned.announce(q); return; }
+      fightAskUntil = 0;
+    } else if (a !== 'readout' && a !== 'hud') fightAskUntil = 0;
     if (a === 'dock') { tryDock(); return; }
     if (a === 'map') { openMap(); return; }
     if (a === 'chart') { openMap(true); return; }
