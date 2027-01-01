@@ -8,6 +8,8 @@ import { COLOUR, type CellCanvas, Pri, Role } from './dogCells';
 import { FLAGS, type FlightHudInput, MARGIN, HUD_RGB, LEVELS, type Level, levelOf, newFlightHudInput } from './flightHud';
 import { STYLE } from './uiPanel';
 import type { Guide } from './onboard';
+import { type HudTier, lookNow } from './hudTier';
+import { type BannerLanes, Lane, Prio, Src, topRow } from './bannerLanes';
 
 export type HintMode = 'voyage' | 'free' | 'fight';
 /** The seconds a hint takes to fade out once its key has been used. */
@@ -128,6 +130,10 @@ const NEXT = 'NEXT  ';
 export class HudExtras {
   /** H: false hides the status block, the navigation cluster and the hints; the warnings stay, in the corner. */
   visible = true;
+  /** The page's: the density tier was changed with H (it remembers it). */
+  onTier: ((t: HudTier) => void) | null = null;
+  /** P15a: the banner lanes (bannerLanes.ts): the warnings are the WARN lane's, the guide's NEXT line and tips the TOP lane's. */
+  lanes: BannerLanes | null = null;
   /** The option "Show key hints". */
   showHints = true;
   /** The radar's legend line (V; remembered by the page). */
@@ -155,8 +161,10 @@ export class HudExtras {
     if (covered) return;
     const P = Pri.Hud, R = Role.Hud, { cols, rows } = canvas;
     this.warn.update(this.input);
-    const W = this.warn.list;
-    if (W.length) {
+    const W = this.warn.list, L = this.lanes;
+    if (L && W.length) { let worst = Prio.Objective; for (let n = 0; n < W.length; n++) if (W[n].level === 'critical') worst = Prio.Danger; L.post(Lane.Warn, Src.Warnings, worst, 0.5); }
+    else if (L) L.drop(Src.Warnings);
+    if (W.length && (!L || L.shows(Lane.Warn, Src.Warnings))) {
       const y = this.visible ? blockRows : 0;
       let x = MARGIN, end = cols - MARGIN;
       if (right && y < right.rows) end = Math.min(end, cols - right.cols - 2);
@@ -171,10 +179,12 @@ export class HudExtras {
       }
     }
     const gd = this.guide;
-    if (gd && mode === 'voyage' && this.visible && !gd.off && rows >= 14) {
+    if (L && gd && mode === 'voyage' && this.visible && !gd.off && (gd.line || (gd.tip && gd.tipK > 0))) L.post(Lane.Top, Src.Guide, gd.line ? Prio.Objective : Prio.Tip, 0.5);
+    else L?.drop(Src.Guide);
+    if (gd && mode === 'voyage' && this.visible && !gd.off && rows >= 14 && (!L || L.shows(Lane.Top, Src.Guide))) {
       const tw = touch.on && this.touchW >= 40, narrow = touch.on && !tw && this.touchBelow > 0;
       const w = tw ? this.touchW : narrow ? Math.max(20, cols - 34) : Math.min(cols - 6, 96), cx0 = tw ? this.touchX : narrow ? 17 : 0, span = tw ? w : narrow ? w : cols;
-      const top = narrow ? rows - this.touchBelow - 5 : rows - 5;   // narrow: under the block (the news lines are above)
+      const top = narrow ? rows - this.touchBelow - 5 : rows - 1 - topRow(rows);   // narrow: under the block (the news lines are above)
       if (gd.line) {
         const L = this.objRows.of(NEXT + gd.line, w, 2);
         for (let n = 0; n < L.length; n++) {
@@ -193,7 +203,7 @@ export class HudExtras {
         }
       }
     }
-    if (!this.visible || !this.showHints || rows < 3) return;
+    if (!this.visible || !this.showHints || rows < 3 || !lookNow().hints) return;
     const h = this.hints, y = rows - 1;
     // the hints that fit, in order; width without the last gap
     let width = 0, fits = 0;

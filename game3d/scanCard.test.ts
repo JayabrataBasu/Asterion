@@ -1,7 +1,8 @@
+import { BannerLanes } from './bannerLanes';
 import { describe, expect, it } from 'vitest';
 import { CellCanvas } from './dogCells';
 import type { ScanReport } from './scan';
-import { CARD_S, CARD_W, DISC_RX, DISC_RY, PIC_H, RADIO_S, ScanDisplay, TEXT_W, cardLines, discOf, wrap } from './scanCard';
+import { CARD_S, CARD_W, DISC_RX, DISC_RY, PIC_H, RADIO_S, ScanDisplay, TEXT_W, TOAST_S, cardLines, discOf, wrap } from './scanCard';
 
 const report = (over: Partial<ScanReport> = {}): ScanReport => ({
   name: 'HELIX-417 [AB42]', body: 'HELIX I TERRAN', kind: 'terran', site: -1, ring: false, seed: 7, value: 45, temp: 288,
@@ -77,10 +78,12 @@ describe('the card', () => {
     c.begin(31, 60); d.paint(c, 18);
     expect(screen(c)).not.toContain('TEMPERATURE');
   });
-  it('announces a system fully surveyed under the toast', () => {
-    const d = new ScanDisplay(); d.show(report({ fully: true, survey: 1 })); d.announce('HELIX FULLY SURVEYED');
+  it('announces a system fully surveyed after the toast: the NEWS lane shows one line at a time', () => {
+    const d = new ScanDisplay(), L = new BannerLanes(); d.lanes = L; d.show(report({ fully: true, survey: 1 })); d.announce('HELIX FULLY SURVEYED'); d.update(0);
     const c = new CellCanvas(); c.begin(160, 60); d.paint(c, 18);
-    expect(rowText(c, 58)).toContain('SCANNED'); expect(rowText(c, 57)).toContain('HELIX FULLY SURVEYED');
+    expect(rowText(c, 58)).toContain('SCANNED'); expect(rowText(c, 57)).not.toContain('FULLY');
+    L.update(TOAST_S + 0.1); d.update(TOAST_S + 0.1); c.begin(160, 60); d.paint(c, 18);
+    expect(rowText(c, 58)).toContain('HELIX FULLY SURVEYED'); expect(rowText(c, 58)).not.toContain('SCANNED');
     d.clear(); c.begin(160, 60); d.paint(c, 18);
     expect(screen(c).trim()).toBe('');
   });
@@ -104,13 +107,16 @@ describe('a site\'s card', () => {
 });
 
 describe('the radio line (M6 I2)', () => {
-  it('shows for RADIO_S seconds on its own row, dim, and leaves the toast and news rows alone', () => {
-    const d = new ScanDisplay(), c = new CellCanvas(); d.announce('NEWS LINE'); d.radio('HAULER ASH-H1002: LANTERN DEPOT, REQUESTING SLOT');
+  it('shares the NEWS lane: dim, on its own after the news, for RADIO_S seconds', () => {
+    const d = new ScanDisplay(), L = new BannerLanes(), c = new CellCanvas(); d.lanes = L; d.announce('NEWS LINE'); d.radio('HAULER ASH-H1002: LANTERN DEPOT, REQUESTING SLOT');
     expect(d.radioLine).toContain('REQUESTING SLOT');
-    c.begin(200, 60); d.paint(c, 10); c.finish();
+    d.update(0);
     const row = (y: number): string => { let s = ''; for (let x = 0; x < 200; x++) s += c.at(x, y)?.glyph ?? ' '; return s; };
-    expect(row(60 - 4)).toContain('REQUESTING SLOT'); expect(row(60 - 3)).toContain('NEWS LINE');
-    d.update(RADIO_S + 0.1); expect(d.radioLine).toBe('');
-    c.begin(200, 60); d.paint(c, 10); c.finish(); expect(row(60 - 4)).not.toContain('REQUESTING');
+    c.begin(200, 60); d.paint(c, 10); c.finish();
+    expect(row(60 - 2)).toContain('NEWS LINE'); expect(row(60 - 2)).not.toContain('REQUESTING SLOT'); expect(row(60 - 4)).not.toContain('REQUESTING');
+    L.update(RADIO_S + 0.1); d.update(RADIO_S + 0.1); expect(d.radioLine).toBe('');   // the waiting radio line ran out behind the news
+    c.begin(200, 60); d.paint(c, 10); c.finish(); expect(row(60 - 2)).toContain('NEWS LINE');
+    d.radio('SECOND CALL'); d.dismissNews(); L.update(0); d.update(0);
+    c.begin(200, 60); d.paint(c, 10); c.finish(); expect(row(60 - 2)).toContain('~ SECOND CALL');
   });
 });

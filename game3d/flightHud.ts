@@ -15,6 +15,7 @@ import { STYLE } from './uiPanel';
 import { MODS, PACE, SHIP } from './shipMods';
 import { FLIGHT, WREN } from '../src/sim/ships';
 import { PRIMARY_NAMES } from './weaponTable';
+import { lookNow } from './hudTier';
 import { GAUGE_RGB, type Gauge, ICON, type Level, type MRgb, type Mood, barGlyph, barK, borderRgb, gaugeRgb, labelOn, worse } from './hudLook';
 
 export type { Level };
@@ -113,7 +114,9 @@ const WORD: Record<Level, string> = { ok: '', low: ' LOW', critical: ' CRITICAL'
 const speedText = (i: Readonly<FlightHudInput>): string => String(Math.round(i.speed)) + (i.cruise ? ' CRUISE' : '');
 
 /** The phone's lighter block (P12): four bars, speed, and the altitude row with the gun; the rest is in the menus. */
-const lightHud = (): boolean => touch.on && touch.prefs.compact;
+const lightHud = (): boolean => (touch.on && touch.prefs.compact) || lookNow().light;
+/** P15a: MINIMAL keeps only the rows that are not fine (the hull always). */
+const sparseHud = (): boolean => lookNow().sparse;
 
 /** The lines of one frame's input. */
 export function linesOf(i: Readonly<FlightHudInput>): HudLine[] {
@@ -154,7 +157,8 @@ function lighten(all: readonly HudLine[], i: Readonly<FlightHudInput>): HudLine[
   const out: HudLine[] = [];
   for (const l of all) {
     const g = l.gauge;
-    if (g === 'hull' || g === 'shield' || g === 'fuel' || (g === 'boost' && i.boost < i.boostMax - 0.5)) {
+    const sparse = sparseHud() && g !== 'hull' && l.level === 'ok';
+    if (!sparse && (g === 'hull' || g === 'shield' || g === 'fuel' || (g === 'boost' && i.boost < i.boostMax - 0.5))) {
       out.push({ ...l, label: SHORT[g] ?? l.label, value: l.level === 'ok' ? '' : l.level === 'low' ? 'LOW' : 'CRIT' });
     } else if (g === '' && l.note.includes('CHARGING')) out.push(l);
   }
@@ -238,7 +242,7 @@ export class FlightHud {
     n[14] = Math.round(i.data); n[15] = Math.round(i.scrap); n[16] = Math.round(i.parts); n[17] = Math.round(i.cargo); n[18] = Math.round(i.cargoCap);
     n[19] = i.cruise ? 1 : 0;
     n[20] = Math.round(i.ore); n[21] = Math.round(Math.min(1, Math.max(0, i.heat)) * GUN_CELLS); n[22] = (i.heatLocked ? 1 : 0) | (i.depleted ? 2 : 0); n[23] = i.gunOn ? 1 : 0; n[24] = i.weapon; n[25] = i.missiles; n[26] = i.lock;
-    n[27] = Math.round(i.thrust); n[28] = Math.round(i.turn * 10); n[29] = i.handling.length * 31 + (i.handling.charCodeAt(0) || 0); n[30] = lightHud() ? 1 : 0;
+    n[27] = Math.round(i.thrust); n[28] = Math.round(i.turn * 10); n[29] = i.handling.length * 31 + (i.handling.charCodeAt(0) || 0); n[30] = (lightHud() ? 1 : 0) | (sparseHud() ? 2 : 0);
     let same = true, shape = false;
     for (let j = 0; j < 31; j++) if (k[j] !== n[j]) { same = false; if (j !== 12 && j !== 13) shape = true; k[j] = n[j]; }
     if (same) return false;

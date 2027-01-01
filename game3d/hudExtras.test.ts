@@ -142,13 +142,13 @@ describe('the first-hour guide lines', () => {
       for (let y = 0; y < 44; y++) expect(rowText(c, y)).toBe('');
     }
     const e = withGuide(), c = new CellCanvas(); c.begin(160, 45); e.paint(c, 'voyage', 11);
-    expect(rowText(c, 40)).toMatch(/^NEXT /);
+    expect(rowText(c, 41)).toMatch(/^NEXT /);   // the TOP lane's first row (bannerLanes.ts SLOT)
   });
   it('wrap to two rows on a narrow screen and are not drawn when the HUD is hidden, the guide off or the screen tiny', () => {
     const e = withGuide(), c = new CellCanvas(); c.begin(60, 30); e.paint(c, 'voyage', 6);
-    expect(rowText(c, 25)).toMatch(/^NEXT /); expect(rowText(c, 24).length).toBeGreaterThan(0);
-    e.visible = false; c.begin(60, 30); e.paint(c, 'voyage', 6); expect(rowText(c, 25)).toBe('');
-    e.visible = true; e.guide!.setOff(true); c.begin(60, 30); e.paint(c, 'voyage', 6); expect(rowText(c, 25)).toBe('');
+    expect(rowText(c, 26)).toMatch(/^NEXT /); expect(rowText(c, 25).length).toBeGreaterThan(0);
+    e.visible = false; c.begin(60, 30); e.paint(c, 'voyage', 6); expect(rowText(c, 26)).toBe('');
+    e.visible = true; e.guide!.setOff(true); c.begin(60, 30); e.paint(c, 'voyage', 6); expect(rowText(c, 26)).toBe('');
     const t = withGuide(); c.begin(60, 10); t.paint(c, 'voyage', 3); expect(rowText(c, 5)).toBe('');
   });
   it('wrapWords cuts at spaces and ends in dots when it must', () => {

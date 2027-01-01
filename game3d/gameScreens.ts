@@ -25,6 +25,7 @@ import { DESTS, DEST_IDS, type DestId, type StartId, parseDest, parseStartId, st
 import { CHOICES, type Choice, choiceOf, withChoice } from './gameOptions';
 import { touch, touchText } from './mobile';
 import { DEFAULT_UI, NEED, UI_LABEL, UI_LEVELS, type UiLevel, parseUi } from './uiSize';
+import { DEFAULT_TIER, HUD_TIERS, type HudTier, TIER_LABEL, parseTier } from './hudTier';
 import { type Chart, type MapLayout, type MapResult, clickMap, layoutMap, pressMap } from './systemMap';
 import { type MapView, VIEW0, mapKeyOf, stepView } from './mapView';
 import { prefs as audioPrefs } from './audioBus';
@@ -41,7 +42,7 @@ function reserveNote(g: GalaxyChart, id: number): string {
 
 /** The screens that are panels of rows. */
 export type PanelScreen = 'title' | 'pause' | 'places' | 'options' | 'help' | 'erase' | 'nochart' | 'destroyed' | 'docked' | 'sell' | 'modules' | 'modbuy' | 'hangar' | 'hullview' | 'home' | 'room' | 'achievements' | 'stats' | 'trade' | 'tradegood' | 'jobs' | 'jobview'
-  | 'codex' | 'entry' | 'naming' | 'nocodex' | 'lore' | 'sortie';
+  | 'codex' | 'entry' | 'naming' | 'nocodex' | 'lore' | 'sortie' | 'modeask';
 /** The codex's screens: the list, one discovery, the name being typed, the note Free flight gets, and a site, lane
  *  fragment or ship log read. */
 const CODEX_SCREENS: ReadonlySet<Screen> = new Set<Screen>(['codex', 'entry', 'naming', 'nocodex', 'lore']);
@@ -67,6 +68,8 @@ export interface MenuView {
   radio?: boolean;
   /** The UI SIZE chosen (uiSize.ts; Large when absent). */
   ui?: UiLevel;
+  /** The desktop HUD's density (hudTier.ts; COMPACT when absent). */
+  hudTier?: HudTier;
   fighting: boolean;
   /** The browser refused the last request for the mouse. */
   refused: boolean;
@@ -187,6 +190,7 @@ export type Command =
   /** The first-hour guide on (restarted) or off. */
   | { type: 'guide'; on: boolean }
   | { type: 'radio'; on: boolean }
+  | { type: 'hudTier'; tier: HudTier }
   /** P10: an audio volume or the music switch changed (applied to audioBus.prefs by the screen itself; the page only redraws). */
   | { type: 'audio' }
   | { type: 'ui'; level: UiLevel }
@@ -405,6 +409,18 @@ function touched(p: Panel, screen: PanelScreen): Panel {
   return { ...p, rows, footer: p.footer === undefined ? undefined : touchText(p.footer).replace('Up and down read on', 'Swipe to read on') };
 }
 
+/** The confirm each mode choice asks (P15a): title, what it does, the Launch row. `fight`: a fight started from the pause screen. */
+const MODE_ASK: Readonly<Record<string, { title: string; lines: readonly string[]; go: string }>> = {
+  fly: { title: 'FREE FLIGHT', lines: ['Practice: every weapon free, nothing is saved.', 'Your voyage is not touched.'], go: 'Launch free flight' },
+  dogfight: { title: 'DOGFIGHT', lines: ['A fight against raiders in open space.', 'Nothing is saved.'], go: 'Launch the dogfight' },
+  fight: { title: 'DOGFIGHT HERE', lines: ['A fight against raiders where you are.', 'A voyage keeps the worse hull at the end.'], go: 'Start the dogfight' },
+};
+
+/** The primary action of a root screen: where the cursor stands when it opens (the safe first item, never a mode). */
+function rootFirst(root: Root, view: MenuView): string {
+  return root === 'title' ? (view.voyage?.saved ? 'continue' : 'new') : root === 'destroyed' ? 'relaunch' : root === 'docked' ? 'undock' : 'resume';
+}
+
 function panelOfKeys(screen: PanelScreen, view: MenuView, root: Root = 'pause', arg = '', buf = ''): Panel {
   const { here, pick, options, fighting } = view;
   const saved = !!view.voyage?.saved;
@@ -573,6 +589,10 @@ function panelOfKeys(screen: PanelScreen, view: MenuView, root: Root = 'pause', 
         footer: 'Type A-Z 0-9 space -   Enter confirm   Esc keep',
       };
     }
+    case 'modeask': {   // P15a: every mode choice asks the same confirm, Launch first, on every input (a stray Enter or tap never starts a mode)
+      const m = MODE_ASK[arg] ?? MODE_ASK.fly;
+      return { title: m.title, rows: [...m.lines.map(l => text(l)), BLANK, action('modego', m.go), BACK], footer: `${MOVE}   Esc back` };
+    }
     case 'sortie': {
       const so = view.sortie;
       if (!so) return { title: 'SORTIE', rows: [text('Not available.'), BLANK, BACK], footer: 'Enter or Esc back' };
@@ -636,6 +656,7 @@ function panelOfKeys(screen: PanelScreen, view: MenuView, root: Root = 'pause', 
         ...CHOICES.map((c): Row => ({ kind: 'choice', id: c.field, label: c.note ? `${c.label} (${c.note})` : c.label,
           value: choiceOf(options, c.field), values: c.choices })),
         { kind: 'choice', id: 'ui', label: 'UI size', value: view.ui ?? DEFAULT_UI, values: UI_LEVELS.map(l => [l, UI_LABEL[l]] as const) },
+        ...(touch.on ? [] : [{ kind: 'choice', id: 'hudTier', label: 'HUD density (H cycles)', value: view.hudTier ?? DEFAULT_TIER, values: HUD_TIERS.map(t => [t, TIER_LABEL[t]] as const) } as Row]),
         { kind: 'choice', id: 'radio', label: 'Ship radio chatter', value: view.radio === false ? '0' : '1', values: [['0', 'off'], ['1', 'on']] },
         ...(view.guide === undefined ? [] : [{ kind: 'choice', id: 'guide', label: 'First-hour guide (Voyage)', value: view.guide ? '1' : '0', values: [['0', 'off'], ['1', 'on']] } as Row]),
         // ---- P10 audio block (audioBus.ts prefs, kept apart from the save)
@@ -966,6 +987,8 @@ export class Menu {
   private cols = 80;
   private rows = 24;
   private openedAt = 0;
+  /** The cell the pointer was last seen over (-1: not since a screen opened); the last selected row of each sub-screen (options). */
+  private hoverAt = -1; private hoverFor = ''; private readonly memo = new Map<string, string>();
   /** The map was opened from flight: Tab closes it and flies again. */
   private fromFlight = false;
   /** Help came straight from flight (P12b: on a phone BACK then flies on, not to the pause screen). */
@@ -991,7 +1014,8 @@ export class Menu {
 
   /** A root screen anew, its first action selected. `now`: the page's clock in ms. */
   open(root: Root, now: number): void {
-    this.stack = [{ screen: root, state: newState(root === 'title' ? (this.view().voyage?.saved ? 'continue' : 'new') : root === 'destroyed' ? 'relaunch' : root === 'docked' ? 'undock' : 'resume') }];
+    this.stack = [{ screen: root, state: newState(rootFirst(root, this.view())) }];
+    this.hoverFor = '';   // a root opens on its primary action; the mouse has to move before it can change the row
     this.openedAt = now;
     this.helpFromFlight = false;
     this.invalidate();
@@ -1177,7 +1201,15 @@ export class Menu {
   }
 
   /** The mouse over a cell. On the map it chooses nothing: a click does. */
-  hover(col: number, row: number): void { if (this.screen !== 'map' && this.screen !== 'chart') this.move(hover(this.layout(), col, row)); }
+  hover(col: number, row: number): void {
+    if (this.screen === 'map' || this.screen === 'chart') return;
+    // P15a: a pointer resting where a menu opens (browsers send a mouse move when the picture under it changes) must not move the cursor:
+    // the first hover after a screen opens only notes where the pointer is; the cursor follows once it is over another cell
+    const k = row * 4096 + col, at = `${this.stack.length}${this.screen}`;
+    if (at !== this.hoverFor || k === this.hoverAt) { this.hoverFor = at; this.hoverAt = k; return; }
+    this.hoverAt = k;
+    this.move(hover(this.layout(), col, row));
+  }
 
   wheel(dir: -1 | 1): void { if (this.screen !== 'map' && this.screen !== 'chart') this.move(wheel(this.layout(), dir)); }
 
@@ -1285,7 +1317,16 @@ export class Menu {
     const now = this.top.state;
     if (state.sel === now.sel && state.top === now.top && state.free === now.free) return;
     this.top.state = state;
+    if (this.top.screen === 'options' && state.sel) this.memo.set('options', state.sel);
     this.invalidate();
+  }
+
+  /** The command a confirmed mode choice gives: a free flight, a dogfight in open space (the fight starts there; F starts one anywhere else) or the pause screen's fight. */
+  private modeCommand(id: string, view: MenuView): Command | null {
+    const far = farOf(view);
+    if (id === 'fight') return { type: 'fight' };
+    if (id === 'dogfight') return far ? { type: 'launch', dest: far.dest, system: far.system, start: 'space', fight: true } : { type: 'launch', dest: view.pick.dest, start: 'space', fight: true };
+    return far ? { type: 'launch', dest: far.dest, system: far.system, start: far.start, fight: false } : { type: 'launch', ...view.pick, fight: false };
   }
 
   /** Keeps the panel's new state, then does what the event means: another screen, or a command. */
@@ -1313,6 +1354,7 @@ export class Menu {
       if (event.id === 'sseed') return { type: 'sortiepick', field: 'seed', value: event.value };
       if (event.id === 'ui') return { type: 'ui', level: parseUi(event.value) };
       if (event.id === 'sfxVol' || event.id === 'musicVol' || event.id === 'musicOn') { applyAudio(event.id, event.value); return { type: 'audio' }; }
+      if (event.id === 'hudTier') return { type: 'hudTier', tier: parseTier(event.value) };
       if (event.id === 'radio') return { type: 'radio', on: event.value === '1' };
       if (event.id === 'hints') return { type: 'hints', on: event.value === '1' };
       if (event.id === 'guide') return { type: 'guide', on: event.value === '1' };
@@ -1385,7 +1427,7 @@ export class Menu {
       case 'seed': this.stack.push({ screen: 'naming', state: newState('confirm'), arg: 'seed', buf: '' }); this.invalidate(); return null;
       case 'sortie': this.stack.push({ screen: 'sortie', state: newState('sortiego') }); this.invalidate(); return null;
       case 'sortieseed': this.stack.push({ screen: 'naming', state: newState('confirm'), arg: 'sortieseed', buf: '' }); this.invalidate(); return null;
-      case 'sortiego': this.stack = [{ screen: this.root, state: newState('sortie') }]; this.invalidate(); return { type: 'sortie', op: 'start' };
+      case 'sortiego': this.stack = [{ screen: this.root, state: newState(rootFirst(this.root, view)) }]; this.invalidate(); return { type: 'sortie', op: 'start' };
       case 'sortienext': return { type: 'sortie', op: 'next' };
       case 'abandon': return { type: 'sortie', op: 'abandon' };
       case 'new':
@@ -1394,19 +1436,20 @@ export class Menu {
         this.invalidate();
         return null;
       case 'erase':
-        this.stack = [{ screen: this.root, state: newState('new') }];
+        this.stack = [{ screen: this.root, state: newState(rootFirst(this.root, view)) }];
         this.invalidate();
         return { type: 'voyage', mode: 'new' };
-      case 'fly': {
-        const far = farOf(view);
-        return far ? { type: 'launch', dest: far.dest, system: far.system, start: far.start, fight: false } : { type: 'launch', ...view.pick, fight: false };
+      case 'fly': case 'dogfight': case 'fight':   // P15a: a mode choice asks first
+        if (id === 'fight' && view.fighting) return { type: 'fight' };   // ending a fight needs no ask
+        this.stack.push({ screen: 'modeask', state: newState('modego'), arg: id }); this.invalidate(); return null;
+      case 'modego': {
+        const id2 = this.top.arg ?? 'fly';
+        if (this.stack.length > 1) this.stack.pop();
+        this.stack[this.stack.length - 1].state = newState(rootFirst(this.root, view));   // back on the primary action, not on the mode just chosen
+        this.invalidate();
+        return this.modeCommand(id2, view);
       }
-      // the fight starts in open space; F starts one anywhere else
-      case 'dogfight': {
-        const far = farOf(view);
-        return far ? { type: 'launch', dest: far.dest, system: far.system, start: 'space', fight: true } : { type: 'launch', dest: view.pick.dest, start: 'space', fight: true };
-      }
-      case 'resume': case 'fight': case 'restart': return { type: id };
+      case 'resume': case 'restart': return { type: id };
       case 'menu': return { type: 'title' };
       case 'savequit': return { type: 'savequit' };
       case 'relaunch': return { type: 'relaunch' };
@@ -1484,7 +1527,7 @@ export class Menu {
       }
       case 'confirm': return this.confirmName();
       case 'options': case 'help': case 'places': {
-        const sel = id !== 'places' ? '' : view.system
+        const sel = id === 'options' ? this.memo.get('options') ?? '' : id !== 'places' ? '' : view.system
           ? (view.voyaging ? `go:${view.system.body}:${view.system.start}` : goId(view.system.id, view.system.body, view.system.start))
           : `go:${view.here.dest}:${view.here.start}`;
         this.stack.push({ screen: id, state: newState(sel) });

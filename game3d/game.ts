@@ -21,6 +21,8 @@ import type { GameRenderer } from './gameRenderer';
 import { arrivalPose } from './hyperspace';
 import { type Arc, MINI, NavHud, heightOf, newNavView } from './navHud';
 import { touch, touchText } from './mobile';
+import { TIER_LABEL, lookNow, stepTier, tier } from './hudTier';
+import { BannerLanes } from './bannerLanes';
 import { Scanner } from './scan';
 import { Signals } from './surfaceSignals';
 import { Large } from './largeSites';
@@ -101,6 +103,8 @@ export class Game {
   /** The scan in progress (scan.ts) and what a finished one shows (scanCard.ts): the page runs them in a Voyage only. */
   readonly scan: Scanner;
   readonly scanned = new ScanDisplay();
+  /** P15a: the banner lanes: the toast, news and radio (NEWS), the guide, the Sortie's banner (TOP) and the warnings (WARN) take turns. */
+  readonly lanes = new BannerLanes();
   /** The system's sites (sites.ts): the page enables them in a Voyage of this system; off, nothing of them shows. */
   readonly sites: Sites;
   /** The hazard sites' effects and staging (hazards.ts, hazardDraw.ts), live in a Voyage of this system; let go with the Game.
@@ -206,7 +210,7 @@ export class Game {
     dest: DestId | number, start?: string | null, private readonly params = new URLSearchParams(),
     readonly system: LocalSystem = makeSystem(), extras = new HudExtras()) {
     controls.gameKeys = true; controls.gunKeys = true;
-    this.extras = extras;
+    this.extras = extras; extras.lanes = this.lanes; this.scanned.lanes = this.lanes; this.sortieHud.lanes = this.lanes;
     extras.input = this.hud.input;
     this.names = system.bodies.map(b => `${b.name} ${b.label}`);
     this.sites = new Sites(system);
@@ -368,7 +372,14 @@ export class Game {
         }
         break;
       case 'mute': this.dog?.audio?.mute(); break;
-      case 'hud': this.extras.visible = !this.extras.visible; break;
+      case 'hud': {
+        const x = this.extras;
+        if (!tier.active) { x.visible = !x.visible; break; }   // the phone: the HUD on or off
+        const st = stepTier(tier.v, !x.visible);   // desktop: COMPACT, MINIMAL, hidden, FULL, COMPACT (hudTier.ts)
+        tier.v = st.tier; x.visible = !st.hidden; x.onTier?.(st.tier);
+        this.scanned.announce(st.hidden ? 'HUD HIDDEN (H)' : `HUD ${TIER_LABEL[st.tier]} (H)`);
+        break;
+      }
       case 'fight': this.toggleFight(); break;
       // the page's own: the readout, the next start (jumpFor) and the map
       case 'travel': if (!this.dog && !this.title && !this.controls.paused) { const m = this.engageTravel(); if (m) this.scanned.announce(touch.on ? touchText(m) : m); } break;
@@ -567,6 +578,7 @@ export class Game {
     this.navigate(seconds);
     this.gun(seconds);
     const { extras } = this, covered = !!this.panel, hudOn = extras.visible && !covered;
+    this.lanes.update(seconds);
     extras.update(seconds);
     this.scanned.update(seconds);
     if (extras.guide) extras.guide.hold = touch.on && (this.scanned.busy || extras.warn.list.length > 0);
@@ -665,8 +677,9 @@ export class Game {
         this.scanned.below = extras.touchBelow; this.scanned.dropY = heightOf(MINI) + 1; this.scanned.dropX = 8; this.scanned.bandX = extras.touchX; this.scanned.bandW = extras.touchW >= 40 ? extras.touchW : 0;
         this.scanned.roomW = ui.cols - this.nav.cols - 11;   // where a free line must end: left of the radar and the menu button
       } else {
+        const look = lookNow();
         this.hud.paint(ui); this.clear.cols = this.hud.cols + 1; this.clear.rows = this.hud.rows + 1;
-        this.nav.paint(ui, false, this.hud.cols); this.clear.rcols = this.nav.cols + 1; this.clear.rrows = this.nav.rows + 1;
+        this.nav.paint(ui, look.radar === 'small', this.hud.cols, look.radar === 'mini', look.thin); this.clear.rcols = this.nav.cols + 1; this.clear.rrows = this.nav.rows + 1;
       }
     } else if (!dog) { this.clear.cols = 0; this.clear.rows = 0; this.clear.rcols = 0; this.clear.rrows = 0; }
     if (!dog && shown) extras.paint(ui, this.mode(), touch.on && extras.visible ? Math.max(0, ui.rows - this.hud.rows - 1) : this.hud.rows, covered, touch.on ? undefined : { cols: this.nav.cols + 1, rows: this.nav.rows + 1 }, this.approachHud.box);

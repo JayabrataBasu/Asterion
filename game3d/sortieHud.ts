@@ -6,6 +6,7 @@ import { CRISP, type CellCanvas, Pri, type Projector, Role, type Rgb } from './d
 import { FOES } from './foeTable';
 import { FOE_CAP, type Foes } from './foes';
 import { type Vec3, v3 } from './math';
+import { BannerLanes, Lane, Prio, Src, topRow } from './bannerLanes';
 import { BEACON_AT, OBJ_NAME, Obj, RING_R, STAGES, type SortieRun } from './sortie';
 
 const CYAN: Rgb = [0.5, 1.9, 2.6], GOLD: Rgb = [3.0, 2.0, 0.3], RED: Rgb = [2.8, 0.5, 0.4], GREEN: Rgb = [0.5, 2.6, 0.9], DIM: Rgb = [0.9, 1.1, 1.3], WHITE: Rgb = [2.4, 2.4, 2.6];
@@ -23,6 +24,8 @@ export class SortieHud {
   private readonly distText = new Array<string>(8).fill(''); private readonly nameSeen = new Array<string>(8).fill(''); private readonly kmSeen = new Float64Array(8).fill(-1);
   private bannerFor = ''; private bannerLines: string[] = [];
   private marks = 0;
+  /** P15a: the banner lanes: the stage banner and a wave's warning share the TOP lane with the arrival card (danger first). */
+  lanes: BannerLanes | null = null;
 
   /** Paints one frame. `o` is the active body's origin (system coordinates minus it gives the flight's); `pilot` the ship's place in the flight's. */
   paint(ui: CellCanvas, proj: Projector, run: SortieRun, fs: Foes, o: Readonly<Vec3>, pilot: Readonly<Vec3>, cols: number, rows: number): void {
@@ -31,20 +34,20 @@ export class SortieHud {
     this.header(ui, run, cx, rows);
     this.banner(ui, run, cx, rows);
     if (run.phase === 'live' || run.phase === 'withdraw') this.objectiveMarks(ui, proj, run, fs, o, pilot, cols, rows);
-    if (run.incoming > 0) this.inbound(ui, proj, run, o, pilot, cx, cols, rows);
+    if (run.incoming > 0) this.inbound(ui, proj, run, o, pilot, cx, cols, rows); else this.lanes?.drop(Src.SortieWave);
   }
 
   private header(ui: CellCanvas, run: SortieRun, cx: number, rows: number): void {
     const st = run.cur, key = run.stage * 16 + run.phase.length + (run.phase === 'brief' ? 99 : 0);
     if (key !== this.stageKey) { this.stageKey = key; this.stageLine = `SORTIE ${run.stage + 1}/${STAGES}  ${st.finale ? 'FINALE ' : ''}${OBJ_NAME[st.obj]}${run.hard ? '  HARD' : ''}`; }
     const w = this.stageLine.length;
-    ui.text(cx - (w >> 1), rows - 6, this.stageLine, Pri.Hud, Role.Hud, CYAN, 1.5, CRISP);
+    ui.text(cx - (w >> 1), rows - 7, this.stageLine, Pri.Hud, Role.Hud, CYAN, 1.5, CRISP);
     // the progress bar and the objective's words
     const bk = Math.round(run.progress * 24) * 8 + (run.phase === 'live' ? 1 : 0);
     if (bk !== this.barKey) { this.barKey = bk; const n = Math.round(run.progress * 24); this.bar = '[' + '#'.repeat(n) + '.'.repeat(24 - n) + ']'; }
     if (run.phase !== 'brief') {
-      ui.text(cx - 13, rows - 8, this.bar, Pri.Hud, Role.Hud, run.outcome[run.stage] === 2 ? RED : run.outcome[run.stage] === 1 ? GREEN : GOLD, 1.3, CRISP);
-      ui.text(cx - (run.sub.length >> 1), rows - 9, run.sub, Pri.Hud, Role.Hud, WHITE, 1.2, CRISP);
+      ui.text(cx - 13, rows - 9, this.bar, Pri.Hud, Role.Hud, run.outcome[run.stage] === 2 ? RED : run.outcome[run.stage] === 1 ? GREEN : GOLD, 1.3, CRISP);
+      ui.text(cx - (run.sub.length >> 1), rows - 10, run.sub, Pri.Hud, Role.Hud, WHITE, 1.2, CRISP);
     }
     // the score, the chain, the time
     const sk = Math.floor(run.shown) * 64 + Math.min(40, run.combo) + (Math.floor(run.time) % 3600) * 1e9;
@@ -53,16 +56,19 @@ export class SortieHud {
       const t = Math.floor(run.time);
       this.scoreLine = `SCORE ${Math.floor(run.shown)}   ${run.combo > 1 ? `CHAIN ${run.combo} x${run.mult.toFixed(1)}` : 'CHAIN -'}   ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
     }
-    ui.text(cx - (this.scoreLine.length >> 1), rows - 7, this.scoreLine, Pri.Hud, Role.Hud, run.combo > 1 ? GOLD : DIM, 1.2, CRISP);
+    ui.text(cx - (this.scoreLine.length >> 1), rows - 8, this.scoreLine, Pri.Hud, Role.Hud, run.combo > 1 ? GOLD : DIM, 1.2, CRISP);
   }
 
   private banner(ui: CellCanvas, run: SortieRun, cx: number, rows: number): void {
-    if (run.bannerT <= 0) return;
+    const L = this.lanes;
+    if (run.bannerT <= 0) { L?.drop(Src.SortieBanner); return; }
+    L?.post(Lane.Top, Src.SortieBanner, Prio.Objective, run.bannerT);
+    if (L && !L.shows(Lane.Top, Src.SortieBanner)) return;
     if (run.banner !== this.bannerFor) { this.bannerFor = run.banner; this.bannerLines = run.banner.split('\n'); }
-    const k = Math.min(1, run.bannerT * 1.5), r0 = Math.floor(rows * 0.64);
-    for (let i = 0; i < this.bannerLines.length; i++) {
+    const k = Math.min(1, run.bannerT * 1.5), r0 = rows - 1 - topRow(rows);   // the TOP lane's slot: two lines, one under the other
+    for (let i = 0; i < this.bannerLines.length && i < 2; i++) {
       const l = this.bannerLines[i];
-      ui.text(cx - (l.length >> 1), r0 - i * 2, l, Pri.Hud, Role.Hud, i === 0 ? GOLD : WHITE, (i === 0 ? 2.2 : 1.5) * k, CRISP);
+      ui.text(cx - (l.length >> 1), r0 - i, l, Pri.Hud, Role.Hud, i === 0 ? GOLD : WHITE, (i === 0 ? 2.2 : 1.5) * k, CRISP);
     }
   }
 
@@ -71,7 +77,9 @@ export class SortieHud {
     const sec = Math.ceil(run.incoming), key = run.incomingN * 16 + sec;
     if (key !== this.incKey) { this.incKey = key; this.incLine = `WAVE INBOUND  ${run.incomingN} HOSTILES  ${sec}`; }
     const blink = (run.incoming * 4) % 1 < 0.6 ? 1 : 0.35;
-    ui.text(cx - (this.incLine.length >> 1), Math.floor(rows * 0.5) + 6, this.incLine, Pri.Hud, Role.Hud, RED, 2.2 * blink, CRISP);
+    const L = this.lanes;
+    L?.post(Lane.Top, Src.SortieWave, Prio.Danger, 0.5);   // danger first: the banner and the arrival card wait
+    if (!L || L.shows(Lane.Top, Src.SortieWave)) ui.text(cx - (this.incLine.length >> 1), rows - 1 - topRow(rows), this.incLine, Pri.Hud, Role.Hud, RED, 2.2 * blink, CRISP);
     rel.x = run.at.x - o.x; rel.y = run.at.y - o.y; rel.z = run.at.z - o.z;
     this.mark(ui, proj, rel, '◈', 'INBOUND', RED, 2.2 * blink, cols, rows, pilot, true);
   }
