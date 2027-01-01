@@ -109,7 +109,7 @@ The 3D game plays by touch only. `touch.on` (mobile.ts) is true on a coarse prim
   bars, SMALL radar with a hairline frame, interface cell capped at Normal in flight), MINIMAL (hull always, other rows only when not fine, MINI radar, no key
   hints). `tier.v/tier.active` is the state; `lookNow()` gives the look (`TIER_LOOK`); `flightHud.ts lightHud()/sparseHud()`, `navHud.paint(.., mini, thin)`,
   `gamePage` caps the flight cell (`TIER_LOOK.cap`). Stored as `hudTier` in the options record (`gameOptions.ts`, address `hud3=`), never in the Voyage save.
-  H steps it (`stepTier`, `extras.onTier` remembers); Options has "HUD density". At 160x45 cells COMPACT takes about 9% of the screen, FULL about 30%.
+  H steps it (`stepTier`, `extras.onTier` remembers); Options has "HUD density". Bounding boxes at 160x45 cells: FULL 23% of the screen, COMPACT 5%, MINIMAL 3%.
 - **Banner lanes** (`bannerLanes.ts`): `Game.lanes` (`BannerLanes`) gives each of TOP, WARN, NEWS one claim at a time: priority Danger > Arrival > Objective >
   Tip, the first of equal priority stays, claims time out, sources renew each frame (`post`) with no allocation. TOP (row 3 from the top, `SLOT`/`topRow`):
   arrival card (DOM `#card`, placed by `cardTick`, hidden with `.held`), Sortie stage banner, WAVE INBOUND (danger), guide NEXT line with its tip (one claim).
