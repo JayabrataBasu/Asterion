@@ -47,7 +47,7 @@ import type { SortieRun } from './sortie';
 import { TARGET_FIRST, dangerState, nextHostile } from './foeTable';
 import { Props, sizeFoes, sizeTraffic } from './props';
 import { ApproachHud, forTarget, putDist, readApproach } from './approachHud';
-import { lookOf } from './stationLook';
+import { lookOfDef } from './stationLook';
 import { ScanDisplay } from './scanCard';
 import { ORBIT_RADII, orbitOf } from './moon';
 import { type Vec3, cross, len, qAxisAngle, qFromBasis, qIdentity, qMul, qRotate, sub, v3 } from './math';
@@ -723,7 +723,7 @@ export class Game {
     proj.set(camera.pos, camera.q, renderer.cols, renderer.rows, TAN_Y);
     this.stationPaint.paintStation(this.cells, proj, station, this.stationClock, this.sun, this.stationGlow, this.stationLaunch);
     if (!this.panel && station.distance > 30_000 && proj.project(station.rel, siteAt)) {
-      const look = lookOf(station.def?.type ?? 0);
+      const look = lookOfDef(station.def ?? { type: 0, base: 0 });
       this.cells.put(siteAt.x, siteAt.y, look.glyph, Pri.Blast, Role.Flare, look.tag, 1, siteAt.depth, CRISP);
     }
   }
@@ -745,7 +745,7 @@ export class Game {
     if (station.distance < 6_000 || station.distance > 2_000_000) return;
     proj.set(camera.pos, camera.q, renderer.uiCols, renderer.uiRows, TAN_Y);
     if (!proj.project(station.rel, siteAt)) return;
-    const look = lookOf(station.def?.type ?? 0), name = station.name, y = Math.floor(siteAt.y) - 2, cols = renderer.uiCols;
+    const look = lookOfDef(station.def ?? { type: 0, base: 0 }), name = (station.def?.base ? 'HOME ' : '') + station.name, y = Math.floor(siteAt.y) - 2, cols = renderer.uiCols;
     const w = name.length + 9, x0 = Math.floor(siteAt.x) - (name.length >> 1) - 2;
     if (x0 < 1 || x0 + w >= cols - 1 || y < 1 || y >= renderer.uiRows - 2) return;
     if (x0 < this.clear.cols && y < this.clear.rows) return;

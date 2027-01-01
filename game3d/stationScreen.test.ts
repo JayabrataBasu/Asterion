@@ -49,16 +49,16 @@ describe('the station screen\'s trades', () => {
   it('rows: only what exists, with the figures; the rows say why one cannot be used', () => {
     const v = newVoyage(1); v.data = 0; v.fuel = MAX;
     let r = stationRows(v, MAX);
-    expect(r.map(x => x.id)).toEqual(['modules', 'hangar', 'trade', 'jobs', 'sell', 'refuel', 'undock']);
+    expect(r.map(x => x.id)).toEqual(['modules', 'hangar', 'trade', 'jobs', 'home', 'vault', 'sell', 'refuel', 'undock']);
     expect(r[3].label).toMatch(/CONTRACTS +\d offers +ACTIVE 0\/3/);
-    expect(r[4].label).toMatch(/NO DATA/); expect(r[5].label).toMatch(/FULL/);
+    expect(r[6].label).toMatch(/NO DATA/); expect(r[7].label).toMatch(/FULL/);
     v.data = 100; v.fuel = 50; v.scrap = 0;
     r = stationRows(v, MAX);
-    expect(r[4].label).toMatch(new RegExp(`SELL DATA +100 units +-> ${dataValue(100, wealthOf(v))} scrap`));
+    expect(r[6].label).toMatch(new RegExp(`SELL DATA +100 units +-> ${dataValue(100, wealthOf(v))} scrap`));
     // the columns line up: quantities start at one cell, prices at another
-    expect(r[2].label.indexOf('HOLD')).toBe(r[3].label.indexOf('ACTIVE')); expect(r[3].label.indexOf('ACTIVE')).toBe(r[4].label.indexOf('->'));
+    expect(r[2].label.indexOf('HOLD')).toBe(r[3].label.indexOf('ACTIVE')); expect(r[3].label.indexOf('ACTIVE')).toBe(r[6].label.indexOf('->'));
     expect(r[1].label.indexOf('FLYING')).toBe(r[2].label.indexOf('HOLD'));
-    expect(r[2].label.indexOf('6 goods')).toBe(r[4].label.indexOf('100 units'));
-    expect(r[5].label).toMatch(/NO SCRAP/);
+    expect(r[2].label.indexOf('6 goods')).toBe(r[6].label.indexOf('100 units'));
+    expect(r[7].label).toMatch(/NO SCRAP/);
   });
 });

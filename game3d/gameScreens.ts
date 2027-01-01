@@ -4,7 +4,8 @@
 import { STYLE } from './uiPanel';
 import { type HullRow } from './hangar';
 import { barText } from './hulls';
-import { CAT_RGB, lookOf, rowInfo, standingRgb } from './stationLook';
+import { CAT_RGB, lookOfDef, rowInfo, standingRgb } from './stationLook';
+import type { HomeView } from './homeBase';
 import { type Codex, entryLabel, entryLines, findEntry, findSite, findWorld, siteLabel, siteLines, worldFindsLabel, worldFindsLines } from './codex';
 import { wrap } from './scanCard';
 import { FRAGMENTS } from '../src/sim/galaxy';
@@ -39,7 +40,7 @@ function reserveNote(g: GalaxyChart, id: number): string {
 }
 
 /** The screens that are panels of rows. */
-export type PanelScreen = 'title' | 'pause' | 'places' | 'options' | 'help' | 'erase' | 'nochart' | 'destroyed' | 'docked' | 'sell' | 'modules' | 'modbuy' | 'hangar' | 'hullview' | 'achievements' | 'stats' | 'trade' | 'tradegood' | 'jobs' | 'jobview'
+export type PanelScreen = 'title' | 'pause' | 'places' | 'options' | 'help' | 'erase' | 'nochart' | 'destroyed' | 'docked' | 'sell' | 'modules' | 'modbuy' | 'hangar' | 'hullview' | 'home' | 'room' | 'achievements' | 'stats' | 'trade' | 'tradegood' | 'jobs' | 'jobview'
   | 'codex' | 'entry' | 'naming' | 'nocodex' | 'lore' | 'sortie';
 /** The codex's screens: the list, one discovery, the name being typed, the note Free flight gets, and a site, lane
  *  fragment or ship log read. */
@@ -85,7 +86,7 @@ export interface MenuView {
   /** A Voyage is being flown: the pause screen has its chart and SAVE AND QUIT, and the places are the system's. */
   voyaging?: boolean;
   /** The Voyage ship was destroyed (voyageHull.ts): the DESTROYED screen says what was lost; `data` the unsold survey data. */
-  lost?: { data: number; by?: string; hint?: string };
+  lost?: { data: number; by?: string; hint?: string; /** P7c: the relaunch point when it is the home base. */ at?: string };
   /** Docked at a station (stations.ts): its name, what docking did, the scrap held, the services' rows (stationScreen.ts) and
    *  the line about the last thing done there. `sell`: the data held and what it would fetch here. */
   docked?: { name: string; repaired: boolean; scrap: number; rows: readonly { id: string; label: string }[]; note: string; sell: { units: number; scrap: number; ore?: number; oreScrap?: number };
@@ -98,7 +99,9 @@ export interface MenuView {
     /** The standing line, and the CONTRACTS screen's offers and active jobs (jobs.ts). */
     guide?: string; standing?: string; jobs?: { offers: readonly JobRow[]; active: readonly JobRow[] };
     /** The header (M5b F4): the station type (stations.ts StationType), the system's name, the standing's word. */
-    type?: number; system?: string; standingWord?: string };
+    type?: number; system?: string; standingWord?: string;
+    /** P7c: the home base's core level when this station is the base (its look), and the HOME and VAULT screens' words (homeBase.ts homeView). */
+    base?: number; home?: HomeView; mats?: string; /** What the last home operation did, and the screen it was done on. */ homeNote?: { key: string; text: string } };
   /** A Voyage's achievements and lifetime figures (achievements.ts), for their screens; absent in Free flight. */
   progress?: { stats: readonly (readonly [string, string])[]; ach: readonly { id: string; name: string; group: string; desc: string; done: boolean; pct: number }[]; done: number };
   /** The Sortie (P7b): its pre-run choices at the title; while a run is flown `run`; when it is over `end` (the result screen). */
@@ -164,6 +167,8 @@ export type Command =
   | { type: 'module'; i: number }
   /** The HANGAR's, confirmed: buy a hull, fly an owned one, or trade one in. */
   | { type: 'hangar'; op: 'buy' | 'fly' | 'sell'; id: string }
+  /** The HOME base's and its rooms' operations (homeBase.ts homeOp): claim, core, up, store, take, gstore, gtake, craft, refit. */
+  | { type: 'home'; op: string; arg: string }
   /** Free flight's choice of hull (practice: nothing is bought or saved). */
   | { type: 'hull'; id: string }
   /** The TRADE screen's: buy or sell `qty` units (-1: as many as possible) of good `com`. */
@@ -658,9 +663,9 @@ function panelOfKeys(screen: PanelScreen, view: MenuView, root: Root = 'pause', 
       rows: [
         text(view.lost?.by ? `Your ship was destroyed by a ${view.lost.by}.` : 'Your ship was lost: a collision, a hazard or too long under fire.'),
         text(view.lost?.hint ? `Next time: ${view.lost.hint.toLowerCase()}.` : 'Next time: watch the HULL bar, fly away from trouble and dock (free repair).'),
-        text(view.lost?.data ? `${Math.round(view.lost.data)} of unsold survey data and your cargo are gone.` : 'Unsold survey data and cargo are gone.'),
-        text('Scrap, your discoveries and your ship systems are kept.'),
-        text('You relaunch from the HELIX station with a reserve tank and a whole hull.'),
+        text(view.lost?.data ? `${Math.round(view.lost.data)} of unsold survey data, your cargo and the materials in the bay are gone.` : 'Unsold survey data, cargo and the materials in the bay are gone.'),
+        text('Scrap, relics, your discoveries, your ship systems and what is in the vaults are kept.'),
+        text(`You relaunch from ${view.lost?.at ?? 'the HELIX station'} with a reserve tank and a whole hull.`),
         BLANK,
         action('relaunch', 'Relaunch'),
         action('savequit', 'Save and quit'),
@@ -668,7 +673,7 @@ function panelOfKeys(screen: PanelScreen, view: MenuView, root: Root = 'pause', 
       footer: MOVE,
     };
     case 'docked': {
-      const d = view.docked, look = lookOf(d?.type ?? 0);
+      const d = view.docked, look = lookOfDef({ type: d?.type ?? 0, base: d?.base ?? 0 });
       const svc = (id: string, label: string): Row => { const r = rowInfo(id); return { kind: 'action', id, label, glyph: r.glyph, rgb: CAT_RGB[r.cat], desc: r.desc }; };
       return {
         title: `${d?.name ?? 'STATION'}   SCRAP ${d?.scrap ?? 0}${d?.parts !== undefined ? `   RELICS ${d.parts}` : ''}`,
@@ -753,6 +758,59 @@ function panelOfKeys(screen: PanelScreen, view: MenuView, root: Root = 'pause', 
           ...(h.state === 'owned' && h.trade > 0 ? [action('hull-sell', `Trade in for ${h.trade} scrap`)] : []),
           ...(h.state === 'flying' ? [text(flying && h.id === 'wren' ? 'You are flying the Wren.' : `You are flying the ${h.name}.`)] : []),
           BACK,
+        ],
+        footer: `${MOVE}   Esc back`,
+      };
+    }
+    case 'home': {
+      const h = view.docked?.home, d = view.docked, look = lookOfDef({ type: d?.type ?? 0, base: d?.base ?? 0 });
+      if (!h) return { title: 'HOME BASE', rows: [text('A voyage keeps a base.'), BLANK, BACK], footer: `${MOVE}   Esc back` };
+      const dim = (t: string): Row => ({ kind: 'text', text: t, rgb: [0.62, 0.62, 0.68] });
+      if (h.state === 'none') return {
+        title: `HOME BASE   SCRAP ${d?.scrap ?? 0}`,
+        rows: [
+          ...(d?.base ? [] : look.emblem.map((l): Row => ({ kind: 'text', text: l, rgb: CAT_RGB.jobs, centre: true }))),
+          text(touch.on ? 'Claim this station as\nyour home base: hangar,\nvault, workshop, trophy\nroom and command table.\nIt is yours for good.' : 'Claim this station as your home base: a hangar, a vault, a workshop, a trophy room and a command table, all upgradeable. It is yours for good.'),
+          BLANK,
+          ...(h.claim.ok ? [action('claim:0', `Claim the base for ${h.claim.cost} scrap`)] : [dim(h.claim.why)]),
+          text(touch.on ? `Needs ${h.claim.cost} scrap, three\nstations docked at, and not\nHELIX.` : `It needs ${h.claim.cost} scrap, three stations docked at, and a station other than HELIX.`),
+          BLANK, BACK,
+        ],
+        footer: `${MOVE}   Esc back`,
+      };
+      if (h.state === 'away') return {
+        title: 'HOME BASE',
+        rows: [text(h.head[0] ?? ''), text(touch.on ? 'Fly there and dock to use\nit. Core level 2 makes it\nyour relaunch point.' : 'Fly there and dock to use it. From core level 2 it is also where you relaunch after a loss.'), BLANK, BACK],
+        footer: `${MOVE}   Esc back`,
+      };
+      return {
+        title: `HOME BASE   SCRAP ${d?.scrap ?? 0}`, side: 'dock',
+        rows: [
+          ...look.emblem.map((l): Row => ({ kind: 'text', text: l, rgb: look.accent, centre: true })),
+          { kind: 'text', text: h.head[0] ?? '', rgb: look.tag, centre: true },
+          text(d?.homeNote?.key === 'home:' ? d.homeNote.text : (touch.on ? 'Tap a room to enter it.' : 'Select a room to enter it.')),
+          BLANK,
+          ...h.rooms.map(r => ({ kind: 'action', id: `room:${r.id}`, label: `${r.name.padEnd(14)}${'■'.repeat(r.level)}${'□'.repeat(3 - r.level)}  ${r.line}`, glyph: '◆', rgb: look.accent } as Row)),
+          BLANK,
+          ...(h.core.ok ? [action('core:0', h.core.next)] : [dim(h.core.next), ...(h.core.level < 3 ? [dim(h.core.why)] : [])]),
+          BLANK, BACK,
+        ],
+        footer: `${MOVE}   Esc back`,
+      };
+    }
+    case 'room': {
+      const h = view.docked?.home, r = h?.room[arg ?? ''], d = view.docked;
+      if (!h || !r) return { title: 'HOME BASE', rows: [text('That room is closed.'), BLANK, BACK], footer: `${MOVE}   Esc back` };
+      const dim = (t: string): Row => ({ kind: 'text', text: t, rgb: [0.62, 0.62, 0.68] });
+      const look = lookOfDef({ type: d?.type ?? 0, base: d?.base ?? 0 });
+      return {
+        title: `${r.title}   SCRAP ${d?.scrap ?? 0}`, side: d?.home?.state === 'here' ? 'dock' : undefined,
+        rows: [
+          ...(arg === 'table' ? r.lines.map((l): Row => ({ kind: 'text', text: l, rgb: look.tag })) : r.lines.map((l): Row => ({ kind: 'text', text: l, rgb: arg === 'trophy' && l.startsWith('*') ? [2.0, 1.7, 0.5] : undefined }))),
+          ...(d?.homeNote?.key === `room:${arg}` ? [BLANK, { kind: 'text', text: d.homeNote.text, rgb: STYLE.sel } as Row] : []),
+          BLANK,
+          ...r.actions.flatMap((a): Row[] => a.ok ? [action(a.id, a.label)] : [dim(`${a.label}${a.why ? `  [${a.why}]` : ''}`)]),
+          BLANK, BACK,
         ],
         footer: `${MOVE}   Esc back`,
       };
@@ -910,6 +968,10 @@ export class Menu {
 
   get root(): Root { return this.stack[0].screen as Root; }
   get screen(): Screen { return this.top.screen; }
+  /** The selected row's id on the top screen (for the harness). */
+  get selected(): string { return this.top.state.sel; }
+  /** Which screen (and room) is on top, as a key: the page notes what a home operation did against it. */
+  get screenKey(): string { return `${this.top.screen}:${this.top.arg ?? ''}`; }
   /** The system selected on the galaxy chart while it is up, else null. */
   /** The hull the hangar shows: the selected row of the list, or the hull being looked at; null when the hangar is not up. */
   hangarHull(): string | null {
@@ -1262,6 +1324,17 @@ export class Menu {
       this.invalidate();
       return null;
     }
+    if ((this.screen === 'home' || this.screen === 'room') && /^[a-z]+:[a-z0-9]+$|^open$/.test(id)) {
+      this.invalidate();
+      if (id === 'open') { this.stack.push({ screen: 'hangar', state: newState(`hull:${view.docked?.hangar?.find(h => h.state === 'flying')?.id ?? 'wren'}`) }); return null; }
+      if (id.startsWith('room:')) {
+        const rid = id.slice(5), r = view.docked?.home?.room[rid], first = r?.actions.find(a => a.ok)?.id ?? 'back';
+        if (r) this.stack.push({ screen: 'room', state: newState(first), arg: rid });
+        return null;
+      }
+      const [op, arg] = id.split(':');
+      return { type: 'home', op, arg };
+    }
     if (id.startsWith('mod:') && this.screen === 'modules') {
       this.stack.push({ screen: 'modbuy', state: newState(view.docked?.modules?.find(m => `mod:${m.i}` === id)?.why === '' ? 'modyes' : 'back'), arg: id.slice(4) });
       this.invalidate();
@@ -1339,6 +1412,18 @@ export class Menu {
       case 'modules': {
         const first = view.docked?.modules?.[0];
         this.stack.push({ screen: 'modules', state: newState(first ? `mod:${first.i}` : 'back') });
+        this.invalidate();
+        return null;
+      }
+      case 'home': {
+        const h = view.docked?.home;
+        this.stack.push({ screen: 'home', state: newState(h?.state === 'none' ? (h.claim.ok ? 'claim:0' : 'back') : h?.state === 'here' ? 'room:hangar' : 'back') });
+        this.invalidate();
+        return null;
+      }
+      case 'vault': {
+        const r = view.docked?.home?.room.vault;
+        this.stack.push({ screen: 'room', state: newState(r?.actions.find(a => a.ok)?.id ?? 'back'), arg: 'vault' });
         this.invalidate();
         return null;
       }

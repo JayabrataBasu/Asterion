@@ -33,6 +33,20 @@ export const LOOKS: readonly StationLook[] = [
     emblem: ['  ╲  ▲  ╱  ', ' ◀══███══▶ ', '  ╱  ▼  ╲  '], blurb: 'military yard: cheap modules' },
 ];
 
+/** P7c: the home base's three looks by core level: bronze and amber, teal, violet; the tag is its name colour. */
+export const BASE_LOOKS: readonly StationLook[] = [
+  { glyph: '◆', word: 'HOME BASE', hull: [0.74, 0.52, 0.3], edge: [1.4, 0.95, 0.55], accent: [2.4, 1.6, 0.5], accent2: [1.0, 0.7, 0.4],
+    slot: [2.6, 1.7, 0.6], lane: [2.4, 1.6, 0.5], tag: [2.4, 1.7, 0.6], lightA: [2.6, 1.5, 0.3], lightB: [0.5, 2.4, 0.7],
+    emblem: ['   ╱═══╲   ', '  ╱ ▐█▌ ╲  ', ' ═════════ '], blurb: 'your base: outpost' },
+  { glyph: '◆', word: 'HOME BASE', hull: [0.52, 0.66, 0.7], edge: [0.9, 1.3, 1.4], accent: [0.5, 2.2, 2.0], accent2: [0.6, 0.85, 0.95],
+    slot: [1.5, 2.4, 2.2], lane: [0.5, 2.2, 2.0], tag: [0.6, 2.3, 2.1], lightA: [0.4, 2.4, 2.2], lightB: [2.6, 1.5, 0.3],
+    emblem: ['  ┌─────┐  ', ' ═┤ ▐█▌ ├═ ', '  └─────┘  '], blurb: 'your base: ringed station' },
+  { glyph: '◆', word: 'HOME BASE', hull: [0.62, 0.52, 0.76], edge: [1.2, 1.0, 1.6], accent: [1.9, 0.9, 2.6], accent2: [0.9, 0.75, 1.3],
+    slot: [2.2, 1.2, 2.8], lane: [1.9, 0.9, 2.6], tag: [2.1, 1.1, 2.7], lightA: [2.4, 0.8, 2.8], lightB: [2.6, 1.8, 0.4],
+    emblem: [' ╲┌─────┐╱ ', ' ═┤ ▐█▌ ├═ ', ' ╱└─────┘╲ '], blurb: 'your base: citadel' },
+];
+/** The look of a station definition: its type's, or the base's at the base's core level. */
+export const lookOfDef = (d: { type: number; base: number }): StationLook => (d.base > 0 ? BASE_LOOKS[Math.min(3, d.base) - 1] : lookOf(d.type));
 /** The look of a station type (an unknown type reads as a depot). */
 export const lookOf = (type: number): StationLook => LOOKS[type] ?? LOOKS[StationType.Depot];
 
@@ -53,6 +67,8 @@ export const ROW_INFO: Readonly<Record<string, RowInfo>> = {
   sell: { cat: 'money', glyph: '$', desc: 'Sell your survey data for scrap at this system\'s price.' },
   refuel: { cat: 'ship', glyph: '■', desc: 'Fill the jump tank with fuel bought for scrap.' },
   rearm: { cat: 'ship', glyph: '▲', desc: 'Refill the missile magazine, a missile for scrap.' },
+  home: { cat: 'jobs', glyph: '◆', desc: 'Your base: hangar, vault, workshop, trophies, command table.' },
+  vault: { cat: 'market', glyph: '□', desc: 'Free, safe storage for ore, volatiles and crystals here.' },
   hangar: { cat: 'ship', glyph: '◆', desc: 'See, buy and fly hulls; cargo and modules come along.' },
   progress: { cat: 'menu', glyph: '·', desc: 'Achievements and lifetime stats.' },
   undock: { cat: 'leave', glyph: '»', desc: 'Launch from the bay and fly on.' },

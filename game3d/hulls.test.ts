@@ -129,7 +129,7 @@ describe('achievements, stats and the save', () => {
     expect(v.hull.hull).toBe(v.hullMax); expect(v.galaxy.st.current).toBe(0);
   });
   it('version 14 round-trips; a version 13 save migrates (owns the Wren, earned achievements marked seen) and is kept; newer and corrupt are never overwritten', () => {
-    expect(SAVE_VERSION).toBe(14);
+    expect(SAVE_VERSION).toBe(15);
     const v = rich(); buyHull(v, 'sextant'); flyHull(v, 'sextant'); unlock(v); v.stats.distance = 12345;
     const p = parseVoyage(serialiseVoyage(v)); if (p.kind !== 'ok') throw new Error('bad');
     expect(p.voyage.ship).toBe('sextant'); expect(p.voyage.owned).toEqual(['wren', 'sextant']); expect(p.voyage.ach).toEqual(v.ach); expect(p.voyage.stats.distance).toBe(12345);
@@ -139,7 +139,7 @@ describe('achievements, stats and the save', () => {
     const l = loadVoyage(s); if (l.kind !== 'ok') throw new Error('bad');
     expect(l.voyage.owned).toEqual(['wren']); expect(l.voyage.ach.length).toBeGreaterThan(0); expect(fresh(l.voyage)).toHaveLength(0); expect(l.voyage.stats.trades).toBe(0);
     expect([...s.m.keys()].some(k => k.includes('.bak.'))).toBe(true);
-    expect(saveVoyage(s, l.voyage)).toBe(true); expect(JSON.parse(s.getItem('asterion3d.voyage.v1')!).v).toBe(14);
+    expect(saveVoyage(s, l.voyage)).toBe(true); expect(JSON.parse(s.getItem('asterion3d.voyage.v1')!).v).toBe(15);
     // a hand-made owned list: unknown ids dropped, the flown hull kept
     const odd = JSON.parse(serialiseVoyage(v)); odd.owned = ['zzz', 'anvil', 'anvil']; odd.ship = 'sextant';
     const q = parseVoyage(JSON.stringify(odd)); if (q.kind !== 'ok') throw new Error('bad'); expect(q.voyage.owned).toEqual(['wren', 'anvil', 'sextant']);

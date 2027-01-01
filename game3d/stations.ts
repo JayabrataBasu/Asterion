@@ -69,6 +69,8 @@ export interface StationDef {
   /** The body it stands by. */
   readonly anchor: number;
   readonly seed: number;
+  /** P7c: the home base's core level (1-3) when the player's base is here, else 0: the page sets it; it changes the look (baseShape.ts), never the type's prices. */
+  base: number;
 }
 
 /** A galaxy's first wealth of a system (src/sim/galaxy.ts `fresh`): what decides a station, never what trade makes of it. */
@@ -143,7 +145,7 @@ export function stationOf(system: Pick<LocalSystem, 'id' | 'bodies' | 'pois' | '
       const al = Math.hypot(axis.x, axis.y, axis.z) || 1; axis.x /= al; axis.y /= al; axis.z /= al;
       const u = cross(v3(), axis, cross(v3(), v3(0, 1, 0), axis)), ul = Math.hypot(u.x, u.y, u.z) || 1;
       u.x /= ul; u.y /= ul; u.z /= ul;
-      return { system: system.id, type, name: nameOf(s, type), pos, axis, up: u, anchor, seed: r.next() };
+      return { system: system.id, type, name: nameOf(s, type), pos, axis, up: u, anchor, seed: r.next(), base: 0 };
     }
   }
   return null;

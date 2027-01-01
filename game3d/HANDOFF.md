@@ -75,9 +75,20 @@ The 3D game plays by touch only. `touch.on` (mobile.ts) is true on a coarse prim
 - P13b limits: Text Large in flight at 667 wide lets the Sortie banner meet the radar; the screen pad (arrows, OK, BACK, map/chart keys) still covers a corner of the map/chart text; frame cost was measured on a desktop GPU only (4x CPU throttle: 60 fps, graphics 9.5 ms at 2532x1170) - a phone GPU at 3x is untested.
 - Test: `game3d/game.html?menu=1&hooks=1&touch=1` on a desktop (touch emulation in DevTools, device toolbar) or the CDP scripts in `artifacts/p12/`.
 
+## Home base (P7c)
+`homeBase.ts` (pure rules and the screens' words), `baseShape.ts` (three hull looks), wired in `gamePage.ts` (`homeCommand`, `findMaterial`, the `dockedView` fields `home`, `base`, `homeNote`), `gameScreens.ts` (screens `home` and `room`), `stationScreen.ts` (rows HOME BASE and VAULT), `stationLook.ts` (`BASE_LOOKS`, `lookOfDef`), `props.ts` (base meshes come last in `PROP_MESHES`).
+- Claim (CLAIM_SCRAP 400, three stations docked at, not HELIX) at any station's HOME BASE row: a core level 1-3 and five rooms, each level 1-3 and never above the core. Rooms: HANGAR BAY (hull prices -10/20/30 % at the base, surplus cargo stowed when flying a smaller hold),
+  VAULT (goods 40/80/160), WORKSHOP (fuel cell, missile pack; level 2/3 refits a module to level 2/3 from materials alone at the design's 10/20/40, crystals a fifth), TROPHY ROOM (4/8/14 shelves), COMMAND TABLE (galaxy progress, stations at level 2, the next system at level 3).
+  Core level 2 makes the base the relaunch point (`onDestroyed`; the DESTROYED screen says so). Costs are `coreCost` and `roomCost`; the whole base is 4 400 scrap plus ore, volatiles, data and 20 crystals. One base per voyage; it cannot be moved or sold.
+- The base station in flight: `StationDef.base` (core level, 0 = a plain station) is set each frame from the Voyage (`scanTick`); bronze outpost, teal ringed station, violet citadel with a turning crown; the flight label says HOME. Prices, type and jobs of that station are unchanged.
+- Materials (design section 8): `Voyage.volatiles`, `crystals`, shared with ore in the MATERIALS BAY (`bayCap`: the Wren 40, +8 per hull plating level, other hulls twice their hold, at least 24); all three are lost on destruction (ore too, a change from M6), kept in the vaults.
+  Every station has a free, unlimited VAULT row for the three (`Voyage.vaults`, by system). Sources built: crystals from the first scan of a pulsar, ion storm (2-3) or rogue planet (2) and from a dreadnought (3); volatiles from a comet scan (8) and the gas giant scoop (0.3 a second). Lava vents, ice rings and system richness pools for them are not built.
+- Harness: `asterionHome()` (base, bay, vaults as text), `asterionMenu()` (screen and selected row), `asterionRowPx(id)` (client pixel of a panel row, for taps). Scripts and shots are in `artifacts/p7c/`.
+- Modes: Voyage has everything. Free flight has no station, vault or base and never writes. Sortie keeps `store` null and its own throwaway Voyage (no base, materials 0, `findMaterial` returns at once). The standalone dogfight has no stations.
+
 ## Not built / known gaps
 - Capital ships beyond the single pirate dreadnought; faction wars (deferred); living galaxy (M8: no ticks, prices and
-  supply never recover); home base (M7b); more hulls (M7); online rooms (M11).
+  supply never recover); more hulls (M7); a mobile base, base turrets and raids; online rooms (M11).
 - Firefox untested; real speakers untested; damage and economy numbers untuned; hostile hulls are modest at ASCII
   resolution (they read as winged ships, not detailed ones), and far ones are drawn above true size (size floor).
 - Allocation is not zero: older paths (cull, hypot, render, traffic poses) churn about 3 MB/s; the heap stays flat.
@@ -85,7 +96,7 @@ The 3D game plays by touch only. `touch.on` (mobile.ts) is true on a coarse prim
   stations are Depots (x1.0) and Armories (x0.8, modules). RELICS (the design's PARTS) come from wrecks, derelicts,
   surface finds and dreadnoughts, are never bought or sold, and pay for module levels 4-5; SCRAP is the money.
 - Six resources (progression design section 8: scrap, data, ore, volatiles, relics, crystals, plus fuel): scrap, data,
-  ore and relics exist; volatiles, crystals, the materials bay and station vaults are not built. Ore richness per system
+  ore and relics exist; volatiles and crystals now exist (P7c, see Home base) with a bay and station vaults; their richer sources are not built. Ore richness per system
   is finite and does not yet refill (the design's slow refill waits for the M8 galaxy tick).
 
 ## Architecture
@@ -107,7 +118,7 @@ The 3D game plays by touch only. `touch.on` (mobile.ts) is true on a coarse prim
 - Dogfight: `dog*.ts`. HUD and menus: `flightHud.ts`, `navHud.ts`, `hudExtras.ts`, `uiPanel.ts`, `gameScreens.ts`.
 
 ## Save format
-`localStorage['asterion3d.voyage.v1']`, JSON, version 13 (`voyage.ts` SAVE_VERSION; migrations 1 to 13 one step at a time; 13 adds `guide`).
+`localStorage['asterion3d.voyage.v1']`, JSON, version 15 (`voyage.ts` SAVE_VERSION; migrations 1 to 15 one step at a time; 13 adds `guide`, 14 the hulls owned and achievements, 15 the base, vaults and materials: `base`, `vaults`, `vol`, `crys`).
 Options in `asterion3d.game`. Rule: a save that cannot be read (corrupt or from a newer game) is copied to
 `asterion3d.voyage.v1.bak.N` and never overwritten without that copy; an older version is copied before the first write.
 Free flight never writes. The 2D game's save is never touched.
@@ -128,7 +139,7 @@ never in git. Never edit `src/`. Never push or merge without the owner. Commit p
 1. M6 I5 review and final check: closed by K2.
 2. **M7 Ships and Sortie**: 7 hulls flying differently, hangar, achievements plus scrap to unlock Voyage hulls
    (decided), Sortie as a run inside the same game, death rules.
-3. **M7b Home base**: a mobile base that jumps with you when docked to it, vault, workshop.
+3. **M7b Home base**: built as P7c in a fixed form (claimed at a station, not a mobile base that jumps with you); turrets and raids wait for M8.
 4. **M8 Living galaxy and story**: galaxy ticks (supply recovery, events, news), factions, acts, finale (wake-or-sleep
    choice still open); M8b living worlds (storms, volcanoes); M8c faction wars deferred.
 5. **M9 Shell**: sound and music, rebinding, gamepad, accessibility, tutorial, HUD colour pass (per faction and state).

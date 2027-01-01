@@ -13,8 +13,9 @@ import type { Built } from './hullKit';
 import type { Vec3 } from './math';
 import { FACTION_RGB, SHIP_SHAPES, lengthOf, shipShape, variantOf } from './shipShapes';
 import { SPIN, STATION_LIVE } from './stationDraw';
-import { lookOf } from './stationLook';
-import { SHAPES, shapeOf } from './stationShape';
+import { lookOfDef } from './stationLook';
+import { SHAPES } from './stationShape';
+import { BASE_SHAPES, shapeOfDef } from './baseShape';
 import type { Station } from './stations';
 import { Role, TRAFFIC_CAP, type Traffic } from './traffic';
 import { sizeBoost } from './trafficLife';
@@ -26,10 +27,13 @@ import { FOES, FoeKind } from './foeTable';
 
 /** Every mesh the props pass can draw, in this order: the two station hulls (Depot, Armory), the Depot's ring, then the ships by role
  *  and variant. */
-export const PROP_MESHES: readonly Built[] = [SHAPES[0].hull, SHAPES[1].hull, SHAPES[0].spin!, ...SHIP_SHAPES.flat().map(s => s.mesh), ...FOE_SHAPES.map(s => s.mesh)];
+export const PROP_MESHES: readonly Built[] = [SHAPES[0].hull, SHAPES[1].hull, SHAPES[0].spin!, ...SHIP_SHAPES.flat().map(s => s.mesh), ...FOE_SHAPES.map(s => s.mesh), ...BASE_SHAPES.map(s => s.hull), BASE_SHAPES[2].spin!];
 export const RING_MESH = 2;
 export const shipMesh = (role: number, variant: number): number => 3 + role * 2 + variant;
 /** The hostile kinds' meshes (foeShapes.ts) come after the traffic's. */
+/** The home base's hulls (level 1-3) and its level 3 crown come last. */
+export const baseMesh = (level: number): number => 3 + SHIP_SHAPES.flat().length + FOE_SHAPES.length + Math.min(3, level) - 1;
+export const BASE_CROWN = 3 + SHIP_SHAPES.flat().length + FOE_SHAPES.length + 3;
 export const foeMesh = (kind: number): number => 3 + SHIP_SHAPES.flat().length + kind;
 /** A frame's most props: the station's two parts, every traffic slot and every foe. */
 export const PROP_CAP = 2 + TRAFFIC_CAP + FOE_CAP;
@@ -74,17 +78,17 @@ export class Props {
   addStation(st: Station, cam: Readonly<Vec3>, rows: number, tanY: number, t: number, glow = 0): void {
     const d = st.def;
     if (!d || !st.shown) return;
-    const c = st.rel, dist = Math.hypot(c.x - cam.x, c.y - cam.y, c.z - cam.z), S = shapeOf(d.type);
+    const c = st.rel, dist = Math.hypot(c.x - cam.x, c.y - cam.y, c.z - cam.z), S = shapeOfDef(d);
     if (dist > STATION_LIVE || S.reach * rows / (Math.max(dist, 1) * 2 * tanY) < STATION_MIN_PX) return;
     const A = d.axis, U = d.up, V = this.a;
     V.x = A.y * U.z - A.z * U.y; V.y = A.z * U.x - A.x * U.z; V.z = A.x * U.y - A.y * U.x;
-    const accent = lookOf(d.type).accent, g = 1 + 1.4 * glow;
-    this.put(d.type, c, A, U, V, 1, accent, g);
+    const accent = lookOfDef(d).accent, g = 1 + 1.4 * glow;
+    this.put(d.base > 0 ? baseMesh(d.base) : d.type, c, A, U, V, 1, accent, g);
     if (S.spin) {
       const th = t * SPIN, cs = Math.cos(th), sn = Math.sin(th), Y = this.b, Z = this.c;
       Y.x = U.x * cs + V.x * sn; Y.y = U.y * cs + V.y * sn; Y.z = U.z * cs + V.z * sn;
       Z.x = -U.x * sn + V.x * cs; Z.y = -U.y * sn + V.y * cs; Z.z = -U.z * sn + V.z * cs;
-      this.put(RING_MESH, c, A, Y, Z, 1, accent, g);
+      this.put(d.base > 0 ? BASE_CROWN : RING_MESH, c, A, Y, Z, 1, accent, g);
     }
   }
 

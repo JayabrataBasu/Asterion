@@ -48,7 +48,7 @@ describe('the Voyage: missiles in the save and the station', () => {
   it('saves in version 12 with the magazine, and loads it back', () => {
     const v = newVoyage(1); v.levels[6] = 2; v.missiles = 5;
     const t = serialiseVoyage(v), o = JSON.parse(t);
-    expect(SAVE_VERSION).toBe(14); expect(o.v).toBe(14); expect(o.missiles).toBe(5);
+    expect(SAVE_VERSION).toBe(15); expect(o.v).toBe(15); expect(o.missiles).toBe(5);
     const w = parseVoyage(t); if (w.kind !== 'ok') throw new Error('no load');
     expect(w.voyage.missiles).toBe(5);
   });
